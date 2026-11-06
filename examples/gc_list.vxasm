@@ -1,0 +1,41 @@
+# churn some lists so the collector has work to do
+.function main 0 3
+    push 0
+    store_local 0
+
+loop:
+    load_local 0
+    push 5000
+    lt
+    jz done
+
+    load_local 0
+    push 1
+    add
+    new_list 1
+    pop
+
+    load_local 0
+    push 1
+    add
+    store_local 0
+    jmp loop
+
+done:
+    gc
+    push 11
+    push 22
+    new_list 2
+    store_local 1
+
+    load_local 1
+    push 0
+    load_index
+    print
+
+    load_local 1
+    len
+    print
+
+    load_local 1
+    ret

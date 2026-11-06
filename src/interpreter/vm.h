@@ -1,0 +1,97 @@
+#pragma once
+
+#include "bytecode/program.h"
+#include "gc/heap.h"
+#include "interpreter/jit_state.h"
+#include "interpreter/profiler.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <ostream>
+#include <vector>
+
+namespace virex {
+
+class vm_options {
+public:
+    std::size_t stack_limit = 65536;
+    std::size_t gc_threshold = 64 * 1024;
+    std::uint64_t hot_threshold = 32;
+    bool jit = true;
+    bool trace = false;
+    bool gc_stress = false;
+    std::ostream* out = nullptr;
+};
+
+struct frame_info {
+    std::uint32_t function = 0;
+    std::uint32_t base = 0;
+    std::uint32_t return_pc = 0;
+};
+
+struct run_stats {
+    std::uint64_t interpreted_ops = 0;
+    std::uint64_t jit_blocks = 0;
+    std::uint64_t gc_collections = 0;
+};
+
+class jit_engine;
+
+class vm {
+public:
+    vm(program& p, heap& h, vm_options options = {});
+    ~vm();
+
+    vm(const vm&) = delete;
+    vm& operator=(const vm&) = delete;
+
+    value run();
+    void reset();
+    void collect_gc();
+
+    program& code() { return program_; }
+    heap& gc_heap() { return heap_; }
+    const run_stats& stats() const { return stats_; }
+    profiler& profile() { return profiler_; }
+    std::vector<value>& globals() { return globals_; }
+    std::vector<frame_info>& frames() { return frames_; }
+    jit_engine* jit() { return jit_.get(); }
+
+    // Debugger accessors
+    // breakpoint support would be added here
+
+private:
+    void step();
+    void push(value v);
+    value pop();
+    value peek() const;
+    void call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_pc);
+    void do_return();
+    void maybe_collect();
+    value with_gc(const std::function<value()>& work);
+    void with_gc_void(const std::function<void()>& work);
+    value alloc_string(const std::uint8_t* data, std::uint32_t len);
+    value alloc_list(std::uint32_t count);
+
+    program& program_;
+    heap& heap_;
+    vm_options options_;
+    std::ostream* out_;
+    std::vector<value> stack_data_;
+    std::vector<value> globals_;
+    std::vector<frame_info> frames_;
+
+    profiler profiler_;
+    std::unique_ptr<jit_engine> jit_;
+    run_stats stats_;
+    std::size_t next_gc_ = 0;
+    std::uint32_t pc_ = 0;
+    bool running_ = false;
+    value result_ = null_value;
+
+    jit_state state;  // JIT state for generated code
+};
+
+} // namespace virex

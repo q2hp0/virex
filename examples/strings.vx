@@ -1,0 +1,14 @@
+# string builtins, concat is structural so == compares bytes
+fn main() {
+    let a = "virex";
+    let b = " " + "jit";
+    let s = a + b;
+
+    print(s);
+    print(len(s));
+    print(find(s, "jit"));
+    print(slice(s, 0, 5));
+    print(int("42") + 1);
+
+    return len(s);
+}

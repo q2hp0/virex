@@ -1,0 +1,84 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace virex {
+
+enum class op : std::uint8_t {
+    nop,
+    push_int,
+    push_null,
+    push_string,
+    pop,
+    dup,
+    swap,
+    load_local,
+    store_local,
+    load_global,
+    store_global,
+    add,
+    sub,
+    mul,
+    div,
+    mod,
+    neg,
+    band,
+    bor,
+    bxor,
+    shl,
+    shr,
+    eq,
+    ne,
+    lt,
+    le,
+    gt,
+    ge,
+    lnot,
+    jmp,
+    jz,
+    jnz,
+    call,
+    ret,
+    new_list,
+    load_index,
+    store_index,
+    len,
+    print,
+    gc,
+    halt,
+    str_concat,
+    str_slice,
+    str_find,
+    to_string,
+    to_int,
+    list_push,
+    list_pop,
+    list_insert,
+    list_remove,
+    assert_value,
+};
+
+struct instruction {
+    op code = op::nop;
+    std::uint32_t offset = 0;
+    std::uint32_t size = 0;
+    std::int64_t imm = 0;
+    std::uint32_t target = 0;
+    std::uint32_t count = 0;
+    std::uint16_t slot = 0;
+    std::uint16_t fn = 0;
+    std::uint16_t argc = 0;
+    const std::uint8_t* data = nullptr;
+    std::uint32_t data_len = 0;
+};
+
+const char* op_name(op code);
+bool is_branch(op code);
+bool ends_block(op code);
+
+instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset);
+std::string hex_bytes(const std::uint8_t* data, std::size_t size);
+
+}

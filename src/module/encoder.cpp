@@ -1,0 +1,45 @@
+#include "module/encoder.h"
+
+namespace virex {
+
+vxc_module program_to_vxc(const program& p) {
+    vxc_module m;
+    m.name = p.name;
+    m.code = p.code;
+    m.global_count = p.global_count;
+    m.functions.reserve(p.functions.size());
+    for (const auto& f : p.functions) {
+        vxc_function out;
+        out.name = f.name;
+        out.arity = f.arity;
+        out.locals = f.locals;
+        out.slots = f.slots;
+        out.entry = f.entry;
+        out.end = f.end;
+        out.max_stack = f.max_stack;
+        m.functions.push_back(std::move(out));
+    }
+    return m;
+}
+
+program vxc_to_program(const vxc_module& m) {
+    program p;
+    p.name = m.name;
+    p.code = m.code;
+    p.global_count = m.global_count;
+    p.functions.reserve(m.functions.size());
+    for (const auto& f : m.functions) {
+        function_info out;
+        out.name = f.name;
+        out.arity = f.arity;
+        out.locals = f.locals;
+        out.slots = f.slots;
+        out.entry = f.entry;
+        out.end = f.end;
+        out.max_stack = f.max_stack;
+        p.functions.push_back(std::move(out));
+    }
+    return p;
+}
+
+}

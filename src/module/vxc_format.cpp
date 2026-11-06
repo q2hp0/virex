@@ -1,0 +1,169 @@
+#include "module/vxc_format.h"
+
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+namespace virex {
+
+namespace {
+
+const char magic[4] = {'v', 'x', 'c', '0'};
+constexpr std::uint8_t current_version = 2;
+
+void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
+    buf.push_back(static_cast<std::uint8_t>(v & 0xff));
+    buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
+}
+
+void put_u32(std::vector<std::uint8_t>& buf, std::uint32_t v) {
+    buf.push_back(static_cast<std::uint8_t>(v & 0xff));
+    buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
+    buf.push_back(static_cast<std::uint8_t>((v >> 16) & 0xff));
+    buf.push_back(static_cast<std::uint8_t>((v >> 24) & 0xff));
+}
+
+void put_bytes(std::vector<std::uint8_t>& buf, const std::string& s) {
+    put_u32(buf, static_cast<std::uint32_t>(s.size()));
+    buf.insert(buf.end(), s.begin(), s.end());
+}
+
+struct reader {
+    const std::uint8_t* data;
+    std::size_t size;
+    std::size_t at = 0;
+
+    bool need(std::size_t n) const {
+        return n <= size && at <= size - n;
+    }
+
+    bool u8(std::uint8_t& out) {
+        if (!need(1)) return false;
+        out = data[at++];
+        return true;
+    }
+
+    bool u16(std::uint16_t& out) {
+        if (!need(2)) return false;
+        out = static_cast<std::uint16_t>(data[at]) |
+              static_cast<std::uint16_t>(data[at + 1]) << 8;
+        at += 2;
+        return true;
+    }
+
+    bool u32(std::uint32_t& out) {
+        if (!need(4)) return false;
+        out = static_cast<std::uint32_t>(data[at]) |
+              (static_cast<std::uint32_t>(data[at + 1]) << 8) |
+              (static_cast<std::uint32_t>(data[at + 2]) << 16) |
+              (static_cast<std::uint32_t>(data[at + 3]) << 24);
+        at += 4;
+        return true;
+    }
+
+    bool str(std::string& out) {
+        std::uint32_t len = 0;
+        if (!u32(len) || !need(len)) return false;
+        out.assign(reinterpret_cast<const char*>(data + at), len);
+        at += len;
+        return true;
+    }
+};
+
+} // namespace
+
+std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
+    std::vector<std::uint8_t> buf;
+    buf.insert(buf.end(), magic, magic + 4);
+    buf.push_back(current_version);
+
+    put_u32(buf, static_cast<std::uint32_t>(mod.code.size()));
+    buf.insert(buf.end(), mod.code.begin(), mod.code.end());
+
+    put_u32(buf, mod.global_count);
+    put_u32(buf, static_cast<std::uint32_t>(mod.functions.size()));
+    for (const auto& f : mod.functions) {
+        put_bytes(buf, f.name);
+        put_u16(buf, f.arity);
+        put_u16(buf, f.locals);
+        put_u16(buf, f.slots);
+        put_u32(buf, f.entry);
+        put_u32(buf, f.end);
+        put_u32(buf, f.max_stack);
+    }
+
+    put_u32(buf, static_cast<std::uint32_t>(mod.strings.size()));
+    for (const auto& s : mod.strings) {
+        put_bytes(buf, s);
+    }
+
+    put_bytes(buf, mod.name);
+    return buf;
+}
+
+bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
+    if (data == nullptr || size < 9) return false;
+    if (std::memcmp(data, magic, 4) != 0) return false;
+
+    reader r{data, size, 4};
+    std::uint8_t version = 0;
+    if (!r.u8(version) || version == 0 || version > current_version) return false;
+
+    out = vxc_module{};
+    out.version = version;
+
+    std::uint32_t code_len = 0;
+    if (!r.u32(code_len) || !r.need(code_len)) return false;
+    out.code.assign(data + r.at, data + r.at + code_len);
+    r.at += code_len;
+
+    out.functions.clear();
+    out.global_count = 0;
+    if (version >= 2) {
+        std::uint32_t func_count = 0;
+        if (!r.u32(out.global_count) || !r.u32(func_count)) return false;
+        out.functions.reserve(func_count);
+        for (std::uint32_t i = 0; i < func_count; ++i) {
+            vxc_function f;
+            if (!r.str(f.name) || !r.u16(f.arity) || !r.u16(f.locals) ||
+                !r.u16(f.slots) || !r.u32(f.entry) || !r.u32(f.end) ||
+                !r.u32(f.max_stack)) {
+                return false;
+            }
+            out.functions.push_back(std::move(f));
+        }
+    }
+
+    std::uint32_t str_count = 0;
+    if (!r.u32(str_count)) return false;
+    out.strings.clear();
+    out.strings.reserve(str_count);
+    for (std::uint32_t i = 0; i < str_count; ++i) {
+        std::string s;
+        if (!r.str(s)) return false;
+        out.strings.push_back(std::move(s));
+    }
+
+    if (!r.str(out.name)) return false;
+    return true;
+}
+
+bool write_vxc(const std::string& path, const vxc_module& mod) {
+    std::vector<std::uint8_t> buf = encode_vxc(mod);
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return false;
+    out.write(reinterpret_cast<const char*>(buf.data()),
+              static_cast<std::streamsize>(buf.size()));
+    return out.good();
+}
+
+bool read_vxc(const std::string& path, vxc_module& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+
+    std::vector<std::uint8_t> buf((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+    return decode_vxc(buf.data(), buf.size(), out);
+}
+
+}

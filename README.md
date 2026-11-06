@@ -1,0 +1,484 @@
+# virex
+
+a small bytecode vm and jit written in C++17 and C. it ships with a high level
+`.vx` language, a bytecode assembler, a disassembler, a verifier, a precise
+mark-sweep collector, a mmap-backed heap allocator, a binary module format, and a
+real x86-64 jit that emits machine code by hand.
+
+the jit does not emulate instructions. it encodes x86-64 bytes into an executable
+page, seals the page read-execute, and calls into it from the interpreter.
+
+## build
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+on linux the only requirements are a C++17 compiler, cmake 3.16 or newer, and
+posix `mmap`/`mprotect`. the build globs `src/*.cpp`, `src/*.c`, and
+`tests/*.cpp`, so dropping a new file into the tree is enough; there is no
+central source list to edit.
+
+a sanitizer build is useful while changing the vm or the collector:
+
+```sh
+cmake -S . -B build-asan -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+cmake --build build-asan -j
+ASAN_OPTIONS=detect_leaks=1 ./build-asan/virex_tests
+```
+
+## quick start
+
+```sh
+# high level source
+./build/virex examples/fib.vx
+./build/virex examples/loops.vx --no-jit --stats
+
+# raw bytecode assembly
+./build/virex examples/hot_loop.vxasm
+./build/virex --hot 4 --trace examples/fib.vxasm
+
+# compile to a module file, then run the module
+./build/virex examples/lists.vx --emit /tmp/lists.vxc
+./build/virex /tmp/lists.vxc
+
+# inspect
+./build/virex examples/strings.vx --disasm
+./build/virex examples/globals.vx --check
+./build/virex examples/lists.vx --analyze
+./build/virex examples/lists.vx --emit-asm /tmp/lists.vxasm
+```
+
+options:
+
+| option | meaning |
+| --- | --- |
+| `--disasm` | print decoded bytecode and exit |
+| `--check` | verify the program and exit |
+| `--analyze` | print functions, block reachability, dead bytes, peephole hints, and an opcode histogram, then exit |
+| `--emit file` | write a `.vxc` module and exit |
+| `--emit-asm file` | write disassembly to a file and exit |
+| `--no-jit` | interpreter only |
+| `--gc-stress` | collect on every allocation |
+| `--hot n` | block hit threshold before jit compilation, default 32 |
+| `--heap n` | heap size in bytes, default 4m |
+| `--gc n` | collection threshold in bytes, default 64k |
+| `--trace` | print jit compilation events |
+| `--stats` | print result, op counts, jit stats, and gc stats |
+| `--version` | print the version and exit |
+| `--help` | usage |
+
+numbers accept decimal, `0x` hex, and `0` octal prefixes.
+
+## the .vx language
+
+`.vx` is a small statically slotted language that compiles straight to virex
+bytecode. it has functions, globals, locals, lists, strings, integer arithmetic,
+bitwise operators, and normal control flow.
+
+```virex
+var counter = 0;
+var step = 3;
+
+fn bump() {
+    counter += step;
+    return counter;
+}
+
+fn fib(n) {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    let xs = [1, 2, 3];
+    push(xs, fib(10));
+
+    let i = 0;
+    while (i < len(xs)) {
+        println(xs[i]);
+        i += 1;
+    }
+
+    bump();
+    return counter;
+}
+```
+
+syntax notes:
+
+- `fn name(a, b) { ... }` defines a function; `main` is the entry point
+- `var name = expr;` at top level defines a global, initialised in source order
+- `let name = expr;` and `var name = expr;` inside a function define a local
+- `if (cond) { ... } else if (cond) { ... } else { ... }`
+- `while (cond) { ... }`, plus `break;` and `continue;`
+- `for (let i = 0; i < n; i += 1) { ... }` with optional init, condition, and step
+- `{ ... }` blocks open a scope; inner declarations may shadow outer names
+- `xs[i] = v;` and `xs[i] += v;` assign through a list index
+- comments are `#` or `//`
+
+operators, highest to lowest precedence:
+
+| precedence | operators |
+| --- | --- |
+| 10 | `*`, `/`, `%` |
+| 9 | `+`, `-` |
+| 8 | `<<`, `>>` |
+| 7 | `<`, `<=`, `>`, `>=` |
+| 6 | `==`, `!=` |
+| 5 | `&` |
+| 4 | `^` |
+| 3 | `\|` |
+| 2 | `&&` |
+| 1 | `\|\|` |
+
+`&&` and `||` short circuit. unary operators are `-`, `+`, and `!`. assignment
+supports `=` and the compound forms `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`,
+`^=`, `<<=`, `>>=`.
+
+builtins:
+
+| call | meaning |
+| --- | --- |
+| `print(x)` / `println(x)` | print a value followed by a newline |
+| `len(x)` | length of a string or list |
+| `push(list, v)` | append to a list, the list stays on the stack |
+| `pop(list)` | remove and return the last item |
+| `insert(list, i, v)` | insert before index `i` |
+| `remove(list, i)` | remove and return the item at index `i` |
+| `str(x)` | convert a value to a string |
+| `int(x)` | parse a string, or convert null/int |
+| `slice(s, start, end)` | substring, end exclusive |
+| `find(s, needle)` | byte index or -1 |
+| `gc()` | run a collection |
+| `assert(x)` | fail unless `x` is a nonzero int |
+| anything else | call a user function with that name |
+
+`true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
+indexing is `xs[i]`. assignment through an index works for the plain and
+compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
+index expressions are evaluated once before the store.
+
+## module format
+
+`.vxc` and `.vxbc` are the same container. version 2 layout, all integers little
+endian:
+
+```
+magic "vxc0" | version u8
+code_len u32 | code bytes
+global_count u32 | function_count u32
+per function:
+    name_len u32 | name bytes
+    arity u16 | locals u16 | slots u16
+    entry u32 | end u32 | max_stack u32
+string_count u32 | [string_len u32 | bytes]...
+name_len u32 | name bytes
+```
+
+version 1 files are still readable; they carry only code, strings, and the module
+name, and load with an empty function table and zero globals. the in-memory
+`encode_vxc`/`decode_vxc` helpers are used by tests and can be embedded directly.
+
+`module/linker.cpp` combines modules by appending code, rebasing function and
+string offsets, and checking for duplicate module names.
+
+## layout
+
+```
+src/
+  common/       tagged values, errors, arena, hashmap, bitset, checksum,
+                ring buffer, small vector, timer, json writer
+  bytecode/     opcode table, assembler, disassembler, verifier, cfg,
+                optimizer hints, opcode stats
+  interpreter/  vm loop, profiler, jit state layout
+  jit/          x86-64 emitter, hot block compiler, length disassembler,
+                machine code buffer, register allocator
+  gc/           object headers and mark-sweep heap
+  memory/       mmap shim, first-fit block allocator, executable pages
+  stdlib/       values, strings, lists, printing, string table
+  lang/         .vx lexer, parser, and bytecode compiler
+  module/       vxc container, encoder bridge, linker, manifest
+  diagnostics/  call trace and stack rendering
+  debugger/     breakpoints, watchpoints, hexdump, repl helpers, trace walker
+  concurrency/  spinlock, channel, thread pool, scheduler
+  vm/           value formatting facade
+  main.cpp      cli
+tests/          unit and differential tests
+examples/       .vx and .vxasm programs
+```
+
+## values
+
+values are 64-bit words.
+
+- integers are tagged even: `value = (int64_t)n << 1`
+- `null` is `1`
+- object references are `pointer | 1`
+
+that leaves 63-bit signed integers and a cheap `is_int` check. strings and lists
+are heap objects; every object starts with a header containing a link, length,
+kind, and mark bit.
+
+strings compare by contents with `==`, `!=`, and the ordering operators. lists
+compare by identity. `int("...")` accepts an optional sign and checks the 63-bit
+range before tagging.
+
+## assembly
+
+a program is a list of functions. the first function is the entry point and must
+take no arguments.
+
+```asm
+.globals 1
+.name "demo"
+
+.function main 0 2
+    push 5
+    store_local 0
+    push 0
+    store_local 1
+
+loop:
+    load_local 1
+    load_local 0
+    lt
+    jz done
+    load_local 1
+    push 1
+    add
+    store_local 1
+    jmp loop
+
+done:
+    load_local 1
+    ret
+```
+
+directives:
+
+| directive | meaning |
+| --- | --- |
+| `.name "text"` | program name used by the disassembler |
+| `.globals n` | number of global slots, default zero |
+| `.function name arity locals` | start a function; `arity + locals` stack slots |
+| `.end` | optional explicit end of the current function |
+
+labels end with `:` and resolve to bytecode offsets. comments start with `;` or
+`#`. strings support `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\xNN` escapes.
+
+## instruction set
+
+stack effects are written as `before -> after`.
+
+| instruction | effect | encoding |
+| --- | --- | --- |
+| `nop` | 0 -> 0 | 1 |
+| `push imm` | 0 -> 1 | 9 |
+| `push_null` | 0 -> 1 | 1 |
+| `push_string "s"` | 0 -> 1 | 5 + len |
+| `pop` | 1 -> 0 | 1 |
+| `dup` | 1 -> 2 | 1 |
+| `swap` | 2 -> 2 | 1 |
+| `load_local slot` | 0 -> 1 | 3 |
+| `store_local slot` | 1 -> 0 | 3 |
+| `load_global slot` | 0 -> 1 | 3 |
+| `store_global slot` | 1 -> 0 | 3 |
+| `add`, `sub`, `mul`, `div`, `mod` | 2 -> 1 | 1 |
+| `neg` | 1 -> 1 | 1 |
+| `band`, `bor`, `bxor`, `shl`, `shr` | 2 -> 1 | 1 |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | 2 -> 1 | 1 |
+| `lnot` | 1 -> 1 | 1 |
+| `jmp label` | 0 -> 0 | 5 |
+| `jz label`, `jnz label` | 1 -> 0 | 5 |
+| `call fn argc` | argc -> 1 | 5 |
+| `ret` | 1 -> 0 | 1 |
+| `new_list n` | n -> 1 | 5 |
+| `load_index` | 2 -> 1 | 1 |
+| `store_index` | 3 -> 0 | 1 |
+| `len` | 1 -> 1 | 1 |
+| `print` | 1 -> 0 | 1 |
+| `gc` | 0 -> 0 | 1 |
+| `str_concat` | 2 -> 1 | 1 |
+| `str_slice` | 3 -> 1 | 1 |
+| `str_find` | 2 -> 1 | 1 |
+| `to_string` | 1 -> 1 | 1 |
+| `to_int` | 1 -> 1 | 1 |
+| `list_push` | 2 -> 1 | 1 |
+| `list_pop` | 1 -> 1 | 1 |
+| `list_insert` | 3 -> 1 | 1 |
+| `list_remove` | 2 -> 1 | 1 |
+| `assert` | 1 -> 1 | 1 |
+| `halt` | 0 -> 0 | 1 |
+
+`new_list n` consumes `n` values and pushes a list. `load_index` expects a
+container and an index. `store_index` expects a container, an index, and a value.
+`call` leaves the return value in place of the arguments. `list_push` keeps the
+list on the stack so calls can chain; `list_insert` likewise drops the value and
+the index but leaves the list.
+
+bytecode is verified before execution. the verifier decodes every instruction,
+checks function bounds, branch targets, local and global indices, call arity, and
+that every reachable path reaches a consistent stack height.
+
+`bytecode/cfg.cpp` builds basic blocks, predecessors, successors, and reachability
+for tools. it adds a fallthrough edge for calls and a call edge into the callee
+entry when it is given the full program, so `--analyze` can follow cross function
+control flow. `bytecode/optimizer.cpp` reports peephole candidates and dead bytes
+without rewriting the code. `bytecode/stats.cpp` builds an opcode histogram.
+
+## interpreter
+
+the vm is a straightforward switch loop over decoded instructions. operands live
+in a fixed-size value stack; frames point into that stack, so arguments and locals
+are ordinary stack slots.
+
+a profiler marks basic block leaders at function entries, branch targets, and
+instructions after branches, calls, returns, and halts. each block counts hits.
+once a block crosses the hot threshold the jit tries to compile it. if compilation
+fails, or the block contains an unsupported instruction, the interpreter keeps
+running that block.
+
+## jit
+
+`src/jit/x64_emitter.*` is a small hand-written x86-64 encoder. it emits rex
+prefixes, modrm/sib bytes, immediates, branches, and the handful of instructions
+the compiler needs. `src/jit/jit.cpp` turns one verified basic block into machine
+code.
+
+calling convention and register use inside generated code:
+
+- `r12` points to the next free operand stack slot
+- `r13` points to the current frame base
+- `r14` points to the `jit_state`
+- `r15d` holds the next bytecode pc
+- `r10` points at the globals array
+- `r11` holds the integer tag mask
+- `r12` through `r15` are saved and restored around generated code
+- the epilogue writes the vm stack pointer back into `jit_state` and returns the
+  next pc in `eax`
+
+the jit compiles push, pop, dup, swap, locals, globals, add, sub, mul, neg,
+bitwise `band`/`bor`/`bxor`, shifts, div, mod, integer comparisons, logical not,
+`assert`, and conditional/unconditional branches. it uses tagged arithmetic
+directly where possible; multiplication and division shift the tag off, operate
+on the payload, and shift the result back.
+
+typed operations guard their operands. if either input is not a tagged integer,
+generated code returns to the interpreter at that exact instruction with the
+operand stack unchanged, so the interpreter can raise the right type error or run
+the general path. div and mod also bail before `idiv` on a zero divisor and on
+the `-2^62 / -1` overflow case, because that quotient does not fit the tagged
+range and would trap the cpu. division keeps its operands on the vm stack until
+every check passes, so a bail never leaves the stack half consumed.
+
+blocks that allocate, call, return, index strings or lists, print, run `gc`, or
+use the dynamic string/list opcodes are left to the interpreter. hot blocks made
+only of supported operations run entirely as machine code.
+
+executable pages come from `mmap` as read-write. the compiler writes the bytes,
+flushes the instruction cache, then `mprotect`s the page to read-execute, so a
+page is never writable and executable at the same time.
+
+`src/jit/disasm_x64.cpp` is a tiny length disassembler for the encodings the jit
+emits. `src/jit/machine_code_buffer.cpp` and `src/jit/regalloc.cpp` are helpers
+used by the tooling and tests.
+
+## memory and gc
+
+`memory/block_allocator.cpp` is a first-fit free-list allocator over one `mmap`
+region. blocks carry their own size and free flag, payloads are 16-byte aligned,
+large blocks are split, and adjacent free blocks coalesce on release. it rejects
+double frees and frees outside the heap.
+
+`memory/exec_mem.cpp` handles page rounding and the W^X transition.
+`memory/sys_mem.c` isolates the posix calls.
+
+the heap is a precise, non-moving mark-sweep collector. roots are the live part of
+the vm operand stack plus all global slots. the marker walks lists transitively and
+uses an explicit gray stack, so recursive object graphs do not use the C++ call
+stack. sweep unlinks dead objects from an intrusive list and returns their blocks
+to the allocator. `heap::validate()` walks the object list and the allocator to
+check alignment, ownership, and capacity invariants; the tests call it after
+stress runs.
+
+collection is triggered by a live-byte threshold. after a collection the
+threshold is raised to twice the surviving bytes, with a floor from `--gc`.
+allocation also retries once after a collection if the heap is exhausted.
+`--gc-stress` forces a collection on every allocation, which is slow but catches
+missing roots.
+
+lists own a separate growable `value*` buffer. the object header stays at a stable
+address while the buffer may move, which keeps list identity stable for the gc.
+
+## supporting modules
+
+- `common/arena.*`: bump allocator with power-of-two alignment, separate from gc
+- `common/hashmap.h`: open-addressed map with safe erase
+- `common/checksum.*`: fnv1a and a thread-safe crc32 table
+- `common/ringbuffer.h`, `common/small_vector.h`, `common/bitset.h`
+- `common/json_writer.*`: small json emitter for tooling output
+- `diagnostics/stacktrace.*`: manual call trace frames
+- `debugger/hexdump.*`: xxd style dump; `breakpoints.h`, `watchpoints.h`,
+  `repl_commands.*`, `trace_walker.*`
+- `concurrency/spinlock.h`, `channel.h`, `threadpool.*`, `scheduler.*`
+- `module/manifest.*`: module metadata; `module/linker.*`: module linking
+- `vm/value_formatter.*`: formatting facade used by tools
+
+## examples
+
+| file | what it shows |
+| --- | --- |
+| `examples/fib.vx` | recursion in the high level language |
+| `examples/lists.vx` | list push, insert, remove, pop, indexing |
+| `examples/strings.vx` | concat, find, slice, str, int |
+| `examples/globals.vx` | global initialisation order and mutation |
+| `examples/loops.vx` | while, break, continue, compound assignment |
+| `examples/sort.vx` | nested for loops and indexed assignment |
+| `examples/hot_loop.vxasm` | hot loop compiled by the jit |
+| `examples/fib.vxasm` | recursion and calls in raw assembly |
+| `examples/gc_list.vxasm` | list churn, explicit `gc`, nested objects |
+
+the `.vx` examples produce identical output with and without `--no-jit`. use
+`--stats` to compare interpreted operation counts and jit block counts, and
+`--gc-stress` to run the same program under constant collection.
+
+## tests
+
+```sh
+./build/virex_tests
+ctest --test-dir build --output-on-failure
+```
+
+the test binary covers tagged values, allocator splitting/coalescing and error
+paths, assembly/disassembly/verification, the cfg builder including call edges,
+interpreter arithmetic and control flow, recursion, globals, strings, lists, gc
+roots and reclamation, gc stress and heap validation, jit vs interpreter
+equivalence, the high level compiler including for loops, lexical scoping, and
+indexed assignment, the vxc container including version 1 compatibility, the
+stdlib semantics, module linking, diagnostics, and direct execution of a
+hand-written machine-code page.
+
+the differential fuzz test generates deterministic random loop programs and runs
+each one with and without the jit, which keeps the arithmetic guards honest.
+
+benchmarks are deliberately not included; `--stats` on the loop examples is enough
+to see the jit doing useful work.
+
+## limitations
+
+- x86-64 linux (or another posix system with `mmap` and `mprotect`) only
+- no floating point, closures, or user-defined types yet
+- jit support is limited to integer blocks and branches; allocation and calls stay
+  in the interpreter
+- the collector is stop-the-world and non-moving
+- the heap does not grow beyond its configured size
+- list equality is identity, not structural
+- bytecode offsets, list lengths, and function slots are 32-bit or 16-bit fields

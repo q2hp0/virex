@@ -1,0 +1,534 @@
+#include "interpreter/vm.h"
+
+#include "bytecode/opcode.h"
+#include "bytecode/verifier.h"
+#include "common/error.h"
+#include "jit/jit.h"
+#include "stdlib/builtins.h"
+
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+
+namespace virex {
+
+namespace {
+
+std::int64_t want_int(value v, std::size_t pc, const char* what) {
+    if (!is_int(v)) {
+        throw vm_error(std::string(what) + " expects ints", pc);
+    }
+    return int_of(v);
+}
+
+}
+
+vm::vm(program& p, heap& h, vm_options options)
+    : program_(p), heap_(h), options_(options), out_(options.out) {
+    if (options_.stack_limit == 0) {
+        throw std::runtime_error("stack limit must be positive");
+    }
+    if (out_ == nullptr) {
+        out_ = &std::cout;
+    }
+    verify(program_, options_.stack_limit);
+    profiler_.build(program_);
+    jit_ = std::make_unique<jit_engine>(program_, profiler_.block_count());
+
+    stack_data_.assign(options_.stack_limit, null_value);
+    globals_.assign(program_.global_count, null_value);
+    state.stack = stack_data_.data();
+    state.sp = 0;
+    state.frame_base = 0;
+    state.globals = globals_.data();
+    next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
+}
+
+vm::~vm() = default;
+
+void vm::reset() {
+    std::fill(stack_data_.begin(), stack_data_.end(), null_value);
+    std::fill(globals_.begin(), globals_.end(), null_value);
+    frames_.clear();
+    state.sp = 0;
+    state.frame_base = 0;
+    pc_ = 0;
+    running_ = false;
+    result_ = null_value;
+    stats_ = run_stats{};
+    next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
+    profiler_.reset_hits();
+}
+
+value vm::run() {
+    reset();
+    if (program_.functions.empty()) {
+        throw vm_error("no entry function", 0);
+    }
+
+    auto& main_fn = program_.functions.front();
+    pc_ = main_fn.entry;
+    frames_.push_back(frame_info{0, 0, 0});
+    state.frame_base = 0;
+    for (std::uint16_t i = 0; i < main_fn.slots; ++i) {
+        push(null_value);
+    }
+    running_ = true;
+
+    while (running_ && !frames_.empty()) {
+        int id = profiler_.block_at(pc_);
+        if (id >= 0) {
+            block_info& b = profiler_.block(static_cast<std::size_t>(id));
+            ++b.hits;
+            if (options_.jit) {
+                if (!b.attempted && b.hits >= options_.hot_threshold) {
+                    b.attempted = true;
+                    b.compiled = jit_->compile(static_cast<std::size_t>(id), b.start, b.end);
+                    if (options_.trace && b.compiled) {
+                        *out_ << "jit: block " << b.start << ".." << b.end
+                              << " after " << b.hits << " hits\n";
+                    }
+                }
+                if (b.compiled) {
+                    std::uint32_t next = jit_->run(static_cast<std::size_t>(id), &state);
+                    ++stats_.jit_blocks;
+                    pc_ = next;
+                    continue;
+                }
+            }
+        }
+        step();
+    }
+
+    return result_;
+}
+
+void vm::collect_gc() {
+    heap_.collect(state.stack, state.sp, globals_.data(), globals_.size());
+    ++stats_.gc_collections;
+    std::size_t live = heap_.live_bytes();
+    next_gc_ = std::max<std::size_t>(options_.gc_threshold, live * 2);
+    if (next_gc_ == 0) {
+        next_gc_ = 1;
+    }
+}
+
+void vm::step() {
+    instruction in = decode(program_.code.data(), program_.code.size(), pc_);
+    std::uint32_t here = pc_;
+    std::uint32_t next = pc_ + in.size;
+    pc_ = next;
+    ++stats_.interpreted_ops;
+
+    switch (in.code) {
+    case op::nop:
+        break;
+    case op::push_int:
+        push(make_int(in.imm));
+        break;
+    case op::push_null:
+        push(null_value);
+        break;
+    case op::push_string:
+        push(alloc_string(in.data, in.data_len));
+        break;
+    case op::pop:
+        (void)pop();
+        break;
+    case op::dup:
+        push(peek());
+        break;
+    case op::swap: {
+        value a = pop();
+        value b = pop();
+        push(a);
+        push(b);
+        break;
+    }
+    case op::load_local: {
+        std::size_t at = static_cast<std::size_t>(frames_.back().base) + in.slot;
+        push(state.stack[at]);
+        break;
+    }
+    case op::store_local: {
+        std::size_t at = static_cast<std::size_t>(frames_.back().base) + in.slot;
+        state.stack[at] = pop();
+        break;
+    }
+    case op::load_global:
+        push(globals_[in.slot]);
+        break;
+    case op::store_global:
+        globals_[in.slot] = pop();
+        break;
+    case op::add: {
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return builtin_add(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
+        break;
+    }
+    case op::sub: {
+        value b = pop();
+        value a = pop();
+        push(a - b);
+        break;
+    }
+    case op::mul: {
+        value b = pop();
+        value a = pop();
+        std::uint64_t x = a >> 1;
+        std::uint64_t y = b >> 1;
+        push((x * y) << 1);
+        break;
+    }
+    case op::div: {
+        std::int64_t b = want_int(pop(), here, "div");
+        std::int64_t a = want_int(pop(), here, "div");
+        if (b == 0) {
+            throw vm_error("division by zero", here);
+        }
+        push(make_int(a / b));
+        break;
+    }
+    case op::mod: {
+        std::int64_t b = want_int(pop(), here, "mod");
+        std::int64_t a = want_int(pop(), here, "mod");
+        if (b == 0) {
+            throw vm_error("division by zero", here);
+        }
+        push(make_int(a % b));
+        break;
+    }
+    case op::neg: {
+        value a = pop();
+        push(static_cast<value>(0) - a);
+        break;
+    }
+    case op::band: {
+        std::int64_t b = want_int(pop(), here, "band");
+        std::int64_t a = want_int(pop(), here, "band");
+        push(make_int(a & b));
+        break;
+    }
+    case op::bor: {
+        std::int64_t b = want_int(pop(), here, "bor");
+        std::int64_t a = want_int(pop(), here, "bor");
+        push(make_int(a | b));
+        break;
+    }
+    case op::bxor: {
+        std::int64_t b = want_int(pop(), here, "bxor");
+        std::int64_t a = want_int(pop(), here, "bxor");
+        push(make_int(a ^ b));
+        break;
+    }
+    case op::shl: {
+        std::int64_t b = want_int(pop(), here, "shl");
+        std::int64_t a = want_int(pop(), here, "shl");
+        std::uint64_t bits = static_cast<std::uint64_t>(a) << (b & 63);
+        push(make_int(static_cast<std::int64_t>(bits)));
+        break;
+    }
+    case op::shr: {
+        std::int64_t b = want_int(pop(), here, "shr");
+        std::int64_t a = want_int(pop(), here, "shr");
+        push(make_int(a >> (b & 63)));
+        break;
+    }
+    case op::eq: {
+        value b = pop();
+        value a = pop();
+        push(make_bool(value_equal(a, b, heap_)));
+        break;
+    }
+    case op::ne: {
+        value b = pop();
+        value a = pop();
+        push(make_bool(!value_equal(a, b, heap_)));
+        break;
+    }
+    case op::lt:
+    case op::le:
+    case op::gt:
+    case op::ge: {
+        value b = pop();
+        value a = pop();
+        int c = value_compare(a, b, heap_, here);
+        bool r = false;
+        if (in.code == op::lt) r = c < 0;
+        if (in.code == op::le) r = c <= 0;
+        if (in.code == op::gt) r = c > 0;
+        if (in.code == op::ge) r = c >= 0;
+        push(make_bool(r));
+        break;
+    }
+    case op::lnot: {
+        value a = pop();
+        push(make_bool(a == 0));
+        break;
+    }
+    case op::jmp:
+        pc_ = in.target;
+        break;
+    case op::jz:
+    case op::jnz: {
+        value cond = pop();
+        bool take = (cond == 0);
+        if (in.code == op::jnz) {
+            take = !take;
+        }
+        if (take) {
+            pc_ = in.target;
+        }
+        break;
+    }
+    case op::call:
+        call_function(in.fn, in.argc, next);
+        break;
+    case op::ret:
+        do_return();
+        break;
+    case op::new_list: {
+        value list = alloc_list(in.count);
+        state.sp -= in.count;
+        push(list);
+        break;
+    }
+    case op::load_index: {
+        value index = pop();
+        value container = pop();
+        push(builtin_load_index(container, index, heap_, here));
+        break;
+    }
+    case op::store_index: {
+        value item = pop();
+        value index = pop();
+        value container = pop();
+        builtin_store_index(container, index, item, heap_, here);
+        break;
+    }
+    case op::len: {
+        value v = pop();
+        push(builtin_len(v, heap_, here));
+        break;
+    }
+    case op::print: {
+        value v = pop();
+        builtin_print(*out_, v, heap_, here);
+        break;
+    }
+    case op::gc:
+        collect_gc();
+        break;
+    case op::str_concat: {
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return builtin_str_concat(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
+        break;
+    }
+    case op::str_slice: {
+        value end = peek();
+        value start = state.stack[state.sp - 2];
+        value s = state.stack[state.sp - 3];
+        value r = with_gc([&] { return builtin_str_slice(s, start, end, heap_, here); });
+        state.sp -= 3;
+        push(r);
+        break;
+    }
+    case op::str_find: {
+        value needle = pop();
+        value s = pop();
+        push(builtin_str_find(s, needle, heap_, here));
+        break;
+    }
+    case op::to_string: {
+        value a = peek();
+        value r = with_gc([&] { return builtin_to_string(a, heap_, here); });
+        state.sp -= 1;
+        push(r);
+        break;
+    }
+    case op::to_int: {
+        value a = pop();
+        push(builtin_to_int(a, heap_, here));
+        break;
+    }
+    case op::list_push: {
+        value v = peek();
+        value list = state.stack[state.sp - 2];
+        with_gc_void([&] { builtin_list_push(list, v, heap_, here); });
+        // drop the pushed value, the list stays on top for chaining
+        --state.sp;
+        break;
+    }
+    case op::list_pop: {
+        value list = pop();
+        push(builtin_list_pop(list, heap_, here));
+        break;
+    }
+    case op::list_insert: {
+        value v = peek();
+        value index = state.stack[state.sp - 2];
+        value list = state.stack[state.sp - 3];
+        with_gc_void([&] { builtin_list_insert(list, index, v, heap_, here); });
+        state.sp -= 2;
+        break;
+    }
+    case op::list_remove: {
+        value index = pop();
+        value list = pop();
+        push(builtin_list_remove(list, index, heap_, here));
+        break;
+    }
+    case op::assert_value: {
+        value v = peek();
+        if (!is_int(v) || int_of(v) == 0) {
+            throw vm_error("assertion failed", here);
+        }
+        break;
+    }
+    case op::halt:
+        result_ = state.sp > 0 ? peek() : null_value;
+        running_ = false;
+        break;
+    default:
+        throw vm_error("bad opcode", here);
+    }
+}
+
+void vm::push(value v) {
+    if (state.sp >= stack_data_.size()) {
+        throw vm_error("operand stack overflow", pc_);
+    }
+    state.stack[state.sp++] = v;
+}
+
+value vm::pop() {
+    if (state.sp == 0) {
+        throw vm_error("operand stack underflow", pc_);
+    }
+    return state.stack[--state.sp];
+}
+
+value vm::peek() const {
+    if (state.sp == 0) {
+        throw vm_error("operand stack empty", pc_);
+    }
+    return state.stack[state.sp - 1];
+}
+
+void vm::call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_pc) {
+    if (fn >= program_.functions.size()) {
+        throw vm_error("call to missing function", pc_);
+    }
+    const function_info& f = program_.functions[fn];
+    if (argc != f.arity) {
+        throw vm_error("argument count mismatch", pc_);
+    }
+    if (state.sp < argc) {
+        throw vm_error("missing call arguments", pc_);
+    }
+    std::uint32_t base = static_cast<std::uint32_t>(state.sp - argc);
+    for (std::uint16_t i = argc; i < f.slots; ++i) {
+        push(null_value);
+    }
+    frames_.push_back(frame_info{fn, base, ret_pc});
+    state.frame_base = base;
+    pc_ = f.entry;
+}
+
+void vm::do_return() {
+    value r = pop();
+    frame_info fr = frames_.back();
+    frames_.pop_back();
+    state.sp = fr.base;
+    if (frames_.empty()) {
+        result_ = r;
+        running_ = false;
+        state.frame_base = 0;
+        return;
+    }
+    push(r);
+    pc_ = fr.return_pc;
+    state.frame_base = frames_.back().base;
+}
+
+void vm::maybe_collect() {
+    if (options_.gc_stress || heap_.live_bytes() >= next_gc_) {
+        collect_gc();
+    }
+}
+
+value vm::with_gc(const std::function<value()>& work) {
+    maybe_collect();
+    try {
+        return work();
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            return work();
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
+    }
+}
+
+void vm::with_gc_void(const std::function<void()>& work) {
+    maybe_collect();
+    try {
+        work();
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            work();
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
+    }
+}
+
+value vm::alloc_string(const std::uint8_t* data, std::uint32_t len) {
+    maybe_collect();
+    object_header* o = nullptr;
+    try {
+        o = heap_.alloc_string(data, len);
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            o = heap_.alloc_string(data, len);
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
+    }
+    return make_obj(o);
+}
+
+value vm::alloc_list(std::uint32_t count) {
+    if (state.sp < count) {
+        throw vm_error("new_list underflow", pc_);
+    }
+    maybe_collect();
+    object_header* o = nullptr;
+    try {
+        o = heap_.alloc_list(count);
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            o = heap_.alloc_list(count);
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
+    }
+    value* items = list_data(o);
+    const value* src = state.stack + state.sp - count;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        items[i] = src[i];
+    }
+    return make_obj(o);
+}
+
+}

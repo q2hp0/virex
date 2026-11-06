@@ -1,0 +1,18 @@
+# globals are initialised in source order before main runs
+var counter = 0;
+var step = 3;
+
+fn bump() {
+    counter += step;
+    return counter;
+}
+
+fn main() {
+    let i = 0;
+    while (i < 5) {
+        bump();
+        i += 1;
+    }
+    println(counter);
+    return counter;
+}

@@ -1,0 +1,87 @@
+#include "test_harness.h"
+
+#include <exception>
+#include <iostream>
+#include <string>
+#include <vector>
+
+void require(bool cond, const std::string& what) {
+    if (!cond) {
+        throw std::runtime_error("check failed: " + what);
+    }
+}
+
+void require_eq(std::int64_t got, std::int64_t want, const std::string& what) {
+    if (got != want) {
+        throw std::runtime_error(what + ": got " + std::to_string(got) +
+                                 ", want " + std::to_string(want));
+    }
+}
+
+void require_str(const std::string& got, const std::string& want, const std::string& what) {
+    if (got != want) {
+        throw std::runtime_error(what + ": got \"" + got + "\", want \"" + want + "\"");
+    }
+}
+
+int main() {
+    struct entry {
+        const char* name;
+        void (*fn)();
+    };
+    std::vector<entry> all = {
+        {"value", test_value},
+        {"allocator", test_allocator},
+        {"bytecode", test_bytecode},
+        {"interp", test_interp},
+        {"gc", test_gc},
+        {"jit", test_jit},
+        {"hashmap", test_hashmap},
+        {"optimizer", test_optimizer},
+        {"regalloc", test_regalloc},
+        {"module", test_module},
+        {"scheduler", test_scheduler},
+        {"strtab", test_strtab},
+        {"diagnostics", test_diagnostics},
+        {"ringbuffer", test_ringbuffer},
+        {"bitset", test_bitset},
+        {"checksum", test_checksum},
+        {"channel", test_channel},
+        {"cfg", test_cfg},
+        {"hexdump", test_hexdump},
+        {"machine_code_buffer", test_machine_code_buffer},
+        {"small_vector", test_small_vector},
+        {"watchpoints", test_watchpoints},
+        {"encoder", test_encoder},
+        {"value_formatter", test_value_formatter},
+        {"stats", test_stats},
+        {"json_writer", test_json_writer},
+        {"manifest", test_manifest},
+        {"disasm_x64", test_disasm_x64},
+        {"threadpool", test_threadpool},
+        {"timer", test_timer},
+        {"repl_commands", test_repl_commands},
+        {"lang", test_lang},
+        {"format", test_format},
+        {"stdlib", test_stdlib},
+        {"gc_stress", test_gc_stress},
+        {"fuzz", test_fuzz},
+    };
+
+    int failed = 0;
+    for (const auto& t : all) {
+        try {
+            t.fn();
+            std::cout << "ok   " << t.name << "\n";
+        } catch (const std::exception& e) {
+            std::cout << "fail " << t.name << ": " << e.what() << "\n";
+            ++failed;
+        }
+    }
+    if (failed != 0) {
+        std::cout << failed << " test group(s) failed\n";
+        return 1;
+    }
+    std::cout << "all tests passed\n";
+    return 0;
+}

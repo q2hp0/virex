@@ -1,0 +1,20 @@
+# c style for loops and assignment through an index
+fn main() {
+    let xs = [5, 1, 4, 2, 8];
+
+    for (let i = 0; i < len(xs); i += 1) {
+        for (let j = 0; j + 1 < len(xs) - i; j += 1) {
+            if (xs[j] > xs[j + 1]) {
+                let tmp = xs[j];
+                xs[j] = xs[j + 1];
+                xs[j + 1] = tmp;
+            }
+        }
+    }
+
+    for (let i = 0; i < len(xs); i += 1) {
+        print(xs[i]);
+    }
+    println(xs);
+    return xs[0] * 100 + xs[len(xs) - 1];
+}

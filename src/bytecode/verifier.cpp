@@ -1,0 +1,276 @@
+#include "bytecode/verifier.h"
+
+#include "bytecode/opcode.h"
+#include "common/error.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace virex {
+
+namespace {
+
+[[noreturn]] void fail(const std::string& msg, std::size_t pc) {
+    throw verify_error(msg, pc);
+}
+
+std::size_t pop_count(op code) {
+    switch (code) {
+    case op::pop:
+    case op::store_local:
+    case op::store_global:
+    case op::print:
+    case op::neg:
+    case op::lnot:
+    case op::len:
+    case op::to_string:
+    case op::to_int:
+    case op::list_pop:
+    case op::assert_value:
+        return 1;
+    case op::add:
+    case op::sub:
+    case op::mul:
+    case op::div:
+    case op::mod:
+    case op::band:
+    case op::bor:
+    case op::bxor:
+    case op::shl:
+    case op::shr:
+    case op::eq:
+    case op::ne:
+    case op::lt:
+    case op::le:
+    case op::gt:
+    case op::ge:
+    case op::load_index:
+    case op::str_concat:
+    case op::str_find:
+    case op::list_push:
+    case op::list_remove:
+        return 2;
+    case op::store_index:
+    case op::str_slice:
+    case op::list_insert:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+std::size_t push_count(op code) {
+    switch (code) {
+    case op::push_int:
+    case op::push_null:
+    case op::push_string:
+    case op::load_local:
+    case op::load_global:
+    case op::dup:
+    case op::new_list:
+    case op::len:
+    case op::str_concat:
+    case op::str_slice:
+    case op::str_find:
+    case op::to_string:
+    case op::to_int:
+    case op::list_push:
+    case op::list_pop:
+    case op::list_insert:
+    case op::list_remove:
+        return 1;
+    case op::add:
+    case op::sub:
+    case op::mul:
+    case op::div:
+    case op::mod:
+    case op::band:
+    case op::bor:
+    case op::bxor:
+    case op::shl:
+    case op::shr:
+    case op::eq:
+    case op::ne:
+    case op::lt:
+    case op::le:
+    case op::gt:
+    case op::ge:
+    case op::lnot:
+    case op::neg:
+    case op::load_index:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+}
+
+void verify(program& p, std::size_t stack_limit) {
+    if (p.code.empty()) {
+        fail("empty program", 0);
+    }
+    if (p.functions.empty()) {
+        fail("no functions", 0);
+    }
+    if (p.functions.front().arity != 0) {
+        fail("entry function must take no arguments", p.functions.front().entry);
+    }
+
+    std::vector<std::uint8_t> starts(p.code.size(), 0);
+    std::size_t at = 0;
+    while (at < p.code.size()) {
+        if (at != static_cast<std::uint32_t>(at)) {
+            fail("program is too large", at);
+        }
+        starts[at] = 1;
+        instruction in = decode(p.code.data(), p.code.size(), at);
+        if (in.size == 0) {
+            fail("zero sized instruction", at);
+        }
+        at += in.size;
+    }
+    if (at != p.code.size()) {
+        fail("bytecode ends in the middle of an instruction", at);
+    }
+
+    for (std::size_t i = 0; i < p.functions.size(); ++i) {
+        auto& f = p.functions[i];
+        if (f.entry >= f.end || f.end > p.code.size()) {
+            fail("bad function bounds", f.entry);
+        }
+        if (!starts[f.entry]) {
+            fail("function entry is not an instruction", f.entry);
+        }
+        if (f.slots > stack_limit) {
+            fail("too many locals", f.entry);
+        }
+
+        std::vector<int> height(p.code.size(), -1);
+        std::vector<std::uint32_t> work;
+        height[f.entry] = 0;
+        f.max_stack = 0;
+        work.push_back(f.entry);
+
+        while (!work.empty()) {
+            std::uint32_t pc = work.back();
+            work.pop_back();
+            instruction in = decode(p.code.data(), p.code.size(), pc);
+            int h = height[pc];
+            if (h < 0) {
+                fail("bad stack height", pc);
+            }
+
+            auto need = [&](std::size_t n) {
+                if (static_cast<std::size_t>(h) < n) {
+                    fail("stack underflow", pc);
+                }
+            };
+            auto next = [&](std::uint32_t target, int nh) {
+                if (target < f.entry || target >= f.end) {
+                    fail("branch leaves function", pc);
+                }
+                if (!starts[target]) {
+                    fail("branch into the middle of an instruction", pc);
+                }
+                if (nh < 0 || static_cast<std::size_t>(nh) > stack_limit) {
+                    fail("stack limit exceeded", pc);
+                }
+                if (static_cast<std::uint32_t>(nh) > f.max_stack) {
+                    f.max_stack = static_cast<std::uint32_t>(nh);
+                }
+                if (height[target] == -1) {
+                    height[target] = nh;
+                    work.push_back(target);
+                } else if (height[target] != nh) {
+                    fail("stack height mismatch at merge", target);
+                }
+            };
+
+            switch (in.code) {
+            case op::jmp:
+                next(in.target, h);
+                continue;
+            case op::jz:
+            case op::jnz:
+                need(1);
+                next(in.target, h - 1);
+                if (pc + in.size >= f.end) {
+                    fail("conditional branch falls off function", pc);
+                }
+                next(pc + in.size, h - 1);
+                continue;
+            case op::call: {
+                if (in.fn >= p.functions.size()) {
+                    fail("call to missing function", pc);
+                }
+                if (p.functions[in.fn].arity != in.argc) {
+                    fail("argument count mismatch", pc);
+                }
+                need(in.argc);
+                int nh = h - static_cast<int>(in.argc) + 1;
+                if (pc + in.size >= f.end) {
+                    fail("call falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
+            case op::ret:
+                need(1);
+                continue;
+            case op::halt:
+                continue;
+            default:
+                break;
+            }
+
+            need(pop_count(in.code));
+            if (in.code == op::dup) {
+                need(1);
+            }
+            if (in.code == op::swap) {
+                need(2);
+            }
+            if (in.code == op::load_local || in.code == op::store_local) {
+                if (in.slot >= f.slots) {
+                    fail("local out of range", pc);
+                }
+            }
+            if (in.code == op::load_global || in.code == op::store_global) {
+                if (in.slot >= p.global_count) {
+                    fail("global out of range", pc);
+                }
+            }
+            if (in.code == op::new_list) {
+                need(in.count);
+            }
+
+            int nh = h - static_cast<int>(pop_count(in.code)) +
+                     static_cast<int>(push_count(in.code));
+            if (in.code == op::new_list) {
+                nh = h - static_cast<int>(in.count) + 1;
+            }
+            if (in.code == op::swap) {
+                nh = h;
+            }
+            if (in.code == op::nop) {
+                nh = h;
+            }
+
+            if (nh < 0 || static_cast<std::size_t>(nh) > stack_limit) {
+                fail("stack limit exceeded", pc);
+            }
+            if (static_cast<std::uint32_t>(nh) > f.max_stack) {
+                f.max_stack = static_cast<std::uint32_t>(nh);
+            }
+
+            std::uint32_t after = pc + in.size;
+            if (after >= f.end) {
+                fail("function falls off the end", pc);
+            }
+            next(after, nh);
+        }
+    }
+}
+
+}

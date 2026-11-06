@@ -1,0 +1,1192 @@
+#include "lang/lang.h"
+
+#include "bytecode/assembler.h"
+#include "common/error.h"
+
+#include <cctype>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace virex {
+
+namespace {
+
+enum class tk { end, number, string, ident, punct };
+
+struct token {
+    tk kind = tk::end;
+    std::string text;
+    std::int64_t number = 0;
+    std::size_t line = 1;
+    std::size_t column = 1;
+};
+
+const char* token_name(tk k) {
+    switch (k) {
+    case tk::end: return "end of input";
+    case tk::number: return "number";
+    case tk::string: return "string";
+    case tk::ident: return "name";
+    case tk::punct: return "symbol";
+    }
+    return "token";
+}
+
+std::vector<token> lex(const std::string& src) {
+    std::vector<token> out;
+    std::size_t i = 0;
+    std::size_t line = 1;
+    std::size_t col = 1;
+
+    auto advance = [&]() {
+        if (src[i] == '\n') {
+            ++line;
+            col = 1;
+        } else {
+            ++col;
+        }
+        ++i;
+    };
+
+    while (i < src.size()) {
+        unsigned char c = static_cast<unsigned char>(src[i]);
+        if (std::isspace(c)) {
+            advance();
+            continue;
+        }
+        if (c == '#' || (c == '/' && i + 1 < src.size() && src[i + 1] == '/')) {
+            while (i < src.size() && src[i] != '\n') {
+                advance();
+            }
+            continue;
+        }
+
+        token t;
+        t.line = line;
+        t.column = col;
+
+        if (std::isdigit(c)) {
+            std::size_t start = i;
+            if (c == '0' && i + 1 < src.size() &&
+                (src[i + 1] == 'x' || src[i + 1] == 'X')) {
+                advance();
+                advance();
+                std::size_t digits = i;
+                while (i < src.size() && std::isxdigit(static_cast<unsigned char>(src[i]))) {
+                    advance();
+                }
+                if (i == digits) {
+                    throw lang_error("bad hex literal", t.line, t.column);
+                }
+            } else {
+                while (i < src.size() && std::isdigit(static_cast<unsigned char>(src[i]))) {
+                    advance();
+                }
+            }
+            std::string text = src.substr(start, i - start);
+            errno = 0;
+            char* stop = nullptr;
+            long long v = std::strtoll(text.c_str(), &stop, 0);
+            if (errno == ERANGE || stop == nullptr || *stop != '\0') {
+                throw lang_error("integer literal out of range", t.line, t.column);
+            }
+            const long long limit = (1ll << 62) - 1;
+            if (v > limit || v < -limit) {
+                throw lang_error("integer literal out of range", t.line, t.column);
+            }
+            t.kind = tk::number;
+            t.number = static_cast<std::int64_t>(v);
+            t.text = text;
+            out.push_back(std::move(t));
+            continue;
+        }
+
+        if (c == '"') {
+            advance();
+            std::string text;
+            bool closed = false;
+            while (i < src.size()) {
+                char ch = src[i];
+                if (ch == '"') {
+                    advance();
+                    closed = true;
+                    break;
+                }
+                if (ch == '\n') {
+                    break;
+                }
+                if (ch != '\\') {
+                    text.push_back(ch);
+                    advance();
+                    continue;
+                }
+                advance();
+                if (i >= src.size()) {
+                    break;
+                }
+                char e = src[i];
+                advance();
+                switch (e) {
+                case 'n': text.push_back('\n'); break;
+                case 'r': text.push_back('\r'); break;
+                case 't': text.push_back('\t'); break;
+                case '0': text.push_back('\0'); break;
+                case '\\': text.push_back('\\'); break;
+                case '"': text.push_back('"'); break;
+                case 'x': {
+                    if (i + 1 >= src.size()) {
+                        throw lang_error("short hex escape", line, col);
+                    }
+                    auto digit = [](char h) -> int {
+                        if (h >= '0' && h <= '9') return h - '0';
+                        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+                        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+                        return -1;
+                    };
+                    int hi = digit(src[i]);
+                    int lo = digit(src[i + 1]);
+                    if (hi < 0 || lo < 0) {
+                        throw lang_error("bad hex escape", line, col);
+                    }
+                    text.push_back(static_cast<char>((hi << 4) | lo));
+                    advance();
+                    advance();
+                    break;
+                }
+                default:
+                    throw lang_error("bad string escape", line, col);
+                }
+            }
+            if (!closed) {
+                throw lang_error("unterminated string", t.line, t.column);
+            }
+            t.kind = tk::string;
+            t.text = std::move(text);
+            out.push_back(std::move(t));
+            continue;
+        }
+
+        if (std::isalpha(c) || c == '_') {
+            std::size_t start = i;
+            while (i < src.size() &&
+                   (std::isalnum(static_cast<unsigned char>(src[i])) || src[i] == '_')) {
+                advance();
+            }
+            t.kind = tk::ident;
+            t.text = src.substr(start, i - start);
+            out.push_back(std::move(t));
+            continue;
+        }
+
+        static const char* three[] = {
+            "<<=", ">>=",
+        };
+        bool matched = false;
+        if (i + 2 < src.size()) {
+            std::string triple = src.substr(i, 3);
+            for (const char* p : three) {
+                if (triple == p) {
+                    t.kind = tk::punct;
+                    t.text = triple;
+                    advance();
+                    advance();
+                    advance();
+                    out.push_back(std::move(t));
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (matched) {
+            continue;
+        }
+
+        static const char* two[] = {
+            "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=",
+            "%=", "<<", ">>", "&=", "|=", "^=",
+        };
+        if (i + 1 < src.size()) {
+            std::string pair = src.substr(i, 2);
+            for (const char* p : two) {
+                if (pair == p) {
+                    t.kind = tk::punct;
+                    t.text = pair;
+                    advance();
+                    advance();
+                    out.push_back(std::move(t));
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (matched) {
+            continue;
+        }
+
+        if (std::string("{}()[];,=+-*/%!<>&|^").find(static_cast<char>(c)) !=
+            std::string::npos) {
+            t.kind = tk::punct;
+            t.text = std::string(1, static_cast<char>(c));
+            advance();
+            out.push_back(std::move(t));
+            continue;
+        }
+
+        throw lang_error("unexpected character", line, col);
+    }
+
+    token end;
+    end.kind = tk::end;
+    end.line = line;
+    end.column = col;
+    out.push_back(end);
+    return out;
+}
+
+std::string escape_string(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        switch (c) {
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        case '\\': out += "\\\\"; break;
+        case '"': out += "\\\""; break;
+        default:
+            if (c < 32 || c > 126) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\x%02x", c);
+                out += buf;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+    }
+    out += '"';
+    return out;
+}
+
+struct fn_out {
+    std::string name;
+    std::uint16_t arity = 0;
+    std::uint16_t locals = 0;
+    std::string body;
+};
+
+class parser {
+public:
+    parser(std::vector<token> toks, std::string source_name)
+        : toks_(std::move(toks)), source_name_(std::move(source_name)) {}
+
+    program compile() {
+        scan_globals();
+        if (has_globals_) {
+            init_body_ = std::make_unique<std::ostringstream>();
+        }
+
+        while (peek().kind != tk::end) {
+            if (is_ident("fn")) {
+                parse_function();
+            } else if (is_ident("var")) {
+                parse_global();
+            } else {
+                fail("expected fn or var", peek());
+            }
+        }
+
+        const fn_out* main_fn = nullptr;
+        for (const auto& f : funcs_) {
+            if (f.name == "main") {
+                main_fn = &f;
+                break;
+            }
+        }
+        if (main_fn == nullptr) {
+            throw lang_error("missing main function", 1, 1);
+        }
+
+        std::ostringstream out;
+        if (has_globals_) {
+            out << ".globals " << global_count_ << "\n";
+        }
+        out << ".name " << escape_string(source_name_) << "\n";
+
+        // entry wrapper runs global initialisers then main
+        out << ".function __vx_entry 0 0\n";
+        if (has_globals_) {
+            out << "    call __vx_init 0\n";
+            out << "    pop\n";
+        }
+        out << "    call main 0\n";
+        out << "    ret\n";
+
+        for (const auto& f : funcs_) {
+            if (f.name == "main") {
+                write_function(out, f);
+            }
+        }
+        if (has_globals_) {
+            out << ".function __vx_init 0 0\n";
+            out << init_body_->str();
+            out << "    push_null\n";
+            out << "    ret\n";
+        }
+        for (const auto& f : funcs_) {
+            if (f.name != "main") {
+                write_function(out, f);
+            }
+        }
+
+        program p = assemble(out.str(), source_name_);
+        return p;
+    }
+
+private:
+    static void write_function(std::ostringstream& out, const fn_out& f) {
+        out << ".function " << f.name << " " << f.arity << " " << f.locals << "\n";
+        out << f.body;
+    }
+
+    const token& peek(std::size_t ahead = 0) const {
+        std::size_t at = pos_ + ahead;
+        if (at >= toks_.size()) {
+            return toks_.back();
+        }
+        return toks_[at];
+    }
+
+    const token& take() {
+        const token& t = peek();
+        if (pos_ + 1 < toks_.size()) {
+            ++pos_;
+        }
+        return t;
+    }
+
+    bool is_ident(const char* s) const {
+        return peek().kind == tk::ident && peek().text == s;
+    }
+
+    bool accept(const char* text) {
+        if (peek().kind != tk::end && peek().text == text) {
+            take();
+            return true;
+        }
+        return false;
+    }
+
+    const token& expect(const char* text) {
+        if (!accept(text)) {
+            fail(std::string("expected '") + text + "'", peek());
+        }
+        return toks_[pos_ == 0 ? 0 : pos_ - 1];
+    }
+
+    [[noreturn]] static void fail(const std::string& msg, const token& t) {
+        throw lang_error(msg, t.line, t.column);
+    }
+
+    bool at_statement_end() const {
+        return peek().kind == tk::end || peek().text == ";" || peek().text == "}";
+    }
+
+    void scan_globals() {
+        int depth = 0;
+        for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
+            if (toks_[i].text == "{") {
+                ++depth;
+            } else if (toks_[i].text == "}") {
+                --depth;
+            } else if (depth == 0 && toks_[i].kind == tk::ident &&
+                       toks_[i].text == "var" && toks_[i + 1].kind == tk::ident) {
+                const std::string& name = toks_[i + 1].text;
+                if (globals_.count(name) == 0) {
+                    globals_[name] = global_count_++;
+                    has_globals_ = true;
+                }
+            }
+        }
+    }
+
+    void parse_global() {
+        expect("var");
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected global name", name);
+        }
+        take();
+        auto it = globals_.find(name.text);
+        if (it == globals_.end()) {
+            fail("global was not declared at top level", name);
+        }
+        expect("=");
+        auto saved_body = body_;
+        auto saved_locals = locals_;
+        auto saved_slots = slot_count_;
+        auto saved_arity = arity_;
+        auto saved_prefix = prefix_;
+        auto saved_loops = loops_;
+        body_ = init_body_.get();
+        locals_.clear();
+        slot_count_ = 0;
+        arity_ = 0;
+        prefix_ = "__vx_init";
+        loops_.clear();
+        expr();
+        emit("store_global " + std::to_string(it->second));
+        expect(";");
+        body_ = saved_body;
+        locals_ = saved_locals;
+        slot_count_ = saved_slots;
+        arity_ = saved_arity;
+        prefix_ = saved_prefix;
+        loops_ = saved_loops;
+    }
+
+    void parse_function() {
+        expect("fn");
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected function name", name);
+        }
+        if (name.text == "__vx_entry" || name.text == "__vx_init") {
+            fail("reserved function name", name);
+        }
+        for (const auto& f : funcs_) {
+            if (f.name == name.text) {
+                fail("duplicate function: " + name.text, name);
+            }
+        }
+        take();
+
+        auto saved_body = body_;
+        auto saved_locals = locals_;
+        auto saved_slots = slot_count_;
+        auto saved_arity = arity_;
+        auto saved_prefix = prefix_;
+        auto saved_loops = loops_;
+
+        auto body = std::make_unique<std::ostringstream>();
+        body_ = body.get();
+        locals_.clear();
+        scopes_.clear();
+        push_scope();
+        slot_count_ = 0;
+        arity_ = 0;
+        prefix_ = sanitize(name.text);
+        loops_.clear();
+
+        expect("(");
+        if (!accept(")")) {
+            while (true) {
+                const token& p = peek();
+                if (p.kind != tk::ident) {
+                    fail("expected parameter name", p);
+                }
+                std::uint16_t slot = slot_count_++;
+                declare_local(p.text, slot, p);
+                ++arity_;
+                take();
+                if (accept(")")) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+
+        expect("{");
+        while (!accept("}")) {
+            if (peek().kind == tk::end) {
+                fail("unterminated function body", peek());
+            }
+            statement();
+        }
+        emit("push_null");
+        emit("ret");
+
+        fn_out f;
+        f.name = name.text;
+        f.arity = arity_;
+        f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
+        f.body = body->str();
+        funcs_.push_back(std::move(f));
+
+        locals_ = saved_locals;
+        slot_count_ = saved_slots;
+        arity_ = saved_arity;
+        prefix_ = saved_prefix;
+        loops_ = saved_loops;
+        body_ = saved_body;
+        scopes_.clear();
+    }
+
+    static std::string sanitize(const std::string& s) {
+        std::string out;
+        for (char c : s) {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
+                out.push_back(c);
+            } else {
+                out.push_back('_');
+            }
+        }
+        return out;
+    }
+
+    std::string label(const char* kind) {
+        return prefix_ + "__" + kind + std::to_string(++label_id_);
+    }
+
+    void emit(const std::string& text) {
+        if (body_ == nullptr) {
+            throw lang_error("internal: no output stream", 1, 1);
+        }
+        *body_ << "    " << text << "\n";
+    }
+
+    void emit_label(const std::string& name) {
+        *body_ << name << ":\n";
+    }
+
+    void statement() {
+        if (accept(";")) {
+            return;
+        }
+        if (peek().kind == tk::punct && peek().text == "{") {
+            scoped_statement();
+            return;
+        }
+        if (is_ident("let") || is_ident("var")) {
+            take();
+            local_decl();
+            return;
+        }
+        if (is_ident("if")) {
+            if_statement();
+            return;
+        }
+        if (is_ident("while")) {
+            while_statement();
+            return;
+        }
+        if (is_ident("for")) {
+            for_statement();
+            return;
+        }
+        if (is_ident("return")) {
+            take();
+            if (accept(";")) {
+                emit("push_null");
+            } else {
+                expr();
+                expect(";");
+            }
+            emit("ret");
+            return;
+        }
+        if (is_ident("break")) {
+            take();
+            expect(";");
+            if (loops_.empty()) {
+                fail("break outside a loop", peek());
+            }
+            emit("jmp " + loops_.back().first);
+            return;
+        }
+        if (is_ident("continue")) {
+            take();
+            expect(";");
+            if (loops_.empty()) {
+                fail("continue outside a loop", peek());
+            }
+            emit("jmp " + loops_.back().second);
+            return;
+        }
+        if (is_ident("assert") && peek(1).text != "(") {
+            take();
+            expr();
+            expect(";");
+            emit("assert");
+            emit("pop");
+            return;
+        }
+        if (is_ident("print") && peek(1).text != "(") {
+            take();
+            expr();
+            expect(";");
+            emit("print");
+            return;
+        }
+
+        // indexed assignment, xs[i] = v and the compound forms
+        if (looks_like_indexed_assignment()) {
+            indexed_assignment(true);
+            return;
+        }
+
+        // simple assignment (locals and globals), plain or compound
+        if (simple_assignment(true)) {
+            return;
+        }
+
+        expr();
+        expect(";");
+        emit("pop");
+    }
+
+    bool simple_assignment(bool semicolon) {
+        if (peek().kind != tk::ident || peek(1).kind != tk::punct) {
+            return false;
+        }
+        std::string target = peek().text;
+        std::string op = peek(1).text;
+        const char* compound = compound_mnemonic(op);
+        if (op != "=" && compound == nullptr) {
+            return false;
+        }
+        take();
+        take();
+        std::string at = resolve(target, peek());
+        if (compound != nullptr) {
+            emit("load_" + at + " " + std::to_string(slot_of(target, peek())));
+            expr();
+            emit(compound);
+        } else {
+            expr();
+        }
+        if (semicolon) {
+            expect(";");
+        }
+        emit("store_" + at + " " + std::to_string(slot_of(target, peek())));
+        return true;
+    }
+
+    bool looks_like_indexed_assignment() const {
+        if (peek().kind != tk::ident || peek(1).kind != tk::punct ||
+            peek(1).text != "[") {
+            return false;
+        }
+        int depth = 0;
+        for (std::size_t i = pos_ + 1; i < toks_.size(); ++i) {
+            if (toks_[i].kind != tk::punct) {
+                continue;
+            }
+            if (toks_[i].text == "[") {
+                ++depth;
+            } else if (toks_[i].text == "]") {
+                --depth;
+                if (depth == 0) {
+                    if (i + 1 >= toks_.size() || toks_[i + 1].kind != tk::punct) {
+                        return false;
+                    }
+                    const std::string& next = toks_[i + 1].text;
+                    return next == "=" || compound_mnemonic(next) != nullptr;
+                }
+            }
+        }
+        return false;
+    }
+
+    // the container and index are evaluated once and parked in anonymous
+    // locals, so a compound form does not run side effects twice
+    void indexed_assignment(bool semicolon) {
+        const token& name_tok = peek();
+        std::string name = name_tok.text;
+        take();
+        std::string at = resolve(name, name_tok);
+        std::uint16_t base_slot = slot_of(name, name_tok);
+
+        std::uint16_t container = temp_slot();
+        emit("load_" + at + " " + std::to_string(base_slot));
+        emit("store_local " + std::to_string(container));
+
+        expect("[");
+        expr();
+        expect("]");
+        std::uint16_t index = temp_slot();
+        emit("store_local " + std::to_string(index));
+
+        std::string op = peek().text;
+        const char* compound = compound_mnemonic(op);
+        if (op != "=" && compound == nullptr) {
+            fail("expected assignment after index", peek());
+        }
+        take();
+
+        std::uint16_t item = temp_slot();
+        if (compound != nullptr) {
+            emit("load_local " + std::to_string(container));
+            emit("load_local " + std::to_string(index));
+            emit("load_index");
+            expr();
+            emit(compound);
+        } else {
+            expr();
+        }
+        if (semicolon) {
+            expect(";");
+        }
+        emit("store_local " + std::to_string(item));
+
+        emit("load_local " + std::to_string(container));
+        emit("load_local " + std::to_string(index));
+        emit("load_local " + std::to_string(item));
+        emit("store_index");
+    }
+
+    std::uint16_t temp_slot() {
+        return slot_count_++;
+    }
+
+    std::string resolve(const std::string& name, const token& where) {
+        if (locals_.count(name) != 0) {
+            return "local";
+        }
+        if (globals_.count(name) != 0) {
+            return "global";
+        }
+        fail("unknown variable: " + name, where);
+    }
+
+    std::uint16_t slot_of(const std::string& name, const token& where) {
+        auto l = locals_.find(name);
+        if (l != locals_.end()) {
+            return l->second;
+        }
+        auto g = globals_.find(name);
+        if (g != globals_.end()) {
+            return g->second;
+        }
+        fail("unknown variable: " + name, where);
+    }
+
+    void local_decl() {
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected local name", name);
+        }
+        take();
+        if (accept("=")) {
+            expr();
+        } else {
+            emit("push_null");
+        }
+        expect(";");
+        std::uint16_t slot = slot_count_++;
+        declare_local(name.text, slot, name);
+        emit("store_local " + std::to_string(slot));
+    }
+
+    void push_scope() {
+        scopes_.emplace_back();
+    }
+
+    void pop_scope() {
+        if (scopes_.empty()) {
+            return;
+        }
+        auto& scope = scopes_.back();
+        for (auto it = scope.rbegin(); it != scope.rend(); ++it) {
+            if (it->second < 0) {
+                locals_.erase(it->first);
+            } else {
+                locals_[it->first] = static_cast<std::uint16_t>(it->second);
+            }
+        }
+        scopes_.pop_back();
+    }
+
+    // inner blocks may shadow an outer local, the slot stays alive but the
+    // outer binding is restored when the scope closes
+    void declare_local(const std::string& name, std::uint16_t slot, const token& where) {
+        if (!scopes_.empty()) {
+            for (const auto& entry : scopes_.back()) {
+                if (entry.first == name) {
+                    fail("duplicate local: " + name, where);
+                }
+            }
+        }
+        int previous = -1;
+        auto found = locals_.find(name);
+        if (found != locals_.end()) {
+            previous = found->second;
+        }
+        if (!scopes_.empty()) {
+            scopes_.back().push_back({name, previous});
+        }
+        locals_[name] = slot;
+    }
+
+    void if_statement() {
+        expect("if");
+        std::string else_label = label("else");
+        std::string end_label = label("endif");
+        expect("(");
+        expr();
+        expect(")");
+        emit("jz " + else_label);
+        scoped_statement();
+        if (accept("else")) {
+            emit("jmp " + end_label);
+            emit_label(else_label);
+            scoped_statement();
+            emit_label(end_label);
+        } else {
+            emit_label(else_label);
+        }
+    }
+
+    void while_statement() {
+        expect("while");
+        std::string start = label("loop");
+        std::string end = label("endloop");
+        emit_label(start);
+        expect("(");
+        expr();
+        expect(")");
+        emit("jz " + end);
+        loops_.push_back({end, start});
+        scoped_statement();
+        loops_.pop_back();
+        emit("jmp " + start);
+        emit_label(end);
+    }
+
+    // c style for, the step expression is parsed into its own buffer so it can
+    // be emitted at the step label instead of before the body
+    void for_statement() {
+        expect("for");
+        expect("(");
+        push_scope();
+        if (!accept(";")) {
+            statement();
+        }
+
+        std::string start = label("for_test");
+        std::string step = label("for_step");
+        std::string end = label("for_end");
+
+        emit_label(start);
+        if (!accept(";")) {
+            expr();
+            expect(";");
+            emit("jz " + end);
+        }
+
+        std::ostringstream step_buf;
+        if (!accept(")")) {
+            std::ostringstream* saved = body_;
+            body_ = &step_buf;
+            for_step();
+            body_ = saved;
+            expect(")");
+        }
+
+        loops_.push_back({end, step});
+        scoped_statement();
+        loops_.pop_back();
+
+        emit_label(step);
+        if (body_ == nullptr) {
+            throw lang_error("internal: no output stream", 1, 1);
+        }
+        *body_ << step_buf.str();
+        emit("jmp " + start);
+        emit_label(end);
+        pop_scope();
+    }
+
+    void for_step() {
+        if (looks_like_indexed_assignment()) {
+            indexed_assignment(false);
+            return;
+        }
+        if (simple_assignment(false)) {
+            return;
+        }
+        expr();
+        emit("pop");
+    }
+
+    void scoped_statement() {
+        push_scope();
+        if (accept("{")) {
+            while (!accept("}")) {
+                if (peek().kind == tk::end) {
+                    fail("unterminated block", peek());
+                }
+                statement();
+            }
+        } else {
+            statement();
+        }
+        pop_scope();
+    }
+
+    void expr() {
+        binary(1);
+    }
+
+    static int precedence(const std::string& op) {
+        if (op == "||") return 1;
+        if (op == "&&") return 2;
+        if (op == "|") return 3;
+        if (op == "^") return 4;
+        if (op == "&") return 5;
+        if (op == "==" || op == "!=") return 6;
+        if (op == "<" || op == "<=" || op == ">" || op == ">=") return 7;
+        if (op == "<<" || op == ">>") return 8;
+        if (op == "+" || op == "-") return 9;
+        if (op == "*" || op == "/" || op == "%") return 10;
+        return 0;
+    }
+
+    static const char* mnemonic(const std::string& op) {
+        if (op == "+") return "add";
+        if (op == "-") return "sub";
+        if (op == "*") return "mul";
+        if (op == "/") return "div";
+        if (op == "%") return "mod";
+        if (op == "&") return "band";
+        if (op == "|") return "bor";
+        if (op == "^") return "bxor";
+        if (op == "<<") return "shl";
+        if (op == ">>") return "shr";
+        if (op == "==") return "eq";
+        if (op == "!=") return "ne";
+        if (op == "<") return "lt";
+        if (op == "<=") return "le";
+        if (op == ">") return "gt";
+        if (op == ">=") return "ge";
+        return nullptr;
+    }
+
+    static const char* compound_mnemonic(const std::string& op) {
+        if (op == "+=") return "add";
+        if (op == "-=") return "sub";
+        if (op == "*=") return "mul";
+        if (op == "/=") return "div";
+        if (op == "%=") return "mod";
+        if (op == "&=") return "band";
+        if (op == "|=") return "bor";
+        if (op == "^=") return "bxor";
+        if (op == "<<=") return "shl";
+        if (op == ">>=") return "shr";
+        return nullptr;
+    }
+
+    void binary(int min_prec) {
+        unary();
+        while (true) {
+            const token& op_tok = peek();
+            if (op_tok.kind != tk::punct) {
+                break;
+            }
+            int prec = precedence(op_tok.text);
+            if (prec < min_prec) {
+                break;
+            }
+            std::string op = op_tok.text;
+            take();
+
+            if (op == "&&" || op == "||") {
+                std::string branch = label(op == "&&" ? "and_false" : "or_true");
+                std::string end = label("logic_end");
+                if (op == "&&") {
+                    emit("jz " + branch);
+                    binary(prec + 1);
+                    emit("jz " + branch);
+                    emit("push 1");
+                    emit("jmp " + end);
+                    emit_label(branch);
+                    emit("push 0");
+                } else {
+                    emit("jnz " + branch);
+                    binary(prec + 1);
+                    emit("jnz " + branch);
+                    emit("push 0");
+                    emit("jmp " + end);
+                    emit_label(branch);
+                    emit("push 1");
+                }
+                emit_label(end);
+                continue;
+            }
+
+            binary(prec + 1);
+            const char* m = mnemonic(op);
+            if (m == nullptr) {
+                fail("bad operator: " + op, op_tok);
+            }
+            emit(m);
+        }
+    }
+
+    void unary() {
+        if (accept("-")) {
+            unary();
+            emit("neg");
+            return;
+        }
+        if (accept("+")) {
+            unary();
+            return;
+        }
+        if (accept("!")) {
+            unary();
+            emit("lnot");
+            return;
+        }
+        postfix();
+    }
+
+    void postfix() {
+        primary();
+        while (accept("[")) {
+            expr();
+            expect("]");
+            emit("load_index");
+        }
+    }
+
+    void primary() {
+        const token& t = peek();
+        if (t.kind == tk::number) {
+            take();
+            emit("push " + std::to_string(t.number));
+            return;
+        }
+        if (t.kind == tk::string) {
+            take();
+            emit("push_string " + escape_string(t.text));
+            return;
+        }
+        if (t.kind == tk::punct && t.text == "(") {
+            take();
+            expr();
+            expect(")");
+            return;
+        }
+        if (t.kind == tk::punct && t.text == "[") {
+            take();
+            std::uint32_t count = 0;
+            if (!accept("]")) {
+                while (true) {
+                    expr();
+                    ++count;
+                    if (accept("]")) {
+                        break;
+                    }
+                    expect(",");
+                }
+            }
+            emit("new_list " + std::to_string(count));
+            return;
+        }
+        if (t.kind == tk::ident) {
+            std::string name = t.text;
+            take();
+            if (name == "true") {
+                emit("push 1");
+                return;
+            }
+            if (name == "false") {
+                emit("push 0");
+                return;
+            }
+            if (name == "null") {
+                emit("push_null");
+                return;
+            }
+            if (accept("(")) {
+                call(name, t);
+                return;
+            }
+            std::string at = resolve(name, t);
+            emit("load_" + at + " " + std::to_string(slot_of(name, t)));
+            return;
+        }
+        fail(std::string("expected an expression, got ") + token_name(t.kind), t);
+    }
+
+    void call(const std::string& name, const token& where) {
+        std::uint32_t argc = 0;
+        if (!accept(")")) {
+            while (true) {
+                expr();
+                ++argc;
+                if (accept(")")) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+
+        auto need = [&](std::uint32_t n) {
+            if (argc != n) {
+                fail("wrong number of arguments for " + name, where);
+            }
+        };
+
+        if (name == "print" || name == "println") {
+            need(1);
+            emit("print");
+            emit("push_null");
+            return;
+        }
+        if (name == "len") { need(1); emit("len"); return; }
+        if (name == "push") { need(2); emit("list_push"); return; }
+        if (name == "pop") { need(1); emit("list_pop"); return; }
+        if (name == "insert") { need(3); emit("list_insert"); return; }
+        if (name == "remove") { need(2); emit("list_remove"); return; }
+        if (name == "str") { need(1); emit("to_string"); return; }
+        if (name == "int") { need(1); emit("to_int"); return; }
+        if (name == "slice") { need(3); emit("str_slice"); return; }
+        if (name == "find") { need(2); emit("str_find"); return; }
+        if (name == "gc") { need(0); emit("gc"); emit("push_null"); return; }
+        if (name == "assert") {
+            need(1);
+            emit("assert");
+            return;
+        }
+
+        emit("call " + name + " " + std::to_string(argc));
+    }
+
+    std::vector<token> toks_;
+    std::string source_name_;
+    std::size_t pos_ = 0;
+    std::size_t label_id_ = 0;
+
+    std::unordered_map<std::string, std::uint16_t> globals_;
+    std::uint32_t global_count_ = 0;
+    bool has_globals_ = false;
+    std::unique_ptr<std::ostringstream> init_body_;
+
+    std::vector<fn_out> funcs_;
+
+    std::ostringstream* body_ = nullptr;
+    std::unordered_map<std::string, std::uint16_t> locals_;
+    // each scope remembers the binding it shadowed so pop_scope can restore it
+    std::vector<std::vector<std::pair<std::string, int>>> scopes_;
+    std::uint16_t slot_count_ = 0;
+    std::uint16_t arity_ = 0;
+    std::string prefix_;
+    std::vector<std::pair<std::string, std::string>> loops_;
+};
+
+}
+
+program compile_language(const std::string& source, const std::string& source_name) {
+    parser p(lex(source), source_name);
+    return p.compile();
+}
+
+}

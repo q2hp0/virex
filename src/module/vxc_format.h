@@ -1,0 +1,45 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace virex {
+
+// virex compiled module. layout:
+//   magic(4) "vxc0" | version(1) | code_len(4) | code bytes
+//   global_count(4) | function_count(4)
+//   per function: name_len(4) name | arity(2) locals(2) slots(2)
+//                 entry(4) end(4) max_stack(4)
+//   string_count(4) | [string_len(4) bytes]...
+//   name_len(4) | name bytes
+//
+// version 1 files have no function table or global count, the reader still
+// accepts them so old artifacts keep loading.
+struct vxc_function {
+    std::string name;
+    std::uint16_t arity = 0;
+    std::uint16_t locals = 0;
+    std::uint16_t slots = 0;
+    std::uint32_t entry = 0;
+    std::uint32_t end = 0;
+    std::uint32_t max_stack = 0;
+};
+
+struct vxc_module {
+    std::uint8_t version = 2;
+    std::vector<std::uint8_t> code;
+    std::vector<vxc_function> functions;
+    std::uint32_t global_count = 0;
+    std::vector<std::string> strings;
+    std::string name;
+};
+
+bool write_vxc(const std::string& path, const vxc_module& mod);
+bool read_vxc(const std::string& path, vxc_module& out);
+
+// in memory helpers, handy for tests and for embedding the format
+std::vector<std::uint8_t> encode_vxc(const vxc_module& mod);
+bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out);
+
+}

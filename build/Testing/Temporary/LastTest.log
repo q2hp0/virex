@@ -1,0 +1,55 @@
+Start testing: Nov 06 23:52 +03
+----------------------------------------------------------
+1/1 Testing: virex_tests
+1/1 Test: virex_tests
+Command: "/home/ollama/Documents/Default Project/virex/build/virex_tests"
+Directory: /home/ollama/Documents/Default Project/virex/build
+"virex_tests" start time: Nov 06 23:52 +03
+Output:
+----------------------------------------------------------
+ok   value
+ok   allocator
+ok   bytecode
+ok   interp
+ok   gc
+ok   jit
+ok   hashmap
+ok   optimizer
+ok   regalloc
+ok   module
+ok   scheduler
+ok   strtab
+ok   diagnostics
+ok   ringbuffer
+ok   bitset
+ok   checksum
+ok   channel
+ok   cfg
+ok   hexdump
+ok   machine_code_buffer
+ok   small_vector
+ok   watchpoints
+ok   encoder
+ok   value_formatter
+ok   stats
+ok   json_writer
+ok   manifest
+ok   disasm_x64
+ok   threadpool
+ok   timer
+ok   repl_commands
+ok   lang
+ok   format
+ok   stdlib
+ok   gc_stress
+ok   fuzz
+all tests passed
+<end of output>
+Test time =   0.04 sec
+----------------------------------------------------------
+Test Passed.
+"virex_tests" end time: Nov 06 23:52 +03
+"virex_tests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Nov 06 23:52 +03

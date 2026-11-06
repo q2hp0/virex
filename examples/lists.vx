@@ -1,0 +1,17 @@
+# lists grow, shrink and move items around
+fn main() {
+    let xs = [3, 1, 4];
+    push(xs, 1);
+    insert(xs, 1, 5);
+
+    let i = 0;
+    while (i < len(xs)) {
+        print(xs[i]);
+        i += 1;
+    }
+
+    let gone = remove(xs, 0);
+    let last = pop(xs);
+    println([gone, last, len(xs)]);
+    return len(xs);
+}

@@ -1,0 +1,28 @@
+.function main 0 2
+    push 25
+    store_local 0
+    load_local 0
+    call fib 1
+    dup
+    print
+    ret
+
+.function fib 1 1
+    load_local 0
+    push 2
+    lt
+    jz recurse
+    load_local 0
+    ret
+
+recurse:
+    load_local 0
+    push 1
+    sub
+    call fib 1
+    load_local 0
+    push 2
+    sub
+    call fib 1
+    add
+    ret

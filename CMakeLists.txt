@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.16)
+project(virex LANGUAGES C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Threads REQUIRED)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "build type" FORCE)
+endif()
+
+# glob instead of manual lists, so new files just get picked up, no more
+# forgetting to register something in here by hand
+file(GLOB_RECURSE VIREX_CORE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
+)
+list(REMOVE_ITEM VIREX_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+
+add_library(virex_core STATIC ${VIREX_CORE_SOURCES})
+
+target_include_directories(virex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(virex_core PUBLIC Threads::Threads)
+target_compile_options(virex_core PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(virex src/main.cpp)
+target_link_libraries(virex PRIVATE virex_core)
+target_compile_options(virex PRIVATE -Wall -Wextra -Wpedantic)
+
+include(CTest)
+if(BUILD_TESTING)
+    file(GLOB VIREX_TEST_SOURCES CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp
+    )
+    add_executable(virex_tests ${VIREX_TEST_SOURCES})
+    target_link_libraries(virex_tests PRIVATE virex_core)
+    target_compile_options(virex_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME virex_tests COMMAND virex_tests)
+endif()

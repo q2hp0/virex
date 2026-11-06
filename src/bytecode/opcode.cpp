@@ -1,0 +1,230 @@
+#include "bytecode/opcode.h"
+
+#include "common/error.h"
+
+#include <cstdio>
+
+namespace virex {
+
+namespace {
+
+std::uint16_t read_u16(const std::uint8_t* p) {
+    return static_cast<std::uint16_t>(p[0]) |
+           (static_cast<std::uint16_t>(p[1]) << 8);
+}
+
+std::uint32_t read_u32(const std::uint8_t* p) {
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8) |
+           (static_cast<std::uint32_t>(p[2]) << 16) |
+           (static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+std::uint64_t read_u64(const std::uint8_t* p) {
+    std::uint64_t v = 0;
+    for (int i = 7; i >= 0; --i) {
+        v = (v << 8) | p[i];
+    }
+    return v;
+}
+
+void need(std::size_t offset, std::size_t want, std::size_t total) {
+    if (offset + want > total) {
+        throw verify_error("truncated instruction", offset);
+    }
+}
+
+}
+
+const char* op_name(op code) {
+    switch (code) {
+    case op::nop: return "nop";
+    case op::push_int: return "push";
+    case op::push_null: return "push_null";
+    case op::push_string: return "push_string";
+    case op::pop: return "pop";
+    case op::dup: return "dup";
+    case op::swap: return "swap";
+    case op::load_local: return "load_local";
+    case op::store_local: return "store_local";
+    case op::load_global: return "load_global";
+    case op::store_global: return "store_global";
+    case op::add: return "add";
+    case op::sub: return "sub";
+    case op::mul: return "mul";
+    case op::div: return "div";
+    case op::mod: return "mod";
+    case op::neg: return "neg";
+    case op::band: return "band";
+    case op::bor: return "bor";
+    case op::bxor: return "bxor";
+    case op::shl: return "shl";
+    case op::shr: return "shr";
+    case op::eq: return "eq";
+    case op::ne: return "ne";
+    case op::lt: return "lt";
+    case op::le: return "le";
+    case op::gt: return "gt";
+    case op::ge: return "ge";
+    case op::lnot: return "lnot";
+    case op::jmp: return "jmp";
+    case op::jz: return "jz";
+    case op::jnz: return "jnz";
+    case op::call: return "call";
+    case op::ret: return "ret";
+    case op::new_list: return "new_list";
+    case op::load_index: return "load_index";
+    case op::store_index: return "store_index";
+    case op::len: return "len";
+    case op::print: return "print";
+    case op::gc: return "gc";
+    case op::halt: return "halt";
+    case op::str_concat: return "str_concat";
+    case op::str_slice: return "str_slice";
+    case op::str_find: return "str_find";
+    case op::to_string: return "to_string";
+    case op::to_int: return "to_int";
+    case op::list_push: return "list_push";
+    case op::list_pop: return "list_pop";
+    case op::list_insert: return "list_insert";
+    case op::list_remove: return "list_remove";
+    case op::assert_value: return "assert";
+    }
+    return "?";
+}
+
+bool is_branch(op code) {
+    return code == op::jmp || code == op::jz || code == op::jnz;
+}
+
+bool ends_block(op code) {
+    return is_branch(code) || code == op::call || code == op::ret || code == op::halt;
+}
+
+instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset) {
+    (void)size;
+    (void)offset;
+    if (code == nullptr) {
+        throw verify_error("null bytecode", 0);
+    }
+    if (offset >= size) {
+        throw verify_error("pc out of range", offset);
+    }
+
+    instruction in;
+    in.offset = static_cast<std::uint32_t>(offset);
+    in.code = static_cast<op>(code[offset]);
+
+    std::size_t at = offset + 1;
+    auto u8 = [&]() {
+        need(at, 1, size);
+        return code[at++];
+    };
+    auto u16 = [&]() {
+        need(at, 2, size);
+        std::uint16_t v = read_u16(code + at);
+        at += 2;
+        return v;
+    };
+    auto u32 = [&]() {
+        need(at, 4, size);
+        std::uint32_t v = read_u32(code + at);
+        at += 4;
+        return v;
+    };
+
+    switch (in.code) {
+    case op::nop:
+    case op::push_null:
+    case op::pop:
+    case op::dup:
+    case op::swap:
+    case op::add:
+    case op::sub:
+    case op::mul:
+    case op::div:
+    case op::mod:
+    case op::neg:
+    case op::band:
+    case op::bor:
+    case op::bxor:
+    case op::shl:
+    case op::shr:
+    case op::eq:
+    case op::ne:
+    case op::lt:
+    case op::le:
+    case op::gt:
+    case op::ge:
+    case op::lnot:
+    case op::ret:
+    case op::load_index:
+    case op::store_index:
+    case op::len:
+    case op::print:
+    case op::gc:
+    case op::halt:
+    case op::str_concat:
+    case op::str_slice:
+    case op::str_find:
+    case op::to_string:
+    case op::to_int:
+    case op::list_push:
+    case op::list_pop:
+    case op::list_insert:
+    case op::list_remove:
+    case op::assert_value:
+        break;
+    case op::push_int:
+        need(at, 8, size);
+        in.imm = static_cast<std::int64_t>(read_u64(code + at));
+        at += 8;
+        break;
+    case op::push_string: {
+        in.data_len = u32();
+        need(at, in.data_len, size);
+        in.data = code + at;
+        at += in.data_len;
+        break;
+    }
+    case op::load_local:
+    case op::store_local:
+    case op::load_global:
+    case op::store_global:
+        in.slot = u16();
+        break;
+    case op::jmp:
+    case op::jz:
+    case op::jnz:
+        in.target = u32();
+        break;
+    case op::call:
+        in.fn = u16();
+        in.argc = u16();
+        break;
+    case op::new_list:
+        in.count = u32();
+        break;
+    default:
+        throw verify_error("unknown opcode", offset);
+    }
+
+    in.size = static_cast<std::uint32_t>(at - offset);
+    (void)u8;
+    return in;
+}
+
+std::string hex_bytes(const std::uint8_t* data, std::size_t size) {
+    std::string out;
+    char buf[4];
+    for (std::size_t i = 0; i < size; ++i) {
+        std::snprintf(buf, sizeof(buf), "%02x", static_cast<unsigned>(data[i]));
+        out += buf;
+        if (i + 1 != size) {
+            out += ' ';
+        }
+    }
+    return out;
+}
+
+}
