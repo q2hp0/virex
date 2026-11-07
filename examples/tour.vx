@@ -1,0 +1,42 @@
+// a small tour of the language: maps, strings, for-in, ternary, do while
+
+fn classify(n) {
+    if (n < 0) { return "negative"; }
+    else if (n == 0) { return "zero"; }
+    else { return "positive"; }
+}
+
+fn main() {
+    var counts = map();
+    var words = ["alpha", "beta", "alpha", "gamma", "beta", "alpha"];
+
+    for (w in words) {
+        set(counts, w, getor(counts, w, 0) + 1);
+    }
+
+    var names = keys(counts);
+    for (name in names) {
+        print(upper(name) + " -> " + str(get(counts, name)));
+    }
+
+    // walk a string by byte and count vowels
+    var vowels = 0;
+    for (ch in "programming") {
+        var c = chr(ch);
+        if (contains("aeiou", c)) { vowels += 1; }
+    }
+    print("vowels: " + str(vowels));
+
+    var n = 0;
+    var total = 0;
+    do {
+        n += 1;
+        if (n % 2 == 0) { continue; }
+        total += n;
+    } while (n < 9);
+    print("odd total: " + str(total));
+
+    print("sign: " + classify(total - 25));
+    print(total > 10 ? "big" : "small");
+    return 0;
+}

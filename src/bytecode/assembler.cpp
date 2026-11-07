@@ -30,6 +30,7 @@ struct instruction_text {
 struct item {
     std::uint32_t offset = 0;
     std::size_t line = 0;
+    std::size_t src_line = 0;
     std::string text;
 };
 
@@ -457,6 +458,7 @@ program assemble(const std::string& source, const std::string& source_name) {
     std::uint32_t code_size = 0;
     std::int32_t current = -1;
     std::uint32_t global_count = 0;
+    std::uint32_t source_line = 0;
     bool saw_globals = false;
     std::string program_name = source_name;
 
@@ -486,6 +488,11 @@ program assemble(const std::string& source, const std::string& source_name) {
                     throw asm_error(".name takes one string", line);
                 }
                 program_name = parse_string(w[1], line);
+            } else if (w[0] == ".line") {
+                if (w.size() != 2) {
+                    throw asm_error(".line takes one number", line);
+                }
+                source_line = parse_u32(w[1], line);
             } else if (w[0] == ".function") {
                 if (w.size() != 4) {
                     throw asm_error(".function name arity locals", line);
@@ -552,7 +559,7 @@ program assemble(const std::string& source, const std::string& source_name) {
         if (code_size > std::numeric_limits<std::uint32_t>::max() - n) {
             throw asm_error("program is too large", line);
         }
-        items.push_back(item{code_size, line, text});
+        items.push_back(item{code_size, line, source_line, text});
         code_size += n;
     }
 
@@ -571,6 +578,16 @@ program assemble(const std::string& source, const std::string& source_name) {
     p.global_count = global_count;
     p.functions = std::move(functions);
     p.code.resize(code_size);
+
+    // keep only the offsets where the source line actually changes
+    std::uint32_t last_line = 0;
+    for (const auto& it : items) {
+        if (it.src_line == 0 || it.src_line == last_line) {
+            continue;
+        }
+        p.lines.push_back(line_info{it.offset, static_cast<std::uint32_t>(it.src_line)});
+        last_line = static_cast<std::uint32_t>(it.src_line);
+    }
 
     for (const auto& it : items) {
         instruction_text in = parse_instruction(it.text, it.line);

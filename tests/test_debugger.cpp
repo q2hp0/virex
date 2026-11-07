@@ -1,6 +1,8 @@
 #include "test_harness.h"
 
 #include "bytecode/assembler.h"
+#include "bytecode/optimizer.h"
+#include "bytecode/verifier.h"
 #include "debugger/breakpoints.h"
 #include "debugger/debugger.h"
 #include "debugger/watchpoints.h"
@@ -121,4 +123,39 @@ void test_debugger() {
     wp.watch_value(7, "c");
     require_eq(static_cast<std::int64_t>(wp.count()), 3, "three watchpoints");
     require_eq(static_cast<std::int64_t>(wp.dump().size()), 3, "watchpoint dump");
+
+    // source line table follows the compiled language and survives optimization
+    program lined = compile_language(
+        "fn main() {\n"       // line 1
+        "  var a = 1;\n"      // line 2
+        "  var b = 2;\n"      // line 3
+        "  return a + b;\n"   // line 4
+        "}\n",
+        "dbg_lines");
+    require(!lined.lines.empty(), "line table is populated");
+    std::uint32_t main_entry = lined.functions.back().entry;
+    const line_info* first = lined.line_at(main_entry);
+    require(first != nullptr, "main entry has a line");
+    require_eq(static_cast<std::int64_t>(first->line), 2,
+               "main starts on the first statement line");
+    bool sorted = true;
+    for (std::size_t i = 1; i < lined.lines.size(); ++i) {
+        if (lined.lines[i].offset <= lined.lines[i - 1].offset) {
+            sorted = false;
+        }
+    }
+    require(sorted, "line table is ordered by offset");
+
+    std::uint32_t before = main_entry;
+    optimize_program(lined);
+    for (const auto& e : lined.lines) {
+        require(e.offset < lined.code.size(), "optimized line offset is in range");
+        require(e.offset >= lined.functions.back().entry,
+                "optimized line offset is inside main");
+        before = e.offset;
+    }
+    (void)before;
+    verify(lined, 65536);
+    const line_info* moved = lined.line_at(lined.functions.back().entry);
+    require(moved != nullptr, "optimized program still maps its entry line");
 }

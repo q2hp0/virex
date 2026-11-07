@@ -285,4 +285,53 @@ void test_lang() {
     require(compile_fails("fn main() { return \"oops; }"), "unterminated string rejected");
     require(compile_fails("fn main() { break; }"), "break outside loop rejected");
     require(compile_fails("fn main() { return 1 }"), "missing semicolon rejected");
+
+    // conditional expressions pick one branch and nest to the right
+    require_eq(eval("fn main() { return 1 ? 10 : 20; }"), 10, "ternary true");
+    require_eq(eval("fn main() { return 0 ? 10 : 20; }"), 20, "ternary false");
+    require_eq(eval("fn main() { return 0 ? 1 : 1 ? 2 : 3; }"), 2,
+               "nested ternary");
+    require_eq(eval("fn main() { var a = 4; return a > 3 ? a * 2 : a; }"), 8,
+               "ternary with expression branches");
+
+    // do while runs at least once and honours break and continue
+    require_eq(eval(
+                   "fn main() {\n"
+                   "  var i = 0;\n"
+                   "  var s = 0;\n"
+                   "  do { i += 1; s += i; } while (i < 3);\n"
+                   "  return s;\n"
+                   "}\n"),
+               6, "do while accumulates");
+    require_eq(eval(
+                   "fn main() {\n"
+                   "  var i = 10;\n"
+                   "  do { i += 1; } while (i < 5);\n"
+                   "  return i;\n"
+                   "}\n"),
+               11, "do while always runs once");
+    require_eq(eval(
+                   "fn main() {\n"
+                   "  var i = 0;\n"
+                   "  var s = 0;\n"
+                   "  do {\n"
+                   "    i += 1;\n"
+                   "    if (i == 2) { continue; }\n"
+                   "    if (i == 4) { break; }\n"
+                   "    s += i;\n"
+                   "  } while (i < 10);\n"
+                   "  return s;\n"
+                   "}\n"),
+               1 + 3, "do while continue and break");
+
+    // bitwise complement and else if chains
+    require_eq(eval("fn main() { return ~5; }"), -6, "bitwise complement");
+    require_eq(eval(
+                   "fn main() {\n"
+                   "  var n = 2;\n"
+                   "  if (n == 1) { return 10; }\n"
+                   "  else if (n == 2) { return 20; }\n"
+                   "  else { return 30; }\n"
+                   "}\n"),
+               20, "else if chain");
 }

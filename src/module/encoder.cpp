@@ -19,6 +19,7 @@ vxc_module program_to_vxc(const program& p) {
         out.max_stack = f.max_stack;
         m.functions.push_back(std::move(out));
     }
+    m.lines = p.lines;
     return m;
 }
 
@@ -39,6 +40,7 @@ program vxc_to_program(const vxc_module& m) {
         out.max_stack = f.max_stack;
         p.functions.push_back(std::move(out));
     }
+    p.lines = m.lines;
     return p;
 }
 

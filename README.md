@@ -61,6 +61,10 @@ options:
 | `--disasm` | print decoded bytecode and exit |
 | `--check` | verify the program and exit |
 | `--analyze` | print functions, block reachability, dead bytes, peephole hints, and an opcode histogram, then exit |
+| `--opt` | run the peephole optimizer before executing |
+| `--debug` | start the interactive bytecode debugger |
+| `--debug-script file` | run debugger commands from a file (forces the interpreter) |
+| `--break pc` | add a breakpoint before the debugger starts |
 | `--emit file` | write a `.vxc` module and exit |
 | `--emit-asm file` | write disassembly to a file and exit |
 | `--no-jit` | interpreter only |
@@ -119,7 +123,11 @@ syntax notes:
 - `let name = expr;` and `var name = expr;` inside a function define a local
 - `if (cond) { ... } else if (cond) { ... } else { ... }`
 - `while (cond) { ... }`, plus `break;` and `continue;`
+- `do { ... } while (cond);` runs the body at least once
 - `for (let i = 0; i < n; i += 1) { ... }` with optional init, condition, and step
+- `for (x in list)` and `for (x in map)` walk values or keys; strings yield byte
+  values, so use `chr(x)` for characters. parentheses are optional
+- `cond ? a : b` is a conditional expression
 - `{ ... }` blocks open a scope; inner declarations may shadow outer names
 - `xs[i] = v;` and `xs[i] += v;` assign through a list index
 - comments are `#` or `//`
@@ -139,9 +147,9 @@ operators, highest to lowest precedence:
 | 2 | `&&` |
 | 1 | `\|\|` |
 
-`&&` and `||` short circuit. unary operators are `-`, `+`, and `!`. assignment
-supports `=` and the compound forms `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`,
-`^=`, `<<=`, `>>=`.
+`&&` and `||` short circuit. unary operators are `-`, `+`, `!`, and `~`.
+assignment supports `=` and the compound forms `+=`, `-=`, `*=`, `/=`, `%=`,
+`&=`, `|=`, `^=`, `<<=`, `>>=`.
 
 builtins:
 
@@ -157,6 +165,16 @@ builtins:
 | `int(x)` | parse a string, or convert null/int |
 | `slice(s, start, end)` | substring, end exclusive |
 | `find(s, needle)` | byte index or -1 |
+| `map()` | create an empty map |
+| `get(m, k)` / `set(m, k, v)` | read or write a map entry |
+| `has(m, k)` / `del(m, k)` | test or remove a key |
+| `keys(m)` / `values(m)` | fresh lists in insertion order |
+| `getor(m, k, fallback)` | read a key or return the fallback |
+| `maplen(m)` / `len(m)` / `clear(m)` | size or empty a map |
+| `upper(s)` / `lower(s)` / `trim(s)` | case and whitespace helpers |
+| `starts(s, p)` / `ends(s, p)` / `contains(s, p)` | prefix, suffix, substring tests |
+| `replace(s, from, to)` / `repeat(s, n)` | string rewriting |
+| `chr(n)` / `ord(s)` | byte to one character string and back |
 | `gc()` | run a collection |
 | `assert(x)` | fail unless `x` is a nonzero int |
 | anything else | call a user function with that name |
@@ -166,9 +184,32 @@ indexing is `xs[i]`. assignment through an index works for the plain and
 compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
 index expressions are evaluated once before the store.
 
+## debugging
+
+the vm can start without running and then execute one bytecode instruction at
+a time, which the bytecode debugger uses for real stepping, breakpoints, and
+watchpoints. the interpreter is used while the debugger is attached.
+
+```sh
+./build/virex --debug examples/fib.vx
+./build/virex --debug --break 15 examples/fib.vx
+printf 'step 4\nbt\nlocals\ncontinue\nquit\n' > /tmp/dbg.txt
+./build/virex --debug-script /tmp/dbg.txt examples/fib.vx
+```
+
+commands: `step [n]`, `continue`, `break <pc>`, `delete <pc>`,
+`info break`, `watch load|store|value <pc>`, `info watch`, `bt`, `stack`,
+`locals`, `globals`, `print <$pc|$sp|local N|global N|stack N|result>`,
+`disasm`, `gc`, `help`, and `quit`.
+
+`--debug-script` echoes nothing and reads commands until the program ends or a
+`quit`. when the source came from `.vx`, the debugger also prints the original
+source line for the current instruction and the line table is preserved inside
+`.vxc` modules.
+
 ## module format
 
-`.vxc` and `.vxbc` are the same container. version 2 layout, all integers little
+`.vxc` and `.vxbc` are the same container. version 3 layout, all integers little
 endian:
 
 ```
@@ -179,13 +220,16 @@ per function:
     name_len u32 | name bytes
     arity u16 | locals u16 | slots u16
     entry u32 | end u32 | max_stack u32
+line_count u32 | per line: offset u32 | line u32
 string_count u32 | [string_len u32 | bytes]...
 name_len u32 | name bytes
 ```
 
-version 1 files are still readable; they carry only code, strings, and the module
-name, and load with an empty function table and zero globals. the in-memory
-`encode_vxc`/`decode_vxc` helpers are used by tests and can be embedded directly.
+versions 1 and 2 are still readable. version 1 files carry only code, strings,
+and the module name, and load with an empty function table and zero globals.
+version 2 added the function table and global count; version 3 adds the source
+line table used by the debugger. the in-memory `encode_vxc`/`decode_vxc`
+helpers are used by tests and can be embedded directly.
 
 `module/linker.cpp` combines modules by appending code, rebasing function and
 string offsets, and checking for duplicate module names.
@@ -197,7 +241,7 @@ src/
   common/       tagged values, errors, arena, hashmap, bitset, checksum,
                 ring buffer, small vector, timer, json writer
   bytecode/     opcode table, assembler, disassembler, verifier, cfg,
-                optimizer hints, opcode stats
+                peephole optimizer, opcode stats
   interpreter/  vm loop, profiler, jit state layout
   jit/          x86-64 emitter, hot block compiler, length disassembler,
                 machine code buffer, register allocator
@@ -207,7 +251,8 @@ src/
   lang/         .vx lexer, parser, and bytecode compiler
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
-  debugger/     breakpoints, watchpoints, hexdump, repl helpers, trace walker
+  debugger/     bytecode debugger, breakpoints, watchpoints, hexdump,
+                repl helpers, trace walker
   concurrency/  spinlock, channel, thread pool, scheduler
   vm/           value formatting facade
   main.cpp      cli
@@ -442,6 +487,8 @@ address while the buffer may move, which keeps list identity stable for the gc.
 | `examples/globals.vx` | global initialisation order and mutation |
 | `examples/loops.vx` | while, break, continue, compound assignment |
 | `examples/sort.vx` | nested for loops and indexed assignment |
+| `examples/maps.vx` | maps, keys, values, lookup, deletion |
+| `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
 | `examples/gc_list.vxasm` | list churn, explicit `gc`, nested objects |

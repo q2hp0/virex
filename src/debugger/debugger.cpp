@@ -146,8 +146,12 @@ void debugger::print_location() {
     try {
         instruction in = decode(vm_.code().code.data(), vm_.code().code.size(), pc);
         const function_info* f = vm_.code().function_at(pc);
-        out_ << "at " << f->name << "+" << (pc - f->entry) << " : "
-             << render_instruction(in) << "\n";
+        out_ << "at " << f->name << "+" << (pc - f->entry);
+        const line_info* where = vm_.code().line_at(pc);
+        if (where != nullptr) {
+            out_ << " (line " << where->line << ")";
+        }
+        out_ << " : " << render_instruction(in) << "\n";
     } catch (const std::exception& e) {
         out_ << "cannot decode pc " << pc << ": " << e.what() << "\n";
     }

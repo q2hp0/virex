@@ -9,7 +9,7 @@ namespace virex {
 namespace {
 
 const char magic[4] = {'v', 'x', 'c', '0'};
-constexpr std::uint8_t current_version = 2;
+constexpr std::uint8_t current_version = 3;
 
 void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
@@ -92,6 +92,12 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
         put_u32(buf, f.max_stack);
     }
 
+    put_u32(buf, static_cast<std::uint32_t>(mod.lines.size()));
+    for (const auto& e : mod.lines) {
+        put_u32(buf, e.offset);
+        put_u32(buf, e.line);
+    }
+
     put_u32(buf, static_cast<std::uint32_t>(mod.strings.size()));
     for (const auto& s : mod.strings) {
         put_bytes(buf, s);
@@ -118,6 +124,7 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
     r.at += code_len;
 
     out.functions.clear();
+    out.lines.clear();
     out.global_count = 0;
     if (version >= 2) {
         std::uint32_t func_count = 0;
@@ -131,6 +138,17 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
                 return false;
             }
             out.functions.push_back(std::move(f));
+        }
+    }
+
+    if (version >= 3) {
+        std::uint32_t line_count = 0;
+        if (!r.u32(line_count)) return false;
+        out.lines.reserve(line_count);
+        for (std::uint32_t i = 0; i < line_count; ++i) {
+            line_info e;
+            if (!r.u32(e.offset) || !r.u32(e.line)) return false;
+            out.lines.push_back(e);
         }
     }
 

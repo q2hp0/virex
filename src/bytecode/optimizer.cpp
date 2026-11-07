@@ -235,6 +235,24 @@ bool one_pass(program& p, bool& changed) {
         f.end = f.end == code.size() ? static_cast<std::uint32_t>(out.size())
                                      : moved[f.end];
     }
+    if (!p.lines.empty()) {
+        std::vector<line_info> shifted;
+        shifted.reserve(p.lines.size());
+        std::uint32_t last_line = 0;
+        for (const auto& e : p.lines) {
+            if (e.offset >= moved.size()) {
+                continue;
+            }
+            std::uint32_t at = moved[e.offset];
+            if (at == std::numeric_limits<std::uint32_t>::max() ||
+                e.line == last_line) {
+                continue;
+            }
+            shifted.push_back(line_info{at, e.line});
+            last_line = e.line;
+        }
+        p.lines = std::move(shifted);
+    }
     p.code = std::move(out);
     return true;
 }

@@ -231,7 +231,7 @@ std::vector<token> lex(const std::string& src) {
             continue;
         }
 
-        if (std::string("{}()[];,=+-*/%!<>&|^").find(static_cast<char>(c)) !=
+        if (std::string("{}()[];,=+-*/%!<>&|^?:~").find(static_cast<char>(c)) !=
             std::string::npos) {
             t.kind = tk::punct;
             t.text = std::string(1, static_cast<char>(c));
@@ -365,6 +365,7 @@ private:
 
     const token& take() {
         const token& t = peek();
+        current_line_ = t.line;
         if (pos_ + 1 < toks_.size()) {
             ++pos_;
         }
@@ -558,6 +559,11 @@ private:
         if (body_ == nullptr) {
             throw lang_error("internal: no output stream", 1, 1);
         }
+        // .line directives let the assembler build a bytecode to source line
+        // table for the debugger without changing the instruction stream
+        if (current_line_ != 0) {
+            *body_ << ".line " << current_line_ << "\n";
+        }
         *body_ << "    " << text << "\n";
     }
 
@@ -584,6 +590,10 @@ private:
         }
         if (is_ident("while")) {
             while_statement();
+            return;
+        }
+        if (is_ident("do")) {
+            do_while_statement();
             return;
         }
         if (is_ident("for")) {
@@ -869,6 +879,26 @@ private:
         emit_label(end);
     }
 
+    // do { body } while (cond);  continue jumps to the condition test
+    void do_while_statement() {
+        expect("do");
+        std::string start = label("do");
+        std::string test = label("dotest");
+        std::string end = label("enddo");
+        emit_label(start);
+        loops_.push_back({end, test});
+        scoped_statement();
+        loops_.pop_back();
+        emit_label(test);
+        expect("while");
+        expect("(");
+        expr();
+        expect(")");
+        expect(";");
+        emit("jnz " + start);
+        emit_label(end);
+    }
+
     // c style for, the step expression is parsed into its own buffer so it can
     // be emitted at the step label instead of before the body
     void for_statement() {
@@ -1007,6 +1037,18 @@ private:
 
     void expr() {
         binary(1);
+        // cond ? a : b, lowest precedence and right associative
+        if (accept("?")) {
+            std::string otherwise = label("tern_else");
+            std::string done = label("tern_end");
+            emit("jz " + otherwise);
+            expr();
+            expect(":");
+            emit("jmp " + done);
+            emit_label(otherwise);
+            expr();
+            emit_label(done);
+        }
     }
 
     static int precedence(const std::string& op) {
@@ -1117,6 +1159,12 @@ private:
         if (accept("!")) {
             unary();
             emit("lnot");
+            return;
+        }
+        if (accept("~")) {
+            unary();
+            emit("push -1");
+            emit("bxor");
             return;
         }
         postfix();
@@ -1259,6 +1307,7 @@ private:
     std::string source_name_;
     std::size_t pos_ = 0;
     std::size_t label_id_ = 0;
+    std::size_t current_line_ = 0;
 
     std::unordered_map<std::string, std::uint16_t> globals_;
     std::uint32_t global_count_ = 0;

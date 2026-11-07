@@ -1,5 +1,7 @@
 #pragma once
 
+#include "bytecode/program.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -11,11 +13,13 @@ namespace virex {
 //   global_count(4) | function_count(4)
 //   per function: name_len(4) name | arity(2) locals(2) slots(2)
 //                 entry(4) end(4) max_stack(4)
+//   line_count(4) | per line: offset(4) line(4)          (version 3+)
 //   string_count(4) | [string_len(4) bytes]...
 //   name_len(4) | name bytes
 //
 // version 1 files have no function table or global count, the reader still
-// accepts them so old artifacts keep loading.
+// accepts them so old artifacts keep loading. version 2 added the function
+// table, version 3 added the source line table used by the debugger.
 struct vxc_function {
     std::string name;
     std::uint16_t arity = 0;
@@ -27,9 +31,10 @@ struct vxc_function {
 };
 
 struct vxc_module {
-    std::uint8_t version = 2;
+    std::uint8_t version = 3;
     std::vector<std::uint8_t> code;
     std::vector<vxc_function> functions;
+    std::vector<line_info> lines;
     std::uint32_t global_count = 0;
     std::vector<std::string> strings;
     std::string name;
