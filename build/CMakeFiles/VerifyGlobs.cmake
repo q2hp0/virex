@@ -27,6 +27,7 @@ set(OLD_GLOB
   "/home/ollama/Documents/Default Project/virex/tests/test_lang.cpp"
   "/home/ollama/Documents/Default Project/virex/tests/test_machine_code_buffer.cpp"
   "/home/ollama/Documents/Default Project/virex/tests/test_manifest.cpp"
+  "/home/ollama/Documents/Default Project/virex/tests/test_maps.cpp"
   "/home/ollama/Documents/Default Project/virex/tests/test_module.cpp"
   "/home/ollama/Documents/Default Project/virex/tests/test_optimizer.cpp"
   "/home/ollama/Documents/Default Project/virex/tests/test_regalloc.cpp"

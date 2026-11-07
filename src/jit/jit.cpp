@@ -313,6 +313,12 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::list_pop:
         case op::list_insert:
         case op::list_remove:
+        case op::new_map:
+        case op::map_get:
+        case op::map_set:
+        case op::map_has:
+        case op::map_delete:
+        case op::map_len:
             return false;
         }
         pc += in.size;

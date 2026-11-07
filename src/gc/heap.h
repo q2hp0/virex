@@ -18,6 +18,7 @@ public:
     object_header* alloc_string(const void* data, std::size_t len);
     object_header* alloc_list(std::size_t len);
     object_header* alloc_list(std::size_t len, std::size_t capacity);
+    object_header* alloc_map();
 
     void collect(const value* stack, std::size_t sp,
                  const value* globals, std::size_t global_count);
@@ -30,6 +31,15 @@ public:
     value list_pop(object_header* list);
     void list_insert(object_header* list, std::size_t index, value v);
     value list_remove(object_header* list, std::size_t index);
+
+    // linear-probe-free, linear-scan map: fine for the small maps this vm
+    // deals with, and keeps the same "growable items buffer" story as lists.
+    bool map_find(const object_header* map, value key, std::size_t& pair_out) const;
+    bool map_has(const object_header* map, value key) const;
+    bool map_get(const object_header* map, value key, value& out) const;
+    void map_set(object_header* map, value key, value v);
+    bool map_delete(object_header* map, value key);
+    std::size_t map_len(const object_header* map) const;
 
     size_t live_objects() const { return live_count_; }
     size_t live_bytes() const { return bytes_; }
@@ -50,6 +60,8 @@ private:
     void sweep();
     void add_object(object_header* o);
     value* alloc_items(std::size_t count);
+    void reserve_items(object_header* o, std::size_t min_capacity);
+    bool key_equal(value a, value b) const;
 
     block_allocator allocator_;
     object_header* objects_ = nullptr;

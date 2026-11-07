@@ -1146,6 +1146,12 @@ private:
         if (name == "pop") { need(1); emit("list_pop"); return; }
         if (name == "insert") { need(3); emit("list_insert"); return; }
         if (name == "remove") { need(2); emit("list_remove"); return; }
+        if (name == "map") { need(0); emit("new_map"); return; }
+        if (name == "get") { need(2); emit("map_get"); return; }
+        if (name == "set") { need(3); emit("map_set"); return; }
+        if (name == "has") { need(2); emit("map_has"); return; }
+        if (name == "del") { need(2); emit("map_delete"); return; }
+        if (name == "maplen") { need(1); emit("map_len"); return; }
         if (name == "str") { need(1); emit("to_string"); return; }
         if (name == "int") { need(1); emit("to_int"); return; }
         if (name == "slice") { need(3); emit("str_slice"); return; }

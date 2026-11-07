@@ -88,6 +88,12 @@ const char* op_name(op code) {
     case op::list_pop: return "list_pop";
     case op::list_insert: return "list_insert";
     case op::list_remove: return "list_remove";
+    case op::new_map: return "new_map";
+    case op::map_get: return "map_get";
+    case op::map_set: return "map_set";
+    case op::map_has: return "map_has";
+    case op::map_delete: return "map_delete";
+    case op::map_len: return "map_len";
     case op::assert_value: return "assert";
     }
     return "?";
@@ -173,6 +179,12 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::list_pop:
     case op::list_insert:
     case op::list_remove:
+    case op::new_map:
+    case op::map_get:
+    case op::map_set:
+    case op::map_has:
+    case op::map_delete:
+    case op::map_len:
     case op::assert_value:
         break;
     case op::push_int:

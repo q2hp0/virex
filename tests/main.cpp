@@ -66,6 +66,7 @@ int main() {
         {"stdlib", test_stdlib},
         {"gc_stress", test_gc_stress},
         {"fuzz", test_fuzz},
+        {"maps", test_maps},
     };
 
     int failed = 0;

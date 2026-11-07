@@ -380,10 +380,24 @@ CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S "/home/ollama/Documents/Default Project/virex/tests/test_manifest.cpp" -o CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.s
 
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o: CMakeFiles/virex_tests.dir/flags.make
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_maps.cpp
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_23) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_maps.cpp"
+
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Preprocessing CXX source to CMakeFiles/virex_tests.dir/tests/test_maps.cpp.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E "/home/ollama/Documents/Default Project/virex/tests/test_maps.cpp" > CMakeFiles/virex_tests.dir/tests/test_maps.cpp.i
+
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green "Compiling CXX source to assembly CMakeFiles/virex_tests.dir/tests/test_maps.cpp.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S "/home/ollama/Documents/Default Project/virex/tests/test_maps.cpp" -o CMakeFiles/virex_tests.dir/tests/test_maps.cpp.s
+
 CMakeFiles/virex_tests.dir/tests/test_module.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_module.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_module.cpp
 CMakeFiles/virex_tests.dir/tests/test_module.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_23) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_module.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_24) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_module.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_module.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_module.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_module.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_module.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_module.cpp.i: cmake_force
@@ -397,7 +411,7 @@ CMakeFiles/virex_tests.dir/tests/test_module.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_optimizer.cpp
 CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_24) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_25) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_optimizer.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.i: cmake_force
@@ -411,7 +425,7 @@ CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_regalloc.cpp
 CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_25) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_26) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_regalloc.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.i: cmake_force
@@ -425,7 +439,7 @@ CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_repl_commands.cpp
 CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_26) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_27) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_repl_commands.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.i: cmake_force
@@ -439,7 +453,7 @@ CMakeFiles/virex_tests.dir/tests/test_repl_commands.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_ringbuffer.cpp
 CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_27) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_28) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_ringbuffer.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.i: cmake_force
@@ -453,7 +467,7 @@ CMakeFiles/virex_tests.dir/tests/test_ringbuffer.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_scheduler.cpp
 CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_28) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_29) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_scheduler.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.i: cmake_force
@@ -467,7 +481,7 @@ CMakeFiles/virex_tests.dir/tests/test_scheduler.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_small_vector.cpp
 CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_29) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_30) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_small_vector.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.i: cmake_force
@@ -481,7 +495,7 @@ CMakeFiles/virex_tests.dir/tests/test_small_vector.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_stats.cpp
 CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_30) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_31) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_stats.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_stats.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_stats.cpp.i: cmake_force
@@ -495,7 +509,7 @@ CMakeFiles/virex_tests.dir/tests/test_stats.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_stdlib.cpp
 CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_31) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_32) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_stdlib.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.i: cmake_force
@@ -509,7 +523,7 @@ CMakeFiles/virex_tests.dir/tests/test_stdlib.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_strtab.cpp
 CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_32) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_33) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_strtab.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.i: cmake_force
@@ -523,7 +537,7 @@ CMakeFiles/virex_tests.dir/tests/test_strtab.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_threadpool.cpp
 CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_33) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_34) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_threadpool.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.i: cmake_force
@@ -537,7 +551,7 @@ CMakeFiles/virex_tests.dir/tests/test_threadpool.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_timer.cpp
 CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_34) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_35) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_timer.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_timer.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_timer.cpp.i: cmake_force
@@ -551,7 +565,7 @@ CMakeFiles/virex_tests.dir/tests/test_timer.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_value.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_value.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_value.cpp
 CMakeFiles/virex_tests.dir/tests/test_value.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_35) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_value.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_36) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_value.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_value.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_value.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_value.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_value.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_value.cpp.i: cmake_force
@@ -565,7 +579,7 @@ CMakeFiles/virex_tests.dir/tests/test_value.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_value_formatter.cpp
 CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_36) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_37) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_value_formatter.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.i: cmake_force
@@ -579,7 +593,7 @@ CMakeFiles/virex_tests.dir/tests/test_value_formatter.cpp.s: cmake_force
 CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o: CMakeFiles/virex_tests.dir/flags.make
 CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o: /home/ollama/Documents/Default\ Project/virex/tests/test_watchpoints.cpp
 CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o: CMakeFiles/virex_tests.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_37) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_38) "Building CXX object CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o -MF CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o.d -o CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.o -c "/home/ollama/Documents/Default Project/virex/tests/test_watchpoints.cpp"
 
 CMakeFiles/virex_tests.dir/tests/test_watchpoints.cpp.i: cmake_force
@@ -614,6 +628,7 @@ virex_tests_OBJECTS = \
 "CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o" \
 "CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o" \
 "CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o" \
+"CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o" \
 "CMakeFiles/virex_tests.dir/tests/test_module.cpp.o" \
 "CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o" \
 "CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o" \
@@ -655,6 +670,7 @@ virex_tests: CMakeFiles/virex_tests.dir/tests/test_json_writer.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o
+virex_tests: CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_module.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o
 virex_tests: CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o
@@ -674,7 +690,7 @@ virex_tests: CMakeFiles/virex_tests.dir/build.make
 virex_tests: CMakeFiles/virex_tests.dir/compiler_depend.ts
 virex_tests: libvirex_core.a
 virex_tests: CMakeFiles/virex_tests.dir/link.txt
-	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_38) "Linking CXX executable virex_tests"
+	@$(CMAKE_COMMAND) -E cmake_echo_color "--switch=$(COLOR)" --green --bold --progress-dir="/home/ollama/Documents/Default Project/virex/build/CMakeFiles" --progress-num=$(CMAKE_PROGRESS_39) "Linking CXX executable virex_tests"
 	$(CMAKE_COMMAND) -E cmake_link_script CMakeFiles/virex_tests.dir/link.txt --verbose=$(VERBOSE)
 
 # Rule to build all files generated by this target.

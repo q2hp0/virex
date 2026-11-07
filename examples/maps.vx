@@ -1,0 +1,20 @@
+# word frequency counter, shows off the map builtins
+fn main() {
+    var counts = map();
+    var words = ["fox", "dog", "fox", "fox", "dog", "cat"];
+    var i = 0;
+    while (i < len(words)) {
+        var w = words[i];
+        if (has(counts, w)) {
+            set(counts, w, get(counts, w) + 1);
+        } else {
+            set(counts, w, 1);
+        }
+        i = i + 1;
+    }
+    print(counts);
+    print(maplen(counts));
+    del(counts, "cat");
+    print(has(counts, "cat"));
+    return get(counts, "fox");
+}

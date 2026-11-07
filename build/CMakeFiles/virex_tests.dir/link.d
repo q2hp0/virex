@@ -24,6 +24,7 @@ virex_tests: \
   CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o \
   CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o \
   CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o \
+  CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o \
   CMakeFiles/virex_tests.dir/tests/test_module.cpp.o \
   CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o \
   CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o \
@@ -118,6 +119,8 @@ CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o:
 CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o:
 
 CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o:
+
+CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o:
 
 CMakeFiles/virex_tests.dir/tests/test_module.cpp.o:
 

@@ -307,6 +307,8 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
     } else if (m == "str_concat" || m == "str_slice" || m == "str_find" ||
                m == "to_string" || m == "to_int" || m == "list_push" ||
                m == "list_pop" || m == "list_insert" || m == "list_remove" ||
+               m == "new_map" || m == "map_get" || m == "map_set" ||
+               m == "map_has" || m == "map_delete" || m == "map_len" ||
                m == "assert") {
         strict(1);
         if (m == "str_concat") in.code = op::str_concat;
@@ -318,6 +320,12 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         if (m == "list_pop") in.code = op::list_pop;
         if (m == "list_insert") in.code = op::list_insert;
         if (m == "list_remove") in.code = op::list_remove;
+        if (m == "new_map") in.code = op::new_map;
+        if (m == "map_get") in.code = op::map_get;
+        if (m == "map_set") in.code = op::map_set;
+        if (m == "map_has") in.code = op::map_has;
+        if (m == "map_delete") in.code = op::map_delete;
+        if (m == "map_len") in.code = op::map_len;
         if (m == "assert") in.code = op::assert_value;
     } else if (m == "halt") {
         strict(1);

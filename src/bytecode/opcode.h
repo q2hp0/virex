@@ -57,6 +57,12 @@ enum class op : std::uint8_t {
     list_pop,
     list_insert,
     list_remove,
+    new_map,
+    map_get,
+    map_set,
+    map_has,
+    map_delete,
+    map_len,
     assert_value,
 };
 

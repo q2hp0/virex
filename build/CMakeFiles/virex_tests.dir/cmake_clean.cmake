@@ -44,6 +44,8 @@ file(REMOVE_RECURSE
   "CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o.d"
   "CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o"
   "CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o.d"
+  "CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o"
+  "CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o.d"
   "CMakeFiles/virex_tests.dir/tests/test_module.cpp.o"
   "CMakeFiles/virex_tests.dir/tests/test_module.cpp.o.d"
   "CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o"

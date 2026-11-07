@@ -74,6 +74,7 @@ private:
     void with_gc_void(const std::function<void()>& work);
     value alloc_string(const std::uint8_t* data, std::uint32_t len);
     value alloc_list(std::uint32_t count);
+    value alloc_map();
 
     program& program_;
     heap& heap_;

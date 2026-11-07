@@ -30,6 +30,7 @@ set(CMAKE_DEPENDS_DEPENDENCY_FILES
   "/home/ollama/Documents/Default Project/virex/tests/test_lang.cpp" "CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_lang.cpp.o.d"
   "/home/ollama/Documents/Default Project/virex/tests/test_machine_code_buffer.cpp" "CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_machine_code_buffer.cpp.o.d"
   "/home/ollama/Documents/Default Project/virex/tests/test_manifest.cpp" "CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.o.d"
+  "/home/ollama/Documents/Default Project/virex/tests/test_maps.cpp" "CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o.d"
   "/home/ollama/Documents/Default Project/virex/tests/test_module.cpp" "CMakeFiles/virex_tests.dir/tests/test_module.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_module.cpp.o.d"
   "/home/ollama/Documents/Default Project/virex/tests/test_optimizer.cpp" "CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_optimizer.cpp.o.d"
   "/home/ollama/Documents/Default Project/virex/tests/test_regalloc.cpp" "CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o" "gcc" "CMakeFiles/virex_tests.dir/tests/test_regalloc.cpp.o.d"

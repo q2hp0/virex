@@ -66,7 +66,10 @@ value builtin_to_int(value v, const heap& h, std::size_t pc) {
 value builtin_len(value v, const heap& h, std::size_t pc) {
     object_header* o = h.object_of(v);
     if (o == nullptr) {
-        throw vm_error("len expects a string or list", pc);
+        throw vm_error("len expects a string, list or map", pc);
+    }
+    if (o->kind == obj_kind::map) {
+        return make_int(static_cast<std::int64_t>(o->length / 2));
     }
     return make_int(static_cast<std::int64_t>(o->length));
 }
@@ -235,6 +238,51 @@ value builtin_list_remove(value list, value index, heap& h, std::size_t pc) {
     return h.list_remove(o, static_cast<std::size_t>(i));
 }
 
+value builtin_map_get(value map, value key, const heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("get expects a map", pc);
+    }
+    value out = null_value;
+    if (!h.map_get(o, key, out)) {
+        throw vm_error("key not found in map", pc);
+    }
+    return out;
+}
+
+value builtin_map_set(value map, value key, value v, heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("set expects a map", pc);
+    }
+    h.map_set(o, key, v);
+    return map;
+}
+
+value builtin_map_has(value map, value key, const heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("has expects a map", pc);
+    }
+    return make_bool(h.map_has(o, key));
+}
+
+value builtin_map_delete(value map, value key, heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("del expects a map", pc);
+    }
+    return make_bool(h.map_delete(o, key));
+}
+
+value builtin_map_len(value map, const heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("maplen expects a map", pc);
+    }
+    return make_int(static_cast<std::int64_t>(h.map_len(o)));
+}
+
 bool value_equal(value a, value b, const heap& h) {
     if (a == b) {
         return true;
@@ -325,6 +373,22 @@ std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
             result += format_value(items[i], h, pc, depth + 1);
         }
         result += "]";
+        return result;
+    }
+    if (o->kind == obj_kind::map) {
+        // format map as {key: value, key: value, ...}
+        std::string result = "{";
+        const value* items = map_data(o);
+        std::uint32_t pairs = o->length / 2;
+        for (std::uint32_t i = 0; i < pairs; ++i) {
+            if (i > 0) {
+                result += ", ";
+            }
+            result += format_value(items[2 * i], h, pc, depth + 1);
+            result += ": ";
+            result += format_value(items[2 * i + 1], h, pc, depth + 1);
+        }
+        result += "}";
         return result;
     }
     throw vm_error("unknown object kind", pc);

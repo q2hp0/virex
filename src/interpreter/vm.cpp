@@ -384,6 +384,42 @@ void vm::step() {
         push(builtin_list_remove(list, index, heap_, here));
         break;
     }
+    case op::new_map: {
+        push(alloc_map());
+        break;
+    }
+    case op::map_get: {
+        value key = pop();
+        value map = pop();
+        push(builtin_map_get(map, key, heap_, here));
+        break;
+    }
+    case op::map_set: {
+        value v = peek();
+        value key = state.stack[state.sp - 2];
+        value map = state.stack[state.sp - 3];
+        with_gc_void([&] { builtin_map_set(map, key, v, heap_, here); });
+        // drop key and value, the map stays on top for chaining
+        state.sp -= 2;
+        break;
+    }
+    case op::map_has: {
+        value key = pop();
+        value map = pop();
+        push(builtin_map_has(map, key, heap_, here));
+        break;
+    }
+    case op::map_delete: {
+        value key = pop();
+        value map = pop();
+        push(builtin_map_delete(map, key, heap_, here));
+        break;
+    }
+    case op::map_len: {
+        value map = pop();
+        push(builtin_map_len(map, heap_, here));
+        break;
+    }
     case op::assert_value: {
         value v = peek();
         if (!is_int(v) || int_of(v) == 0) {
@@ -527,6 +563,22 @@ value vm::alloc_list(std::uint32_t count) {
     const value* src = state.stack + state.sp - count;
     for (std::uint32_t i = 0; i < count; ++i) {
         items[i] = src[i];
+    }
+    return make_obj(o);
+}
+
+value vm::alloc_map() {
+    maybe_collect();
+    object_header* o = nullptr;
+    try {
+        o = heap_.alloc_map();
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            o = heap_.alloc_map();
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
     }
     return make_obj(o);
 }

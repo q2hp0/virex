@@ -30,6 +30,12 @@ void builtin_list_push(value list, value v, heap& h, std::size_t pc);
 value builtin_list_pop(value list, heap& h, std::size_t pc);
 void builtin_list_insert(value list, value index, value v, heap& h, std::size_t pc);
 value builtin_list_remove(value list, value index, heap& h, std::size_t pc);
+value builtin_map_get(value map, value key, const heap& h, std::size_t pc);
+value builtin_map_set(value map, value key, value v, heap& h, std::size_t pc);
+value builtin_map_has(value map, value key, const heap& h, std::size_t pc);
+value builtin_map_delete(value map, value key, heap& h, std::size_t pc);
+value builtin_map_len(value map, const heap& h, std::size_t pc);
+
 value builtin_sqrt(value v, const heap& h, std::size_t pc);
 value builtin_pow(value base, value exp, const heap& h, std::size_t pc);
 value builtin_min(value a, value b, const heap& h, std::size_t pc);

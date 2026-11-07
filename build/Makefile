@@ -1898,6 +1898,30 @@ tests/test_manifest.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/virex_tests.dir/build.make CMakeFiles/virex_tests.dir/tests/test_manifest.cpp.s
 .PHONY : tests/test_manifest.cpp.s
 
+tests/test_maps.o: tests/test_maps.cpp.o
+.PHONY : tests/test_maps.o
+
+# target to build an object file
+tests/test_maps.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/virex_tests.dir/build.make CMakeFiles/virex_tests.dir/tests/test_maps.cpp.o
+.PHONY : tests/test_maps.cpp.o
+
+tests/test_maps.i: tests/test_maps.cpp.i
+.PHONY : tests/test_maps.i
+
+# target to preprocess a source file
+tests/test_maps.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/virex_tests.dir/build.make CMakeFiles/virex_tests.dir/tests/test_maps.cpp.i
+.PHONY : tests/test_maps.cpp.i
+
+tests/test_maps.s: tests/test_maps.cpp.s
+.PHONY : tests/test_maps.s
+
+# target to generate assembly for a file
+tests/test_maps.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/virex_tests.dir/build.make CMakeFiles/virex_tests.dir/tests/test_maps.cpp.s
+.PHONY : tests/test_maps.cpp.s
+
 tests/test_module.o: tests/test_module.cpp.o
 .PHONY : tests/test_module.o
 
@@ -2469,6 +2493,9 @@ help:
 	@echo "... tests/test_manifest.o"
 	@echo "... tests/test_manifest.i"
 	@echo "... tests/test_manifest.s"
+	@echo "... tests/test_maps.o"
+	@echo "... tests/test_maps.i"
+	@echo "... tests/test_maps.s"
 	@echo "... tests/test_module.o"
 	@echo "... tests/test_module.i"
 	@echo "... tests/test_module.s"

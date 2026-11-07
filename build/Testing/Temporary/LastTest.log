@@ -1,10 +1,10 @@
-Start testing: Nov 06 23:52 +03
+Start testing: Nov 07 04:52 +03
 ----------------------------------------------------------
 1/1 Testing: virex_tests
 1/1 Test: virex_tests
 Command: "/home/ollama/Documents/Default Project/virex/build/virex_tests"
 Directory: /home/ollama/Documents/Default Project/virex/build
-"virex_tests" start time: Nov 06 23:52 +03
+"virex_tests" start time: Nov 07 04:52 +03
 Output:
 ----------------------------------------------------------
 ok   value
@@ -43,13 +43,14 @@ ok   format
 ok   stdlib
 ok   gc_stress
 ok   fuzz
+ok   maps
 all tests passed
 <end of output>
 Test time =   0.04 sec
 ----------------------------------------------------------
 Test Passed.
-"virex_tests" end time: Nov 06 23:52 +03
+"virex_tests" end time: Nov 07 04:52 +03
 "virex_tests" time elapsed: 00:00:00
 ----------------------------------------------------------
 
-End testing: Nov 06 23:52 +03
+End testing: Nov 07 04:52 +03
