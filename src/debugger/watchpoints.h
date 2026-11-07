@@ -29,6 +29,7 @@ public:
     }
     void clear() { watches_.clear(); }
     std::size_t count() const { return watches_.size(); }
+    std::vector<watchpoint> dump() const { return watches_; }
 private:
     std::vector<watchpoint> watches_;
 };

@@ -27,13 +27,28 @@ std::size_t pop_count(op code) {
     case op::to_int:
     case op::list_pop:
     case op::map_len:
+    case op::map_clear:
+    case op::map_keys:
+    case op::map_values:
+    case op::iter_keys:
+    case op::str_upper:
+    case op::str_lower:
+    case op::str_trim:
+    case op::chr:
+    case op::ord:
     case op::assert_value:
         return 1;
     case op::map_get:
     case op::map_has:
     case op::map_delete:
+    case op::str_starts:
+    case op::str_ends:
+    case op::str_contains:
+    case op::str_repeat:
         return 2;
     case op::map_set:
+    case op::map_get_or:
+    case op::str_replace:
         return 3;
     case op::add:
     case op::sub:
@@ -91,6 +106,21 @@ std::size_t push_count(op code) {
     case op::map_has:
     case op::map_delete:
     case op::map_len:
+    case op::map_clear:
+    case op::map_keys:
+    case op::map_values:
+    case op::map_get_or:
+    case op::iter_keys:
+    case op::str_upper:
+    case op::str_lower:
+    case op::str_trim:
+    case op::str_starts:
+    case op::str_ends:
+    case op::str_contains:
+    case op::str_replace:
+    case op::str_repeat:
+    case op::chr:
+    case op::ord:
         return 1;
     case op::add:
     case op::sub:

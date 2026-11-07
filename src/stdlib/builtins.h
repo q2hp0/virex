@@ -35,6 +35,21 @@ value builtin_map_set(value map, value key, value v, heap& h, std::size_t pc);
 value builtin_map_has(value map, value key, const heap& h, std::size_t pc);
 value builtin_map_delete(value map, value key, heap& h, std::size_t pc);
 value builtin_map_len(value map, const heap& h, std::size_t pc);
+value builtin_map_clear(value map, heap& h, std::size_t pc);
+value builtin_map_get_or(value map, value key, value fallback,
+                         const heap& h, std::size_t pc);
+
+value builtin_str_upper(value s, heap& h, std::size_t pc);
+value builtin_str_lower(value s, heap& h, std::size_t pc);
+value builtin_str_trim(value s, heap& h, std::size_t pc);
+value builtin_str_starts(value s, value prefix, const heap& h, std::size_t pc);
+value builtin_str_ends(value s, value suffix, const heap& h, std::size_t pc);
+value builtin_str_contains(value s, value needle, const heap& h, std::size_t pc);
+value builtin_str_replace(value s, value needle, value with,
+                          heap& h, std::size_t pc);
+value builtin_str_repeat(value s, value count, heap& h, std::size_t pc);
+value builtin_chr(value v, heap& h, std::size_t pc);
+value builtin_ord(value v, const heap& h, std::size_t pc);
 
 value builtin_sqrt(value v, const heap& h, std::size_t pc);
 value builtin_pow(value base, value exp, const heap& h, std::size_t pc);

@@ -39,6 +39,7 @@ public:
     bool map_get(const object_header* map, value key, value& out) const;
     void map_set(object_header* map, value key, value v);
     bool map_delete(object_header* map, value key);
+    void map_clear(object_header* map);
     std::size_t map_len(const object_header* map) const;
 
     size_t live_objects() const { return live_count_; }

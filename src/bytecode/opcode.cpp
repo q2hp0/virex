@@ -94,6 +94,21 @@ const char* op_name(op code) {
     case op::map_has: return "map_has";
     case op::map_delete: return "map_delete";
     case op::map_len: return "map_len";
+    case op::map_clear: return "map_clear";
+    case op::map_keys: return "map_keys";
+    case op::map_values: return "map_values";
+    case op::map_get_or: return "map_get_or";
+    case op::iter_keys: return "iter_keys";
+    case op::str_upper: return "str_upper";
+    case op::str_lower: return "str_lower";
+    case op::str_trim: return "str_trim";
+    case op::str_starts: return "str_starts";
+    case op::str_ends: return "str_ends";
+    case op::str_contains: return "str_contains";
+    case op::str_replace: return "str_replace";
+    case op::str_repeat: return "str_repeat";
+    case op::chr: return "chr";
+    case op::ord: return "ord";
     case op::assert_value: return "assert";
     }
     return "?";
@@ -185,6 +200,21 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::map_has:
     case op::map_delete:
     case op::map_len:
+    case op::map_clear:
+    case op::map_keys:
+    case op::map_values:
+    case op::map_get_or:
+    case op::iter_keys:
+    case op::str_upper:
+    case op::str_lower:
+    case op::str_trim:
+    case op::str_starts:
+    case op::str_ends:
+    case op::str_contains:
+    case op::str_replace:
+    case op::str_repeat:
+    case op::chr:
+    case op::ord:
     case op::assert_value:
         break;
     case op::push_int:

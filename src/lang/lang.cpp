@@ -376,11 +376,21 @@ private:
     }
 
     bool accept(const char* text) {
-        if (peek().kind != tk::end && peek().text == text) {
-            take();
-            return true;
+        if (peek().kind == tk::end || peek().text != text) {
+            return false;
         }
-        return false;
+        // punctuation must not be matched by a string literal that happens to
+        // contain the same characters, and keywords must be real names
+        bool want_punct = !(std::isalpha(static_cast<unsigned char>(text[0])) ||
+                            text[0] == '_');
+        if (want_punct && peek().kind != tk::punct) {
+            return false;
+        }
+        if (!want_punct && peek().kind != tk::ident) {
+            return false;
+        }
+        take();
+        return true;
     }
 
     const token& expect(const char* text) {
@@ -863,7 +873,17 @@ private:
     // be emitted at the step label instead of before the body
     void for_statement() {
         expect("for");
+        if (peek().kind == tk::ident && peek(1).kind == tk::ident &&
+            peek(1).text == "in") {
+            for_in_statement(false);
+            return;
+        }
         expect("(");
+        if (peek().kind == tk::ident && peek(1).kind == tk::ident &&
+            peek(1).text == "in") {
+            for_in_statement(true);
+            return;
+        }
         push_scope();
         if (!accept(";")) {
             statement();
@@ -898,6 +918,61 @@ private:
             throw lang_error("internal: no output stream", 1, 1);
         }
         *body_ << step_buf.str();
+        emit("jmp " + start);
+        emit_label(end);
+        pop_scope();
+    }
+
+    // for (x in collection) walks lists and strings by index and maps by key
+    // (iter_keys turns a map into a list of its keys first).
+    void for_in_statement(bool parens) {
+        push_scope();
+        const token& var = peek();
+        if (var.kind != tk::ident) {
+            fail("expected loop variable", var);
+        }
+        take();
+        expect("in");
+        expr();
+        if (parens) {
+            expect(")");
+        }
+        std::uint16_t coll = temp_slot();
+        emit("store_local " + std::to_string(coll));
+        emit("load_local " + std::to_string(coll));
+        emit("iter_keys");
+        emit("store_local " + std::to_string(coll));
+
+        std::uint16_t index = temp_slot();
+        emit("push 0");
+        emit("store_local " + std::to_string(index));
+
+        std::uint16_t slot = slot_count_++;
+        declare_local(var.text, slot, var);
+
+        std::string start = label("forin_test");
+        std::string step = label("forin_step");
+        std::string end = label("forin_end");
+        emit_label(start);
+        emit("load_local " + std::to_string(index));
+        emit("load_local " + std::to_string(coll));
+        emit("len");
+        emit("lt");
+        emit("jz " + end);
+        emit("load_local " + std::to_string(coll));
+        emit("load_local " + std::to_string(index));
+        emit("load_index");
+        emit("store_local " + std::to_string(slot));
+
+        loops_.push_back({end, step});
+        scoped_statement();
+        loops_.pop_back();
+
+        emit_label(step);
+        emit("load_local " + std::to_string(index));
+        emit("push 1");
+        emit("add");
+        emit("store_local " + std::to_string(index));
         emit("jmp " + start);
         emit_label(end);
         pop_scope();
@@ -1152,6 +1227,20 @@ private:
         if (name == "has") { need(2); emit("map_has"); return; }
         if (name == "del") { need(2); emit("map_delete"); return; }
         if (name == "maplen") { need(1); emit("map_len"); return; }
+        if (name == "keys") { need(1); emit("map_keys"); return; }
+        if (name == "values") { need(1); emit("map_values"); return; }
+        if (name == "clear") { need(1); emit("map_clear"); return; }
+        if (name == "getor") { need(3); emit("map_get_or"); return; }
+        if (name == "upper") { need(1); emit("str_upper"); return; }
+        if (name == "lower") { need(1); emit("str_lower"); return; }
+        if (name == "trim") { need(1); emit("str_trim"); return; }
+        if (name == "starts") { need(2); emit("str_starts"); return; }
+        if (name == "ends") { need(2); emit("str_ends"); return; }
+        if (name == "contains") { need(2); emit("str_contains"); return; }
+        if (name == "replace") { need(3); emit("str_replace"); return; }
+        if (name == "repeat") { need(2); emit("str_repeat"); return; }
+        if (name == "chr") { need(1); emit("chr"); return; }
+        if (name == "ord") { need(1); emit("ord"); return; }
         if (name == "str") { need(1); emit("to_string"); return; }
         if (name == "int") { need(1); emit("to_int"); return; }
         if (name == "slice") { need(3); emit("str_slice"); return; }

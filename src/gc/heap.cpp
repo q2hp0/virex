@@ -314,6 +314,16 @@ std::size_t heap::map_len(const object_header* map) const {
     return map->length / 2;
 }
 
+void heap::map_clear(object_header* map) {
+    if (map == nullptr || map->kind != obj_kind::map) {
+        throw allocation_error("not a map");
+    }
+    for (std::uint32_t i = 0; i < map->length; ++i) {
+        map->items[i] = null_value;
+    }
+    map->length = 0;
+}
+
 void heap::collect(const value* stack, std::size_t sp,
                    const value* globals, std::size_t global_count) {
     gray_.clear();

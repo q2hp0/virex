@@ -49,6 +49,10 @@ public:
 
     value run();
     void reset();
+    // initialize the entry frame without running, used by the debugger
+    void start();
+    // execute exactly one bytecode instruction, returns false when the vm stops
+    bool step_once();
     void collect_gc();
 
     program& code() { return program_; }
@@ -59,8 +63,11 @@ public:
     std::vector<frame_info>& frames() { return frames_; }
     jit_engine* jit() { return jit_.get(); }
 
-    // Debugger accessors
-    // breakpoint support would be added here
+    std::uint32_t pc() const { return pc_; }
+    std::size_t sp() const { return state.sp; }
+    const value* stack() const { return state.stack; }
+    bool finished() const { return !running_ || frames_.empty(); }
+    const value& result() const { return result_; }
 
 private:
     void step();
@@ -74,6 +81,7 @@ private:
     void with_gc_void(const std::function<void()>& work);
     value alloc_string(const std::uint8_t* data, std::uint32_t len);
     value alloc_list(std::uint32_t count);
+    value alloc_list_raw(std::uint32_t count);
     value alloc_map();
 
     program& program_;

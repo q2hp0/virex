@@ -1,11 +1,29 @@
 #include "stdlib/builtins.h"
 #include "common/error.h"
 #include "common/value.h"
+#include <cctype>
 #include <cstring>
 #include <limits>
 #include <ostream>
+#include <string_view>
 
 namespace virex {
+
+namespace {
+
+object_header* want_string(const heap& h, value v, std::size_t pc, const char* what) {
+    object_header* o = h.object_of(v);
+    if (o == nullptr || o->kind != obj_kind::string) {
+        throw vm_error(std::string(what) + " expects strings", pc);
+    }
+    return o;
+}
+
+value string_copy(heap& h, const std::string& s) {
+    return make_obj(h.alloc_string(s.data(), s.size()));
+}
+
+}
 
 value builtin_to_string(value v, heap& h, std::size_t pc) {
     if (is_int(v)) {
@@ -281,6 +299,162 @@ value builtin_map_len(value map, const heap& h, std::size_t pc) {
         throw vm_error("maplen expects a map", pc);
     }
     return make_int(static_cast<std::int64_t>(h.map_len(o)));
+}
+
+value builtin_map_clear(value map, heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("clear expects a map", pc);
+    }
+    h.map_clear(o);
+    return map;
+}
+
+value builtin_map_get_or(value map, value key, value fallback,
+                         const heap& h, std::size_t pc) {
+    object_header* o = h.object_of(map);
+    if (o == nullptr || o->kind != obj_kind::map) {
+        throw vm_error("getor expects a map", pc);
+    }
+    value out = null_value;
+    if (!h.map_get(o, key, out)) {
+        return fallback;
+    }
+    return out;
+}
+
+value builtin_str_upper(value s, heap& h, std::size_t pc) {
+    object_header* o = want_string(h, s, pc, "upper");
+    std::string out(string_data(o), o->length);
+    for (char& c : out) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return string_copy(h, out);
+}
+
+value builtin_str_lower(value s, heap& h, std::size_t pc) {
+    object_header* o = want_string(h, s, pc, "lower");
+    std::string out(string_data(o), o->length);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return string_copy(h, out);
+}
+
+value builtin_str_trim(value s, heap& h, std::size_t pc) {
+    object_header* o = want_string(h, s, pc, "trim");
+    const char* data = string_data(o);
+    std::size_t begin = 0;
+    std::size_t end = o->length;
+    while (begin < end && std::isspace(static_cast<unsigned char>(data[begin]))) {
+        ++begin;
+    }
+    while (end > begin && std::isspace(static_cast<unsigned char>(data[end - 1]))) {
+        --end;
+    }
+    return string_copy(h, std::string(data + begin, end - begin));
+}
+
+value builtin_str_starts(value s, value prefix, const heap& h, std::size_t pc) {
+    object_header* os = want_string(h, s, pc, "starts");
+    object_header* op = want_string(h, prefix, pc, "starts");
+    if (op->length > os->length) {
+        return make_bool(false);
+    }
+    return make_bool(std::memcmp(string_data(os), string_data(op), op->length) == 0);
+}
+
+value builtin_str_ends(value s, value suffix, const heap& h, std::size_t pc) {
+    object_header* os = want_string(h, s, pc, "ends");
+    object_header* op = want_string(h, suffix, pc, "ends");
+    if (op->length > os->length) {
+        return make_bool(false);
+    }
+    std::size_t at = static_cast<std::size_t>(os->length) - op->length;
+    return make_bool(std::memcmp(string_data(os) + at, string_data(op), op->length) == 0);
+}
+
+value builtin_str_contains(value s, value needle, const heap& h, std::size_t pc) {
+    object_header* os = want_string(h, s, pc, "contains");
+    object_header* on = want_string(h, needle, pc, "contains");
+    std::string_view hay(string_data(os), os->length);
+    std::string_view sub(string_data(on), on->length);
+    return make_bool(hay.find(sub) != std::string_view::npos);
+}
+
+value builtin_str_replace(value s, value needle, value with,
+                          heap& h, std::size_t pc) {
+    object_header* os = want_string(h, s, pc, "replace");
+    object_header* on = want_string(h, needle, pc, "replace");
+    object_header* ow = want_string(h, with, pc, "replace");
+    std::string_view source(string_data(os), os->length);
+    std::string_view from(string_data(on), on->length);
+    std::string_view to(string_data(ow), ow->length);
+    if (from.empty()) {
+        return string_copy(h, std::string(source));
+    }
+    std::string out;
+    std::size_t at = 0;
+    while (at < source.size()) {
+        std::size_t hit = source.find(from, at);
+        if (hit == std::string_view::npos) {
+            out.append(source.data() + at, source.size() - at);
+            break;
+        }
+        out.append(source.data() + at, hit - at);
+        out.append(to.data(), to.size());
+        at = hit + from.size();
+        if (out.size() > std::numeric_limits<std::uint32_t>::max()) {
+            throw vm_error("string is too long", pc);
+        }
+    }
+    return string_copy(h, out);
+}
+
+value builtin_str_repeat(value s, value count, heap& h, std::size_t pc) {
+    object_header* os = want_string(h, s, pc, "repeat");
+    if (!is_int(count)) {
+        throw vm_error("repeat count must be an int", pc);
+    }
+    std::int64_t n = int_of(count);
+    if (n < 0) {
+        throw vm_error("repeat count must not be negative", pc);
+    }
+    std::size_t total = static_cast<std::size_t>(os->length) *
+                        static_cast<std::size_t>(n);
+    if (n != 0 && total / static_cast<std::size_t>(n) != os->length) {
+        throw vm_error("string is too long", pc);
+    }
+    if (total > std::numeric_limits<std::uint32_t>::max()) {
+        throw vm_error("string is too long", pc);
+    }
+    std::string out;
+    out.reserve(total);
+    for (std::int64_t i = 0; i < n; ++i) {
+        out.append(string_data(os), os->length);
+    }
+    return string_copy(h, out);
+}
+
+value builtin_chr(value v, heap& h, std::size_t pc) {
+    if (!is_int(v)) {
+        throw vm_error("chr expects an int", pc);
+    }
+    std::int64_t n = int_of(v);
+    if (n < 0 || n > 255) {
+        throw vm_error("chr expects a byte value", pc);
+    }
+    char c = static_cast<char>(n);
+    return make_obj(h.alloc_string(&c, 1));
+}
+
+value builtin_ord(value v, const heap& h, std::size_t pc) {
+    object_header* o = want_string(h, v, pc, "ord");
+    if (o->length == 0) {
+        throw vm_error("ord expects a non empty string", pc);
+    }
+    return make_int(static_cast<std::int64_t>(
+        static_cast<unsigned char>(string_data(o)[0])));
 }
 
 bool value_equal(value a, value b, const heap& h) {

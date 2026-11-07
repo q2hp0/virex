@@ -60,7 +60,7 @@ void vm::reset() {
     profiler_.reset_hits();
 }
 
-value vm::run() {
+void vm::start() {
     reset();
     if (program_.functions.empty()) {
         throw vm_error("no entry function", 0);
@@ -74,6 +74,18 @@ value vm::run() {
         push(null_value);
     }
     running_ = true;
+}
+
+bool vm::step_once() {
+    if (!running_ || frames_.empty()) {
+        return false;
+    }
+    step();
+    return running_ && !frames_.empty();
+}
+
+value vm::run() {
+    start();
 
     while (running_ && !frames_.empty()) {
         int id = profiler_.block_at(pc_);
@@ -420,6 +432,112 @@ void vm::step() {
         push(builtin_map_len(map, heap_, here));
         break;
     }
+    case op::map_clear: {
+        value map = pop();
+        push(builtin_map_clear(map, heap_, here));
+        break;
+    }
+    case op::map_get_or: {
+        value fallback = pop();
+        value key = pop();
+        value map = pop();
+        push(builtin_map_get_or(map, key, fallback, heap_, here));
+        break;
+    }
+    case op::map_keys:
+    case op::map_values: {
+        // the map is left on the stack while the result list is allocated so
+        // a collection kicked off by the allocation keeps it alive
+        value map = peek();
+        object_header* o = heap_.object_of(map);
+        if (o == nullptr || o->kind != obj_kind::map) {
+            throw vm_error("keys/values expect a map", here);
+        }
+        std::uint32_t pairs = o->length / 2;
+        value list = alloc_list_raw(pairs);
+        object_header* lo = heap_.object_of(list);
+        value* dst = list_data(lo);
+        bool want_keys = in.code == op::map_keys;
+        for (std::uint32_t i = 0; i < pairs; ++i) {
+            dst[i] = o->items[2 * i + (want_keys ? 0 : 1)];
+        }
+        pop();
+        push(list);
+        break;
+    }
+    case op::iter_keys: {
+        // a map iterates its keys, lists and strings iterate themselves
+        value container = peek();
+        object_header* o = heap_.object_of(container);
+        if (o != nullptr && o->kind == obj_kind::map) {
+            std::uint32_t pairs = o->length / 2;
+            value list = alloc_list_raw(pairs);
+            object_header* lo = heap_.object_of(list);
+            value* dst = list_data(lo);
+            for (std::uint32_t i = 0; i < pairs; ++i) {
+                dst[i] = o->items[2 * i];
+            }
+            pop();
+            push(list);
+        }
+        break;
+    }
+    case op::str_upper: {
+        value s = pop();
+        push(builtin_str_upper(s, heap_, here));
+        break;
+    }
+    case op::str_lower: {
+        value s = pop();
+        push(builtin_str_lower(s, heap_, here));
+        break;
+    }
+    case op::str_trim: {
+        value s = pop();
+        push(builtin_str_trim(s, heap_, here));
+        break;
+    }
+    case op::str_starts: {
+        value prefix = pop();
+        value s = pop();
+        push(builtin_str_starts(s, prefix, heap_, here));
+        break;
+    }
+    case op::str_ends: {
+        value suffix = pop();
+        value s = pop();
+        push(builtin_str_ends(s, suffix, heap_, here));
+        break;
+    }
+    case op::str_contains: {
+        value needle = pop();
+        value s = pop();
+        push(builtin_str_contains(s, needle, heap_, here));
+        break;
+    }
+    case op::str_replace: {
+        value with = pop();
+        value needle = pop();
+        value s = pop();
+        push(builtin_str_replace(s, needle, with, heap_, here));
+        break;
+    }
+    case op::str_repeat: {
+        value count = pop();
+        value s = pop();
+        push(builtin_str_repeat(s, count, heap_, here));
+        break;
+    }
+    case op::chr: {
+        value v = pop();
+        push(builtin_chr(v, heap_, here));
+        break;
+    }
+    case op::ord: {
+        value v = pop();
+        push(builtin_ord(v, heap_, here));
+        break;
+    }
     case op::assert_value: {
         value v = peek();
         if (!is_int(v) || int_of(v) == 0) {
@@ -563,6 +681,22 @@ value vm::alloc_list(std::uint32_t count) {
     const value* src = state.stack + state.sp - count;
     for (std::uint32_t i = 0; i < count; ++i) {
         items[i] = src[i];
+    }
+    return make_obj(o);
+}
+
+value vm::alloc_list_raw(std::uint32_t count) {
+    maybe_collect();
+    object_header* o = nullptr;
+    try {
+        o = heap_.alloc_list(count, count);
+    } catch (const allocation_error& e) {
+        collect_gc();
+        try {
+            o = heap_.alloc_list(count, count);
+        } catch (const allocation_error&) {
+            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+        }
     }
     return make_obj(o);
 }

@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/virex.dir/link.d CMakeFiles/virex.dir/src/main.cpp.o -o virex  libvirex_core.a

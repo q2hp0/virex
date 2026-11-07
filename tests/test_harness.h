@@ -44,3 +44,5 @@ void test_stdlib();
 void test_gc_stress();
 void test_fuzz();
 void test_maps();
+void test_collections();
+void test_debugger();

@@ -67,6 +67,8 @@ int main() {
         {"gc_stress", test_gc_stress},
         {"fuzz", test_fuzz},
         {"maps", test_maps},
+        {"collections", test_collections},
+        {"debugger", test_debugger},
     };
 
     int failed = 0;

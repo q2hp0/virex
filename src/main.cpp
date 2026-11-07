@@ -5,6 +5,7 @@
 #include "bytecode/stats.h"
 #include "bytecode/verifier.h"
 #include "common/error.h"
+#include "debugger/debugger.h"
 #include "gc/heap.h"
 #include "interpreter/vm.h"
 #include "jit/jit.h"
@@ -28,6 +29,7 @@ void usage() {
         << "  --disasm         dump bytecode and exit\n"
         << "  --check          verify only and exit\n"
         << "  --analyze        print cfg, opcode and peephole report and exit\n"
+        << "  --opt            run the peephole optimizer before executing\n"
         << "  --emit file      write a .vxc module and exit\n"
         << "  --emit-asm file  write disassembly and exit\n"
         << "  --no-jit         interpreter only\n"
@@ -36,6 +38,9 @@ void usage() {
         << "  --heap bytes     heap size (default 4m)\n"
         << "  --gc bytes       gc threshold (default 64k)\n"
         << "  --trace          print jit compilation events\n"
+        << "  --debug          start the bytecode debugger\n"
+        << "  --debug-script f run debugger commands from a file\n"
+        << "  --break pc       set a breakpoint (used with --debug)\n"
         << "  --stats          print run stats\n"
         << "  --version        print version and exit\n";
 }
@@ -81,6 +86,10 @@ int main(int argc, char** argv) {
     bool stats = false;
     bool check_only = false;
     bool analyze = false;
+    bool optimize = false;
+    bool debug = false;
+    std::string debug_script;
+    std::vector<std::uint32_t> breakpoints;
     virex::vm_options options;
     std::size_t heap_size = 4 * 1024 * 1024;
     std::string path;
@@ -102,6 +111,16 @@ int main(int argc, char** argv) {
                 check_only = true;
             } else if (a == "--analyze") {
                 analyze = true;
+            } else if (a == "--opt") {
+                optimize = true;
+            } else if (a == "--debug") {
+                debug = true;
+            } else if (a == "--debug-script") {
+                if (++i >= argc) throw std::runtime_error("--debug-script needs a path");
+                debug_script = argv[i];
+            } else if (a == "--break") {
+                if (++i >= argc) throw std::runtime_error("--break needs a bytecode offset");
+                breakpoints.push_back(static_cast<std::uint32_t>(number(argv[i])));
             } else if (a == "--no-jit") {
                 options.jit = false;
             } else if (a == "--trace") {
@@ -164,6 +183,11 @@ int main(int argc, char** argv) {
 
         virex::verify(p, options.stack_limit);
 
+        if (optimize) {
+            virex::optimize_program(p);
+            virex::verify(p, options.stack_limit);
+        }
+
         if (analyze) {
             virex::control_flow_graph cfg = virex::build_cfg(p);
             std::size_t reachable = 0;
@@ -220,6 +244,28 @@ int main(int argc, char** argv) {
         if (check_only) {
             std::cout << "ok: " << path << "\n";
             return 0;
+        }
+
+        if (debug || !debug_script.empty()) {
+            options.jit = false;
+            virex::heap h(heap_size);
+            virex::vm machine(p, h, options);
+            std::ifstream script;
+            std::istream* input = &std::cin;
+            if (!debug_script.empty()) {
+                script.open(debug_script);
+                if (!script) {
+                    std::cerr << "cannot read debug script " << debug_script << "\n";
+                    return 1;
+                }
+                input = &script;
+            }
+            virex::debugger dbg(machine, *input, std::cout,
+                                debug && debug_script.empty());
+            for (std::uint32_t pc : breakpoints) {
+                dbg.add_breakpoint(pc);
+            }
+            return dbg.run();
         }
 
         virex::heap h(heap_size);
