@@ -3,8 +3,8 @@
 #include "bytecode/assembler.h"
 #include "common/error.h"
 #include "common/value.h"
-#include "gc/heap.h"
-#include "gc/object.h"
+#include "gc/heap/heap.h"
+#include "gc/objects/object.h"
 #include "interpreter/vm.h"
 
 #include <cstdint>

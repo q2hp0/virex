@@ -1,7 +1,9 @@
 #pragma once
 
 #include "common/value.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
+#include "stdlib/containers/list/list_builtins.h"
+#include "stdlib/containers/map/map_builtins.h"
 
 #include <cstddef>
 #include <ostream>
@@ -25,19 +27,6 @@ value builtin_to_int(value v, const heap& h, std::size_t pc);
 value builtin_str_concat(value a, value b, heap& h, std::size_t pc);
 value builtin_str_slice(value s, value start, value end, heap& h, std::size_t pc);
 value builtin_str_find(value s, value needle, const heap& h, std::size_t pc);
-
-void builtin_list_push(value list, value v, heap& h, std::size_t pc);
-value builtin_list_pop(value list, heap& h, std::size_t pc);
-void builtin_list_insert(value list, value index, value v, heap& h, std::size_t pc);
-value builtin_list_remove(value list, value index, heap& h, std::size_t pc);
-value builtin_map_get(value map, value key, const heap& h, std::size_t pc);
-value builtin_map_set(value map, value key, value v, heap& h, std::size_t pc);
-value builtin_map_has(value map, value key, const heap& h, std::size_t pc);
-value builtin_map_delete(value map, value key, heap& h, std::size_t pc);
-value builtin_map_len(value map, const heap& h, std::size_t pc);
-value builtin_map_clear(value map, heap& h, std::size_t pc);
-value builtin_map_get_or(value map, value key, value fallback,
-                         const heap& h, std::size_t pc);
 
 value builtin_str_upper(value s, heap& h, std::size_t pc);
 value builtin_str_lower(value s, heap& h, std::size_t pc);

@@ -47,3 +47,6 @@ void test_maps();
 void test_collections();
 void test_debugger();
 void test_modules();
+void test_value_hash();
+void test_map_index();
+void test_map_scale();

@@ -70,6 +70,9 @@ int main() {
         {"collections", test_collections},
         {"debugger", test_debugger},
         {"modules", test_modules},
+        {"value_hash", test_value_hash},
+        {"map_index", test_map_index},
+        {"map_scale", test_map_scale},
     };
 
     int failed = 0;

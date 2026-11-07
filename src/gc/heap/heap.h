@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gc/object.h"
+#include "gc/objects/object.h"
 #include "memory/block_allocator.h"
 
 #include <cstddef>
@@ -32,8 +32,9 @@ public:
     void list_insert(object_header* list, std::size_t index, value v);
     value list_remove(object_header* list, std::size_t index);
 
-    // linear-probe-free, linear-scan map: fine for the small maps this vm
-    // deals with, and keeps the same "growable items buffer" story as lists.
+    // maps keep insertion ordered pairs in the items buffer and use a separate
+    // open addressing index of pair numbers, so lookup, update and delete are
+    // O(1) on average while keys/values iteration stays deterministic.
     bool map_find(const object_header* map, value key, std::size_t& pair_out) const;
     bool map_has(const object_header* map, value key) const;
     bool map_get(const object_header* map, value key, value& out) const;
@@ -61,8 +62,10 @@ private:
     void sweep();
     void add_object(object_header* o);
     value* alloc_items(std::size_t count);
+    std::uint32_t* alloc_map_slots(std::uint32_t count);
     void reserve_items(object_header* o, std::size_t min_capacity);
-    bool key_equal(value a, value b) const;
+    void map_reindex(object_header* map, std::uint32_t slot_count);
+    void map_ensure_index(object_header* map, std::uint32_t extra_pairs);
 
     block_allocator allocator_;
     object_header* objects_ = nullptr;

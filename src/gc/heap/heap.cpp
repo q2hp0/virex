@@ -1,5 +1,6 @@
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 
+#include "collections/map/map_index.h"
 #include "common/error.h"
 
 #include <algorithm>
@@ -39,8 +40,11 @@ object_header* heap::alloc_string(const void* data, std::size_t len) {
     auto* o = new (raw) object_header;
     o->next = nullptr;
     o->items = nullptr;
+    o->map_slots = nullptr;
     o->length = checked_size(len, "string is too large");
     o->capacity = 0;
+    o->map_slot_count = 0;
+    o->map_used = 0;
     o->kind = obj_kind::string;
     o->marked = false;
     o->pad = 0;
@@ -84,8 +88,11 @@ object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     auto* o = new (raw) object_header;
     o->next = nullptr;
     o->items = items;
+    o->map_slots = nullptr;
     o->length = static_cast<std::uint32_t>(len);
     o->capacity = static_cast<std::uint32_t>(capacity);
+    o->map_slot_count = 0;
+    o->map_used = 0;
     o->kind = obj_kind::list;
     o->marked = false;
     o->pad = 0;
@@ -105,8 +112,11 @@ object_header* heap::alloc_map() {
     auto* o = new (raw) object_header;
     o->next = nullptr;
     o->items = nullptr;
+    o->map_slots = nullptr;
     o->length = 0;
     o->capacity = 0;
+    o->map_slot_count = 0;
+    o->map_used = 0;
     o->kind = obj_kind::map;
     o->marked = false;
     o->pad = 0;
@@ -159,169 +169,6 @@ void heap::reserve_items(object_header* o, std::size_t min_capacity) {
     o->items = fresh;
     o->capacity = static_cast<std::uint32_t>(cap);
     bytes_ = bytes_ - old_bytes + new_bytes;
-}
-
-void heap::list_reserve(object_header* list, std::size_t min_capacity) {
-    if (list == nullptr || list->kind != obj_kind::list) {
-        throw allocation_error("reserve on a non list");
-    }
-    reserve_items(list, min_capacity);
-}
-
-void heap::list_push(object_header* list, value v) {
-    if (list == nullptr || list->kind != obj_kind::list) {
-        throw allocation_error("push on a non list");
-    }
-    if (list->length == list->capacity) {
-        list_reserve(list, static_cast<std::size_t>(list->length) + 1);
-    }
-    list->items[list->length] = v;
-    ++list->length;
-}
-
-value heap::list_pop(object_header* list) {
-    if (list == nullptr || list->kind != obj_kind::list) {
-        throw allocation_error("pop on a non list");
-    }
-    if (list->length == 0) {
-        throw std::out_of_range("pop from an empty list");
-    }
-    --list->length;
-    value v = list->items[list->length];
-    list->items[list->length] = null_value;
-    return v;
-}
-
-void heap::list_insert(object_header* list, std::size_t index, value v) {
-    if (list == nullptr || list->kind != obj_kind::list) {
-        throw allocation_error("insert on a non list");
-    }
-    if (index > list->length) {
-        throw std::out_of_range("insert index out of range");
-    }
-    if (list->length == list->capacity) {
-        list_reserve(list, static_cast<std::size_t>(list->length) + 1);
-    }
-    for (std::size_t i = list->length; i > index; --i) {
-        list->items[i] = list->items[i - 1];
-    }
-    list->items[index] = v;
-    ++list->length;
-}
-
-value heap::list_remove(object_header* list, std::size_t index) {
-    if (list == nullptr || list->kind != obj_kind::list) {
-        throw allocation_error("remove on a non list");
-    }
-    if (index >= list->length) {
-        throw std::out_of_range("remove index out of range");
-    }
-    value v = list->items[index];
-    for (std::size_t i = index + 1; i < list->length; ++i) {
-        list->items[i - 1] = list->items[i];
-    }
-    --list->length;
-    list->items[list->length] = null_value;
-    return v;
-}
-
-bool heap::key_equal(value a, value b) const {
-    if (a == b) {
-        return true;
-    }
-    if (!is_obj(a) || !is_obj(b)) {
-        return false;
-    }
-    object_header* oa = object_of(a);
-    object_header* ob = object_of(b);
-    if (oa == nullptr || ob == nullptr) {
-        return false;
-    }
-    if (oa->kind != obj_kind::string || ob->kind != obj_kind::string) {
-        return false;
-    }
-    if (oa->length != ob->length) {
-        return false;
-    }
-    return std::memcmp(string_data(oa), string_data(ob), oa->length) == 0;
-}
-
-bool heap::map_find(const object_header* map, value key, std::size_t& pair_out) const {
-    if (map == nullptr || map->kind != obj_kind::map) {
-        throw allocation_error("not a map");
-    }
-    std::uint32_t pairs = map->length / 2;
-    for (std::uint32_t i = 0; i < pairs; ++i) {
-        if (key_equal(map->items[2 * i], key)) {
-            pair_out = i;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool heap::map_has(const object_header* map, value key) const {
-    std::size_t idx = 0;
-    return map_find(map, key, idx);
-}
-
-bool heap::map_get(const object_header* map, value key, value& out) const {
-    std::size_t idx = 0;
-    if (!map_find(map, key, idx)) {
-        return false;
-    }
-    out = map->items[2 * idx + 1];
-    return true;
-}
-
-void heap::map_set(object_header* map, value key, value v) {
-    if (map == nullptr || map->kind != obj_kind::map) {
-        throw allocation_error("not a map");
-    }
-    std::size_t idx = 0;
-    if (map_find(map, key, idx)) {
-        map->items[2 * idx + 1] = v;
-        return;
-    }
-    if (map->length + 2 > map->capacity) {
-        reserve_items(map, static_cast<std::size_t>(map->length) + 2);
-    }
-    map->items[map->length] = key;
-    map->items[map->length + 1] = v;
-    map->length += 2;
-}
-
-bool heap::map_delete(object_header* map, value key) {
-    std::size_t idx = 0;
-    if (!map_find(map, key, idx)) {
-        return false;
-    }
-    std::uint32_t last = map->length / 2 - 1;
-    if (idx != last) {
-        map->items[2 * idx] = map->items[2 * last];
-        map->items[2 * idx + 1] = map->items[2 * last + 1];
-    }
-    map->items[2 * last] = null_value;
-    map->items[2 * last + 1] = null_value;
-    map->length -= 2;
-    return true;
-}
-
-std::size_t heap::map_len(const object_header* map) const {
-    if (map == nullptr || map->kind != obj_kind::map) {
-        throw allocation_error("not a map");
-    }
-    return map->length / 2;
-}
-
-void heap::map_clear(object_header* map) {
-    if (map == nullptr || map->kind != obj_kind::map) {
-        throw allocation_error("not a map");
-    }
-    for (std::uint32_t i = 0; i < map->length; ++i) {
-        map->items[i] = null_value;
-    }
-    map->length = 0;
 }
 
 void heap::collect(const value* stack, std::size_t sp,
@@ -398,6 +245,9 @@ void heap::sweep() {
         if ((o->kind == obj_kind::list || o->kind == obj_kind::map) && o->items != nullptr) {
             allocator_.deallocate(o->items);
         }
+        if (o->kind == obj_kind::map && o->map_slots != nullptr) {
+            allocator_.deallocate(o->map_slots);
+        }
         allocator_.deallocate(o);
     }
     last_freed_ = freed;
@@ -418,7 +268,9 @@ bool heap::validate() const {
             return false;
         }
         if (o->kind == obj_kind::string) {
-            if (o->capacity != 0 || o->items != nullptr) {
+            if (o->capacity != 0 || o->items != nullptr ||
+                o->map_slots != nullptr || o->map_slot_count != 0 ||
+                o->map_used != 0) {
                 return false;
             }
             continue;
@@ -442,6 +294,63 @@ bool heap::validate() const {
             }
             if ((reinterpret_cast<std::uintptr_t>(o->items) & 7u) != 0) {
                 return false;
+            }
+        }
+        if (o->kind != obj_kind::map) {
+            if (o->map_slots != nullptr || o->map_slot_count != 0 ||
+                o->map_used != 0) {
+                return false;
+            }
+            continue;
+        }
+
+        const std::uint32_t pairs = o->length / 2;
+        if (o->map_slot_count == 0) {
+            if (pairs != 0 || o->map_slots != nullptr || o->map_used != 0) {
+                return false;
+            }
+            continue;
+        }
+        if (o->map_slots == nullptr || !allocator_.owns(o->map_slots)) {
+            return false;
+        }
+        if ((reinterpret_cast<std::uintptr_t>(o->map_slots) & 3u) != 0) {
+            return false;
+        }
+        if ((o->map_slot_count & (o->map_slot_count - 1)) != 0 ||
+            o->map_slot_count < 8) {
+            return false;
+        }
+        if (o->map_used > o->map_slot_count) {
+            return false;
+        }
+        std::uint32_t occupied = 0;
+        std::uint32_t tombstones = 0;
+        for (std::uint32_t i = 0; i < o->map_slot_count; ++i) {
+            const std::uint32_t mark = o->map_slots[i];
+            if (mark == map_index::empty) {
+                continue;
+            }
+            if (mark == map_index::tombstone) {
+                ++tombstones;
+                continue;
+            }
+            if (mark - 1 >= pairs) {
+                return false;
+            }
+            ++occupied;
+        }
+        if (occupied != pairs || occupied + tombstones != o->map_used) {
+            return false;
+        }
+        if (pairs != 0) {
+            for (std::uint32_t p = 0; p < pairs; ++p) {
+                map_index::probe_result found = map_index::probe(
+                    o->map_slots, o->map_slot_count, o->items, pairs,
+                    o->items[2 * p], *this);
+                if (!found.found || found.pair != p) {
+                    return false;
+                }
             }
         }
     }

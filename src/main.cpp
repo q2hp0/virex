@@ -6,7 +6,7 @@
 #include "bytecode/verifier.h"
 #include "common/error.h"
 #include "debugger/debugger.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "jit/jit.h"
 #include "lang/lang.h"

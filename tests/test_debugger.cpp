@@ -6,7 +6,7 @@
 #include "debugger/breakpoints.h"
 #include "debugger/debugger.h"
 #include "debugger/watchpoints.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 

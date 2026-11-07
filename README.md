@@ -17,9 +17,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 on linux the only requirements are a C++17 compiler, cmake 3.16 or newer, and
-posix `mmap`/`mprotect`. the build globs `src/*.cpp`, `src/*.c`, and
-`tests/*.cpp`, so dropping a new file into the tree is enough; there is no
-central source list to edit.
+posix `mmap`/`mprotect`. the build globs `src/**/*.cpp`, `src/**/*.c`, and
+`tests/**/*.cpp` recursively, so dropping a new file into any subfolder is
+enough; there is no central source list to edit.
 
 a sanitizer build is useful while changing the vm or the collector:
 
@@ -300,9 +300,12 @@ src/
   interpreter/  vm loop, profiler, jit state layout
   jit/          x86-64 emitter, hot block compiler, length disassembler,
                 machine code buffer, register allocator
-  gc/           object headers and mark-sweep heap
+  gc/objects/   object header, kinds, and payload accessors
+  gc/heap/      mark-sweep heap, list storage, map storage
+  collections/  map key hashing and the open addressing map index
   memory/       mmap shim, first-fit block allocator, executable pages
-  stdlib/       values, strings, lists, printing, string table
+  stdlib/       core values, strings, printing, string table,
+                containers/list and containers/map builtins
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -502,9 +505,9 @@ double frees and frees outside the heap.
 `memory/sys_mem.c` isolates the posix calls.
 
 the heap is a precise, non-moving mark-sweep collector. roots are the live part of
-the vm operand stack plus all global slots. the marker walks lists transitively and
-uses an explicit gray stack, so recursive object graphs do not use the C++ call
-stack. sweep unlinks dead objects from an intrusive list and returns their blocks
+the vm operand stack plus all global slots. the marker walks lists and maps
+transitively and uses an explicit gray stack, so recursive object graphs do not
+use the C++ call stack. sweep unlinks dead objects from an intrusive list and returns their blocks
 to the allocator. `heap::validate()` walks the object list and the allocator to
 check alignment, ownership, and capacity invariants; the tests call it after
 stress runs.
@@ -518,10 +521,22 @@ missing roots.
 lists own a separate growable `value*` buffer. the object header stays at a stable
 address while the buffer may move, which keeps list identity stable for the gc.
 
+maps keep insertion ordered key/value pairs in the same growable buffer and add a
+separate open-addressing index of pair numbers. the index stores numbers, never
+pointers, so growing the pair buffer cannot invalidate it. integer keys and object
+identity use a mixed word hash, strings use fnv-1a over their bytes, and duplicate
+string contents compare equal. the table grows at a 0.7 load factor and deletion
+leaves a tombstone that the next insert can reuse; a rehash rebuilds the table
+from the pair buffer. the index allocation is owned by the heap, counted in
+`live_bytes()`, and freed with the object, so `heap::validate()` can check every
+slot and every pair.
+
 ## supporting modules
 
 - `common/arena.*`: bump allocator with power-of-two alignment, separate from gc
 - `common/hashmap.h`: open-addressed map with safe erase
+- `collections/hash/value_hash.*`: content hashes and key equality for maps
+- `collections/map/map_index.*`: open-addressing index with tombstones
 - `common/checksum.*`: fnv1a and a thread-safe crc32 table
 - `common/ringbuffer.h`, `common/small_vector.h`, `common/bitset.h`
 - `common/json_writer.*`: small json emitter for tooling output
@@ -567,8 +582,9 @@ roots and reclamation, gc stress and heap validation, jit vs interpreter
 equivalence, the high level compiler including for loops, lexical scoping, and
 indexed assignment, the vxc container including version 1 compatibility, the
 stdlib semantics, module linking, import resolution, cycles, private globals,
-diamond dependencies, and dependency first global initialisation, diagnostics,
-and direct execution of a hand-written machine-code page.
+diamond dependencies, and dependency first global initialisation, map hashing,
+index probing, tombstones, large map churn, diagnostics, and direct execution of
+a hand-written machine-code page.
 
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.

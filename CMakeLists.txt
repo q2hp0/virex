@@ -33,11 +33,14 @@ target_compile_options(virex PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
-    file(GLOB VIREX_TEST_SOURCES CONFIGURE_DEPENDS
+    file(GLOB_RECURSE VIREX_TEST_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp
     )
     add_executable(virex_tests ${VIREX_TEST_SOURCES})
     target_link_libraries(virex_tests PRIVATE virex_core)
+    target_include_directories(virex_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    )
     target_compile_options(virex_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME virex_tests COMMAND virex_tests)
 endif()

@@ -1,7 +1,7 @@
 #include "test_harness.h"
 
 #include "common/error.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/module.h"
 #include "module/encoder.h"

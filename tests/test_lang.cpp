@@ -2,7 +2,7 @@
 
 #include "common/error.h"
 #include "common/value.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 

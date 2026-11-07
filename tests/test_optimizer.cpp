@@ -3,7 +3,7 @@
 #include "bytecode/optimizer.h"
 #include "bytecode/assembler.h"
 #include "bytecode/verifier.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include <string>
 

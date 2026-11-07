@@ -1,7 +1,7 @@
 #pragma once
 
 #include "bytecode/program.h"
-#include "gc/heap.h"
+#include "gc/heap/heap.h"
 #include "interpreter/jit_state.h"
 #include "interpreter/profiler.h"
 

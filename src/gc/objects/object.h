@@ -15,12 +15,16 @@ enum class obj_kind : std::uint8_t {
 
 // every heap object starts with this header. strings store their bytes right
 // after it; lists own a separate growable buffer so the object identity stays
-// stable while the backing store moves.
+// stable while the backing store moves. maps keep key/value pairs in that
+// same buffer and add a separate open addressing index of pair numbers.
 struct object_header {
     object_header* next;
     value* items;
+    std::uint32_t* map_slots;
     std::uint32_t length;
     std::uint32_t capacity;
+    std::uint32_t map_slot_count;
+    std::uint32_t map_used;
     obj_kind kind;
     bool marked;
     std::uint16_t pad;
@@ -61,8 +65,13 @@ inline std::size_t object_bytes(const object_header* o) {
     if (o->kind == obj_kind::string) {
         return sizeof(object_header) + static_cast<std::size_t>(o->length) + 1;
     }
-    return sizeof(object_header) +
-           static_cast<std::size_t>(o->capacity) * sizeof(value);
+    std::size_t bytes = sizeof(object_header) +
+                        static_cast<std::size_t>(o->capacity) * sizeof(value);
+    if (o->kind == obj_kind::map) {
+        bytes += static_cast<std::size_t>(o->map_slot_count) *
+                 sizeof(std::uint32_t);
+    }
+    return bytes;
 }
 
 }
