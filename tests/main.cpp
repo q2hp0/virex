@@ -69,6 +69,7 @@ int main() {
         {"maps", test_maps},
         {"collections", test_collections},
         {"debugger", test_debugger},
+        {"modules", test_modules},
     };
 
     int failed = 0;

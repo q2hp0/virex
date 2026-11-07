@@ -184,6 +184,61 @@ indexing is `xs[i]`. assignment through an index works for the plain and
 compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
 index expressions are evaluated once before the store.
 
+## modules and imports
+
+a `.vx` file may import other `.vx` files. each file is compiled as its own
+module and the loader links them into one program before verification.
+
+```virex
+// util.vx
+var calls = 0;
+
+fn track(x) {
+    calls = calls + 1;
+    return x;
+}
+
+fn call_count() {
+    return calls;
+}
+```
+
+```virex
+// main.vx
+import "util.vx";
+
+fn main() {
+    print(track(7));
+    print(call_count());
+    return 0;
+}
+```
+
+rules:
+
+- `import "path";` is a top level statement. a `.vx` suffix is added when the
+  path has no extension
+- paths are resolved relative to the importing file first, then through each
+  `-I dir` / `--include dir` in command line order
+- all top level functions of an imported module are visible to the importer
+- top level globals are private to their module; they cannot be read or written
+  from another file
+- imports are not transitive. if `a` imports `b` and `b` imports `c`, then `a`
+  must import `c` itself to call `c`'s functions
+- the same file is loaded once even when several modules import it, so its
+  globals are shared by every caller in the diamond
+- import cycles are rejected with the path chain
+- initialisers run dependency first. a module may call an imported function
+  while setting up its own globals
+- only the file passed on the command line needs a `main` function. imported
+  files may contain just functions and globals
+- two direct imports that export the same function name are an error
+
+```sh
+./build/virex examples/modules/main.vx
+./build/virex -I examples/modules examples/modules/main.vx
+```
+
 ## debugging
 
 the vm can start without running and then execute one bytecode instruction at
@@ -248,7 +303,7 @@ src/
   gc/           object headers and mark-sweep heap
   memory/       mmap shim, first-fit block allocator, executable pages
   stdlib/       values, strings, lists, printing, string table
-  lang/         .vx lexer, parser, and bytecode compiler
+  lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
   debugger/     bytecode debugger, breakpoints, watchpoints, hexdump,
@@ -489,6 +544,7 @@ address while the buffer may move, which keeps list identity stable for the gc.
 | `examples/sort.vx` | nested for loops and indexed assignment |
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
+| `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
 | `examples/gc_list.vxasm` | list churn, explicit `gc`, nested objects |
@@ -510,8 +566,9 @@ interpreter arithmetic and control flow, recursion, globals, strings, lists, gc
 roots and reclamation, gc stress and heap validation, jit vs interpreter
 equivalence, the high level compiler including for loops, lexical scoping, and
 indexed assignment, the vxc container including version 1 compatibility, the
-stdlib semantics, module linking, diagnostics, and direct execution of a
-hand-written machine-code page.
+stdlib semantics, module linking, import resolution, cycles, private globals,
+diamond dependencies, and dependency first global initialisation, diagnostics,
+and direct execution of a hand-written machine-code page.
 
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.
@@ -528,4 +585,8 @@ to see the jit doing useful work.
 - the collector is stop-the-world and non-moving
 - the heap does not grow beyond its configured size
 - list equality is identity, not structural
+- imports are whole module and by file path; there are no aliases, selective
+  imports, or nested namespaces yet
+- line tables use source line numbers only, so the debugger does not name the
+  file an instruction came from in a multi-module build
 - bytecode offsets, list lengths, and function slots are 32-bit or 16-bit fields

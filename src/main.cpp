@@ -10,6 +10,7 @@
 #include "interpreter/vm.h"
 #include "jit/jit.h"
 #include "lang/lang.h"
+#include "lang/module.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
 #include "stdlib/builtins.h"
@@ -32,6 +33,8 @@ void usage() {
         << "  --opt            run the peephole optimizer before executing\n"
         << "  --emit file      write a .vxc module and exit\n"
         << "  --emit-asm file  write disassembly and exit\n"
+        << "  -I dir           add a module include directory\n"
+        << "  --include dir    add a module include directory\n"
         << "  --no-jit         interpreter only\n"
         << "  --gc-stress      collect on every allocation\n"
         << "  --hot n          block hit threshold (default 32)\n"
@@ -91,6 +94,7 @@ int main(int argc, char** argv) {
     std::string debug_script;
     std::vector<std::uint32_t> breakpoints;
     virex::vm_options options;
+    virex::module_options module_options;
     std::size_t heap_size = 4 * 1024 * 1024;
     std::string path;
     std::string emit_path;
@@ -103,7 +107,7 @@ int main(int argc, char** argv) {
                 usage();
                 return 0;
             } else if (a == "--version") {
-                std::cout << "virex 0.3\n";
+                std::cout << "virex 0.4\n";
                 return 0;
             } else if (a == "--disasm") {
                 dump = true;
@@ -144,6 +148,11 @@ int main(int argc, char** argv) {
             } else if (a == "--emit-asm") {
                 if (++i >= argc) throw std::runtime_error("--emit-asm needs a path");
                 emit_asm_path = argv[i];
+            } else if (a == "-I" || a == "--include") {
+                if (++i >= argc) throw std::runtime_error(a + " needs a directory");
+                module_options.include_dirs.push_back(argv[i]);
+            } else if (a.rfind("-I", 0) == 0 && a.size() > 2) {
+                module_options.include_dirs.push_back(a.substr(2));
             } else if (!a.empty() && a[0] == '-') {
                 throw std::runtime_error("unknown option: " + a);
             } else if (path.empty()) {
@@ -170,15 +179,15 @@ int main(int argc, char** argv) {
                 std::cerr << path << ": module has no function table\n";
                 return 1;
             }
+        } else if (ends_with(path, ".vx")) {
+            p = virex::compile_module_file(path, module_options);
         } else {
             std::string source;
             if (!read_file(path, source)) {
                 std::cerr << "cannot read " << path << "\n";
                 return 1;
             }
-            p = ends_with(path, ".vx")
-                    ? virex::compile_language(source, path)
-                    : virex::assemble(source, path);
+            p = virex::assemble(source, path);
         }
 
         virex::verify(p, options.stack_limit);

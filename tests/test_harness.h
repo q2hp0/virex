@@ -46,3 +46,4 @@ void test_fuzz();
 void test_maps();
 void test_collections();
 void test_debugger();
+void test_modules();

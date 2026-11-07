@@ -2,6 +2,7 @@
 
 #include "bytecode/assembler.h"
 #include "common/error.h"
+#include "lang/module.h"
 
 #include <cctype>
 #include <cerrno>
@@ -283,76 +284,119 @@ struct fn_out {
 
 class parser {
 public:
-    parser(std::vector<token> toks, std::string source_name)
-        : toks_(std::move(toks)), source_name_(std::move(source_name)) {}
-
-    program compile() {
+    parser(std::vector<token> toks, module_unit& unit,
+           const module_compile_context& context)
+        : toks_(std::move(toks)),
+          unit_(unit),
+          source_name_(context.source_name),
+          module_name_(context.module_name),
+          function_prefix_(context.prefix),
+          global_base_(context.global_base),
+          require_main_(context.require_main) {
+        for (const auto& entry : context.visible_functions) {
+            visible_functions_[entry.first] = entry.second;
+        }
+        scan_declarations();
         scan_globals();
         if (has_globals_) {
             init_body_ = std::make_unique<std::ostringstream>();
         }
+    }
 
+    void compile() {
         while (peek().kind != tk::end) {
             if (is_ident("fn")) {
                 parse_function();
             } else if (is_ident("var")) {
                 parse_global();
+            } else if (is_ident("import")) {
+                skip_import();
             } else {
-                fail("expected fn or var", peek());
+                fail("expected fn, var, or import", peek());
             }
         }
 
-        const fn_out* main_fn = nullptr;
-        for (const auto& f : funcs_) {
-            if (f.name == "main") {
-                main_fn = &f;
-                break;
-            }
+        auto main_it = local_functions_.find("main");
+        if (main_it != local_functions_.end()) {
+            unit_.main_function = main_it->second;
         }
-        if (main_fn == nullptr) {
+        if (require_main_ && unit_.main_function.empty()) {
             throw lang_error("missing main function", 1, 1);
         }
 
-        std::ostringstream out;
-        if (has_globals_) {
-            out << ".globals " << global_count_ << "\n";
-        }
-        out << ".name " << escape_string(source_name_) << "\n";
-
-        // entry wrapper runs global initialisers then main
-        out << ".function __vx_entry 0 0\n";
-        if (has_globals_) {
-            out << "    call __vx_init 0\n";
-            out << "    pop\n";
-        }
-        out << "    call main 0\n";
-        out << "    ret\n";
-
+        unit_.module_name = module_name_;
+        unit_.prefix = function_prefix_;
+        unit_.source_name = source_name_;
+        unit_.has_globals = has_globals_;
+        unit_.global_count = global_count_;
+        unit_.init_name = init_name();
+        unit_.init_body = init_body_ ? init_body_->str() : std::string();
+        unit_.functions.clear();
         for (const auto& f : funcs_) {
-            if (f.name == "main") {
-                write_function(out, f);
-            }
+            unit_.functions.push_back(
+                module_unit::function{f.name, f.arity, f.locals, f.body});
         }
-        if (has_globals_) {
-            out << ".function __vx_init 0 0\n";
-            out << init_body_->str();
-            out << "    push_null\n";
-            out << "    ret\n";
-        }
-        for (const auto& f : funcs_) {
-            if (f.name != "main") {
-                write_function(out, f);
-            }
-        }
-
-        program p = assemble(out.str(), source_name_);
-        return p;
     }
 
 private:
-    static void write_function(std::ostringstream& out, const fn_out& f) {
-        out << ".function " << f.name << " " << f.arity << " " << f.locals << "\n";
-        out << f.body;
+    std::string mangle(const std::string& name) const {
+        return function_prefix_.empty() ? name : function_prefix_ + "__" + name;
+    }
+
+    std::string label_prefix() const {
+        return function_prefix_.empty() ? std::string()
+                                        : function_prefix_ + "__";
+    }
+
+    std::string init_name() const {
+        return function_prefix_.empty() ? "__vx_init"
+                                        : function_prefix_ + "__init";
+    }
+
+    // collect function names before parsing so calls may point forward and
+    // cross into imported modules
+    void scan_declarations() {
+        int depth = 0;
+        for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
+                ++depth;
+                continue;
+            }
+            if (t.kind == tk::punct && t.text == "}") {
+                if (depth > 0) {
+                    --depth;
+                }
+                continue;
+            }
+            if (depth != 0 || t.kind != tk::ident) {
+                continue;
+            }
+            if (t.text == "fn" && toks_[i + 1].kind == tk::ident) {
+                local_functions_[toks_[i + 1].text] = mangle(toks_[i + 1].text);
+            }
+        }
+    }
+
+    void skip_import() {
+        take();
+        if (peek().kind != tk::string) {
+            fail("expected an import path", peek());
+        }
+        take();
+        expect(";");
+    }
+
+    std::string function_target(const std::string& name, const token& where) {
+        auto local = local_functions_.find(name);
+        if (local != local_functions_.end()) {
+            return local->second;
+        }
+        auto imported = visible_functions_.find(name);
+        if (imported != visible_functions_.end()) {
+            return imported->second;
+        }
+        fail("unknown function: " + name, where);
     }
 
     const token& peek(std::size_t ahead = 0) const {
@@ -412,15 +456,20 @@ private:
     void scan_globals() {
         int depth = 0;
         for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
-            if (toks_[i].text == "{") {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
                 ++depth;
-            } else if (toks_[i].text == "}") {
-                --depth;
-            } else if (depth == 0 && toks_[i].kind == tk::ident &&
-                       toks_[i].text == "var" && toks_[i + 1].kind == tk::ident) {
+            } else if (t.kind == tk::punct && t.text == "}") {
+                if (depth > 0) {
+                    --depth;
+                }
+            } else if (depth == 0 && t.kind == tk::ident &&
+                       t.text == "var" && toks_[i + 1].kind == tk::ident) {
                 const std::string& name = toks_[i + 1].text;
                 if (globals_.count(name) == 0) {
-                    globals_[name] = global_count_++;
+                    globals_[name] = static_cast<std::uint16_t>(
+                        global_base_ + global_count_);
+                    ++global_count_;
                     has_globals_ = true;
                 }
             }
@@ -449,7 +498,7 @@ private:
         locals_.clear();
         slot_count_ = 0;
         arity_ = 0;
-        prefix_ = "__vx_init";
+        prefix_ = init_name();
         loops_.clear();
         expr();
         emit("store_global " + std::to_string(it->second));
@@ -472,7 +521,7 @@ private:
             fail("reserved function name", name);
         }
         for (const auto& f : funcs_) {
-            if (f.name == name.text) {
+            if (f.name == mangle(name.text)) {
                 fail("duplicate function: " + name.text, name);
             }
         }
@@ -492,7 +541,7 @@ private:
         push_scope();
         slot_count_ = 0;
         arity_ = 0;
-        prefix_ = sanitize(name.text);
+        prefix_ = label_prefix() + sanitize(name.text);
         loops_.clear();
 
         expect("(");
@@ -524,7 +573,7 @@ private:
         emit("ret");
 
         fn_out f;
-        f.name = name.text;
+        f.name = mangle(name.text);
         f.arity = arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
         f.body = body->str();
@@ -1300,11 +1349,19 @@ private:
             return;
         }
 
-        emit("call " + name + " " + std::to_string(argc));
+        emit("call " + function_target(name, where) + " " +
+             std::to_string(argc));
     }
 
     std::vector<token> toks_;
+    module_unit& unit_;
     std::string source_name_;
+    std::string module_name_;
+    std::string function_prefix_;
+    std::uint32_t global_base_ = 0;
+    bool require_main_ = false;
+    std::unordered_map<std::string, std::string> local_functions_;
+    std::unordered_map<std::string, std::string> visible_functions_;
     std::size_t pos_ = 0;
     std::size_t label_id_ = 0;
     std::size_t current_line_ = 0;
@@ -1329,8 +1386,100 @@ private:
 }
 
 program compile_language(const std::string& source, const std::string& source_name) {
-    parser p(lex(source), source_name);
-    return p.compile();
+    module_compile_context context;
+    context.source_name = source_name;
+    context.require_main = true;
+    module_unit unit = compile_module(source, context);
+    return link_module_units({std::move(unit)}, 0, source_name);
+}
+
+module_decls scan_module(const std::string& source) {
+    std::vector<token> toks = lex(source);
+    module_decls out;
+    int depth = 0;
+    for (std::size_t i = 0; i + 1 < toks.size(); ++i) {
+        const token& t = toks[i];
+        if (t.kind == tk::punct && t.text == "{") {
+            ++depth;
+            continue;
+        }
+        if (t.kind == tk::punct && t.text == "}") {
+            if (depth > 0) {
+                --depth;
+            }
+            continue;
+        }
+        if (depth != 0 || t.kind != tk::ident) {
+            continue;
+        }
+        if (t.text == "import" && toks[i + 1].kind == tk::string) {
+            out.imports.push_back(toks[i + 1].text);
+        } else if (t.text == "fn" && toks[i + 1].kind == tk::ident) {
+            out.functions.push_back(toks[i + 1].text);
+        } else if (t.text == "var" && toks[i + 1].kind == tk::ident) {
+            out.globals.push_back(toks[i + 1].text);
+        }
+    }
+    return out;
+}
+
+module_unit compile_module(const std::string& source,
+                           const module_compile_context& context) {
+    module_unit unit;
+    parser p(lex(source), unit, context);
+    p.compile();
+    return unit;
+}
+
+program link_module_units(std::vector<module_unit> units, std::size_t entry,
+                          const std::string& program_name) {
+    if (entry >= units.size()) {
+        throw lang_error("module entry is out of range", 1, 1);
+    }
+    if (units[entry].main_function.empty()) {
+        throw lang_error("missing main function", 1, 1);
+    }
+
+    std::uint32_t total_globals = 0;
+    for (const auto& unit : units) {
+        total_globals += unit.global_count;
+    }
+
+    std::ostringstream out;
+    if (total_globals != 0) {
+        out << ".globals " << total_globals << "\n";
+    }
+    out << ".name " << escape_string(program_name) << "\n";
+
+    // the wrapper is always the first function, vm::start uses it as entry
+    out << ".function __vx_entry 0 0\n";
+    for (const auto& unit : units) {
+        if (unit.has_globals) {
+            out << "    call " << unit.init_name << " 0\n";
+            out << "    pop\n";
+        }
+    }
+    out << "    call " << units[entry].main_function << " 0\n";
+    out << "    ret\n";
+
+    for (const auto& unit : units) {
+        for (const auto& f : unit.functions) {
+            out << ".function " << f.name << " " << f.arity << " " << f.locals
+                << "\n";
+            out << f.body;
+        }
+    }
+    for (const auto& unit : units) {
+        if (!unit.has_globals) {
+            continue;
+        }
+        out << ".function " << unit.init_name << " 0 0\n";
+        out << unit.init_body;
+        out << "    push_null\n";
+        out << "    ret\n";
+    }
+
+    return assemble(out.str(), program_name);
 }
 
 }
