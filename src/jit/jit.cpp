@@ -335,6 +335,10 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::chr:
         case op::ord:
             return false;
+        case op::throw_value:
+        case op::try_begin:
+        case op::try_end:
+            return false;
         }
         pc += in.size;
     }

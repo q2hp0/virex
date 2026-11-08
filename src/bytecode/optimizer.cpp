@@ -110,7 +110,7 @@ bool one_pass(program& p, bool& changed) {
 
     std::unordered_set<std::uint32_t> targets;
     for (const auto& in : items) {
-        if (is_branch(in.code)) {
+        if (has_target(in.code)) {
             targets.insert(in.target);
         }
     }
@@ -197,7 +197,7 @@ bool one_pass(program& p, bool& changed) {
         }
 
         moved[a.offset] = static_cast<std::uint32_t>(out.size());
-        if (is_branch(a.code)) {
+        if (has_target(a.code)) {
             fixups.push_back({out.size(), a.target});
         }
         out.insert(out.end(), code.begin() + a.offset,
@@ -312,7 +312,7 @@ bool optimize_code(std::uint8_t* code, std::size_t size) {
         return false;
     }
     for (const auto& in : items) {
-        if (is_branch(in.code)) {
+        if (has_target(in.code)) {
             return false;
         }
     }
@@ -359,7 +359,8 @@ std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {
         std::uint8_t opcode = code[off];
         bool is_terminator = (opcode == static_cast<std::uint8_t>(op::jmp) ||
                              opcode == static_cast<std::uint8_t>(op::ret) ||
-                             opcode == static_cast<std::uint8_t>(op::halt));
+                             opcode == static_cast<std::uint8_t>(op::halt) ||
+                             opcode == static_cast<std::uint8_t>(op::throw_value));
 
         if (is_terminator) {
             count = static_cast<std::size_t>(size) - 1 - off;

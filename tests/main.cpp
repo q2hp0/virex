@@ -73,6 +73,9 @@ int main() {
         {"value_hash", test_value_hash},
         {"map_index", test_map_index},
         {"map_scale", test_map_scale},
+        {"handler_stack", test_handler_stack},
+        {"bytecode_exceptions", test_bytecode_exceptions},
+        {"lang_exceptions", test_lang_exceptions},
     };
 
     int failed = 0;

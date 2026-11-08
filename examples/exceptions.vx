@@ -1,0 +1,56 @@
+// exceptions: throw, try/catch, unwinding across calls, and loop cleanup
+
+fn parse_positive(n) {
+    if (n < 0) {
+        throw "negative: " + str(n);
+    }
+    if (n == 0) {
+        throw "zero is not positive";
+    }
+    return n;
+}
+
+fn safe_parse(n) {
+    // a throw inside a called function unwinds back to this handler
+    return parse_positive(n);
+}
+
+fn main() {
+    let total = 0;
+    let i = -2;
+    while (i < 3) {
+        try {
+            total += safe_parse(i);
+        } catch (e) {
+            print("skipped " + str(i) + " (" + str(e) + ")");
+        }
+        i += 1;
+    }
+
+    // a throw inside a catch is caught by the enclosing try
+    try {
+        try {
+            throw 10;
+        } catch (e) {
+            throw e * 2;
+        }
+    } catch (outer) {
+        total += outer;
+    }
+
+    // break out of a loop from inside a try body; the handler is cleaned up
+    let j = 0;
+    while (true) {
+        try {
+            if (j == 2) {
+                break;
+            }
+            total += j;
+        } catch {
+            total = -1;
+        }
+        j += 1;
+    }
+
+    print("total " + str(total));
+}

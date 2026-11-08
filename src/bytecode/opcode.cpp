@@ -110,6 +110,9 @@ const char* op_name(op code) {
     case op::chr: return "chr";
     case op::ord: return "ord";
     case op::assert_value: return "assert";
+    case op::throw_value: return "throw";
+    case op::try_begin: return "try_begin";
+    case op::try_end: return "try_end";
     }
     return "?";
 }
@@ -118,8 +121,13 @@ bool is_branch(op code) {
     return code == op::jmp || code == op::jz || code == op::jnz;
 }
 
+bool has_target(op code) {
+    return is_branch(code) || code == op::try_begin;
+}
+
 bool ends_block(op code) {
-    return is_branch(code) || code == op::call || code == op::ret || code == op::halt;
+    return is_branch(code) || code == op::call || code == op::ret ||
+           code == op::halt || code == op::throw_value;
 }
 
 instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset) {
@@ -216,6 +224,8 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::chr:
     case op::ord:
     case op::assert_value:
+    case op::throw_value:
+    case op::try_end:
         break;
     case op::push_int:
         need(at, 8, size);
@@ -238,6 +248,7 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::jmp:
     case op::jz:
     case op::jnz:
+    case op::try_begin:
         in.target = u32();
         break;
     case op::call:

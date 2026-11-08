@@ -234,6 +234,18 @@ void verify(program& p, std::size_t stack_limit) {
             case op::jmp:
                 next(in.target, h);
                 continue;
+            case op::try_begin:
+                // the catch label runs with the exception pushed, the normal
+                // path continues with the stack unchanged
+                next(in.target, h + 1);
+                if (pc + in.size >= f.end) {
+                    fail("try falls off function", pc);
+                }
+                next(pc + in.size, h);
+                continue;
+            case op::throw_value:
+                need(1);
+                continue;
             case op::jz:
             case op::jnz:
                 need(1);

@@ -77,6 +77,7 @@ std::string disassemble(const program& p) {
             case op::jmp:
             case op::jz:
             case op::jnz:
+            case op::try_begin:
                 out << " " << in.target;
                 break;
             case op::call:

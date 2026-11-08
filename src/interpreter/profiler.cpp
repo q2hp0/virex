@@ -25,12 +25,15 @@ void profiler::build(const program& p) {
     std::uint32_t pc = 0;
     while (pc < p.code.size()) {
         instruction in = decode(p.code.data(), p.code.size(), pc);
-        if (is_branch(in.code)) {
+        if (has_target(in.code)) {
             if (in.target < leader.size()) {
                 leader[in.target] = 1;
             }
-        }
-        if (ends_block(in.code)) {
+            std::uint32_t after = pc + in.size;
+            if (after < leader.size()) {
+                leader[after] = 1;
+            }
+        } else if (ends_block(in.code)) {
             std::uint32_t after = pc + in.size;
             if (after < leader.size()) {
                 leader[after] = 1;

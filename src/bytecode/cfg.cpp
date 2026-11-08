@@ -61,7 +61,7 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
     }
     for (std::size_t i = 0; i < ins.size(); ++i) {
         const decoded& in = ins[i];
-        if (is_branch(in.code)) {
+        if (has_target(in.code)) {
             if (offsets.count(in.target)) {
                 leader_set.insert(in.target);
             }
@@ -122,6 +122,10 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
 
         if (tail->code == op::jmp) {
             add_edge(b, index_of(tail->target));
+        } else if (tail->code == op::try_begin) {
+            // normal flow reaches the next block, an exception reaches the catch
+            add_edge(b, index_of(tail->target));
+            add_edge(b, index_of(cfg.blocks[b].end));
         } else if (tail->code == op::jz || tail->code == op::jnz) {
             add_edge(b, index_of(tail->target));
             add_edge(b, index_of(cfg.blocks[b].end));

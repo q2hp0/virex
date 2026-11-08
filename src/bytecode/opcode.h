@@ -79,6 +79,9 @@ enum class op : std::uint8_t {
     chr,
     ord,
     assert_value,
+    throw_value,
+    try_begin,
+    try_end,
 };
 
 struct instruction {
@@ -97,6 +100,9 @@ struct instruction {
 
 const char* op_name(op code);
 bool is_branch(op code);
+// true when the instruction carries a code target that a peephole pass must
+// relocate: branches and try_begin
+bool has_target(op code);
 bool ends_block(op code);
 
 instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset);

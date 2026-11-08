@@ -123,6 +123,8 @@ syntax notes:
 - `let name = expr;` and `var name = expr;` inside a function define a local
 - `if (cond) { ... } else if (cond) { ... } else { ... }`
 - `while (cond) { ... }`, plus `break;` and `continue;`
+- `try { ... } catch (e) { ... }` and `try { ... } catch { ... }` catch thrown
+  values; `throw expr;` raises one. see [exceptions](#exceptions)
 - `do { ... } while (cond);` runs the body at least once
 - `for (let i = 0; i < n; i += 1) { ... }` with optional init, condition, and step
 - `for (x in list)` and `for (x in map)` walk values or keys; strings yield byte
@@ -239,6 +241,52 @@ rules:
 ./build/virex -I examples/modules examples/modules/main.vx
 ```
 
+## exceptions
+
+`throw expr;` raises a value. `try { ... } catch (e) { ... }` runs the body
+until it completes or throws. a named catch binds the thrown value to a fresh
+local; a bare `catch { ... }` discards it.
+
+```virex
+fn check(n) {
+    if (n < 0) {
+        throw "negative";
+    }
+    return n;
+}
+
+fn main() {
+    let total = 0;
+    for (let i = -1; i < 3; i += 1) {
+        try {
+            total += check(i);
+        } catch (e) {
+            println("skip: " + e);
+        }
+    }
+    return total;
+}
+```
+
+runtime rules:
+
+- a handler records its catch target, the owning call frame, and the operand
+  stack height at `try_begin`. `try_end` pops it on the normal path
+- `throw` walks the handler stack newest first. handlers owned by callee frames
+  still above the catch frame are discarded, those frames are popped, the
+  operand stack is rewound, and the thrown value is pushed at the catch label
+- a throw inside a catch is caught by the enclosing `try`, so rethrowing is just
+  `throw e;`
+- any value can be thrown: ints, strings, lists, or maps. thrown heap values stay
+  reachable through the operand stack until the catch consumes them
+- `return`, `break`, and `continue` that leave a `try` body emit `try_end` first,
+  so an abandoned handler never captures a later throw
+- only explicit `throw` is caught. division by zero, bad types, assertions, and
+  other vm errors are fatal `vm_error`s
+- an uncaught throw becomes `uncaught exception: <value>` and stops the program
+- blocks that contain `throw`, `try_begin`, or `try_end` run in the interpreter;
+  the jit bails out for them and resumes on the surrounding integer code
+
 ## debugging
 
 the vm can start without running and then execute one bytecode instruction at
@@ -297,7 +345,8 @@ src/
                 ring buffer, small vector, timer, json writer
   bytecode/     opcode table, assembler, disassembler, verifier, cfg,
                 peephole optimizer, opcode stats
-  interpreter/  vm loop, profiler, jit state layout
+  interpreter/  vm loop, profiler, jit state layout, exceptions/handler
+                stack and frame unwinding
   jit/          x86-64 emitter, hot block compiler, length disassembler,
                 machine code buffer, register allocator
   gc/objects/   object header, kinds, and payload accessors
@@ -419,6 +468,9 @@ stack effects are written as `before -> after`.
 | `list_insert` | 3 -> 1 | 1 |
 | `list_remove` | 2 -> 1 | 1 |
 | `assert` | 1 -> 1 | 1 |
+| `throw` | 1 -> 0 | 1 |
+| `try_begin label` | 0 -> 0 | 5 |
+| `try_end` | 0 -> 0 | 1 |
 | `halt` | 0 -> 0 | 1 |
 
 `new_list n` consumes `n` values and pushes a list. `load_index` expects a
@@ -426,6 +478,10 @@ container and an index. `store_index` expects a container, an index, and a value
 `call` leaves the return value in place of the arguments. `list_push` keeps the
 list on the stack so calls can chain; `list_insert` likewise drops the value and
 the index but leaves the list.
+
+`try_begin` pushes a handler that jumps to its label with the exception on the
+stack; `try_end` removes it on the normal path. `throw` consumes a value and
+unwinds to the newest live handler, or raises an uncaught error.
 
 bytecode is verified before execution. the verifier decodes every instruction,
 checks function bounds, branch targets, local and global indices, call arity, and
@@ -443,11 +499,16 @@ the vm is a straightforward switch loop over decoded instructions. operands live
 in a fixed-size value stack; frames point into that stack, so arguments and locals
 are ordinary stack slots.
 
-a profiler marks basic block leaders at function entries, branch targets, and
-instructions after branches, calls, returns, and halts. each block counts hits.
-once a block crosses the hot threshold the jit tries to compile it. if compilation
-fails, or the block contains an unsupported instruction, the interpreter keeps
-running that block.
+a profiler marks basic block leaders at function entries, branch targets, try
+handlers, and instructions after branches, calls, returns, throws, and halts.
+each block counts hits. once a block crosses the hot threshold the jit tries to
+compile it. if compilation fails, or the block contains an unsupported
+instruction, the interpreter keeps running that block.
+
+the vm keeps a parallel `handler_stack` for `try` blocks. entries record the
+catch target, owning frame, and operand stack height. returning from a frame
+drops every handler it owned, and `throw` rewinds to the newest handler that is
+still live. see [exceptions](#exceptions).
 
 ## jit
 
@@ -558,6 +619,7 @@ slot and every pair.
 | `examples/loops.vx` | while, break, continue, compound assignment |
 | `examples/sort.vx` | nested for loops and indexed assignment |
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
+| `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -583,8 +645,9 @@ equivalence, the high level compiler including for loops, lexical scoping, and
 indexed assignment, the vxc container including version 1 compatibility, the
 stdlib semantics, module linking, import resolution, cycles, private globals,
 diamond dependencies, and dependency first global initialisation, map hashing,
-index probing, tombstones, large map churn, diagnostics, and direct execution of
-a hand-written machine-code page.
+index probing, tombstones, large map churn, diagnostics, direct execution of a
+hand-written machine-code page, and exception handlers at the stack, bytecode,
+and language level including cross-frame unwinding and loop cleanup.
 
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.

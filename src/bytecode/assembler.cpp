@@ -272,12 +272,17 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         if (m == "gt") in.code = op::gt;
         if (m == "ge") in.code = op::ge;
         if (m == "lnot") in.code = op::lnot;
-    } else if (m == "jmp" || m == "jz" || m == "jnz") {
+    } else if (m == "jmp" || m == "jz" || m == "jnz" || m == "try_begin") {
         strict(2);
         in.label = w[1];
         if (m == "jmp") in.code = op::jmp;
         if (m == "jz") in.code = op::jz;
         if (m == "jnz") in.code = op::jnz;
+        if (m == "try_begin") in.code = op::try_begin;
+    } else if (m == "throw" || m == "try_end") {
+        strict(1);
+        if (m == "throw") in.code = op::throw_value;
+        if (m == "try_end") in.code = op::try_end;
     } else if (m == "call") {
         strict(3);
         in.label = w[1];
@@ -373,6 +378,7 @@ std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     case op::jmp:
     case op::jz:
     case op::jnz:
+    case op::try_begin:
         return 5;
     case op::call: return 5;
     case op::new_list: return 5;
@@ -423,7 +429,8 @@ void encode_instruction(std::vector<std::uint8_t>& code,
         break;
     case op::jmp:
     case op::jz:
-    case op::jnz: {
+    case op::jnz:
+    case op::try_begin: {
         auto it = labels.find(in.label);
         if (it == labels.end()) {
             throw asm_error("unknown label: " + in.label, line);

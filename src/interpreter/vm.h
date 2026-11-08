@@ -2,6 +2,7 @@
 
 #include "bytecode/program.h"
 #include "gc/heap/heap.h"
+#include "interpreter/exceptions/handler_stack.h"
 #include "interpreter/jit_state.h"
 #include "interpreter/profiler.h"
 
@@ -76,6 +77,7 @@ private:
     value peek() const;
     void call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_pc);
     void do_return();
+    void throw_value(value ex, std::uint32_t where);
     void maybe_collect();
     value with_gc(const std::function<value()>& work);
     void with_gc_void(const std::function<void()>& work);
@@ -91,6 +93,7 @@ private:
     std::vector<value> stack_data_;
     std::vector<value> globals_;
     std::vector<frame_info> frames_;
+    handler_stack handlers_;
 
     profiler profiler_;
     std::unique_ptr<jit_engine> jit_;

@@ -50,3 +50,6 @@ void test_modules();
 void test_value_hash();
 void test_map_index();
 void test_map_scale();
+void test_handler_stack();
+void test_bytecode_exceptions();
+void test_lang_exceptions();

@@ -50,6 +50,7 @@ void vm::reset() {
     std::fill(stack_data_.begin(), stack_data_.end(), null_value);
     std::fill(globals_.begin(), globals_.end(), null_value);
     frames_.clear();
+    handlers_.clear();
     state.sp = 0;
     state.frame_base = 0;
     pc_ = 0;
@@ -545,6 +546,23 @@ void vm::step() {
         }
         break;
     }
+    case op::try_begin:
+        handlers_.push(exception_handler{
+            in.target, static_cast<std::uint32_t>(frames_.size() - 1),
+            static_cast<std::size_t>(state.sp)});
+        break;
+    case op::try_end:
+        if (handlers_.empty() ||
+            handlers_.top().frame != frames_.size() - 1) {
+            throw vm_error("try_end without a matching try", here);
+        }
+        handlers_.pop();
+        break;
+    case op::throw_value: {
+        value ex = pop();
+        throw_value(ex, here);
+        break;
+    }
     case op::halt:
         result_ = state.sp > 0 ? peek() : null_value;
         running_ = false;
@@ -599,6 +617,7 @@ void vm::do_return() {
     value r = pop();
     frame_info fr = frames_.back();
     frames_.pop_back();
+    handlers_.drop_from_frame(static_cast<std::uint32_t>(frames_.size()));
     state.sp = fr.base;
     if (frames_.empty()) {
         result_ = r;
@@ -609,6 +628,27 @@ void vm::do_return() {
     push(r);
     pc_ = fr.return_pc;
     state.frame_base = frames_.back().base;
+}
+
+void vm::throw_value(value ex, std::uint32_t where) {
+    // walk the handler stack from the newest entry. a handler in an outer
+    // frame implicitly unwinds every callee above it.
+    while (!handlers_.empty()) {
+        exception_handler h = handlers_.pop_top();
+        if (h.frame >= frames_.size()) {
+            continue;  // stale entry from a frame that already returned
+        }
+        while (frames_.size() > static_cast<std::size_t>(h.frame) + 1) {
+            frames_.pop_back();
+        }
+        state.sp = h.sp;
+        state.frame_base = frames_.back().base;
+        push(ex);
+        pc_ = h.target;
+        return;
+    }
+    throw vm_error("uncaught exception: " + format_value(ex, heap_, where),
+                   where);
 }
 
 void vm::maybe_collect() {

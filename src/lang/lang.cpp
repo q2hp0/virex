@@ -533,6 +533,7 @@ private:
         auto saved_arity = arity_;
         auto saved_prefix = prefix_;
         auto saved_loops = loops_;
+        auto saved_try_depth = try_depth_;
 
         auto body = std::make_unique<std::ostringstream>();
         body_ = body.get();
@@ -543,6 +544,7 @@ private:
         arity_ = 0;
         prefix_ = label_prefix() + sanitize(name.text);
         loops_.clear();
+        try_depth_ = 0;
 
         expect("(");
         if (!accept(")")) {
@@ -584,6 +586,7 @@ private:
         arity_ = saved_arity;
         prefix_ = saved_prefix;
         loops_ = saved_loops;
+        try_depth_ = saved_try_depth;
         body_ = saved_body;
         scopes_.clear();
     }
@@ -602,6 +605,15 @@ private:
 
     std::string label(const char* kind) {
         return prefix_ + "__" + kind + std::to_string(++label_id_);
+    }
+
+    // a break or continue that leaves a try body must run its try_end first,
+    // otherwise the handler would stay on the stack after the jump. this only
+    // emits cleanup for the jump and leaves the lexical depth untouched.
+    void emit_try_exits(std::size_t down_to) {
+        for (std::size_t d = try_depth_; d > down_to; --d) {
+            emit("try_end");
+        }
     }
 
     void emit(const std::string& text) {
@@ -649,6 +661,17 @@ private:
             for_statement();
             return;
         }
+        if (is_ident("try")) {
+            try_statement();
+            return;
+        }
+        if (is_ident("throw")) {
+            take();
+            expr();
+            expect(";");
+            emit("throw");
+            return;
+        }
         if (is_ident("return")) {
             take();
             if (accept(";")) {
@@ -657,6 +680,7 @@ private:
                 expr();
                 expect(";");
             }
+            emit_try_exits(0);
             emit("ret");
             return;
         }
@@ -666,7 +690,8 @@ private:
             if (loops_.empty()) {
                 fail("break outside a loop", peek());
             }
-            emit("jmp " + loops_.back().first);
+            emit_try_exits(loops_.back().try_depth);
+            emit("jmp " + loops_.back().break_label);
             return;
         }
         if (is_ident("continue")) {
@@ -675,7 +700,8 @@ private:
             if (loops_.empty()) {
                 fail("continue outside a loop", peek());
             }
-            emit("jmp " + loops_.back().second);
+            emit_try_exits(loops_.back().try_depth);
+            emit("jmp " + loops_.back().continue_label);
             return;
         }
         if (is_ident("assert") && peek(1).text != "(") {
@@ -912,6 +938,45 @@ private:
         }
     }
 
+    // try { ... } catch (e) { ... }
+    // the exception value arrives on the operand stack at the catch label, so a
+    // named catch stores it into a fresh local and a bare catch drops it.
+    void try_statement() {
+        expect("try");
+        std::string handler = label("catch");
+        std::string end = label("try_end");
+        emit("try_begin " + handler);
+        ++try_depth_;
+        scoped_statement();
+        --try_depth_;
+        emit("try_end");
+        emit("jmp " + end);
+        emit_label(handler);
+        expect("catch");
+        push_scope();
+        bool bound = false;
+        if (accept("(")) {
+            if (!accept(")")) {
+                const token& name = peek();
+                if (name.kind != tk::ident) {
+                    fail("expected catch variable", name);
+                }
+                std::uint16_t slot = slot_count_++;
+                declare_local(name.text, slot, name);
+                take();
+                expect(")");
+                emit("store_local " + std::to_string(slot));
+                bound = true;
+            }
+        }
+        if (!bound) {
+            emit("pop");
+        }
+        scoped_statement();
+        pop_scope();
+        emit_label(end);
+    }
+
     void while_statement() {
         expect("while");
         std::string start = label("loop");
@@ -921,7 +986,7 @@ private:
         expr();
         expect(")");
         emit("jz " + end);
-        loops_.push_back({end, start});
+        loops_.push_back({end, start, try_depth_});
         scoped_statement();
         loops_.pop_back();
         emit("jmp " + start);
@@ -935,7 +1000,7 @@ private:
         std::string test = label("dotest");
         std::string end = label("enddo");
         emit_label(start);
-        loops_.push_back({end, test});
+        loops_.push_back({end, test, try_depth_});
         scoped_statement();
         loops_.pop_back();
         emit_label(test);
@@ -988,7 +1053,7 @@ private:
             expect(")");
         }
 
-        loops_.push_back({end, step});
+        loops_.push_back({end, step, try_depth_});
         scoped_statement();
         loops_.pop_back();
 
@@ -1043,7 +1108,7 @@ private:
         emit("load_index");
         emit("store_local " + std::to_string(slot));
 
-        loops_.push_back({end, step});
+        loops_.push_back({end, step, try_depth_});
         scoped_statement();
         loops_.pop_back();
 
@@ -1380,7 +1445,13 @@ private:
     std::uint16_t slot_count_ = 0;
     std::uint16_t arity_ = 0;
     std::string prefix_;
-    std::vector<std::pair<std::string, std::string>> loops_;
+    struct loop_scope {
+        std::string break_label;
+        std::string continue_label;
+        std::size_t try_depth = 0;
+    };
+    std::vector<loop_scope> loops_;
+    std::size_t try_depth_ = 0;
 };
 
 }
