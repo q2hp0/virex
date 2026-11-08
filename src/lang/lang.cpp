@@ -6,6 +6,7 @@
 
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,8 @@ struct token {
     tk kind = tk::end;
     std::string text;
     std::int64_t number = 0;
+    double real = 0.0;
+    bool is_real = false;
     std::size_t line = 1;
     std::size_t column = 1;
 };
@@ -76,6 +79,7 @@ std::vector<token> lex(const std::string& src) {
 
         if (std::isdigit(c)) {
             std::size_t start = i;
+            bool is_real = false;
             if (c == '0' && i + 1 < src.size() &&
                 (src[i + 1] == 'x' || src[i + 1] == 'X')) {
                 advance();
@@ -91,8 +95,46 @@ std::vector<token> lex(const std::string& src) {
                 while (i < src.size() && std::isdigit(static_cast<unsigned char>(src[i]))) {
                     advance();
                 }
+                // a dot or exponent turns the run into a real literal
+                if (i + 1 < src.size() && src[i] == '.' &&
+                    std::isdigit(static_cast<unsigned char>(src[i + 1]))) {
+                    is_real = true;
+                    advance();
+                    while (i < src.size() && std::isdigit(static_cast<unsigned char>(src[i]))) {
+                        advance();
+                    }
+                }
+                if (i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
+                    advance();
+                    if (i < src.size() && (src[i] == '+' || src[i] == '-')) {
+                        advance();
+                    }
+                    std::size_t digits = i;
+                    while (i < src.size() && std::isdigit(static_cast<unsigned char>(src[i]))) {
+                        advance();
+                    }
+                    if (i == digits) {
+                        throw lang_error("bad real exponent", t.line, t.column);
+                    }
+                    is_real = true;
+                }
             }
             std::string text = src.substr(start, i - start);
+            if (is_real) {
+                errno = 0;
+                char* stop = nullptr;
+                double d = std::strtod(text.c_str(), &stop);
+                if (errno == ERANGE || stop == nullptr || *stop != '\0' ||
+                    !std::isfinite(d)) {
+                    throw lang_error("real literal out of range", t.line, t.column);
+                }
+                t.kind = tk::number;
+                t.is_real = true;
+                t.real = d;
+                t.text = text;
+                out.push_back(std::move(t));
+                continue;
+            }
             errno = 0;
             char* stop = nullptr;
             long long v = std::strtoll(text.c_str(), &stop, 0);
@@ -1297,7 +1339,11 @@ private:
         const token& t = peek();
         if (t.kind == tk::number) {
             take();
-            emit("push " + std::to_string(t.number));
+            if (t.is_real) {
+                emit("push_real " + t.text);
+            } else {
+                emit("push " + std::to_string(t.number));
+            }
             return;
         }
         if (t.kind == tk::string) {
@@ -1405,6 +1451,15 @@ private:
         if (name == "ord") { need(1); emit("ord"); return; }
         if (name == "str") { need(1); emit("to_string"); return; }
         if (name == "int") { need(1); emit("to_int"); return; }
+        if (name == "float") { need(1); emit("to_real"); return; }
+        if (name == "sqrt") { need(1); emit("sqrt"); return; }
+        if (name == "pow") { need(2); emit("pow"); return; }
+        if (name == "abs") { need(1); emit("abs"); return; }
+        if (name == "min") { need(2); emit("min"); return; }
+        if (name == "max") { need(2); emit("max"); return; }
+        if (name == "floor") { need(1); emit("floor"); return; }
+        if (name == "ceil") { need(1); emit("ceil"); return; }
+        if (name == "round") { need(1); emit("round"); return; }
         if (name == "slice") { need(3); emit("str_slice"); return; }
         if (name == "find") { need(2); emit("str_find"); return; }
         if (name == "gc") { need(0); emit("gc"); emit("push_null"); return; }

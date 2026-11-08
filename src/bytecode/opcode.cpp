@@ -113,6 +113,16 @@ const char* op_name(op code) {
     case op::throw_value: return "throw";
     case op::try_begin: return "try_begin";
     case op::try_end: return "try_end";
+    case op::push_real: return "push_real";
+    case op::to_real: return "to_real";
+    case op::math_sqrt: return "sqrt";
+    case op::math_pow: return "pow";
+    case op::math_abs: return "abs";
+    case op::math_min: return "min";
+    case op::math_max: return "max";
+    case op::math_floor: return "floor";
+    case op::math_ceil: return "ceil";
+    case op::math_round: return "round";
     }
     return "?";
 }
@@ -226,8 +236,22 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::assert_value:
     case op::throw_value:
     case op::try_end:
+    case op::to_real:
+    case op::math_sqrt:
+    case op::math_pow:
+    case op::math_abs:
+    case op::math_min:
+    case op::math_max:
+    case op::math_floor:
+    case op::math_ceil:
+    case op::math_round:
         break;
     case op::push_int:
+        need(at, 8, size);
+        in.imm = static_cast<std::int64_t>(read_u64(code + at));
+        at += 8;
+        break;
+    case op::push_real:
         need(at, 8, size);
         in.imm = static_cast<std::int64_t>(read_u64(code + at));
         at += 8;

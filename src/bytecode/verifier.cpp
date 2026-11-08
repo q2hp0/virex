@@ -37,7 +37,17 @@ std::size_t pop_count(op code) {
     case op::chr:
     case op::ord:
     case op::assert_value:
+    case op::to_real:
+    case op::math_sqrt:
+    case op::math_abs:
+    case op::math_floor:
+    case op::math_ceil:
+    case op::math_round:
         return 1;
+    case op::math_pow:
+    case op::math_min:
+    case op::math_max:
+        return 2;
     case op::map_get:
     case op::map_has:
     case op::map_delete:
@@ -121,6 +131,16 @@ std::size_t push_count(op code) {
     case op::str_repeat:
     case op::chr:
     case op::ord:
+    case op::push_real:
+    case op::to_real:
+    case op::math_sqrt:
+    case op::math_pow:
+    case op::math_abs:
+    case op::math_min:
+    case op::math_max:
+    case op::math_floor:
+    case op::math_ceil:
+    case op::math_round:
         return 1;
     case op::add:
     case op::sub:

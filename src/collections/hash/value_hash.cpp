@@ -1,7 +1,9 @@
 #include "collections/hash/value_hash.h"
 
 #include "gc/heap/heap.h"
+#include "stdlib/builtins.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace virex {
@@ -37,28 +39,22 @@ std::uint32_t hash_value(value v) {
     if (o != nullptr && o->kind == obj_kind::string) {
         return hash_bytes(string_data(o), o->length);
     }
+    if (o != nullptr && o->kind == obj_kind::real) {
+        double d = *real_data(o);
+        // integral reals hash like the equal integer, so 1 and 1.0 are one key
+        if (std::isfinite(d) && d == std::floor(d) &&
+            d >= -4611686018427387904.0 && d < 4611686018427387904.0) {
+            return mix64(make_int(static_cast<std::int64_t>(d)));
+        }
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &d, sizeof(bits));
+        return mix64(bits ^ 0x9e3779b97f4a7c15ULL);
+    }
     return mix64(static_cast<std::uint64_t>(v));
 }
 
 bool key_equal(value a, value b, const heap& h) {
-    if (a == b) {
-        return true;
-    }
-    if (!is_obj(a) || !is_obj(b)) {
-        return false;
-    }
-    const object_header* oa = h.object_of(a);
-    const object_header* ob = h.object_of(b);
-    if (oa == nullptr || ob == nullptr) {
-        return false;
-    }
-    if (oa->kind != obj_kind::string || ob->kind != obj_kind::string) {
-        return false;
-    }
-    if (oa->length != ob->length) {
-        return false;
-    }
-    return std::memcmp(string_data(oa), string_data(ob), oa->length) == 0;
+    return value_equal(a, b, h);
 }
 
 } // namespace virex

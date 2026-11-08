@@ -76,6 +76,9 @@ int main() {
         {"handler_stack", test_handler_stack},
         {"bytecode_exceptions", test_bytecode_exceptions},
         {"lang_exceptions", test_lang_exceptions},
+        {"numeric_ops", test_numeric_ops},
+        {"bytecode_floats", test_bytecode_floats},
+        {"lang_floats", test_lang_floats},
     };
 
     int failed = 0;

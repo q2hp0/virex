@@ -308,8 +308,7 @@ void test_jit() {
     require(gj.jit_blocks > 0, "global block used jit");
     require(gj.compiles > 0, "global block compiled");
 
-    // -2^62 / -1 would fault the cpu (idiv overflow) even though the tagged
-    // value fits in 64 bits, the jit must hand that one to the interpreter
+    // -2^62 / -1 would fault the cpu, so both engines reject it
     std::string overflow =
         ".function main 0 3\n"
         "  push 0\n"
@@ -344,9 +343,10 @@ void test_jit() {
         "  load_local 0\n"
         "  ret\n";
 
-    jit_case oi = run_case(overflow, false, 3);
-    jit_case oj = run_case(overflow, true, 3);
-    require_eq(oi.result, oj.result, "idiv overflow differential");
+    // -2^62 / -1 would fault the cpu (idiv overflow). the interpreter raises
+    // an overflow error and the jit bails so both engines agree
+    require(run_fails(overflow, false), "interp rejects integer overflow");
+    require(run_fails(overflow, true), "jit bails on integer overflow");
 
     // divide by zero has to raise the same error from both engines
     std::string divzero =

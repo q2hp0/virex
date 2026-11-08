@@ -53,3 +53,6 @@ void test_map_scale();
 void test_handler_stack();
 void test_bytecode_exceptions();
 void test_lang_exceptions();
+void test_numeric_ops();
+void test_bytecode_floats();
+void test_lang_floats();

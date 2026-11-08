@@ -5,8 +5,10 @@
 #include "common/error.h"
 #include "jit/jit.h"
 #include "stdlib/builtins.h"
+#include "stdlib/numeric/numeric.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -139,6 +141,12 @@ void vm::step() {
     case op::push_int:
         push(make_int(in.imm));
         break;
+    case op::push_real: {
+        double d = 0.0;
+        std::memcpy(&d, &in.imm, sizeof(d));
+        push(with_gc([&] { return make_real_value(heap_, d); }));
+        break;
+    }
     case op::push_null:
         push(null_value);
         break;
@@ -183,40 +191,42 @@ void vm::step() {
         break;
     }
     case op::sub: {
-        value b = pop();
-        value a = pop();
-        push(a - b);
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return numeric_sub(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
         break;
     }
     case op::mul: {
-        value b = pop();
-        value a = pop();
-        std::uint64_t x = a >> 1;
-        std::uint64_t y = b >> 1;
-        push((x * y) << 1);
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return numeric_mul(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
         break;
     }
     case op::div: {
-        std::int64_t b = want_int(pop(), here, "div");
-        std::int64_t a = want_int(pop(), here, "div");
-        if (b == 0) {
-            throw vm_error("division by zero", here);
-        }
-        push(make_int(a / b));
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return numeric_div(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
         break;
     }
     case op::mod: {
-        std::int64_t b = want_int(pop(), here, "mod");
-        std::int64_t a = want_int(pop(), here, "mod");
-        if (b == 0) {
-            throw vm_error("division by zero", here);
-        }
-        push(make_int(a % b));
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] { return numeric_mod(a, b, heap_, here); });
+        state.sp -= 2;
+        push(r);
         break;
     }
     case op::neg: {
-        value a = pop();
-        push(static_cast<value>(0) - a);
+        value a = peek();
+        value r = with_gc([&] { return numeric_neg(a, heap_, here); });
+        --state.sp;
+        push(r);
         break;
     }
     case op::band: {
@@ -268,18 +278,33 @@ void vm::step() {
     case op::ge: {
         value b = pop();
         value a = pop();
-        int c = value_compare(a, b, heap_, here);
         bool r = false;
-        if (in.code == op::lt) r = c < 0;
-        if (in.code == op::le) r = c <= 0;
-        if (in.code == op::gt) r = c > 0;
-        if (in.code == op::ge) r = c >= 0;
+        bool ordered = true;
+        int c = 0;
+        if (is_number_value(a, heap_) && is_number_value(b, heap_)) {
+            number_order o = numeric_compare(a, b, heap_, here);
+            if (o == number_order::unordered) {
+                ordered = false;
+            } else if (o == number_order::less) {
+                c = -1;
+            } else if (o == number_order::greater) {
+                c = 1;
+            }
+        } else {
+            c = value_compare(a, b, heap_, here);
+        }
+        if (ordered) {
+            if (in.code == op::lt) r = c < 0;
+            if (in.code == op::le) r = c <= 0;
+            if (in.code == op::gt) r = c > 0;
+            if (in.code == op::ge) r = c >= 0;
+        }
         push(make_bool(r));
         break;
     }
     case op::lnot: {
         value a = pop();
-        push(make_bool(a == 0));
+        push(make_bool(!value_truthy(a, heap_)));
         break;
     }
     case op::jmp:
@@ -288,7 +313,7 @@ void vm::step() {
     case op::jz:
     case op::jnz: {
         value cond = pop();
-        bool take = (cond == 0);
+        bool take = !value_truthy(cond, heap_);
         if (in.code == op::jnz) {
             take = !take;
         }
@@ -541,7 +566,7 @@ void vm::step() {
     }
     case op::assert_value: {
         value v = peek();
-        if (!is_int(v) || int_of(v) == 0) {
+        if (!value_truthy(v, heap_)) {
             throw vm_error("assertion failed", here);
         }
         break;
@@ -561,6 +586,44 @@ void vm::step() {
     case op::throw_value: {
         value ex = pop();
         throw_value(ex, here);
+        break;
+    }
+    case op::to_real: {
+        value a = peek();
+        value r = with_gc([&] { return builtin_to_real(a, heap_, here); });
+        --state.sp;
+        push(r);
+        break;
+    }
+    case op::math_sqrt:
+    case op::math_abs:
+    case op::math_floor:
+    case op::math_ceil:
+    case op::math_round: {
+        value a = peek();
+        value r = with_gc([&] {
+            if (in.code == op::math_sqrt) return builtin_sqrt(a, heap_, here);
+            if (in.code == op::math_abs) return builtin_abs(a, heap_, here);
+            if (in.code == op::math_floor) return builtin_floor(a, heap_, here);
+            if (in.code == op::math_ceil) return builtin_ceil(a, heap_, here);
+            return builtin_round(a, heap_, here);
+        });
+        --state.sp;
+        push(r);
+        break;
+    }
+    case op::math_pow:
+    case op::math_min:
+    case op::math_max: {
+        value b = peek();
+        value a = state.stack[state.sp - 2];
+        value r = with_gc([&] {
+            if (in.code == op::math_pow) return builtin_pow(a, b, heap_, here);
+            if (in.code == op::math_min) return builtin_min(a, b, heap_, here);
+            return builtin_max(a, b, heap_, here);
+        });
+        state.sp -= 2;
+        push(r);
         break;
     }
     case op::halt:

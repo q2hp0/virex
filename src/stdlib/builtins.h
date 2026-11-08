@@ -4,6 +4,7 @@
 #include "gc/heap/heap.h"
 #include "stdlib/containers/list/list_builtins.h"
 #include "stdlib/containers/map/map_builtins.h"
+#include "stdlib/numeric/numeric.h"
 
 #include <cstddef>
 #include <ostream>
@@ -39,12 +40,5 @@ value builtin_str_replace(value s, value needle, value with,
 value builtin_str_repeat(value s, value count, heap& h, std::size_t pc);
 value builtin_chr(value v, heap& h, std::size_t pc);
 value builtin_ord(value v, const heap& h, std::size_t pc);
-
-value builtin_sqrt(value v, const heap& h, std::size_t pc);
-value builtin_pow(value base, value exp, const heap& h, std::size_t pc);
-value builtin_min(value a, value b, const heap& h, std::size_t pc);
-value builtin_max(value a, value b, const heap& h, std::size_t pc);
-value builtin_abs(value v, const heap& h, std::size_t pc);
-value builtin_random(value /*v*/, const heap& h, std::size_t pc);
 
 }

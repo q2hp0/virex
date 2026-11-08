@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -136,6 +139,17 @@ std::int64_t parse_i64(const std::string& s, std::size_t line) {
     }
 }
 
+std::uint64_t parse_real_bits(const std::string& s, std::size_t line) {
+    char* stop = nullptr;
+    double d = std::strtod(s.c_str(), &stop);
+    if (stop == nullptr || *stop != '\0' || !std::isfinite(d)) {
+        throw asm_error("bad real: " + s, line);
+    }
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &d, sizeof(bits));
+    return bits;
+}
+
 std::uint16_t parse_u16(const std::string& s, std::size_t line) {
     std::uint64_t v = parse_u64(s, line);
     if (v > std::numeric_limits<std::uint16_t>::max()) {
@@ -231,6 +245,10 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(2);
         in.code = op::push_string;
         in.str = parse_string(w[1], line);
+    } else if (m == "push_real") {
+        strict(2);
+        in.code = op::push_real;
+        in.num = parse_real_bits(w[1], line);
     } else if (m == "pop") {
         strict(1);
         in.code = op::pop;
@@ -311,7 +329,8 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(1);
         in.code = op::gc;
     } else if (m == "str_concat" || m == "str_slice" || m == "str_find" ||
-               m == "to_string" || m == "to_int" || m == "list_push" ||
+               m == "to_string" || m == "to_int" || m == "to_real" ||
+               m == "list_push" ||
                m == "list_pop" || m == "list_insert" || m == "list_remove" ||
                m == "new_map" || m == "map_get" || m == "map_set" ||
                m == "map_has" || m == "map_delete" || m == "map_len" ||
@@ -320,13 +339,16 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
                m == "str_upper" || m == "str_lower" || m == "str_trim" ||
                m == "str_starts" || m == "str_ends" || m == "str_contains" ||
                m == "str_replace" || m == "str_repeat" || m == "chr" ||
-               m == "ord" || m == "assert") {
+               m == "ord" || m == "assert" || m == "sqrt" || m == "pow" ||
+               m == "abs" || m == "min" || m == "max" || m == "floor" ||
+               m == "ceil" || m == "round") {
         strict(1);
         if (m == "str_concat") in.code = op::str_concat;
         if (m == "str_slice") in.code = op::str_slice;
         if (m == "str_find") in.code = op::str_find;
         if (m == "to_string") in.code = op::to_string;
         if (m == "to_int") in.code = op::to_int;
+        if (m == "to_real") in.code = op::to_real;
         if (m == "list_push") in.code = op::list_push;
         if (m == "list_pop") in.code = op::list_pop;
         if (m == "list_insert") in.code = op::list_insert;
@@ -353,6 +375,14 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         if (m == "chr") in.code = op::chr;
         if (m == "ord") in.code = op::ord;
         if (m == "assert") in.code = op::assert_value;
+        if (m == "sqrt") in.code = op::math_sqrt;
+        if (m == "pow") in.code = op::math_pow;
+        if (m == "abs") in.code = op::math_abs;
+        if (m == "min") in.code = op::math_min;
+        if (m == "max") in.code = op::math_max;
+        if (m == "floor") in.code = op::math_floor;
+        if (m == "ceil") in.code = op::math_ceil;
+        if (m == "round") in.code = op::math_round;
     } else if (m == "halt") {
         strict(1);
         in.code = op::halt;
@@ -365,6 +395,7 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
 std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     switch (in.code) {
     case op::push_int: return 9;
+    case op::push_real: return 9;
     case op::push_string:
         if (in.str.size() > std::numeric_limits<std::uint32_t>::max()) {
             throw asm_error("string too long", line);
@@ -415,6 +446,9 @@ void encode_instruction(std::vector<std::uint8_t>& code,
     switch (in.code) {
     case op::push_int:
         put_u64(code, at + 1, static_cast<std::uint64_t>(in.imm));
+        break;
+    case op::push_real:
+        put_u64(code, at + 1, in.num);
         break;
     case op::push_string: {
         put_u32(code, at + 1, static_cast<std::uint32_t>(in.str.size()));

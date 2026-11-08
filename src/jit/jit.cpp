@@ -77,6 +77,14 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         e.jcc_label(cc::ne, bail);
     };
 
+    auto guard_top_int = [&](std::uint32_t at) {
+        // real and null values carry the low tag bit, so they bail out
+        e.mov_imm32(reg::r15, at);
+        e.mov_reg_mem(reg::rax, reg::r12, -8);
+        e.test_reg_reg(reg::rax, reg::r11);
+        e.jcc_label(cc::ne, bail);
+    };
+
     std::uint32_t pc = start;
     while (pc < end) {
         instruction in = decode(p.code.data(), p.code.size(), pc);
@@ -91,6 +99,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             if (in.code == op::jmp) {
                 e.mov_imm32(reg::r15, in.target);
             } else {
+                guard_top_int(pc);
                 pop_to(e, reg::rax);
                 e.test_reg_reg(reg::rax, reg::rax);
                 e.mov_imm32(reg::r15, pc + in.size);
@@ -148,12 +157,14 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             push_rax(e);
             break;
         case op::sub:
+            guard_binary_ints(pc);
             pop_to(e, reg::rcx);
             pop_to(e, reg::rax);
             e.sub_reg_reg(reg::rax, reg::rcx);
             push_rax(e);
             break;
         case op::mul:
+            guard_binary_ints(pc);
             pop_to(e, reg::rcx);
             pop_to(e, reg::rax);
             e.sar_imm(reg::rax, 1);
@@ -163,6 +174,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             push_rax(e);
             break;
         case op::neg:
+            guard_top_int(pc);
             pop_to(e, reg::rax);
             e.neg_reg(reg::rax);
             push_rax(e);
@@ -287,6 +299,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             break;
         }
         case op::lnot:
+            guard_top_int(pc);
             pop_to(e, reg::rax);
             e.test_reg_reg(reg::rax, reg::rax);
             e.setcc(cc::eq, reg::rax);
@@ -334,6 +347,16 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::str_repeat:
         case op::chr:
         case op::ord:
+        case op::push_real:
+        case op::to_real:
+        case op::math_sqrt:
+        case op::math_pow:
+        case op::math_abs:
+        case op::math_min:
+        case op::math_max:
+        case op::math_floor:
+        case op::math_ceil:
+        case op::math_round:
             return false;
         case op::throw_value:
         case op::try_begin:

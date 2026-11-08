@@ -11,6 +11,7 @@ enum class obj_kind : std::uint8_t {
     string,
     list,
     map,
+    real,
 };
 
 // every heap object starts with this header. strings store their bytes right
@@ -61,7 +62,22 @@ inline std::uint32_t map_pair_count(const object_header* o) {
     return o->length / 2;
 }
 
+// a real stores one double right after the header. it is boxed so tagged
+// values can keep their cheap int check and the pointer tag stays uniform.
+inline double* real_data(object_header* o) {
+    return reinterpret_cast<double*>(reinterpret_cast<char*>(o) +
+                                     sizeof(object_header));
+}
+
+inline const double* real_data(const object_header* o) {
+    return reinterpret_cast<const double*>(
+        reinterpret_cast<const char*>(o) + sizeof(object_header));
+}
+
 inline std::size_t object_bytes(const object_header* o) {
+    if (o->kind == obj_kind::real) {
+        return sizeof(object_header) + sizeof(double);
+    }
     if (o->kind == obj_kind::string) {
         return sizeof(object_header) + static_cast<std::size_t>(o->length) + 1;
     }

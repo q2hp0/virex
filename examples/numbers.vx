@@ -1,0 +1,38 @@
+// real numbers, promotion, math builtins, and shared map keys
+
+fn average(a, b) {
+    return (a + b) / 2.0;
+}
+
+fn main() {
+    var price = 19.99;
+    var quantity = 3;
+    var total = price * quantity;
+    print("total: " + str(total));
+
+    print("sqrt: " + str(sqrt(144.0)));
+    print("pow: " + str(pow(2.0, 10.0)));
+    print("average: " + str(average(3, 4)));
+
+    var x = 2.9;
+    print("floor: " + str(floor(x)));
+    print("ceil: " + str(ceil(x)));
+    print("round: " + str(round(x)));
+
+    var m = map();
+    set(m, 1, "one");
+    print("lookup through 1.0: " + get(m, 1.0));
+
+    var sum = 0.0;
+    var i = 0;
+    while (i < 5) {
+        sum = sum + 0.5;
+        i = i + 1;
+    }
+    print("sum: " + str(sum));
+
+    if (sum == 2.5) {
+        print("cross type comparison works");
+    }
+    return 0;
+}

@@ -82,6 +82,16 @@ enum class op : std::uint8_t {
     throw_value,
     try_begin,
     try_end,
+    push_real,
+    to_real,
+    math_sqrt,
+    math_pow,
+    math_abs,
+    math_min,
+    math_max,
+    math_floor,
+    math_ceil,
+    math_round,
 };
 
 struct instruction {

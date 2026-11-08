@@ -3,7 +3,11 @@
 #include "bytecode/opcode.h"
 #include "common/error.h"
 
+#include <array>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 
@@ -40,6 +44,24 @@ std::string num(std::uint64_t v) {
     return s.str();
 }
 
+std::string real_text(double d) {
+    if (std::isnan(d)) {
+        return "nan";
+    }
+    if (std::isinf(d)) {
+        return d < 0 ? "-inf" : "inf";
+    }
+    std::array<char, 64> buf{};
+    auto r = std::to_chars(buf.data(), buf.data() + buf.size(), d);
+    std::string out(buf.data(), static_cast<std::size_t>(r.ptr - buf.data()));
+    if (out.find('.') == std::string::npos &&
+        out.find('e') == std::string::npos &&
+        out.find('E') == std::string::npos) {
+        out += ".0";
+    }
+    return out;
+}
+
 }
 
 std::string disassemble(const program& p) {
@@ -65,6 +87,12 @@ std::string disassemble(const program& p) {
             case op::push_int:
                 out << " " << in.imm;
                 break;
+            case op::push_real: {
+                double d = 0.0;
+                std::memcpy(&d, &in.imm, sizeof(d));
+                out << " " << real_text(d);
+                break;
+            }
             case op::push_string:
                 out << " \"" << escape_bytes(in.data, in.data_len) << "\"";
                 break;

@@ -2,6 +2,7 @@
 #include "common/error.h"
 #include "common/value.h"
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <ostream>
@@ -33,7 +34,14 @@ value builtin_to_string(value v, heap& h, std::size_t pc) {
         return make_obj(h.alloc_string("null", 4));
     }
     object_header* o = h.object_of(v);
-    if (o == nullptr || o->kind != obj_kind::string) {
+    if (o == nullptr) {
+        throw vm_error("to_string expects a value", pc);
+    }
+    if (o->kind == obj_kind::real) {
+        std::string text = format_real(*real_data(o));
+        return make_obj(h.alloc_string(text.data(), text.size()));
+    }
+    if (o->kind != obj_kind::string) {
         throw vm_error("to_string expects a value", pc);
     }
     return v;
@@ -47,6 +55,19 @@ value builtin_to_int(value v, const heap& h, std::size_t pc) {
         return make_int(0);
     }
     object_header* o = h.object_of(v);
+    if (o != nullptr && o->kind == obj_kind::real) {
+        double d = *real_data(o);
+        if (!std::isfinite(d)) {
+            throw vm_error("int cannot convert a non finite real", pc);
+        }
+        double t = std::trunc(d);
+        const double min_real = -4611686018427387904.0;
+        const double limit = 4611686018427387904.0;
+        if (t < min_real || t >= limit) {
+            throw vm_error("real is out of int range", pc);
+        }
+        return make_int(static_cast<std::int64_t>(t));
+    }
     if (o == nullptr || o->kind != obj_kind::string) {
         throw vm_error("int expects an int or string", pc);
     }
@@ -88,6 +109,9 @@ value builtin_len(value v, const heap& h, std::size_t pc) {
     }
     if (o->kind == obj_kind::map) {
         return make_int(static_cast<std::int64_t>(o->length / 2));
+    }
+    if (o->kind != obj_kind::string && o->kind != obj_kind::list) {
+        throw vm_error("len expects a string, list or map", pc);
     }
     return make_int(static_cast<std::int64_t>(o->length));
 }
@@ -151,7 +175,10 @@ value builtin_add(value a, value b, heap& h, std::size_t pc) {
             return make_obj(out);
         }
     }
-    throw vm_error("add expects two ints or two strings", pc);
+    if (is_number_value(a, h) && is_number_value(b, h)) {
+        return numeric_add(a, b, h, pc);
+    }
+    throw vm_error("add expects two ints, two reals or two strings", pc);
 }
 
 value builtin_str_concat(value a, value b, heap& h, std::size_t pc) {
@@ -342,6 +369,9 @@ value builtin_ord(value v, const heap& h, std::size_t pc) {
 }
 
 bool value_equal(value a, value b, const heap& h) {
+    if (is_number_value(a, h) && is_number_value(b, h)) {
+        return numeric_equal(a, b, h);
+    }
     if (a == b) {
         return true;
     }
@@ -363,10 +393,12 @@ bool value_equal(value a, value b, const heap& h) {
 }
 
 int value_compare(value a, value b, const heap& h, std::size_t pc) {
-    if (is_int(a) && is_int(b)) {
-        std::int64_t x = int_of(a);
-        std::int64_t y = int_of(b);
-        return x < y ? -1 : (x > y ? 1 : 0);
+    if (is_number_value(a, h) && is_number_value(b, h)) {
+        number_order o = numeric_compare(a, b, h, pc);
+        if (o == number_order::unordered) {
+            return 0;
+        }
+        return o == number_order::less ? -1 : (o == number_order::greater ? 1 : 0);
     }
     if (is_obj(a) && is_obj(b)) {
         object_header* oa = h.object_of(a);
@@ -381,7 +413,7 @@ int value_compare(value a, value b, const heap& h, std::size_t pc) {
             return oa->length < ob->length ? -1 : (oa->length > ob->length ? 1 : 0);
         }
     }
-    throw vm_error("compare expects two ints or two strings", pc);
+    throw vm_error("compare expects two numbers or two strings", pc);
 }
 
 std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
@@ -398,8 +430,10 @@ std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
     if (o == nullptr) {
         return "<bad ref>";
     }
+    if (o->kind == obj_kind::real) {
+        return format_real(*real_data(o));
+    }
     if (o->kind == obj_kind::string) {
-        // Escape special characters: backslash and double quote
         std::string s = std::string(string_data(o), o->length);
         std::string result;
         for (char c : s) {

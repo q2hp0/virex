@@ -77,13 +77,14 @@ options:
 | `--version` | print the version and exit |
 | `--help` | usage |
 
-numbers accept decimal, `0x` hex, and `0` octal prefixes.
+integer literals accept decimal, `0x` hex, and `0` octal prefixes. real literals
+use a dot or an exponent.
 
 ## the .vx language
 
 `.vx` is a small statically slotted language that compiles straight to virex
-bytecode. it has functions, globals, locals, lists, strings, integer arithmetic,
-bitwise operators, and normal control flow.
+bytecode. it has functions, globals, locals, lists, strings, integer and real
+arithmetic, bitwise operators, and normal control flow.
 
 ```virex
 var counter = 0;
@@ -164,7 +165,12 @@ builtins:
 | `insert(list, i, v)` | insert before index `i` |
 | `remove(list, i)` | remove and return the item at index `i` |
 | `str(x)` | convert a value to a string |
-| `int(x)` | parse a string, or convert null/int |
+| `int(x)` | parse a string, or convert null/int/real |
+| `float(x)` | convert an int, null, or numeric string to a real |
+| `sqrt(x)` / `abs(x)` | square root and absolute value |
+| `pow(base, exp)` | real exponentiation |
+| `min(a, b)` / `max(a, b)` | smaller or larger numeric value |
+| `floor(x)` / `ceil(x)` / `round(x)` | nearest integer, returned as an int |
 | `slice(s, start, end)` | substring, end exclusive |
 | `find(s, needle)` | byte index or -1 |
 | `map()` | create an empty map |
@@ -178,13 +184,34 @@ builtins:
 | `replace(s, from, to)` / `repeat(s, n)` | string rewriting |
 | `chr(n)` / `ord(s)` | byte to one character string and back |
 | `gc()` | run a collection |
-| `assert(x)` | fail unless `x` is a nonzero int |
+| `assert(x)` | fail unless `x` is truthy |
 | anything else | call a user function with that name |
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
 compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
 index expressions are evaluated once before the store.
+
+## numbers
+
+integers are exact and 63-bit. reals are IEEE-754 doubles boxed on the heap so
+the tagged value layout stays uniform. a literal containing a dot or an exponent
+is a real: `1.5`, `0.25`, `1e3`, `2.5e-1`.
+
+arithmetic promotes when either operand is a real. `1 + 2.5` is `3.5`,
+`1 / 2` is `0`, and `1 / 2.0` is `0.5`. int/int keeps integer division and
+modulo, while real `%` uses `fmod`. comparisons are numeric across types, so
+`1 == 1.0` is true.
+
+integral reals hash like their integer value, which means `m[1]` and `m[1.0]`
+address the same map entry. `float(x)` converts an int, null, or numeric string;
+`int(x)` truncates a real toward zero. `floor`, `ceil`, and `round` return ints,
+while `sqrt`, `pow`, `abs`, `min`, and `max` keep real results.
+
+`print` always shows a decimal point for integral reals (`2.0`) and formats
+`inf`, `-inf`, and `nan`. zero ints, zero reals, and null are false; every other
+object is true. division by zero raises an error for reals as well as ints, even
+though the underlying type could represent infinity.
 
 ## modules and imports
 
@@ -375,13 +402,15 @@ values are 64-bit words.
 - `null` is `1`
 - object references are `pointer | 1`
 
-that leaves 63-bit signed integers and a cheap `is_int` check. strings and lists
-are heap objects; every object starts with a header containing a link, length,
-kind, and mark bit.
+that leaves 63-bit signed integers and a cheap `is_int` check. strings, lists,
+maps, and reals are heap objects; every object starts with a header containing a
+link, length, kind, and mark bit. a real stores one inline double after that
+header.
 
 strings compare by contents with `==`, `!=`, and the ordering operators. lists
-compare by identity. `int("...")` accepts an optional sign and checks the 63-bit
-range before tagging.
+compare by identity. numbers compare by value across int and real.
+`int("...")` accepts an optional sign and checks the 63-bit range before
+tagging.
 
 ## assembly
 
@@ -434,6 +463,7 @@ stack effects are written as `before -> after`.
 | --- | --- | --- |
 | `nop` | 0 -> 0 | 1 |
 | `push imm` | 0 -> 1 | 9 |
+| `push_real imm` | 0 -> 1 | 9 |
 | `push_null` | 0 -> 1 | 1 |
 | `push_string "s"` | 0 -> 1 | 5 + len |
 | `pop` | 1 -> 0 | 1 |
@@ -463,6 +493,9 @@ stack effects are written as `before -> after`.
 | `str_find` | 2 -> 1 | 1 |
 | `to_string` | 1 -> 1 | 1 |
 | `to_int` | 1 -> 1 | 1 |
+| `to_real` | 1 -> 1 | 1 |
+| `sqrt`, `abs`, `floor`, `ceil`, `round` | 1 -> 1 | 1 |
+| `pow`, `min`, `max` | 2 -> 1 | 1 |
 | `list_push` | 2 -> 1 | 1 |
 | `list_pop` | 1 -> 1 | 1 |
 | `list_insert` | 3 -> 1 | 1 |
@@ -478,6 +511,11 @@ container and an index. `store_index` expects a container, an index, and a value
 `call` leaves the return value in place of the arguments. `list_push` keeps the
 list on the stack so calls can chain; `list_insert` likewise drops the value and
 the index but leaves the list.
+
+`push_real` stores the raw IEEE-754 bits as its immediate. `add`, `sub`, `mul`,
+`div`, `mod`, and `neg` promote to double when either operand is a real.
+`to_real` converts any int or numeric string, and the math instructions mirror
+the builtins of the same name.
 
 `try_begin` pushes a handler that jumps to its label with the exception on the
 stack; `try_end` removes it on the normal path. `throw` consumes a value and
@@ -621,6 +659,7 @@ slot and every pair.
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
 | `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
+| `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
@@ -647,7 +686,10 @@ stdlib semantics, module linking, import resolution, cycles, private globals,
 diamond dependencies, and dependency first global initialisation, map hashing,
 index probing, tombstones, large map churn, diagnostics, direct execution of a
 hand-written machine-code page, and exception handlers at the stack, bytecode,
-and language level including cross-frame unwinding and loop cleanup.
+and language level including cross-frame unwinding and loop cleanup. numeric
+coverage includes real arithmetic and promotion, cross type comparison and
+hashing, math builtins, real map keys, truthiness, and jit fallback for real
+blocks.
 
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.
@@ -658,9 +700,9 @@ to see the jit doing useful work.
 ## limitations
 
 - x86-64 linux (or another posix system with `mmap` and `mprotect`) only
-- no floating point, closures, or user-defined types yet
-- jit support is limited to integer blocks and branches; allocation and calls stay
-  in the interpreter
+- no closures or user-defined types yet
+- jit support is limited to integer blocks and branches; allocation, reals,
+  comparisons, and calls stay in the interpreter
 - the collector is stop-the-world and non-moving
 - the heap does not grow beyond its configured size
 - list equality is identity, not structural

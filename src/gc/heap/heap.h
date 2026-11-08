@@ -19,6 +19,7 @@ public:
     object_header* alloc_list(std::size_t len);
     object_header* alloc_list(std::size_t len, std::size_t capacity);
     object_header* alloc_map();
+    object_header* alloc_real(double value);
 
     void collect(const value* stack, std::size_t sp,
                  const value* globals, std::size_t global_count);

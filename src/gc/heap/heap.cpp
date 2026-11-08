@@ -275,6 +275,14 @@ bool heap::validate() const {
             }
             continue;
         }
+        if (o->kind == obj_kind::real) {
+            if (o->capacity != 0 || o->items != nullptr ||
+                o->map_slots != nullptr || o->map_slot_count != 0 ||
+                o->map_used != 0) {
+                return false;
+            }
+            continue;
+        }
         if (o->kind != obj_kind::list && o->kind != obj_kind::map) {
             return false;
         }
