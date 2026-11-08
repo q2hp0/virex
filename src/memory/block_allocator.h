@@ -5,10 +5,11 @@
 
 namespace virex {
 
-// first fit with coalescing on free
+// first fit with coalescing on free. the arena can reserve more address space
+// than it commits, so the heap grows without moving any live block.
 class block_allocator {
 public:
-    explicit block_allocator(std::size_t bytes);
+    explicit block_allocator(std::size_t bytes, std::size_t max_bytes = 0);
     ~block_allocator();
 
     block_allocator(const block_allocator&) = delete;
@@ -19,6 +20,7 @@ public:
 
     bool owns(const void* ptr) const;
     std::size_t capacity() const { return capacity_; }
+    std::size_t max_capacity() const { return reserved_; }
     std::size_t allocated() const { return used_; }
     std::size_t free_bytes() const;
     std::size_t largest_free() const;
@@ -42,10 +44,11 @@ private:
     void insert_free(block* b);
     void remove_free(block* b);
     void split(block* b, std::size_t want);
+    bool grow_for(std::size_t want);
 
     std::uint8_t* base_ = nullptr;
     std::size_t capacity_ = 0;
-    std::size_t mapped_ = 0;
+    std::size_t reserved_ = 0;
     std::size_t used_ = 0;
     block* free_list_ = nullptr;
 };

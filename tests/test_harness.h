@@ -56,3 +56,6 @@ void test_lang_exceptions();
 void test_numeric_ops();
 void test_bytecode_floats();
 void test_lang_floats();
+void test_lang_records();
+void test_native_stdlib();
+void test_allocator_growth();

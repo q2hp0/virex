@@ -5,12 +5,15 @@
 #include "common/error.h"
 #include "jit/jit.h"
 #include "stdlib/builtins.h"
+#include "stdlib/native/native.h"
 #include "stdlib/numeric/numeric.h"
 
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace virex {
 
@@ -33,6 +36,7 @@ vm::vm(program& p, heap& h, vm_options options)
     if (out_ == nullptr) {
         out_ = &std::cout;
     }
+    heap_.bind_program(&program_);
     verify(program_, options_.stack_limit);
     profiler_.build(program_);
     jit_ = std::make_unique<jit_engine>(program_, profiler_.block_count());
@@ -60,6 +64,8 @@ void vm::reset() {
     result_ = null_value;
     stats_ = run_stats{};
     next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
+    exit_requested_ = false;
+    exit_code_ = 0;
     profiler_.reset_hits();
 }
 
@@ -325,6 +331,55 @@ void vm::step() {
     case op::call:
         call_function(in.fn, in.argc, next);
         break;
+    case op::call_method: {
+        if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
+            throw vm_error("method call is missing arguments", here);
+        }
+        value receiver = state.stack[state.sp - in.argc - 1];
+        object_header* o = heap_.object_of(receiver);
+        if (o == nullptr || o->kind != obj_kind::record) {
+            throw vm_error("method call on a non record", here);
+        }
+        if (o->type_id >= program_.structs.size()) {
+            throw vm_error("record has an unknown type", here);
+        }
+        const struct_info& info = program_.structs[o->type_id];
+        std::uint16_t fn = std::numeric_limits<std::uint16_t>::max();
+        if (in.slot < info.method_index.size()) {
+            fn = info.method_index[in.slot];
+        }
+        if (fn == std::numeric_limits<std::uint16_t>::max()) {
+            std::string name = in.slot < program_.members.size()
+                                   ? program_.members[in.slot]
+                                   : std::to_string(in.slot);
+            throw vm_error("no method " + name + " on " + display_symbol_name(info.name), here);
+        }
+        call_function(fn, static_cast<std::uint16_t>(in.argc + 1), next);
+        break;
+    }
+    case op::call_native: {
+        const native_entry* e = native_by_id(in.slot);
+        if (e == nullptr) {
+            throw vm_error("call to a missing native", here);
+        }
+        if (e->arity != in.argc) {
+            throw vm_error("native argument count mismatch", here);
+        }
+        if (in.argc > state.sp) {
+            throw vm_error("native call is missing arguments", here);
+        }
+        native_context ctx{heap_, here, out_, &options_.program_args};
+        value r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);
+        state.sp -= in.argc;
+        push(r);
+        if (ctx.exit_requested) {
+            exit_requested_ = true;
+            exit_code_ = ctx.exit_code;
+            result_ = null_value;
+            running_ = false;
+        }
+        break;
+    }
     case op::ret:
         do_return();
         break;
@@ -332,6 +387,76 @@ void vm::step() {
         value list = alloc_list(in.count);
         state.sp -= in.count;
         push(list);
+        break;
+    }
+    case op::new_struct: {
+        if (in.slot >= program_.structs.size()) {
+            throw vm_error("new_struct with a missing type", here);
+        }
+        if (in.count > state.sp) {
+            throw vm_error("new_struct is missing fields", here);
+        }
+        const struct_info& info = program_.structs[in.slot];
+        if (info.fields.size() != in.count) {
+            throw vm_error("new_struct field count mismatch", here);
+        }
+        value rec = with_gc([&] {
+            object_header* o = heap_.alloc_record(in.slot, in.count);
+            value* dst = record_data(o);
+            for (std::uint16_t i = 0; i < in.count; ++i) {
+                dst[i] = state.stack[state.sp - in.count + i];
+            }
+            return make_obj(o);
+        });
+        state.sp -= in.count;
+        push(rec);
+        break;
+    }
+    case op::load_field: {
+        value rec = pop();
+        object_header* o = heap_.object_of(rec);
+        if (o == nullptr || o->kind != obj_kind::record) {
+            throw vm_error("field read on a non record", here);
+        }
+        if (o->type_id >= program_.structs.size()) {
+            throw vm_error("record has an unknown type", here);
+        }
+        const struct_info& info = program_.structs[o->type_id];
+        std::uint16_t at = std::numeric_limits<std::uint16_t>::max();
+        if (in.slot < info.field_index.size()) {
+            at = info.field_index[in.slot];
+        }
+        if (at == std::numeric_limits<std::uint16_t>::max() || at >= o->length) {
+            std::string name = in.slot < program_.members.size()
+                                   ? program_.members[in.slot]
+                                   : std::to_string(in.slot);
+            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here);
+        }
+        push(record_data(o)[at]);
+        break;
+    }
+    case op::store_field: {
+        value item = pop();
+        value rec = pop();
+        object_header* o = heap_.object_of(rec);
+        if (o == nullptr || o->kind != obj_kind::record) {
+            throw vm_error("field write on a non record", here);
+        }
+        if (o->type_id >= program_.structs.size()) {
+            throw vm_error("record has an unknown type", here);
+        }
+        const struct_info& info = program_.structs[o->type_id];
+        std::uint16_t at = std::numeric_limits<std::uint16_t>::max();
+        if (in.slot < info.field_index.size()) {
+            at = info.field_index[in.slot];
+        }
+        if (at == std::numeric_limits<std::uint16_t>::max() || at >= o->length) {
+            std::string name = in.slot < program_.members.size()
+                                   ? program_.members[in.slot]
+                                   : std::to_string(in.slot);
+            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here);
+        }
+        record_data(o)[at] = item;
         break;
     }
     case op::load_index: {

@@ -1,0 +1,26 @@
+# native helpers cover files, directories, process arguments, time, and text
+# splitting. they are plain calls, not opcodes, so the parser maps them by name.
+
+fn main() {
+    let path = "/tmp/virex_example_files.txt";
+
+    write_file(path, "delta\nalpha\ncharlie\nbravo\n");
+    print(file_exists(path));
+    print(file_size(path));
+
+    append_file(path, "echo\n");
+    let lines = split(trim(read_file(path)), "\n");
+    sort(lines);
+    print(join(lines, ", "));
+    print(index_of(lines, "charlie"));
+
+    let txt = "one two three";
+    print(split(txt, " "));
+    print(index_of(txt, "two"));
+
+    print(dir_exists("/tmp"));
+    print(time_ms() > 0);
+
+    remove_file(path);
+    print(file_exists(path));
+}

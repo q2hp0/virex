@@ -70,12 +70,17 @@ options:
 | `--no-jit` | interpreter only |
 | `--gc-stress` | collect on every allocation |
 | `--hot n` | block hit threshold before jit compilation, default 32 |
-| `--heap n` | heap size in bytes, default 4m |
+| `--heap n` | initial heap size in bytes, default 4m |
+| `--heap-max n` | maximum heap size in bytes, default 1g; the heap grows up to this |
 | `--gc n` | collection threshold in bytes, default 64k |
 | `--trace` | print jit compilation events |
 | `--stats` | print result, op counts, jit stats, and gc stats |
 | `--version` | print the version and exit |
 | `--help` | usage |
+
+arguments after the source file are passed to the program and are available
+through `args()`. everything after `--` is passed through even when it starts
+with `-`.
 
 integer literals accept decimal, `0x` hex, and `0` octal prefixes. real literals
 use a dot or an exponent.
@@ -120,6 +125,9 @@ fn main() {
 syntax notes:
 
 - `fn name(a, b) { ... }` defines a function; `main` is the entry point
+- `type Name { field, ... }` declares a record; `Name(args)` constructs one with
+  positional fields, `x.field` reads or writes a field, and `x.method(args)`
+  calls a method declared as `fn Name.method(self, ...)`
 - `var name = expr;` at top level defines a global, initialised in source order
 - `let name = expr;` and `var name = expr;` inside a function define a local
 - `if (cond) { ... } else if (cond) { ... } else { ... }`
@@ -185,7 +193,22 @@ builtins:
 | `chr(n)` / `ord(s)` | byte to one character string and back |
 | `gc()` | run a collection |
 | `assert(x)` | fail unless `x` is truthy |
+| `read_file(p)` / `write_file(p, s)` / `append_file(p, s)` | whole file io |
+| `file_exists(p)` / `dir_exists(p)` / `file_size(p)` | filesystem queries |
+| `remove_file(p)` / `list_dir(p)` | delete a file, list a directory sorted |
+| `split(s, sep)` / `join(list, sep)` | split and join text |
+| `sort(list)` / `reverse(list)` | in place list ordering |
+| `index_of(list_or_string, needle)` | first index or -1 |
+| `args()` | program arguments after the source path |
+| `env(name)` | environment variable or null |
+| `time_ms()` / `sleep_ms(n)` | monotonic milliseconds, sleep |
+| `read_line()` | one line from stdin or null at eof |
+| `exit(code)` | stop the vm with an exit status |
 | anything else | call a user function with that name |
+
+record fields and methods are not builtins. `p.x` and `p.method()` are
+instructions, so a user type and a builtin may share a name without ambiguity.
+builtin and native names win over user functions of the same name.
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
@@ -268,6 +291,58 @@ rules:
 ./build/virex -I examples/modules examples/modules/main.vx
 ```
 
+## records and methods
+
+`type` declares a record with a fixed, ordered field list. the constructor takes
+exactly those fields, in order.
+
+```virex
+type Point {
+    x,
+    y,
+}
+
+fn Point.length(self) {
+    return sqrt(float(self.x * self.x + self.y * self.y));
+}
+
+fn Point.shift(self, dx, dy) {
+    self.x += dx;
+    self.y += dy;
+    return self;
+}
+
+fn main() {
+    let p = Point(3, 4);
+    println(p.length());
+    p.x += 10;
+    print(p);
+}
+```
+
+rules:
+
+- fields are read and written with `p.x`; both plain and compound assignment
+  work, including nested paths such as `box.point.x += 1;`
+- a method is `fn Type.name(self, ...)`. `self` is an ordinary first parameter
+  and must be listed explicitly
+- method calls dispatch on the runtime record type through a per-type member
+  table, so two types may define the same method name independently
+- a method may return `self`, which makes chaining work:
+  `p.shift(1, 1).shift(2, 2)`
+- record types and their methods are exported by imports just like functions.
+  a constructor for an imported type uses the imported field list
+- records are gc objects. fields are marked transitively, so linked lists,
+  trees, and cycles are ordinary heap values
+- `print` formats a record as `Type{field: value, ...}`
+- unknown fields and methods are rejected before the program runs; a method
+  call on the wrong type fails at runtime
+- a constructor's argument count must match the declared field count
+
+records are not classes: there is no inheritance, visibility, or per-instance
+method table. that keeps the representation one header, one `value*` field
+buffer, and a `type_id`.
+
 ## exceptions
 
 `throw expr;` raises a value. `try { ... } catch (e) { ... }` runs the body
@@ -339,7 +414,7 @@ source line for the current instruction and the line table is preserved inside
 
 ## module format
 
-`.vxc` and `.vxbc` are the same container. version 3 layout, all integers little
+`.vxc` and `.vxbc` are the same container. version 4 layout, all integers little
 endian:
 
 ```
@@ -351,14 +426,20 @@ per function:
     arity u16 | locals u16 | slots u16
     entry u32 | end u32 | max_stack u32
 line_count u32 | per line: offset u32 | line u32
+member_count u32 | [member_len u32 | bytes]...
+struct_count u32 | per struct:
+    name_len u32 | name bytes
+    field_count u32 | [field_len u32 | bytes]...
+    method_count u32 | [member_id u16 | function_id u16]...
 string_count u32 | [string_len u32 | bytes]...
 name_len u32 | name bytes
 ```
 
-versions 1 and 2 are still readable. version 1 files carry only code, strings,
-and the module name, and load with an empty function table and zero globals.
-version 2 added the function table and global count; version 3 adds the source
-line table used by the debugger. the in-memory `encode_vxc`/`decode_vxc`
+versions 1 through 3 are still readable. version 1 files carry only code,
+strings, and the module name, and load with an empty function table and zero
+globals. version 2 added the function table and global count; version 3 adds the
+source line table used by the debugger; version 4 adds record types, member
+names, and the per-type method index. the in-memory `encode_vxc`/`decode_vxc`
 helpers are used by tests and can be embedded directly.
 
 `module/linker.cpp` combines modules by appending code, rebasing function and
@@ -381,7 +462,8 @@ src/
   collections/  map key hashing and the open addressing map index
   memory/       mmap shim, first-fit block allocator, executable pages
   stdlib/       core values, strings, printing, string table,
-                containers/list and containers/map builtins
+                containers/list and containers/map builtins,
+                native/ (files, process, time, text helpers)
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -390,7 +472,8 @@ src/
   concurrency/  spinlock, channel, thread pool, scheduler
   vm/           value formatting facade
   main.cpp      cli
-tests/          unit and differential tests
+tests/          unit and differential tests, grouped under tests/lang,
+                tests/bytecode, tests/stdlib, tests/memory, and friends
 examples/       .vx and .vxasm programs
 ```
 
@@ -403,9 +486,10 @@ values are 64-bit words.
 - object references are `pointer | 1`
 
 that leaves 63-bit signed integers and a cheap `is_int` check. strings, lists,
-maps, and reals are heap objects; every object starts with a header containing a
-link, length, kind, and mark bit. a real stores one inline double after that
-header.
+maps, reals, and records are heap objects; every object starts with a header
+containing a link, length, kind, mark bit, and a record type id. a real stores
+one inline double after that header. records keep their fields in a separate
+`value*` buffer so the object address stays fixed.
 
 strings compare by contents with `==`, `!=`, and the ordering operators. lists
 compare by identity. numbers compare by value across int and real.
@@ -598,15 +682,18 @@ used by the tooling and tests.
 `memory/block_allocator.cpp` is a first-fit free-list allocator over one `mmap`
 region. blocks carry their own size and free flag, payloads are 16-byte aligned,
 large blocks are split, and adjacent free blocks coalesce on release. it rejects
-double frees and frees outside the heap.
+double frees and frees outside the heap. the arena reserves virtual address
+space up front and commits pages on demand, so it can grow up to `--heap-max`
+without moving a live block.
 
 `memory/exec_mem.cpp` handles page rounding and the W^X transition.
 `memory/sys_mem.c` isolates the posix calls.
 
 the heap is a precise, non-moving mark-sweep collector. roots are the live part of
-the vm operand stack plus all global slots. the marker walks lists and maps
-transitively and uses an explicit gray stack, so recursive object graphs do not
-use the C++ call stack. sweep unlinks dead objects from an intrusive list and returns their blocks
+the vm operand stack plus all global slots. the marker walks lists, maps, and
+record fields transitively and uses an explicit gray stack, so recursive object
+graphs do not use the C++ call stack. sweep unlinks dead objects from an
+intrusive list and returns their blocks
 to the allocator. `heap::validate()` walks the object list and the allocator to
 check alignment, ownership, and capacity invariants; the tests call it after
 stress runs.
@@ -660,6 +747,8 @@ slot and every pair.
 | `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
+| `examples/records.vx` | record types, constructors, methods, chaining, nesting |
+| `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
@@ -689,7 +778,14 @@ hand-written machine-code page, and exception handlers at the stack, bytecode,
 and language level including cross-frame unwinding and loop cleanup. numeric
 coverage includes real arithmetic and promotion, cross type comparison and
 hashing, math builtins, real map keys, truthiness, and jit fallback for real
-blocks.
+blocks. record coverage adds constructors, field reads and compound writes,
+nested field paths, method dispatch, method chaining, records inside collections,
+gc stress over linked records, formatting, constructor arity and duplicate field
+checks, missing methods, and a vxc roundtrip that keeps types and member tables.
+the native suite exercises file io, directory listing, split/join/sort/reverse,
+`index_of`, environment variables, program arguments, clocks, `exit`, and error
+paths. the allocator growth suite checks that a reserved arena commits more pages
+on demand, keeps alignment, and coalesces everything back into one free run.
 
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.
@@ -700,11 +796,14 @@ to see the jit doing useful work.
 ## limitations
 
 - x86-64 linux (or another posix system with `mmap` and `mprotect`) only
-- no closures or user-defined types yet
+- no closures yet; functions are top level and do not capture locals
+- records have no inheritance, visibility, or per-instance method tables
+- the native set is fixed at build time; there is no dynamic library loading yet
 - jit support is limited to integer blocks and branches; allocation, reals,
-  comparisons, and calls stay in the interpreter
+  records, native calls, and calls stay in the interpreter
 - the collector is stop-the-world and non-moving
-- the heap does not grow beyond its configured size
+- the heap grows up to `--heap-max`, but a single allocation must still fit in
+  the reserved address space
 - list equality is identity, not structural
 - imports are whole module and by file path; there are no aliases, selective
   imports, or nested namespaces yet

@@ -3,13 +3,15 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <unordered_map>
 
 namespace virex {
 
 namespace {
 
 const char magic[4] = {'v', 'x', 'c', '0'};
-constexpr std::uint8_t current_version = 3;
+constexpr std::uint8_t current_version = 4;
 
 void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
@@ -98,6 +100,35 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
         put_u32(buf, e.line);
     }
 
+    put_u32(buf, static_cast<std::uint32_t>(mod.members.size()));
+    for (const auto& s : mod.members) {
+        put_bytes(buf, s);
+    }
+
+    put_u32(buf, static_cast<std::uint32_t>(mod.structs.size()));
+    for (const auto& s : mod.structs) {
+        put_bytes(buf, s.name);
+        put_u32(buf, static_cast<std::uint32_t>(s.fields.size()));
+        for (const auto& field : s.fields) {
+            put_bytes(buf, field);
+        }
+        std::uint32_t methods = 0;
+        for (std::uint16_t fn : s.method_index) {
+            if (fn != std::numeric_limits<std::uint16_t>::max()) {
+                ++methods;
+            }
+        }
+        put_u32(buf, methods);
+        for (std::uint32_t i = 0; i < s.method_index.size(); ++i) {
+            std::uint16_t fn = s.method_index[i];
+            if (fn == std::numeric_limits<std::uint16_t>::max()) {
+                continue;
+            }
+            put_u16(buf, static_cast<std::uint16_t>(i));
+            put_u16(buf, fn);
+        }
+    }
+
     put_u32(buf, static_cast<std::uint32_t>(mod.strings.size()));
     for (const auto& s : mod.strings) {
         put_bytes(buf, s);
@@ -149,6 +180,66 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
             line_info e;
             if (!r.u32(e.offset) || !r.u32(e.line)) return false;
             out.lines.push_back(e);
+        }
+    }
+
+    if (version >= 4) {
+        std::uint32_t member_count = 0;
+        if (!r.u32(member_count) ||
+            member_count > std::numeric_limits<std::uint16_t>::max()) {
+            return false;
+        }
+        out.members.reserve(member_count);
+        std::unordered_map<std::string, std::uint16_t> ids;
+        for (std::uint32_t i = 0; i < member_count; ++i) {
+            std::string s;
+            if (!r.str(s)) return false;
+            ids[s] = static_cast<std::uint16_t>(i);
+            out.members.push_back(std::move(s));
+        }
+
+        std::uint32_t struct_count = 0;
+        if (!r.u32(struct_count)) return false;
+        out.structs.reserve(struct_count);
+        for (std::uint32_t i = 0; i < struct_count; ++i) {
+            struct_info s;
+            if (!r.str(s.name)) return false;
+            std::uint32_t field_count = 0;
+            if (!r.u32(field_count) ||
+                field_count > std::numeric_limits<std::uint16_t>::max()) {
+                return false;
+            }
+            s.fields.reserve(field_count);
+            for (std::uint32_t f = 0; f < field_count; ++f) {
+                std::string field;
+                if (!r.str(field)) return false;
+                s.fields.push_back(std::move(field));
+            }
+            s.field_index.assign(member_count,
+                                 std::numeric_limits<std::uint16_t>::max());
+            for (std::uint32_t f = 0; f < s.fields.size(); ++f) {
+                auto at = ids.find(s.fields[f]);
+                if (at == ids.end()) return false;
+                s.field_index[at->second] = static_cast<std::uint16_t>(f);
+            }
+            s.method_index.assign(member_count,
+                                  std::numeric_limits<std::uint16_t>::max());
+            std::uint32_t method_count = 0;
+            if (!r.u32(method_count)) return false;
+            for (std::uint32_t m = 0; m < method_count; ++m) {
+                std::uint16_t member = 0;
+                std::uint16_t fn = 0;
+                if (!r.u16(member) || !r.u16(fn)) return false;
+                if (member >= member_count || fn >= out.functions.size()) {
+                    return false;
+                }
+                if (s.method_index[member] !=
+                    std::numeric_limits<std::uint16_t>::max()) {
+                    return false;
+                }
+                s.method_index[member] = fn;
+            }
+            out.structs.push_back(std::move(s));
         }
     }
 

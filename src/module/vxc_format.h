@@ -14,12 +14,17 @@ namespace virex {
 //   per function: name_len(4) name | arity(2) locals(2) slots(2)
 //                 entry(4) end(4) max_stack(4)
 //   line_count(4) | per line: offset(4) line(4)          (version 3+)
+//   member_count(4) | [member_len(4) bytes]...           (version 4+)
+//   struct_count(4) | per struct:
+//       name_len(4) name | field_count(4) [field_len(4) bytes]...
+//       method_count(4) | [member_id(2) function_id(2)]...
 //   string_count(4) | [string_len(4) bytes]...
 //   name_len(4) | name bytes
 //
 // version 1 files have no function table or global count, the reader still
 // accepts them so old artifacts keep loading. version 2 added the function
-// table, version 3 added the source line table used by the debugger.
+// table, version 3 added the source line table used by the debugger, version 4
+// added record types and their member name tables.
 struct vxc_function {
     std::string name;
     std::uint16_t arity = 0;
@@ -31,10 +36,12 @@ struct vxc_function {
 };
 
 struct vxc_module {
-    std::uint8_t version = 3;
+    std::uint8_t version = 4;
     std::vector<std::uint8_t> code;
     std::vector<vxc_function> functions;
     std::vector<line_info> lines;
+    std::vector<std::string> members;
+    std::vector<struct_info> structs;
     std::uint32_t global_count = 0;
     std::vector<std::string> strings;
     std::string name;

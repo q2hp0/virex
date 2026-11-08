@@ -7,6 +7,27 @@
 
 namespace virex {
 
+// names carry a module prefix after linking (m3__Point). diagnostics and
+// formatting should show only the source level part.
+inline std::string display_symbol_name(const std::string& name) {
+    if (name.size() > 3 && name[0] == 'm') {
+        std::size_t at = name.find("__");
+        if (at != std::string::npos && at > 1) {
+            bool digits = true;
+            for (std::size_t i = 1; i < at; ++i) {
+                if (name[i] < '0' || name[i] > '9') {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                return name.substr(at + 2);
+            }
+        }
+    }
+    return name;
+}
+
 struct function_info {
     std::string name;
     std::uint16_t arity = 0;
@@ -25,10 +46,22 @@ struct line_info {
     std::uint32_t line = 0;
 };
 
+// one user defined record type. field_index and method_index are indexed by
+// member id (program::members) and hold 0xffff when the type has no such
+// member, so dispatch is a pair of array reads.
+struct struct_info {
+    std::string name;
+    std::vector<std::string> fields;
+    std::vector<std::uint16_t> field_index;
+    std::vector<std::uint16_t> method_index;
+};
+
 struct program {
     std::vector<std::uint8_t> code;
     std::vector<function_info> functions;
     std::vector<line_info> lines;
+    std::vector<struct_info> structs;
+    std::vector<std::string> members;
     std::uint32_t global_count = 0;
     std::string name;
 

@@ -92,6 +92,13 @@ enum class op : std::uint8_t {
     math_floor,
     math_ceil,
     math_round,
+    // appended after the floating point block so every older opcode keeps its
+    // numeric value and old .vxc files stay readable
+    new_struct,
+    load_field,
+    store_field,
+    call_method,
+    call_native,
 };
 
 struct instruction {

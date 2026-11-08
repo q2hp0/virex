@@ -1,0 +1,350 @@
+#include "stdlib/native/native.h"
+
+#include "common/error.h"
+#include "gc/heap/heap.h"
+#include "stdlib/builtins.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace virex {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string want_string(native_context& ctx, value v, const char* what) {
+    object_header* o = ctx.h.object_of(v);
+    if (o == nullptr || o->kind != obj_kind::string) {
+        throw vm_error(std::string(what) + " expects a string", ctx.pc);
+    }
+    return std::string(string_data(o), o->length);
+}
+
+std::int64_t want_int(native_context& ctx, value v, const char* what) {
+    if (!is_int(v)) {
+        throw vm_error(std::string(what) + " expects an int", ctx.pc);
+    }
+    return int_of(v);
+}
+
+object_header* want_list(native_context& ctx, value v, const char* what) {
+    object_header* o = ctx.h.object_of(v);
+    if (o == nullptr || o->kind != obj_kind::list) {
+        throw vm_error(std::string(what) + " expects a list", ctx.pc);
+    }
+    return o;
+}
+
+value make_text(native_context& ctx, const std::string& text) {
+    return make_obj(ctx.h.alloc_string(text.data(), text.size()));
+}
+
+std::string text_of(value v, const heap& h, std::size_t pc) {
+    object_header* o = h.object_of(v);
+    if (o != nullptr && o->kind == obj_kind::string) {
+        return std::string(string_data(o), o->length);
+    }
+    return format_value(v, h, pc);
+}
+
+bool read_whole_file(const std::string& path, std::string& out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        return false;
+    }
+    std::ostringstream s;
+    s << f.rdbuf();
+    out = s.str();
+    return true;
+}
+
+// io
+
+value n_read_file(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "read_file");
+    std::string text;
+    if (!read_whole_file(path, text)) {
+        throw vm_error("read_file: cannot read " + path, ctx.pc);
+    }
+    return make_text(ctx, text);
+}
+
+value n_write_file(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "write_file");
+    std::string text = want_string(ctx, args[1], "write_file");
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        throw vm_error("write_file: cannot write " + path, ctx.pc);
+    }
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    if (!out.good()) {
+        throw vm_error("write_file: short write to " + path, ctx.pc);
+    }
+    return null_value;
+}
+
+value n_append_file(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "append_file");
+    std::string text = want_string(ctx, args[1], "append_file");
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    if (!out) {
+        throw vm_error("append_file: cannot write " + path, ctx.pc);
+    }
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    if (!out.good()) {
+        throw vm_error("append_file: short write to " + path, ctx.pc);
+    }
+    return null_value;
+}
+
+value n_file_exists(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "file_exists");
+    std::error_code ec;
+    bool ok = fs::is_regular_file(path, ec) && !ec;
+    return make_bool(ok);
+}
+
+value n_dir_exists(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "dir_exists");
+    std::error_code ec;
+    bool ok = fs::is_directory(path, ec) && !ec;
+    return make_bool(ok);
+}
+
+value n_file_size(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "file_size");
+    std::error_code ec;
+    auto n = fs::file_size(path, ec);
+    if (ec) {
+        return make_int(-1);
+    }
+    if (n > static_cast<std::uintmax_t>((1ull << 62) - 1)) {
+        throw vm_error("file_size: file is too large", ctx.pc);
+    }
+    return make_int(static_cast<std::int64_t>(n));
+}
+
+value n_remove_file(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "remove_file");
+    std::error_code ec;
+    bool ok = fs::remove(path, ec);
+    return make_bool(ok && !ec);
+}
+
+value n_list_dir(native_context& ctx, const value* args, std::size_t) {
+    std::string path = want_string(ctx, args[0], "list_dir");
+    std::error_code ec;
+    std::vector<std::string> names;
+    for (const auto& entry : fs::directory_iterator(path, ec)) {
+        names.push_back(entry.path().filename().string());
+    }
+    if (ec) {
+        throw vm_error("list_dir: cannot read " + path, ctx.pc);
+    }
+    std::sort(names.begin(), names.end());
+    object_header* list = ctx.h.alloc_list(names.size());
+    value* items = list_data(list);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        items[i] = make_obj(ctx.h.alloc_string(names[i].data(), names[i].size()));
+    }
+    return make_obj(list);
+}
+
+// process and environment
+
+value n_args(native_context& ctx, const value*, std::size_t) {
+    const std::vector<std::string> empty;
+    const std::vector<std::string>& args =
+        ctx.program_args != nullptr ? *ctx.program_args : empty;
+    object_header* list = ctx.h.alloc_list(args.size());
+    value* items = list_data(list);
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        items[i] = make_obj(ctx.h.alloc_string(args[i].data(), args[i].size()));
+    }
+    return make_obj(list);
+}
+
+value n_env(native_context& ctx, const value* args, std::size_t) {
+    std::string name = want_string(ctx, args[0], "env");
+    const char* v = std::getenv(name.c_str());
+    if (v == nullptr) {
+        return null_value;
+    }
+    return make_text(ctx, v);
+}
+
+value n_time_ms(native_context&, const value*, std::size_t) {
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    return make_int(static_cast<std::int64_t>(ms));
+}
+
+value n_sleep_ms(native_context& ctx, const value* args, std::size_t) {
+    std::int64_t ms = want_int(ctx, args[0], "sleep_ms");
+    if (ms < 0) {
+        throw vm_error("sleep_ms expects a non negative int", ctx.pc);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    return null_value;
+}
+
+value n_exit(native_context& ctx, const value* args, std::size_t) {
+    ctx.exit_code = static_cast<int>(want_int(ctx, args[0], "exit"));
+    ctx.exit_requested = true;
+    return null_value;
+}
+
+value n_read_line(native_context& ctx, const value*, std::size_t) {
+    std::string line;
+    if (!std::getline(std::cin, line)) {
+        return null_value;
+    }
+    return make_text(ctx, line);
+}
+
+// text and collections
+
+value n_split(native_context& ctx, const value* args, std::size_t) {
+    std::string text = want_string(ctx, args[0], "split");
+    std::string sep = want_string(ctx, args[1], "split");
+
+    std::vector<std::string> parts;
+    if (sep.empty()) {
+        parts.reserve(text.size());
+        for (char c : text) {
+            parts.emplace_back(1, c);
+        }
+    } else {
+        std::size_t start = 0;
+        while (true) {
+            std::size_t at = text.find(sep, start);
+            if (at == std::string::npos) {
+                parts.push_back(text.substr(start));
+                break;
+            }
+            parts.push_back(text.substr(start, at - start));
+            start = at + sep.size();
+        }
+    }
+
+    object_header* list = ctx.h.alloc_list(parts.size());
+    value* items = list_data(list);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        items[i] = make_obj(ctx.h.alloc_string(parts[i].data(), parts[i].size()));
+    }
+    return make_obj(list);
+}
+
+value n_join(native_context& ctx, const value* args, std::size_t) {
+    object_header* list = want_list(ctx, args[0], "join");
+    std::string sep = want_string(ctx, args[1], "join");
+    std::string out;
+    for (std::uint32_t i = 0; i < list->length; ++i) {
+        if (i != 0) {
+            out += sep;
+        }
+        out += text_of(list_data(list)[i], ctx.h, ctx.pc);
+    }
+    return make_text(ctx, out);
+}
+
+value n_sort(native_context& ctx, const value* args, std::size_t) {
+    object_header* list = want_list(ctx, args[0], "sort");
+    value* items = list_data(list);
+    std::stable_sort(items, items + list->length, [&](value a, value b) {
+        return value_compare(a, b, ctx.h, ctx.pc) < 0;
+    });
+    return args[0];
+}
+
+value n_reverse(native_context& ctx, const value* args, std::size_t) {
+    object_header* list = want_list(ctx, args[0], "reverse");
+    value* items = list_data(list);
+    std::reverse(items, items + list->length);
+    return args[0];
+}
+
+value n_index_of(native_context& ctx, const value* args, std::size_t) {
+    object_header* o = ctx.h.object_of(args[0]);
+    if (o == nullptr) {
+        throw vm_error("index_of expects a list or string", ctx.pc);
+    }
+    if (o->kind == obj_kind::string) {
+        return builtin_str_find(args[0], args[1], ctx.h, ctx.pc);
+    }
+    if (o->kind != obj_kind::list) {
+        throw vm_error("index_of expects a list or string", ctx.pc);
+    }
+    for (std::uint32_t i = 0; i < o->length; ++i) {
+        if (value_equal(list_data(o)[i], args[1], ctx.h)) {
+            return make_int(i);
+        }
+    }
+    return make_int(-1);
+}
+
+const native_entry table[] = {
+    {"read_file", 1, n_read_file},
+    {"write_file", 2, n_write_file},
+    {"append_file", 2, n_append_file},
+    {"file_exists", 1, n_file_exists},
+    {"dir_exists", 1, n_dir_exists},
+    {"file_size", 1, n_file_size},
+    {"remove_file", 1, n_remove_file},
+    {"list_dir", 1, n_list_dir},
+    {"args", 0, n_args},
+    {"env", 1, n_env},
+    {"time_ms", 0, n_time_ms},
+    {"sleep_ms", 1, n_sleep_ms},
+    {"exit", 1, n_exit},
+    {"read_line", 0, n_read_line},
+    {"split", 2, n_split},
+    {"join", 2, n_join},
+    {"sort", 1, n_sort},
+    {"reverse", 1, n_reverse},
+    {"index_of", 2, n_index_of},
+};
+
+constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);
+
+} // namespace
+
+std::size_t native_count() {
+    return table_size;
+}
+
+const native_entry* native_by_id(std::size_t id) {
+    if (id >= table_size) {
+        return nullptr;
+    }
+    return &table[id];
+}
+
+const native_entry* native_by_name(const std::string& name) {
+    for (const auto& entry : table) {
+        if (name == entry.name) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+int native_id(const std::string& name) {
+    for (std::size_t i = 0; i < table_size; ++i) {
+        if (name == table[i].name) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+} // namespace virex

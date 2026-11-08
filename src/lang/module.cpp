@@ -153,6 +153,7 @@ struct loader {
             context.require_main = (id == entry_id);
 
             std::unordered_map<std::string, std::string> visible;
+            std::unordered_map<std::string, std::string> visible_types;
             for (const auto& spec : decls.imports) {
                 fs::path resolved = resolve(spec, module_path);
                 std::size_t dep = intern(resolved);
@@ -172,10 +173,25 @@ struct loader {
                     }
                     visible[name] = target;
                 }
+                for (const auto& name : modules[dep].decls.types) {
+                    std::string target = dep_unit.prefix.empty()
+                                             ? name
+                                             : dep_unit.prefix + "__" + name;
+                    auto seen = visible_types.find(name);
+                    if (seen != visible_types.end() && seen->second != target) {
+                        throw std::runtime_error(
+                            "ambiguous imported type: " + name);
+                    }
+                    visible_types[name] = target;
+                }
             }
             context.visible_functions.assign(visible.begin(), visible.end());
             std::sort(context.visible_functions.begin(),
                       context.visible_functions.end());
+            context.visible_types.assign(visible_types.begin(),
+                                         visible_types.end());
+            std::sort(context.visible_types.begin(),
+                      context.visible_types.end());
 
             module_unit unit = compile_module(source, context);
             global_base += unit.global_count;

@@ -4,6 +4,7 @@
 #include "memory/sys_mem.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 namespace virex {
@@ -21,16 +22,26 @@ std::size_t round_page(std::size_t n) {
 
 }
 
-block_allocator::block_allocator(std::size_t bytes) {
+block_allocator::block_allocator(std::size_t bytes, std::size_t max_bytes) {
     if (bytes < payload_off + min_payload) {
         bytes = payload_off + min_payload;
     }
-    mapped_ = round_page(bytes);
-    base_ = static_cast<std::uint8_t*>(vx_mem_map(mapped_));
+    std::size_t committed = round_page(bytes);
+    reserved_ = max_bytes > committed ? round_page(max_bytes) : committed;
+
+    if (reserved_ == committed) {
+        base_ = static_cast<std::uint8_t*>(vx_mem_map(reserved_));
+    } else {
+        base_ = static_cast<std::uint8_t*>(vx_mem_reserve(reserved_));
+        if (base_ != nullptr && vx_mem_commit(base_, committed) != 0) {
+            vx_mem_unmap(base_, reserved_);
+            base_ = nullptr;
+        }
+    }
     if (base_ == nullptr) {
         throw allocation_error("cannot map heap");
     }
-    capacity_ = mapped_;
+    capacity_ = committed;
 
     block* first = reinterpret_cast<block*>(base_);
     first->size = capacity_;
@@ -41,30 +52,72 @@ block_allocator::block_allocator(std::size_t bytes) {
 
 block_allocator::~block_allocator() {
     if (base_ != nullptr) {
-        vx_mem_unmap(base_, mapped_);
+        vx_mem_unmap(base_, reserved_);
         base_ = nullptr;
         capacity_ = 0;
+        reserved_ = 0;
         free_list_ = nullptr;
     }
 }
 
+bool block_allocator::grow_for(std::size_t want) {
+    if (capacity_ >= reserved_) {
+        return false;
+    }
+    const std::size_t overhead = payload_off + min_payload;
+    if (want > std::numeric_limits<std::size_t>::max() - overhead - payload_off) {
+        return false;
+    }
+    std::size_t need = payload_off + want + overhead;
+    if (need > reserved_ - capacity_) {
+        need = reserved_ - capacity_;
+    }
+    std::size_t step = std::max<std::size_t>(need, 1u << 20);
+    std::size_t target = capacity_ + step;
+    if (target < capacity_ || target > reserved_) {
+        target = capacity_ + need;
+    }
+    target = round_page(target);
+    if (target > reserved_) {
+        target = reserved_;
+    }
+    if (target <= capacity_ || target - capacity_ < overhead) {
+        return false;
+    }
+    if (vx_mem_commit(base_ + capacity_, target - capacity_) != 0) {
+        return false;
+    }
+
+    block* fresh = reinterpret_cast<block*>(base_ + capacity_);
+    fresh->size = target - capacity_;
+    fresh->next_free = nullptr;
+    fresh->free = true;
+    capacity_ = target;
+    insert_free(fresh);
+    return true;
+}
+
 void* block_allocator::allocate(std::size_t bytes) {
     std::size_t want = align16(std::max<std::size_t>(bytes, 1));
-    if (want > capacity_) {
-        return nullptr;
-    }
 
     block* prev = nullptr;
     block* b = free_list_;
-    while (b != nullptr) {
-        if (b->size >= payload_off + want) {
+    while (true) {
+        prev = nullptr;
+        b = free_list_;
+        while (b != nullptr) {
+            if (b->size >= payload_off + want) {
+                break;
+            }
+            prev = b;
+            b = b->next_free;
+        }
+        if (b != nullptr) {
             break;
         }
-        prev = b;
-        b = b->next_free;
-    }
-    if (b == nullptr) {
-        return nullptr;
+        if (!grow_for(want)) {
+            return nullptr;
+        }
     }
 
     if (prev == nullptr) {

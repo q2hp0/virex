@@ -36,13 +36,20 @@ void test_format() {
     m.functions.push_back(vxc_function{"helper", 2, 1, 3, 5, 9, 6});
     m.lines.push_back(line_info{0, 1});
     m.lines.push_back(line_info{5, 2});
+    m.members = {"x", "y", "sum"};
+    struct_info point;
+    point.name = "Point";
+    point.fields = {"x", "y"};
+    point.field_index = {0, 1, 0xffff};
+    point.method_index = {0xffff, 0xffff, 0};
+    m.structs.push_back(point);
 
     std::vector<std::uint8_t> bytes = encode_vxc(m);
     require(!bytes.empty(), "encode produced bytes");
 
     vxc_module back;
     require(decode_vxc(bytes.data(), bytes.size(), back), "decode in memory");
-    require_eq(back.version, 3, "version is 3");
+    require_eq(back.version, 4, "version is 4");
     require_str(back.name, "format_mod", "name round trip");
     require_eq(static_cast<std::int64_t>(back.code.size()), 5, "code size");
     require_eq(back.code[3], 0x40, "code byte");
@@ -60,6 +67,15 @@ void test_format() {
     require_eq(back.lines[0].offset, 0, "first line offset");
     require_eq(back.lines[0].line, 1, "first line number");
     require_eq(back.lines[1].line, 2, "second line number");
+    require_eq(static_cast<std::int64_t>(back.members.size()), 3, "member count");
+    require_str(back.members[2], "sum", "member name");
+    require_eq(static_cast<std::int64_t>(back.structs.size()), 1, "struct count");
+    require_str(back.structs[0].name, "Point", "struct name");
+    require_eq(static_cast<std::int64_t>(back.structs[0].fields.size()), 2,
+               "field count");
+    require_str(back.structs[0].fields[1], "y", "field name");
+    require_eq(back.structs[0].field_index[1], 1, "field index rebuilt");
+    require_eq(back.structs[0].method_index[2], 0, "method index rebuilt");
     require_eq(static_cast<std::int64_t>(back.strings.size()), 3, "string count");
     require_str(back.strings[0], "alpha", "first string");
     require_str(back.strings[2], "", "empty string");

@@ -361,6 +361,11 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::throw_value:
         case op::try_begin:
         case op::try_end:
+        case op::new_struct:
+        case op::load_field:
+        case op::store_field:
+        case op::call_method:
+        case op::call_native:
             return false;
         }
         pc += in.size;

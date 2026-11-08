@@ -1,0 +1,41 @@
+#pragma once
+
+#include "common/value.h"
+
+#include <cstddef>
+#include <ostream>
+#include <string>
+#include <vector>
+
+namespace virex {
+
+class heap;
+
+// natives are plain C++ functions behind one opcode. they keep the language
+// surface out of the opcode table: adding a builtin is one table entry and one
+// parser mapping, not a new instruction, verifier rule and jit bailout.
+struct native_context {
+    heap& h;
+    std::size_t pc = 0;
+    std::ostream* out = nullptr;
+    const std::vector<std::string>* program_args = nullptr;
+    bool exit_requested = false;
+    int exit_code = 0;
+};
+
+using native_fn = value (*)(native_context&, const value* args, std::size_t argc);
+
+struct native_entry {
+    const char* name;
+    std::size_t arity;
+    native_fn fn;
+};
+
+std::size_t native_count();
+const native_entry* native_by_id(std::size_t id);
+const native_entry* native_by_name(const std::string& name);
+// -1 when the name is not registered, used by the assembler to resolve
+// call_native operands
+int native_id(const std::string& name);
+
+} // namespace virex

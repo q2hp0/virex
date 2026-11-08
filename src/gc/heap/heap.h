@@ -8,9 +8,11 @@
 
 namespace virex {
 
+struct program;
+
 class heap {
 public:
-    explicit heap(std::size_t capacity);
+    explicit heap(std::size_t capacity, std::size_t max_capacity = 0);
 
     heap(const heap&) = delete;
     heap& operator=(const heap&) = delete;
@@ -20,6 +22,12 @@ public:
     object_header* alloc_list(std::size_t len, std::size_t capacity);
     object_header* alloc_map();
     object_header* alloc_real(double value);
+    object_header* alloc_record(std::uint32_t type_id, std::size_t field_count);
+
+    // record formatting and diagnostics need the type and member names that
+    // live with the bytecode. the vm binds itself here after construction.
+    void bind_program(const program* p) { program_ = p; }
+    const program* type_program() const { return program_; }
 
     void collect(const value* stack, std::size_t sp,
                  const value* globals, std::size_t global_count);
@@ -47,6 +55,7 @@ public:
     size_t live_objects() const { return live_count_; }
     size_t live_bytes() const { return bytes_; }
     size_t capacity() const { return allocator_.capacity(); }
+    size_t max_capacity() const { return allocator_.max_capacity(); }
     size_t collections() const { return collections_; }
     size_t last_freed() const { return last_freed_; }
     size_t free_bytes() const { return allocator_.free_bytes(); }
@@ -70,6 +79,7 @@ private:
 
     block_allocator allocator_;
     object_header* objects_ = nullptr;
+    const program* program_ = nullptr;
     std::size_t bytes_ = 0;
     std::size_t live_count_ = 0;
     std::size_t collections_ = 0;

@@ -1,0 +1,44 @@
+# records group fields and get methods through fn Type.name(self, ...).
+# fields are positional, so the constructor takes exactly the declared fields.
+
+type Point {
+    x,
+    y,
+}
+
+fn Point.length(self) {
+    return sqrt(float(self.x * self.x + self.y * self.y));
+}
+
+fn Point.shift(self, dx, dy) {
+    self.x += dx;
+    self.y += dy;
+    return self;
+}
+
+type Box {
+    label,
+    point,
+}
+
+fn main() {
+    let p = Point(3, 4);
+    print(p);
+    print(p.length());
+
+    # methods that return self can chain
+    print(p.shift(1, 1).shift(2, 2));
+
+    let box = Box("corner", p);
+    box.point.x = 0;
+    box.label = box.label + "!";
+    print(box);
+    print(box.point.length());
+
+    let points = [Point(1, 1), Point(2, 2), Point(3, 3)];
+    let total = 0.0;
+    for (q in points) {
+        total += q.length();
+    }
+    print(total);
+}

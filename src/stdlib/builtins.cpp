@@ -1,4 +1,5 @@
 #include "stdlib/builtins.h"
+#include "bytecode/program.h"
 #include "common/error.h"
 #include "common/value.h"
 #include <cctype>
@@ -22,6 +23,27 @@ object_header* want_string(const heap& h, value v, std::size_t pc, const char* w
 
 value string_copy(heap& h, const std::string& s) {
     return make_obj(h.alloc_string(s.data(), s.size()));
+}
+
+// module mangled names look like m12__Point; users should only see the local
+// part in diagnostics and record formatting.
+std::string display_name(const std::string& name) {
+    if (name.size() > 3 && name[0] == 'm') {
+        std::size_t at = name.find("__");
+        if (at != std::string::npos && at > 1) {
+            bool digits = true;
+            for (std::size_t i = 1; i < at; ++i) {
+                if (!std::isdigit(static_cast<unsigned char>(name[i]))) {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                return name.substr(at + 2);
+            }
+        }
+    }
+    return name;
 }
 
 }
@@ -479,6 +501,30 @@ std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
             result += format_value(items[2 * i], h, pc, depth + 1);
             result += ": ";
             result += format_value(items[2 * i + 1], h, pc, depth + 1);
+        }
+        result += "}";
+        return result;
+    }
+    if (o->kind == obj_kind::record) {
+        const program* p = h.type_program();
+        std::string type_name = "record";
+        const struct_info* info = nullptr;
+        if (p != nullptr && o->type_id < p->structs.size()) {
+            info = &p->structs[o->type_id];
+            type_name = display_name(info->name);
+        }
+        std::string result = type_name + "{";
+        for (std::uint32_t i = 0; i < o->length; ++i) {
+            if (i > 0) {
+                result += ", ";
+            }
+            if (info != nullptr && i < info->fields.size()) {
+                result += info->fields[i];
+            } else {
+                result += std::to_string(i);
+            }
+            result += ": ";
+            result += format_value(record_data(o)[i], h, pc, depth + 1);
         }
         result += "}";
         return result;

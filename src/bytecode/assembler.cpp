@@ -2,6 +2,7 @@
 
 #include "bytecode/opcode.h"
 #include "common/error.h"
+#include "stdlib/native/native.h"
 
 #include <algorithm>
 #include <cctype>
@@ -313,6 +314,22 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(2);
         in.code = op::new_list;
         in.num = parse_u32(w[1], line);
+    } else if (m == "new_struct") {
+        strict(3);
+        in.code = op::new_struct;
+        in.str = parse_string(w[1], line);
+        in.a = parse_u16(w[2], line);
+    } else if (m == "load_field" || m == "store_field") {
+        strict(2);
+        in.str = parse_string(w[1], line);
+        if (m == "load_field") in.code = op::load_field;
+        if (m == "store_field") in.code = op::store_field;
+    } else if (m == "call_method" || m == "call_native") {
+        strict(3);
+        in.str = parse_string(w[1], line);
+        in.a = parse_u16(w[2], line);
+        if (m == "call_method") in.code = op::call_method;
+        if (m == "call_native") in.code = op::call_native;
     } else if (m == "load_index") {
         strict(1);
         in.code = op::load_index;
@@ -413,6 +430,11 @@ std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
         return 5;
     case op::call: return 5;
     case op::new_list: return 5;
+    case op::new_struct: return 5;
+    case op::load_field:
+    case op::store_field: return 3;
+    case op::call_method: return 5;
+    case op::call_native: return 5;
     default: return 1;
     }
 }
@@ -441,6 +463,9 @@ void encode_instruction(std::vector<std::uint8_t>& code,
                         const instruction_text& in,
                         const std::unordered_map<std::string, std::uint32_t>& labels,
                         const std::unordered_map<std::string, std::uint16_t>& funcs,
+                        const std::unordered_map<std::string, std::uint16_t>& structs,
+                        const std::vector<struct_info>& struct_infos,
+                        const std::unordered_map<std::string, std::uint16_t>& members,
                         std::size_t line) {
     code[at] = static_cast<std::uint8_t>(in.code);
     switch (in.code) {
@@ -484,6 +509,46 @@ void encode_instruction(std::vector<std::uint8_t>& code,
     case op::new_list:
         put_u32(code, at + 1, static_cast<std::uint32_t>(in.num));
         break;
+    case op::new_struct: {
+        auto it = structs.find(in.str);
+        if (it == structs.end()) {
+            throw asm_error("unknown struct: " + in.str, line);
+        }
+        if (struct_infos[it->second].fields.size() != in.a) {
+            throw asm_error("new_struct field count mismatch: " + in.str,
+                            line);
+        }
+        put_u16(code, at + 1, it->second);
+        put_u16(code, at + 3, in.a);
+        break;
+    }
+    case op::load_field:
+    case op::store_field: {
+        auto it = members.find(in.str);
+        if (it == members.end()) {
+            throw asm_error("unknown field: " + in.str, line);
+        }
+        put_u16(code, at + 1, it->second);
+        break;
+    }
+    case op::call_method: {
+        auto it = members.find(in.str);
+        if (it == members.end()) {
+            throw asm_error("unknown method: " + in.str, line);
+        }
+        put_u16(code, at + 1, it->second);
+        put_u16(code, at + 3, in.a);
+        break;
+    }
+    case op::call_native: {
+        int id = native_id(in.str);
+        if (id < 0) {
+            throw asm_error("unknown native: " + in.str, line);
+        }
+        put_u16(code, at + 1, static_cast<std::uint16_t>(id));
+        put_u16(code, at + 3, in.a);
+        break;
+    }
     default:
         break;
     }
@@ -496,6 +561,31 @@ program assemble(const std::string& source, const std::string& source_name) {
     std::unordered_map<std::string, std::uint32_t> labels;
     std::unordered_map<std::string, std::uint16_t> funcs;
     std::vector<function_info> functions;
+    std::vector<struct_info> structs;
+    std::unordered_map<std::string, std::uint16_t> struct_ids;
+    std::vector<std::string> members;
+    std::unordered_map<std::string, std::uint16_t> member_ids;
+
+    struct pending_method {
+        std::uint16_t type = 0;
+        std::string name;
+        std::string fn;
+    };
+    std::vector<pending_method> pending_methods;
+
+    auto add_member = [&](const std::string& name, std::size_t line) {
+        auto it = member_ids.find(name);
+        if (it != member_ids.end()) {
+            return it->second;
+        }
+        if (members.size() >= std::numeric_limits<std::uint16_t>::max()) {
+            throw asm_error("too many member names", line);
+        }
+        std::uint16_t id = static_cast<std::uint16_t>(members.size());
+        members.push_back(name);
+        member_ids[name] = id;
+        return id;
+    };
     std::uint32_t code_size = 0;
     std::int32_t current = -1;
     std::uint32_t global_count = 0;
@@ -534,11 +624,56 @@ program assemble(const std::string& source, const std::string& source_name) {
                     throw asm_error(".line takes one number", line);
                 }
                 source_line = parse_u32(w[1], line);
+            } else if (w[0] == ".struct") {
+                if (w.size() < 3) {
+                    throw asm_error(".struct name field_count fields...", line);
+                }
+                std::string name = parse_string(w[1], line);
+                std::uint32_t count = parse_u32(w[2], line);
+                if (count > std::numeric_limits<std::uint16_t>::max()) {
+                    throw asm_error("too many fields", line);
+                }
+                if (w.size() != 3 + count) {
+                    throw asm_error(".struct field count mismatch", line);
+                }
+                if (struct_ids.count(name) != 0) {
+                    throw asm_error("duplicate struct: " + name, line);
+                }
+                struct_info info;
+                info.name = name;
+                info.fields.reserve(count);
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    std::string field = parse_string(w[3 + i], line);
+                    for (const auto& seen : info.fields) {
+                        if (seen == field) {
+                            throw asm_error("duplicate field: " + field, line);
+                        }
+                    }
+                    info.fields.push_back(field);
+                    add_member(field, line);
+                }
+                struct_ids[name] = static_cast<std::uint16_t>(structs.size());
+                structs.push_back(std::move(info));
+            } else if (w[0] == ".method") {
+                if (w.size() != 4) {
+                    throw asm_error(".method struct name function", line);
+                }
+                std::string type = parse_string(w[1], line);
+                std::string name = parse_string(w[2], line);
+                auto type_it = struct_ids.find(type);
+                if (type_it == struct_ids.end()) {
+                    throw asm_error("method on unknown struct: " + type, line);
+                }
+                if (w[3].size() < 1) {
+                    throw asm_error(".method needs a function name", line);
+                }
+                pending_methods.push_back(
+                    pending_method{type_it->second, name, w[3]});
+                add_member(name, line);
             } else if (w[0] == ".function") {
                 if (w.size() != 4) {
                     throw asm_error(".function name arity locals", line);
-                }
-                if (current >= 0) {
+                }                if (current >= 0) {
                     functions[static_cast<std::size_t>(current)].end = code_size;
                 }
                 std::string name = w[1];
@@ -614,10 +749,35 @@ program assemble(const std::string& source, const std::string& source_name) {
         throw asm_error("entry function must take no arguments", 0);
     }
 
+    for (auto& info : structs) {
+        info.field_index.assign(members.size(),
+                                std::numeric_limits<std::uint16_t>::max());
+        info.method_index.assign(members.size(),
+                                 std::numeric_limits<std::uint16_t>::max());
+        for (std::size_t i = 0; i < info.fields.size(); ++i) {
+            info.field_index[member_ids.at(info.fields[i])] =
+                static_cast<std::uint16_t>(i);
+        }
+    }
+    for (const auto& m : pending_methods) {
+        auto fn = funcs.find(m.fn);
+        if (fn == funcs.end()) {
+            throw asm_error("method body not found: " + m.fn, 0);
+        }
+        auto& info = structs[m.type];
+        std::uint16_t mid = member_ids.at(m.name);
+        if (info.method_index[mid] != std::numeric_limits<std::uint16_t>::max()) {
+            throw asm_error("duplicate method: " + m.name, 0);
+        }
+        info.method_index[mid] = fn->second;
+    }
+
     program p;
     p.name = program_name;
     p.global_count = global_count;
     p.functions = std::move(functions);
+    p.structs = std::move(structs);
+    p.members = std::move(members);
     p.code.resize(code_size);
 
     // keep only the offsets where the source line actually changes
@@ -632,7 +792,8 @@ program assemble(const std::string& source, const std::string& source_name) {
 
     for (const auto& it : items) {
         instruction_text in = parse_instruction(it.text, it.line);
-        encode_instruction(p.code, it.offset, in, labels, funcs, it.line);
+        encode_instruction(p.code, it.offset, in, labels, funcs, struct_ids,
+                           p.structs, member_ids, it.line);
     }
     return p;
 }

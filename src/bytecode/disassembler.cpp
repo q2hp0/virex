@@ -2,6 +2,7 @@
 
 #include "bytecode/opcode.h"
 #include "common/error.h"
+#include "stdlib/native/native.h"
 
 #include <array>
 #include <charconv>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace virex {
@@ -70,6 +72,45 @@ std::string disassemble(const program& p) {
     if (p.global_count != 0) {
         out << "; globals " << p.global_count << "\n";
     }
+    if (!p.structs.empty()) {
+        out << "\n";
+    }
+    for (const auto& s : p.structs) {
+        out << ".struct \"" << escape_bytes(
+                   reinterpret_cast<const std::uint8_t*>(s.name.data()),
+                   static_cast<std::uint32_t>(s.name.size()))
+            << "\" " << s.fields.size();
+        for (const auto& field : s.fields) {
+            out << " \""
+                << escape_bytes(
+                       reinterpret_cast<const std::uint8_t*>(field.data()),
+                       static_cast<std::uint32_t>(field.size()))
+                << "\"";
+        }
+        out << "\n";
+    }
+    for (const auto& s : p.structs) {
+        for (std::size_t i = 0; i < s.method_index.size(); ++i) {
+            std::uint16_t fn = s.method_index[i];
+            if (fn == std::numeric_limits<std::uint16_t>::max() ||
+                i >= p.members.size()) {
+                continue;
+            }
+            out << ".method \""
+                << escape_bytes(
+                       reinterpret_cast<const std::uint8_t*>(s.name.data()),
+                       static_cast<std::uint32_t>(s.name.size()))
+                << "\" \""
+                << escape_bytes(
+                       reinterpret_cast<const std::uint8_t*>(
+                           p.members[i].data()),
+                       static_cast<std::uint32_t>(p.members[i].size()))
+                << "\" "
+                << (fn < p.functions.size() ? p.functions[fn].name
+                                            : "?" + num(fn))
+                << "\n";
+        }
+    }
 
     for (const auto& f : p.functions) {
         out << "\n.function " << f.name << " " << f.arity << " " << f.locals
@@ -116,6 +157,30 @@ std::string disassemble(const program& p) {
             case op::new_list:
                 out << " " << in.count;
                 break;
+            case op::new_struct:
+                out << " "
+                    << (in.slot < p.structs.size() ? p.structs[in.slot].name
+                                                   : "?" + num(in.slot))
+                    << " " << in.count;
+                break;
+            case op::load_field:
+            case op::store_field:
+                out << " "
+                    << (in.slot < p.members.size() ? p.members[in.slot]
+                                                   : "?" + num(in.slot));
+                break;
+            case op::call_method:
+                out << " "
+                    << (in.slot < p.members.size() ? p.members[in.slot]
+                                                   : "?" + num(in.slot))
+                    << " " << in.argc;
+                break;
+            case op::call_native: {
+                const native_entry* e = native_by_id(in.slot);
+                out << " " << (e != nullptr ? e->name : "?" + num(in.slot))
+                    << " " << in.argc;
+                break;
+            }
             default:
                 break;
             }

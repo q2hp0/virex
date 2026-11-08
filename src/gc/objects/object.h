@@ -12,6 +12,7 @@ enum class obj_kind : std::uint8_t {
     list,
     map,
     real,
+    record,
 };
 
 // every heap object starts with this header. strings store their bytes right
@@ -26,6 +27,7 @@ struct object_header {
     std::uint32_t capacity;
     std::uint32_t map_slot_count;
     std::uint32_t map_used;
+    std::uint32_t type_id;
     obj_kind kind;
     bool marked;
     std::uint16_t pad;
@@ -72,6 +74,20 @@ inline double* real_data(object_header* o) {
 inline const double* real_data(const object_header* o) {
     return reinterpret_cast<const double*>(
         reinterpret_cast<const char*>(o) + sizeof(object_header));
+}
+
+// records store their fields in declaration order in the items buffer. type_id
+// indexes program::structs, which carries the field and method names.
+inline value* record_data(object_header* o) {
+    return o->items;
+}
+
+inline const value* record_data(const object_header* o) {
+    return o->items;
+}
+
+inline std::uint32_t record_type(const object_header* o) {
+    return o->type_id;
 }
 
 inline std::size_t object_bytes(const object_header* o) {

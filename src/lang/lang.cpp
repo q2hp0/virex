@@ -3,7 +3,9 @@
 #include "bytecode/assembler.h"
 #include "common/error.h"
 #include "lang/module.h"
+#include "stdlib/native/native.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -16,7 +18,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
 namespace virex {
 
 namespace {
@@ -274,7 +275,7 @@ std::vector<token> lex(const std::string& src) {
             continue;
         }
 
-        if (std::string("{}()[];,=+-*/%!<>&|^?:~").find(static_cast<char>(c)) !=
+        if (std::string("{}()[];,=+-*/%!<>&|^?:~.").find(static_cast<char>(c)) !=
             std::string::npos) {
             t.kind = tk::punct;
             t.text = std::string(1, static_cast<char>(c));
@@ -324,6 +325,15 @@ struct fn_out {
     std::string body;
 };
 
+// one record type declared in this module. fields are in declaration order and
+// methods map a member name to the mangled function that implements it.
+struct type_out {
+    std::string name;
+    std::vector<std::string> fields;
+    std::vector<std::pair<std::string, std::string>> methods;
+    bool declared = false;
+};
+
 class parser {
 public:
     parser(std::vector<token> toks, module_unit& unit,
@@ -338,6 +348,10 @@ public:
         for (const auto& entry : context.visible_functions) {
             visible_functions_[entry.first] = entry.second;
         }
+        for (const auto& entry : context.visible_types) {
+            visible_types_[entry.first] = entry.second;
+        }
+        scan_types();
         scan_declarations();
         scan_globals();
         if (has_globals_) {
@@ -349,12 +363,14 @@ public:
         while (peek().kind != tk::end) {
             if (is_ident("fn")) {
                 parse_function();
+            } else if (is_ident("type")) {
+                parse_type();
             } else if (is_ident("var")) {
                 parse_global();
             } else if (is_ident("import")) {
                 skip_import();
             } else {
-                fail("expected fn, var, or import", peek());
+                fail("expected fn, type, var, or import", peek());
             }
         }
 
@@ -377,6 +393,21 @@ public:
         for (const auto& f : funcs_) {
             unit_.functions.push_back(
                 module_unit::function{f.name, f.arity, f.locals, f.body});
+        }
+
+        std::vector<const type_out*> ordered;
+        ordered.reserve(local_types_.size());
+        for (const auto& entry : local_types_) {
+            ordered.push_back(&entry.second);
+        }
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const type_out* a, const type_out* b) {
+                      return a->name < b->name;
+                  });
+        unit_.types.clear();
+        for (const type_out* t : ordered) {
+            unit_.types.push_back(
+                module_unit::type_decl{t->name, t->fields, t->methods});
         }
     }
 
@@ -415,8 +446,57 @@ private:
                 continue;
             }
             if (t.text == "fn" && toks_[i + 1].kind == tk::ident) {
+                // fn Type.method is a method, not a global function symbol
+                if (i + 2 < toks_.size() && toks_[i + 2].kind == tk::punct &&
+                    toks_[i + 2].text == ".") {
+                    continue;
+                }
                 local_functions_[toks_[i + 1].text] = mangle(toks_[i + 1].text);
             }
+        }
+    }
+
+    // record type names and their field lists before parsing bodies so a
+    // constructor may appear above the type declaration and so methods can be
+    // attached after they are compiled.
+    void scan_types() {
+        int depth = 0;
+        for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
+                ++depth;
+                continue;
+            }
+            if (t.kind == tk::punct && t.text == "}") {
+                if (depth > 0) {
+                    --depth;
+                }
+                continue;
+            }
+            if (depth != 0 || t.kind != tk::ident || t.text != "type" ||
+                toks_[i + 1].kind != tk::ident) {
+                continue;
+            }
+            std::size_t at = i + 2;
+            if (at >= toks_.size() || toks_[at].kind != tk::punct ||
+                toks_[at].text != "{") {
+                continue;
+            }
+            const std::string local = toks_[i + 1].text;
+            if (local_types_.count(local) != 0) {
+                continue;
+            }
+            type_out info;
+            info.name = mangle(local);
+            for (++at; at < toks_.size(); ++at) {
+                if (toks_[at].kind == tk::punct && toks_[at].text == "}") {
+                    break;
+                }
+                if (toks_[at].kind == tk::ident) {
+                    info.fields.push_back(toks_[at].text);
+                }
+            }
+            local_types_[local] = std::move(info);
         }
     }
 
@@ -559,15 +639,39 @@ private:
         if (name.kind != tk::ident) {
             fail("expected function name", name);
         }
-        if (name.text == "__vx_entry" || name.text == "__vx_init") {
-            fail("reserved function name", name);
+        std::string function_name;
+        std::string method_type;
+        std::string method_name;
+        bool is_method = false;
+        if (peek(1).kind == tk::punct && peek(1).text == ".") {
+            // fn Type.method(self, ...)
+            method_type = name.text;
+            if (local_types_.count(method_type) == 0) {
+                fail("method for unknown type: " + method_type, name);
+            }
+            take();
+            expect(".");
+            const token& m = peek();
+            if (m.kind != tk::ident) {
+                fail("expected method name", m);
+            }
+            method_name = m.text;
+            take();
+            function_name = method_type + "__" + method_name;
+            is_method = true;
+        } else {
+            if (name.text == "__vx_entry" || name.text == "__vx_init") {
+                fail("reserved function name", name);
+            }
+            function_name = name.text;
+            take();
         }
+        const std::string mangled = mangle(function_name);
         for (const auto& f : funcs_) {
-            if (f.name == mangle(name.text)) {
-                fail("duplicate function: " + name.text, name);
+            if (f.name == mangled) {
+                fail("duplicate function: " + function_name, name);
             }
         }
-        take();
 
         auto saved_body = body_;
         auto saved_locals = locals_;
@@ -584,7 +688,7 @@ private:
         push_scope();
         slot_count_ = 0;
         arity_ = 0;
-        prefix_ = label_prefix() + sanitize(name.text);
+        prefix_ = label_prefix() + sanitize(function_name);
         loops_.clear();
         try_depth_ = 0;
 
@@ -617,11 +721,21 @@ private:
         emit("ret");
 
         fn_out f;
-        f.name = mangle(name.text);
+        f.name = mangled;
         f.arity = arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
         f.body = body->str();
         funcs_.push_back(std::move(f));
+
+        if (is_method) {
+            auto& type = local_types_[method_type];
+            for (const auto& existing : type.methods) {
+                if (existing.first == method_name) {
+                    fail("duplicate method: " + method_name, name);
+                }
+            }
+            type.methods.push_back({method_name, mangled});
+        }
 
         locals_ = saved_locals;
         slot_count_ = saved_slots;
@@ -631,6 +745,51 @@ private:
         try_depth_ = saved_try_depth;
         body_ = saved_body;
         scopes_.clear();
+    }
+
+    void parse_type() {
+        expect("type");
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected type name", name);
+        }
+        auto found = local_types_.find(name.text);
+        if (found == local_types_.end()) {
+            fail("type was not scanned", name);
+        }
+        if (found->second.declared) {
+            fail("duplicate type: " + name.text, name);
+        }
+        take();
+        expect("{");
+        std::vector<std::string> fields;
+        if (!accept("}")) {
+            while (true) {
+                const token& f = peek();
+                if (f.kind != tk::ident) {
+                    fail("expected field name", f);
+                }
+                for (const auto& seen : fields) {
+                    if (seen == f.text) {
+                        fail("duplicate field: " + f.text, f);
+                    }
+                }
+                fields.push_back(f.text);
+                take();
+                if (accept("}")) {
+                    break;
+                }
+                expect(",");
+                if (accept("}")) {
+                    break;
+                }
+            }
+        }
+        accept(";");
+        if (fields != found->second.fields) {
+            fail("field list does not match the scanned type", name);
+        }
+        found->second.declared = true;
     }
 
     static std::string sanitize(const std::string& s) {
@@ -762,6 +921,12 @@ private:
             return;
         }
 
+        // field assignment, p.x = v and the compound forms
+        if (looks_like_field_assignment()) {
+            field_assignment(true);
+            return;
+        }
+
         // indexed assignment, xs[i] = v and the compound forms
         if (looks_like_indexed_assignment()) {
             indexed_assignment(true);
@@ -803,6 +968,65 @@ private:
         }
         emit("store_" + at + " " + std::to_string(slot_of(target, peek())));
         return true;
+    }
+
+    bool looks_like_field_assignment() const {
+        if (peek().kind != tk::ident) {
+            return false;
+        }
+        std::size_t at = pos_ + 1;
+        bool saw_field = false;
+        while (at + 1 < toks_.size() && toks_[at].kind == tk::punct &&
+               toks_[at].text == "." && toks_[at + 1].kind == tk::ident) {
+            saw_field = true;
+            at += 2;
+        }
+        if (!saw_field || at >= toks_.size() || toks_[at].kind != tk::punct) {
+            return false;
+        }
+        const std::string& op = toks_[at].text;
+        return op == "=" || compound_mnemonic(op) != nullptr;
+    }
+
+    // a.b.c = v evaluates the receiver path once. compound forms dup the
+    // receiver, load the old field, then store the result back.
+    void field_assignment(bool semicolon) {
+        const token& base = peek();
+        std::string at = resolve(base.text, base);
+        emit("load_" + at + " " + std::to_string(slot_of(base.text, base)));
+        take();
+        while (true) {
+            expect(".");
+            const token& member = peek();
+            if (member.kind != tk::ident) {
+                fail("expected field name", member);
+            }
+            std::string name = member.text;
+            take();
+            if (peek().kind == tk::punct && peek().text == ".") {
+                emit("load_field " + escape_string(name));
+                continue;
+            }
+            std::string op = peek().text;
+            const char* compound = compound_mnemonic(op);
+            if (op != "=" && compound == nullptr) {
+                fail("expected assignment after field", peek());
+            }
+            take();
+            if (compound != nullptr) {
+                emit("dup");
+                emit("load_field " + escape_string(name));
+                expr();
+                emit(compound);
+            } else {
+                expr();
+            }
+            if (semicolon) {
+                expect(";");
+            }
+            emit("store_field " + escape_string(name));
+            return;
+        }
     }
 
     bool looks_like_indexed_assignment() const {
@@ -1328,10 +1552,39 @@ private:
 
     void postfix() {
         primary();
-        while (accept("[")) {
-            expr();
-            expect("]");
-            emit("load_index");
+        while (true) {
+            if (accept("[")) {
+                expr();
+                expect("]");
+                emit("load_index");
+                continue;
+            }
+            if (peek().kind == tk::punct && peek().text == "." &&
+                peek(1).kind == tk::ident) {
+                take();
+                const token& member = peek();
+                std::string name = member.text;
+                take();
+                if (accept("(")) {
+                    std::uint32_t argc = 0;
+                    if (!accept(")")) {
+                        while (true) {
+                            expr();
+                            ++argc;
+                            if (accept(")")) {
+                                break;
+                            }
+                            expect(",");
+                        }
+                    }
+                    emit("call_method " + escape_string(name) + " " +
+                         std::to_string(argc));
+                } else {
+                    emit("load_field " + escape_string(name));
+                }
+                continue;
+            }
+            break;
         }
     }
 
@@ -1388,8 +1641,22 @@ private:
                 emit("push_null");
                 return;
             }
+            std::string type_target;
+            auto local_type = local_types_.find(name);
+            if (local_type != local_types_.end()) {
+                type_target = local_type->second.name;
+            } else {
+                auto imported_type = visible_types_.find(name);
+                if (imported_type != visible_types_.end()) {
+                    type_target = imported_type->second;
+                }
+            }
             if (accept("(")) {
-                call(name, t);
+                if (type_target.empty()) {
+                    call(name, t);
+                } else {
+                    construct(type_target, t);
+                }
                 return;
             }
             std::string at = resolve(name, t);
@@ -1397,6 +1664,25 @@ private:
             return;
         }
         fail(std::string("expected an expression, got ") + token_name(t.kind), t);
+    }
+
+    void construct(const std::string& type_name, const token& where) {
+        std::uint32_t argc = 0;
+        if (!accept(")")) {
+            while (true) {
+                expr();
+                ++argc;
+                if (accept(")")) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+        if (argc > 65535) {
+            fail("too many constructor arguments", where);
+        }
+        emit("new_struct " + escape_string(type_name) + " " +
+             std::to_string(argc));
     }
 
     void call(const std::string& name, const token& where) {
@@ -1469,6 +1755,15 @@ private:
             return;
         }
 
+        if (const native_entry* native = native_by_name(name)) {
+            if (argc != native->arity) {
+                fail("wrong number of arguments for " + name, where);
+            }
+            emit("call_native " + escape_string(name) + " " +
+                 std::to_string(argc));
+            return;
+        }
+
         emit("call " + function_target(name, where) + " " +
              std::to_string(argc));
     }
@@ -1482,6 +1777,8 @@ private:
     bool require_main_ = false;
     std::unordered_map<std::string, std::string> local_functions_;
     std::unordered_map<std::string, std::string> visible_functions_;
+    std::unordered_map<std::string, std::string> visible_types_;
+    std::unordered_map<std::string, type_out> local_types_;
     std::size_t pos_ = 0;
     std::size_t label_id_ = 0;
     std::size_t current_line_ = 0;
@@ -1540,7 +1837,14 @@ module_decls scan_module(const std::string& source) {
         }
         if (t.text == "import" && toks[i + 1].kind == tk::string) {
             out.imports.push_back(toks[i + 1].text);
+        } else if (t.text == "type" && toks[i + 1].kind == tk::ident) {
+            out.types.push_back(toks[i + 1].text);
         } else if (t.text == "fn" && toks[i + 1].kind == tk::ident) {
+            // methods are not module level callable symbols
+            if (i + 2 < toks.size() && toks[i + 2].kind == tk::punct &&
+                toks[i + 2].text == ".") {
+                continue;
+            }
             out.functions.push_back(toks[i + 1].text);
         } else if (t.text == "var" && toks[i + 1].kind == tk::ident) {
             out.globals.push_back(toks[i + 1].text);
@@ -1576,6 +1880,28 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
         out << ".globals " << total_globals << "\n";
     }
     out << ".name " << escape_string(program_name) << "\n";
+
+    // record metadata goes before any code so every new_struct, load_field and
+    // call_method name resolves while the assembler encodes instructions
+    for (const auto& unit : units) {
+        for (const auto& type : unit.types) {
+            out << ".struct " << escape_string(type.name) << " "
+                << type.fields.size();
+            for (const auto& field : type.fields) {
+                out << " " << escape_string(field);
+            }
+            out << "\n";
+        }
+    }
+    for (const auto& unit : units) {
+        for (const auto& type : unit.types) {
+            for (const auto& method : type.methods) {
+                out << ".method " << escape_string(type.name) << " "
+                    << escape_string(method.first) << " " << method.second
+                    << "\n";
+            }
+        }
+    }
 
     // the wrapper is always the first function, vm::start uses it as entry
     out << ".function __vx_entry 0 0\n";

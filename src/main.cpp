@@ -38,7 +38,8 @@ void usage() {
         << "  --no-jit         interpreter only\n"
         << "  --gc-stress      collect on every allocation\n"
         << "  --hot n          block hit threshold (default 32)\n"
-        << "  --heap bytes     heap size (default 4m)\n"
+        << "  --heap bytes     initial heap size (default 4m)\n"
+        << "  --heap-max bytes maximum heap size (default 1g)\n"
         << "  --gc bytes       gc threshold (default 64k)\n"
         << "  --trace          print jit compilation events\n"
         << "  --debug          start the bytecode debugger\n"
@@ -96,14 +97,23 @@ int main(int argc, char** argv) {
     virex::vm_options options;
     virex::module_options module_options;
     std::size_t heap_size = 4 * 1024 * 1024;
+    std::size_t heap_max = 1024ULL * 1024 * 1024;
     std::string path;
     std::string emit_path;
     std::string emit_asm_path;
+    std::vector<std::string> program_args;
+    bool passthrough = false;
 
     try {
         for (int i = 1; i < argc; ++i) {
             std::string a = argv[i];
-            if (a == "--help" || a == "-h") {
+            if (passthrough) {
+                program_args.push_back(a);
+                continue;
+            }
+            if (a == "--") {
+                passthrough = true;
+            } else if (a == "--help" || a == "-h") {
                 usage();
                 return 0;
             } else if (a == "--version") {
@@ -139,6 +149,9 @@ int main(int argc, char** argv) {
             } else if (a == "--heap") {
                 if (++i >= argc) throw std::runtime_error("--heap needs a value");
                 heap_size = number(argv[i]);
+            } else if (a == "--heap-max") {
+                if (++i >= argc) throw std::runtime_error("--heap-max needs a value");
+                heap_max = number(argv[i]);
             } else if (a == "--gc") {
                 if (++i >= argc) throw std::runtime_error("--gc needs a value");
                 options.gc_threshold = number(argv[i]);
@@ -158,9 +171,11 @@ int main(int argc, char** argv) {
             } else if (path.empty()) {
                 path = a;
             } else {
-                throw std::runtime_error("more than one input file");
+                program_args.push_back(a);
             }
         }
+
+        options.program_args = program_args;
 
         if (path.empty()) {
             usage();
@@ -257,7 +272,7 @@ int main(int argc, char** argv) {
 
         if (debug || !debug_script.empty()) {
             options.jit = false;
-            virex::heap h(heap_size);
+            virex::heap h(heap_size, heap_max);
             virex::vm machine(p, h, options);
             std::ifstream script;
             std::istream* input = &std::cin;
@@ -277,7 +292,7 @@ int main(int argc, char** argv) {
             return dbg.run();
         }
 
-        virex::heap h(heap_size);
+        virex::heap h(heap_size, heap_max);
         virex::vm machine(p, h, options);
         virex::value result = machine.run();
 
@@ -291,7 +306,7 @@ int main(int argc, char** argv) {
             std::cout << "live objects: " << h.live_objects() << "\n";
             std::cout << "heap bytes: " << h.live_bytes() << " / " << h.capacity() << "\n";
         }
-        return 0;
+        return machine.exit_code();
     } catch (const virex::lang_error& e) {
         std::cerr << path << ":" << e.line << ":" << e.column << ": " << e.what() << "\n";
         return 1;

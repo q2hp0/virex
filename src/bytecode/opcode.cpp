@@ -123,6 +123,11 @@ const char* op_name(op code) {
     case op::math_floor: return "floor";
     case op::math_ceil: return "ceil";
     case op::math_round: return "round";
+    case op::new_struct: return "new_struct";
+    case op::load_field: return "load_field";
+    case op::store_field: return "store_field";
+    case op::call_method: return "call_method";
+    case op::call_native: return "call_native";
     }
     return "?";
 }
@@ -136,7 +141,8 @@ bool has_target(op code) {
 }
 
 bool ends_block(op code) {
-    return is_branch(code) || code == op::call || code == op::ret ||
+    return is_branch(code) || code == op::call || code == op::call_method ||
+           code == op::ret ||
            code == op::halt || code == op::throw_value;
 }
 
@@ -281,6 +287,24 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
         break;
     case op::new_list:
         in.count = u32();
+        break;
+    // new_struct carries a type id and a field count. both are u16 because a
+    // record with more than 65535 fields is not a program worth running.
+    case op::new_struct:
+        in.slot = u16();
+        in.count = u16();
+        break;
+    case op::load_field:
+    case op::store_field:
+        in.slot = u16();
+        break;
+    case op::call_method:
+        in.slot = u16();
+        in.argc = u16();
+        break;
+    case op::call_native:
+        in.slot = u16();
+        in.argc = u16();
         break;
     default:
         throw verify_error("unknown opcode", offset);

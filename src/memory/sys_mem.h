@@ -7,6 +7,10 @@ extern "C" {
 #endif
 
 void* vx_mem_map(size_t size);
+// reserve address space without committing physical pages; pair with
+// vx_mem_commit to make slices writable later
+void* vx_mem_reserve(size_t size);
+int vx_mem_commit(void* ptr, size_t size);
 void vx_mem_unmap(void* ptr, size_t size);
 int vx_mem_make_exec(void* ptr, size_t size);
 size_t vx_page_size(void);

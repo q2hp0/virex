@@ -79,6 +79,9 @@ int main() {
         {"numeric_ops", test_numeric_ops},
         {"bytecode_floats", test_bytecode_floats},
         {"lang_floats", test_lang_floats},
+        {"lang_records", test_lang_records},
+        {"native_stdlib", test_native_stdlib},
+        {"allocator_growth", test_allocator_growth},
     };
 
     int failed = 0;

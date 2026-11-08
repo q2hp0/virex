@@ -21,6 +21,7 @@ object_header* heap::alloc_real(double value) {
     o->capacity = 0;
     o->map_slot_count = 0;
     o->map_used = 0;
+    o->type_id = 0;
     o->kind = obj_kind::real;
     o->marked = false;
     o->pad = 0;

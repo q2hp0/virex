@@ -17,6 +17,28 @@ void* vx_mem_map(size_t size) {
     return p;
 }
 
+void* vx_mem_reserve(size_t size) {
+    if (size == 0) {
+        return NULL;
+    }
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#ifdef MAP_NORESERVE
+    flags |= MAP_NORESERVE;
+#endif
+    void* p = mmap(NULL, size, PROT_NONE, flags, -1, 0);
+    if (p == MAP_FAILED) {
+        return NULL;
+    }
+    return p;
+}
+
+int vx_mem_commit(void* ptr, size_t size) {
+    if (ptr == NULL || size == 0) {
+        return -1;
+    }
+    return mprotect(ptr, size, PROT_READ | PROT_WRITE);
+}
+
 void vx_mem_unmap(void* ptr, size_t size) {
     if (ptr != NULL && size != 0) {
         munmap(ptr, size);

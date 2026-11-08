@@ -2,6 +2,7 @@
 
 #include "bytecode/opcode.h"
 #include "common/error.h"
+#include "stdlib/native/native.h"
 
 #include <cstdint>
 #include <vector>
@@ -43,6 +44,7 @@ std::size_t pop_count(op code) {
     case op::math_floor:
     case op::math_ceil:
     case op::math_round:
+    case op::load_field:
         return 1;
     case op::math_pow:
     case op::math_min:
@@ -81,6 +83,7 @@ std::size_t pop_count(op code) {
     case op::str_find:
     case op::list_push:
     case op::list_remove:
+    case op::store_field:
         return 2;
     case op::store_index:
     case op::str_slice:
@@ -141,6 +144,8 @@ std::size_t push_count(op code) {
     case op::math_floor:
     case op::math_ceil:
     case op::math_round:
+    case op::new_struct:
+    case op::load_field:
         return 1;
     case op::add:
     case op::sub:
@@ -290,6 +295,49 @@ void verify(program& p, std::size_t stack_limit) {
                 next(pc + in.size, nh);
                 continue;
             }
+            case op::call_method: {
+                if (in.slot >= p.members.size()) {
+                    fail("call to missing method name", pc);
+                }
+                need(static_cast<std::size_t>(in.argc) + 1);
+                int nh = h - static_cast<int>(in.argc);
+                if (pc + in.size >= f.end) {
+                    fail("method call falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
+            case op::call_native: {
+                const native_entry* e = native_by_id(in.slot);
+                if (e == nullptr) {
+                    fail("call to missing native", pc);
+                }
+                if (e->arity != in.argc) {
+                    fail("native argument count mismatch", pc);
+                }
+                need(in.argc);
+                int nh = h - static_cast<int>(in.argc) + 1;
+                if (pc + in.size >= f.end) {
+                    fail("native call falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
+            case op::new_struct: {
+                if (in.slot >= p.structs.size()) {
+                    fail("new_struct with missing type", pc);
+                }
+                if (p.structs[in.slot].fields.size() != in.count) {
+                    fail("field count mismatch", pc);
+                }
+                need(in.count);
+                int nh = h - static_cast<int>(in.count) + 1;
+                if (pc + in.size >= f.end) {
+                    fail("new_struct falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
             case op::ret:
                 need(1);
                 continue;
@@ -318,6 +366,11 @@ void verify(program& p, std::size_t stack_limit) {
             }
             if (in.code == op::new_list) {
                 need(in.count);
+            }
+            if (in.code == op::load_field || in.code == op::store_field) {
+                if (in.slot >= p.members.size()) {
+                    fail("missing field name", pc);
+                }
             }
 
             int nh = h - static_cast<int>(pop_count(in.code)) +

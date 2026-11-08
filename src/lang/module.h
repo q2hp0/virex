@@ -19,6 +19,7 @@ struct module_decls {
     std::vector<std::string> imports;
     std::vector<std::string> functions;
     std::vector<std::string> globals;
+    std::vector<std::string> types;
 };
 
 // one module being compiled. prefix is the mangle namespace ("m0", "m1", ...)
@@ -29,6 +30,8 @@ struct module_compile_context {
     std::string source_name;
     std::uint32_t global_base = 0;
     std::vector<std::pair<std::string, std::string>> visible_functions;
+    // local type name -> mangled type name, from direct imports
+    std::vector<std::pair<std::string, std::string>> visible_types;
     bool require_main = false;
 };
 
@@ -49,7 +52,13 @@ struct module_unit {
         std::uint16_t locals = 0;
         std::string body;
     };
+    struct type_decl {
+        std::string name;
+        std::vector<std::string> fields;
+        std::vector<std::pair<std::string, std::string>> methods;
+    };
     std::vector<function> functions;
+    std::vector<type_decl> types;
     std::string init_body;
 };
 

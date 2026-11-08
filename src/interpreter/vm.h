@@ -24,6 +24,7 @@ public:
     bool trace = false;
     bool gc_stress = false;
     std::ostream* out = nullptr;
+    std::vector<std::string> program_args;
 };
 
 struct frame_info {
@@ -69,6 +70,8 @@ public:
     const value* stack() const { return state.stack; }
     bool finished() const { return !running_ || frames_.empty(); }
     const value& result() const { return result_; }
+    bool exit_requested() const { return exit_requested_; }
+    int exit_code() const { return exit_code_; }
 
 private:
     void step();
@@ -102,6 +105,8 @@ private:
     std::uint32_t pc_ = 0;
     bool running_ = false;
     value result_ = null_value;
+    bool exit_requested_ = false;
+    int exit_code_ = 0;
 
     jit_state state;  // JIT state for generated code
 };

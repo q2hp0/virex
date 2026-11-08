@@ -22,7 +22,8 @@ std::uint32_t checked_size(std::size_t n, const char* what) {
 
 }
 
-heap::heap(std::size_t capacity) : allocator_(capacity) {
+heap::heap(std::size_t capacity, std::size_t max_capacity)
+    : allocator_(capacity, max_capacity) {
     gray_.reserve(256);
 }
 
@@ -45,6 +46,7 @@ object_header* heap::alloc_string(const void* data, std::size_t len) {
     o->capacity = 0;
     o->map_slot_count = 0;
     o->map_used = 0;
+    o->type_id = 0;
     o->kind = obj_kind::string;
     o->marked = false;
     o->pad = 0;
@@ -93,6 +95,7 @@ object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     o->capacity = static_cast<std::uint32_t>(capacity);
     o->map_slot_count = 0;
     o->map_used = 0;
+    o->type_id = 0;
     o->kind = obj_kind::list;
     o->marked = false;
     o->pad = 0;
@@ -104,8 +107,7 @@ object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     return o;
 }
 
-object_header* heap::alloc_map() {
-    void* raw = allocator_.allocate(sizeof(object_header));
+object_header* heap::alloc_map() {    void* raw = allocator_.allocate(sizeof(object_header));
     if (raw == nullptr) {
         throw allocation_error("heap exhausted");
     }
@@ -117,11 +119,47 @@ object_header* heap::alloc_map() {
     o->capacity = 0;
     o->map_slot_count = 0;
     o->map_used = 0;
+    o->type_id = 0;
     o->kind = obj_kind::map;
     o->marked = false;
     o->pad = 0;
     add_object(o);
     bytes_ += sizeof(object_header);
+    return o;
+}
+
+object_header* heap::alloc_record(std::uint32_t type_id, std::size_t field_count) {
+    checked_size(field_count, "record is too large");
+
+    value* items = nullptr;
+    if (field_count != 0) {
+        items = alloc_items(field_count);
+        for (std::size_t i = 0; i < field_count; ++i) {
+            items[i] = null_value;
+        }
+    }
+
+    void* raw = allocator_.allocate(sizeof(object_header));
+    if (raw == nullptr) {
+        if (items != nullptr) {
+            allocator_.deallocate(items);
+        }
+        throw allocation_error("heap exhausted");
+    }
+    auto* o = new (raw) object_header;
+    o->next = nullptr;
+    o->items = items;
+    o->map_slots = nullptr;
+    o->length = static_cast<std::uint32_t>(field_count);
+    o->capacity = static_cast<std::uint32_t>(field_count);
+    o->map_slot_count = 0;
+    o->map_used = 0;
+    o->type_id = type_id;
+    o->kind = obj_kind::record;
+    o->marked = false;
+    o->pad = 0;
+    add_object(o);
+    bytes_ += sizeof(object_header) + field_count * sizeof(value);
     return o;
 }
 
@@ -180,7 +218,8 @@ void heap::collect(const value* stack, std::size_t sp,
     while (!gray_.empty()) {
         object_header* o = gray_.back();
         gray_.pop_back();
-        if (o->kind == obj_kind::list || o->kind == obj_kind::map) {
+        if (o->kind == obj_kind::list || o->kind == obj_kind::map ||
+            o->kind == obj_kind::record) {
             for (std::uint32_t i = 0; i < o->length; ++i) {
                 mark_value(o->items[i]);
             }
@@ -242,7 +281,8 @@ void heap::sweep() {
         bytes_ -= total;
         --live_count_;
         ++freed;
-        if ((o->kind == obj_kind::list || o->kind == obj_kind::map) && o->items != nullptr) {
+        if ((o->kind == obj_kind::list || o->kind == obj_kind::map ||
+             o->kind == obj_kind::record) && o->items != nullptr) {
             allocator_.deallocate(o->items);
         }
         if (o->kind == obj_kind::map && o->map_slots != nullptr) {
@@ -280,6 +320,28 @@ bool heap::validate() const {
                 o->map_slots != nullptr || o->map_slot_count != 0 ||
                 o->map_used != 0) {
                 return false;
+            }
+            continue;
+        }
+        if (o->kind == obj_kind::record) {
+            if (o->map_slots != nullptr || o->map_slot_count != 0 ||
+                o->map_used != 0) {
+                return false;
+            }
+            if (o->capacity < o->length) {
+                return false;
+            }
+            if (o->capacity == 0) {
+                if (o->items != nullptr) {
+                    return false;
+                }
+            } else {
+                if (o->items == nullptr || !allocator_.owns(o->items)) {
+                    return false;
+                }
+                if ((reinterpret_cast<std::uintptr_t>(o->items) & 7u) != 0) {
+                    return false;
+                }
             }
             continue;
         }
