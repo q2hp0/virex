@@ -13,6 +13,7 @@ enum class obj_kind : std::uint8_t {
     map,
     real,
     record,
+    closure,
 };
 
 // every heap object starts with this header. strings store their bytes right
@@ -88,6 +89,25 @@ inline const value* record_data(const object_header* o) {
 
 inline std::uint32_t record_type(const object_header* o) {
     return o->type_id;
+}
+
+// a closure keeps the captured values in the items buffer and the function
+// table index in type_id. pad bit 0 marks a lambda that expects its closure as
+// hidden argument zero; a plain function value has no environment.
+inline value* closure_data(object_header* o) {
+    return o->items;
+}
+
+inline const value* closure_data(const object_header* o) {
+    return o->items;
+}
+
+inline bool closure_has_env(const object_header* o) {
+    return (o->pad & 1u) != 0;
+}
+
+inline void set_closure_env(object_header* o, bool has_env) {
+    o->pad = static_cast<std::uint16_t>(has_env ? 1 : 0);
 }
 
 inline std::size_t object_bytes(const object_header* o) {

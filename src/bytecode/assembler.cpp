@@ -324,12 +324,31 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         in.str = parse_string(w[1], line);
         if (m == "load_field") in.code = op::load_field;
         if (m == "store_field") in.code = op::store_field;
-    } else if (m == "call_method" || m == "call_native") {
+    } else if (m == "call_method" || m == "call_native" || m == "call_member") {
         strict(3);
         in.str = parse_string(w[1], line);
         in.a = parse_u16(w[2], line);
         if (m == "call_method") in.code = op::call_method;
         if (m == "call_native") in.code = op::call_native;
+        if (m == "call_member") in.code = op::call_member;
+    } else if (m == "make_closure") {
+        strict(3);
+        in.str = parse_string(w[1], line);
+        in.a = parse_u16(w[2], line);
+        in.code = op::make_closure;
+    } else if (m == "make_function") {
+        strict(2);
+        in.str = parse_string(w[1], line);
+        in.code = op::make_function;
+    } else if (m == "load_capture" || m == "store_capture") {
+        strict(2);
+        in.a = parse_u16(w[1], line);
+        if (m == "load_capture") in.code = op::load_capture;
+        if (m == "store_capture") in.code = op::store_capture;
+    } else if (m == "call_value") {
+        strict(2);
+        in.a = parse_u16(w[1], line);
+        in.code = op::call_value;
     } else if (m == "load_index") {
         strict(1);
         in.code = op::load_index;
@@ -434,7 +453,13 @@ std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     case op::load_field:
     case op::store_field: return 3;
     case op::call_method: return 5;
+    case op::call_member: return 5;
     case op::call_native: return 5;
+    case op::make_closure: return 5;
+    case op::make_function: return 3;
+    case op::load_capture:
+    case op::store_capture: return 3;
+    case op::call_value: return 3;
     default: return 1;
     }
 }
@@ -540,6 +565,15 @@ void encode_instruction(std::vector<std::uint8_t>& code,
         put_u16(code, at + 3, in.a);
         break;
     }
+    case op::call_member: {
+        auto it = members.find(in.str);
+        if (it == members.end()) {
+            throw asm_error("unknown member: " + in.str, line);
+        }
+        put_u16(code, at + 1, it->second);
+        put_u16(code, at + 3, in.a);
+        break;
+    }
     case op::call_native: {
         int id = native_id(in.str);
         if (id < 0) {
@@ -549,6 +583,30 @@ void encode_instruction(std::vector<std::uint8_t>& code,
         put_u16(code, at + 3, in.a);
         break;
     }
+    case op::make_closure: {
+        auto it = funcs.find(in.str);
+        if (it == funcs.end()) {
+            throw asm_error("unknown closure body: " + in.str, line);
+        }
+        put_u16(code, at + 1, it->second);
+        put_u16(code, at + 3, in.a);
+        break;
+    }
+    case op::make_function: {
+        auto it = funcs.find(in.str);
+        if (it == funcs.end()) {
+            throw asm_error("unknown function value: " + in.str, line);
+        }
+        put_u16(code, at + 1, it->second);
+        break;
+    }
+    case op::load_capture:
+    case op::store_capture:
+        put_u16(code, at + 1, in.a);
+        break;
+    case op::call_value:
+        put_u16(code, at + 1, in.a);
+        break;
     default:
         break;
     }

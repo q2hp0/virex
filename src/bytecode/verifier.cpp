@@ -45,6 +45,7 @@ std::size_t pop_count(op code) {
     case op::math_ceil:
     case op::math_round:
     case op::load_field:
+    case op::load_capture:
         return 1;
     case op::math_pow:
     case op::math_min:
@@ -84,6 +85,7 @@ std::size_t pop_count(op code) {
     case op::list_push:
     case op::list_remove:
     case op::store_field:
+    case op::store_capture:
         return 2;
     case op::store_index:
     case op::str_slice:
@@ -146,6 +148,10 @@ std::size_t push_count(op code) {
     case op::math_round:
     case op::new_struct:
     case op::load_field:
+    case op::load_capture:
+    case op::make_closure:
+    case op::make_function:
+    case op::call_value:
         return 1;
     case op::add:
     case op::sub:
@@ -307,6 +313,18 @@ void verify(program& p, std::size_t stack_limit) {
                 next(pc + in.size, nh);
                 continue;
             }
+            case op::call_member: {
+                if (in.slot >= p.members.size()) {
+                    fail("call to missing member name", pc);
+                }
+                need(static_cast<std::size_t>(in.argc) + 1);
+                int nh = h - static_cast<int>(in.argc);
+                if (pc + in.size >= f.end) {
+                    fail("member call falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
             case op::call_native: {
                 const native_entry* e = native_by_id(in.slot);
                 if (e == nullptr) {
@@ -319,6 +337,37 @@ void verify(program& p, std::size_t stack_limit) {
                 int nh = h - static_cast<int>(in.argc) + 1;
                 if (pc + in.size >= f.end) {
                     fail("native call falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
+            case op::make_closure: {
+                if (in.fn >= p.functions.size()) {
+                    fail("closure body is missing", pc);
+                }
+                need(in.count);
+                int nh = h - static_cast<int>(in.count) + 1;
+                if (pc + in.size >= f.end) {
+                    fail("make_closure falls off function", pc);
+                }
+                next(pc + in.size, nh);
+                continue;
+            }
+            case op::make_function: {
+                if (in.fn >= p.functions.size()) {
+                    fail("function value is missing", pc);
+                }
+                if (pc + in.size >= f.end) {
+                    fail("make_function falls off function", pc);
+                }
+                next(pc + in.size, h + 1);
+                continue;
+            }
+            case op::call_value: {
+                need(static_cast<std::size_t>(in.argc) + 1);
+                int nh = h - static_cast<int>(in.argc);
+                if (pc + in.size >= f.end) {
+                    fail("call_value falls off function", pc);
                 }
                 next(pc + in.size, nh);
                 continue;

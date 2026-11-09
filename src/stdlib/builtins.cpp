@@ -505,6 +505,25 @@ std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
         result += "}";
         return result;
     }
+    if (o->kind == obj_kind::closure) {
+        const program* p = h.type_program();
+        std::string name = "function";
+        if (p != nullptr && o->type_id < p->functions.size()) {
+            name = display_name(p->functions[o->type_id].name);
+            if (name.rfind("__vx_thunk_", 0) == 0) {
+                name = name.substr(11);
+            }
+            if (name.rfind("builtin_", 0) == 0) {
+                name = name.substr(8);
+            } else if (name.rfind("native_", 0) == 0) {
+                name = name.substr(7);
+            }
+            if (name.find("vx_lambda_") != std::string::npos) {
+                name = "lambda";
+            }
+        }
+        return "<fn " + name + ">";
+    }
     if (o->kind == obj_kind::record) {
         const program* p = h.type_program();
         std::string type_name = "record";

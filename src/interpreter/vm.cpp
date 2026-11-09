@@ -357,6 +357,63 @@ void vm::step() {
         call_function(fn, static_cast<std::uint16_t>(in.argc + 1), next);
         break;
     }
+    case op::call_member: {
+        if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
+            throw vm_error("member call is missing arguments", here);
+        }
+        std::size_t rec_at = state.sp - in.argc - 1;
+        value receiver = state.stack[rec_at];
+        object_header* o = heap_.object_of(receiver);
+        if (o == nullptr || o->kind != obj_kind::record) {
+            throw vm_error("member call on a non record", here);
+        }
+        if (o->type_id >= program_.structs.size()) {
+            throw vm_error("record has an unknown type", here);
+        }
+        const struct_info& info = program_.structs[o->type_id];
+        std::uint16_t fn = std::numeric_limits<std::uint16_t>::max();
+        if (in.slot < info.method_index.size()) {
+            fn = info.method_index[in.slot];
+        }
+        if (fn != std::numeric_limits<std::uint16_t>::max()) {
+            call_function(fn, static_cast<std::uint16_t>(in.argc + 1), next);
+            break;
+        }
+        // no method of that name, so the member must be a function valued
+        // field. call it the same way call_value would.
+        std::uint16_t at = std::numeric_limits<std::uint16_t>::max();
+        if (in.slot < info.field_index.size()) {
+            at = info.field_index[in.slot];
+        }
+        if (at == std::numeric_limits<std::uint16_t>::max() || at >= o->length) {
+            std::string name = in.slot < program_.members.size()
+                                   ? program_.members[in.slot]
+                                   : std::to_string(in.slot);
+            throw vm_error("no method or field " + name + " on " +
+                               display_symbol_name(info.name),
+                           here);
+        }
+        value callee = record_data(o)[at];
+        object_header* c = heap_.object_of(callee);
+        if (c == nullptr || c->kind != obj_kind::closure) {
+            throw vm_error("member is not callable", here);
+        }
+        if (c->type_id >= program_.functions.size()) {
+            throw vm_error("function value points at a missing function", here);
+        }
+        state.stack[rec_at] = callee;
+        if (closure_has_env(c)) {
+            call_function(static_cast<std::uint16_t>(c->type_id),
+                          static_cast<std::uint16_t>(in.argc + 1), next);
+        } else {
+            for (std::uint16_t i = 0; i < in.argc; ++i) {
+                state.stack[rec_at + i] = state.stack[rec_at + 1 + i];
+            }
+            --state.sp;
+            call_function(static_cast<std::uint16_t>(c->type_id), in.argc, next);
+        }
+        break;
+    }
     case op::call_native: {
         const native_entry* e = native_by_id(in.slot);
         if (e == nullptr) {
@@ -377,6 +434,84 @@ void vm::step() {
             exit_code_ = ctx.exit_code;
             result_ = null_value;
             running_ = false;
+        }
+        break;
+    }
+    case op::make_closure: {
+        if (in.fn >= program_.functions.size()) {
+            throw vm_error("closure body is missing", here);
+        }
+        if (in.count > state.sp) {
+            throw vm_error("closure is missing captured values", here);
+        }
+        value cl = with_gc([&] {
+            object_header* o = heap_.alloc_closure(
+                in.fn, state.stack + (state.sp - in.count), in.count, true);
+            return make_obj(o);
+        });
+        state.sp -= in.count;
+        push(cl);
+        break;
+    }
+    case op::make_function: {
+        if (in.fn >= program_.functions.size()) {
+            throw vm_error("function value is missing", here);
+        }
+        value cl = with_gc([&] {
+            return make_obj(heap_.alloc_closure(in.fn, nullptr, 0, false));
+        });
+        push(cl);
+        break;
+    }
+    case op::load_capture: {
+        value cl = pop();
+        object_header* o = heap_.object_of(cl);
+        if (o == nullptr || o->kind != obj_kind::closure) {
+            throw vm_error("capture read on a non closure", here);
+        }
+        if (in.slot >= o->length) {
+            throw vm_error("capture index out of range", here);
+        }
+        push(closure_data(o)[in.slot]);
+        break;
+    }
+    case op::store_capture: {
+        value cl = pop();
+        value v = pop();
+        object_header* o = heap_.object_of(cl);
+        if (o == nullptr || o->kind != obj_kind::closure) {
+            throw vm_error("capture write on a non closure", here);
+        }
+        if (in.slot >= o->length) {
+            throw vm_error("capture index out of range", here);
+        }
+        closure_data(o)[in.slot] = v;
+        break;
+    }
+    case op::call_value: {
+        if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
+            throw vm_error("function value call is missing arguments", here);
+        }
+        std::size_t fn_at = state.sp - in.argc - 1;
+        value callee = state.stack[fn_at];
+        object_header* o = heap_.object_of(callee);
+        if (o == nullptr || o->kind != obj_kind::closure) {
+            throw vm_error("call_value expects a function", here);
+        }
+        if (o->type_id >= program_.functions.size()) {
+            throw vm_error("function value points at a missing function", here);
+        }
+        if (closure_has_env(o)) {
+            call_function(static_cast<std::uint16_t>(o->type_id),
+                          static_cast<std::uint16_t>(in.argc + 1), next);
+        } else {
+            // a plain function value carries no hidden environment slot, so
+            // shift the arguments down over the callee before entering it
+            for (std::uint16_t i = 0; i < in.argc; ++i) {
+                state.stack[fn_at + i] = state.stack[fn_at + 1 + i];
+            }
+            --state.sp;
+            call_function(static_cast<std::uint16_t>(o->type_id), in.argc, next);
         }
         break;
     }

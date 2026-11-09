@@ -59,3 +59,4 @@ void test_lang_floats();
 void test_lang_records();
 void test_native_stdlib();
 void test_allocator_growth();
+void test_lang_functions();

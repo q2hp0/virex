@@ -23,6 +23,9 @@ public:
     object_header* alloc_map();
     object_header* alloc_real(double value);
     object_header* alloc_record(std::uint32_t type_id, std::size_t field_count);
+    object_header* alloc_closure(std::uint32_t function_id,
+                                 const value* captures, std::size_t count,
+                                 bool has_env);
 
     // record formatting and diagnostics need the type and member names that
     // live with the bytecode. the vm binds itself here after construction.

@@ -334,8 +334,73 @@ struct type_out {
     bool declared = false;
 };
 
+// one builtin that can be turned into a callable value. the thunk is a tiny
+// bytecode function that loads its arguments and runs the same opcode a direct
+// call would have emitted.
+struct builtin_value_info {
+    std::uint16_t arity = 0;
+    const char* op = nullptr;
+    bool push_null = false;
+};
+
+const builtin_value_info* builtin_value_info_for(const std::string& name) {
+    static const std::unordered_map<std::string, builtin_value_info> table = {
+        {"print", {1, "print", true}},
+        {"println", {1, "print", true}},
+        {"len", {1, "len", false}},
+        {"push", {2, "list_push", false}},
+        {"pop", {1, "list_pop", false}},
+        {"insert", {3, "list_insert", false}},
+        {"remove", {2, "list_remove", false}},
+        {"map", {0, "new_map", false}},
+        {"get", {2, "map_get", false}},
+        {"set", {3, "map_set", false}},
+        {"has", {2, "map_has", false}},
+        {"del", {2, "map_delete", false}},
+        {"maplen", {1, "map_len", false}},
+        {"keys", {1, "map_keys", false}},
+        {"values", {1, "map_values", false}},
+        {"clear", {1, "map_clear", false}},
+        {"getor", {3, "map_get_or", false}},
+        {"upper", {1, "str_upper", false}},
+        {"lower", {1, "str_lower", false}},
+        {"trim", {1, "str_trim", false}},
+        {"starts", {2, "str_starts", false}},
+        {"ends", {2, "str_ends", false}},
+        {"contains", {2, "str_contains", false}},
+        {"replace", {3, "str_replace", false}},
+        {"repeat", {2, "str_repeat", false}},
+        {"chr", {1, "chr", false}},
+        {"ord", {1, "ord", false}},
+        {"str", {1, "to_string", false}},
+        {"int", {1, "to_int", false}},
+        {"float", {1, "to_real", false}},
+        {"sqrt", {1, "sqrt", false}},
+        {"pow", {2, "pow", false}},
+        {"abs", {1, "abs", false}},
+        {"min", {2, "min", false}},
+        {"max", {2, "max", false}},
+        {"floor", {1, "floor", false}},
+        {"ceil", {1, "ceil", false}},
+        {"round", {1, "round", false}},
+        {"slice", {3, "str_slice", false}},
+        {"find", {2, "str_find", false}},
+        {"assert", {1, "assert", false}},
+        {"gc", {0, "gc", true}},
+    };
+    auto it = table.find(name);
+    return it == table.end() ? nullptr : &it->second;
+}
+
 class parser {
 public:
+    // where a name lives: a slot in this frame, a global, or a value captured
+    // from an enclosing function.
+    struct var_ref {
+        enum class where { local, global, capture } at = where::local;
+        std::uint16_t index = 0;
+    };
+
     parser(std::vector<token> toks, module_unit& unit,
            const module_compile_context& context)
         : toks_(std::move(toks)),
@@ -414,6 +479,60 @@ public:
 private:
     std::string mangle(const std::string& name) const {
         return function_prefix_.empty() ? name : function_prefix_ + "__" + name;
+    }
+
+    bool function_name_taken(const std::string& name) const {
+        return std::any_of(funcs_.begin(), funcs_.end(),
+                           [&](const fn_out& f) { return f.name == name; });
+    }
+
+    // build a hidden function that forwards its arguments to one opcode. this
+    // is what makes builtins and registered natives usable as values without
+    // teaching the vm about yet another object kind.
+    std::string make_thunk(const std::string& key, const std::string& base,
+                           std::uint16_t arity, const std::string& op,
+                           bool push_null) {
+        auto seen = value_thunks_.find(key);
+        if (seen != value_thunks_.end()) {
+            return seen->second;
+        }
+        std::string local = "__vx_thunk_" + sanitize(base);
+        std::string name = mangle(local);
+        while (function_name_taken(name)) {
+            name = mangle(local + "_" + std::to_string(++thunk_id_));
+        }
+        std::ostringstream body;
+        for (std::uint16_t i = 0; i < arity; ++i) {
+            body << "    load_local " << i << "\n";
+        }
+        body << "    " << op << "\n";
+        if (push_null) {
+            body << "    push_null\n";
+        }
+        body << "    ret\n";
+        fn_out f;
+        f.name = name;
+        f.arity = arity;
+        f.locals = 0;
+        f.body = body.str();
+        funcs_.push_back(std::move(f));
+        value_thunks_[key] = name;
+        return name;
+    }
+
+    std::string builtin_target(const std::string& name,
+                               const builtin_value_info& info) {
+        return make_thunk("i:" + name, "builtin_" + name, info.arity,
+                          info.op, info.push_null);
+    }
+
+    std::string native_target(const native_entry& entry) {
+        std::string name = entry.name;
+        return make_thunk("n:" + name, "native_" + name,
+                          static_cast<std::uint16_t>(entry.arity),
+                          "call_native " + escape_string(name) + " " +
+                              std::to_string(entry.arity),
+                          false);
     }
 
     std::string label_prefix() const {
@@ -955,9 +1074,9 @@ private:
         }
         take();
         take();
-        std::string at = resolve(target, peek());
+        var_ref ref = lookup_var(target, peek());
         if (compound != nullptr) {
-            emit("load_" + at + " " + std::to_string(slot_of(target, peek())));
+            emit_load_var(ref);
             expr();
             emit(compound);
         } else {
@@ -966,7 +1085,7 @@ private:
         if (semicolon) {
             expect(";");
         }
-        emit("store_" + at + " " + std::to_string(slot_of(target, peek())));
+        emit_store_var(ref);
         return true;
     }
 
@@ -992,8 +1111,8 @@ private:
     // receiver, load the old field, then store the result back.
     void field_assignment(bool semicolon) {
         const token& base = peek();
-        std::string at = resolve(base.text, base);
-        emit("load_" + at + " " + std::to_string(slot_of(base.text, base)));
+        var_ref base_ref = lookup_var(base.text, base);
+        emit_load_var(base_ref);
         take();
         while (true) {
             expect(".");
@@ -1061,11 +1180,10 @@ private:
         const token& name_tok = peek();
         std::string name = name_tok.text;
         take();
-        std::string at = resolve(name, name_tok);
-        std::uint16_t base_slot = slot_of(name, name_tok);
+        var_ref base_ref = lookup_var(name, name_tok);
 
         std::uint16_t container = temp_slot();
-        emit("load_" + at + " " + std::to_string(base_slot));
+        emit_load_var(base_ref);
         emit("store_local " + std::to_string(container));
 
         expect("[");
@@ -1106,26 +1224,102 @@ private:
         return slot_count_++;
     }
 
-    std::string resolve(const std::string& name, const token& where) {
-        if (locals_.count(name) != 0) {
-            return "local";
+    // a nested function may read a local from any enclosing frame. recording
+    // the capture on every frame on the way out lets each closure creation copy
+    // the value it needs without keeping a pointer to a dead stack slot.
+    bool capture_from_outer(const std::string& name, var_ref& out) {
+        for (std::size_t fi = outer_.size(); fi-- > 0;) {
+            outer_frame& f = outer_[fi];
+            bool in_locals = f.locals != nullptr && f.locals->count(name) != 0;
+            bool in_captures =
+                f.capture_index != nullptr && f.capture_index->count(name) != 0;
+            if (!in_locals && !in_captures) {
+                continue;
+            }
+            for (std::size_t k = outer_.size(); k-- > fi + 1;) {
+                outer_frame& mid = outer_[k];
+                if (mid.capture_index->count(name) == 0) {
+                    std::uint16_t idx = static_cast<std::uint16_t>(
+                        mid.captures->size());
+                    mid.captures->push_back(name);
+                    (*mid.capture_index)[name] = idx;
+                }
+            }
+            if (capture_index_.count(name) == 0) {
+                std::uint16_t idx =
+                    static_cast<std::uint16_t>(captures_.size());
+                captures_.push_back(name);
+                capture_index_[name] = idx;
+            }
+            out.at = var_ref::where::capture;
+            out.index = capture_index_[name];
+            return true;
         }
-        if (globals_.count(name) != 0) {
-            return "global";
+        return false;
+    }
+
+    var_ref lookup_var(const std::string& name, const token& where) {
+        auto l = locals_.find(name);
+        if (l != locals_.end()) {
+            return var_ref{var_ref::where::local, l->second};
+        }
+        auto c = capture_index_.find(name);
+        if (c != capture_index_.end()) {
+            return var_ref{var_ref::where::capture, c->second};
+        }
+        var_ref captured;
+        if (capture_from_outer(name, captured)) {
+            return captured;
+        }
+        auto g = globals_.find(name);
+        if (g != globals_.end()) {
+            return var_ref{var_ref::where::global, g->second};
         }
         fail("unknown variable: " + name, where);
     }
 
-    std::uint16_t slot_of(const std::string& name, const token& where) {
+    bool try_lookup_var(const std::string& name, var_ref& out) {
         auto l = locals_.find(name);
         if (l != locals_.end()) {
-            return l->second;
+            out = var_ref{var_ref::where::local, l->second};
+            return true;
+        }
+        auto c = capture_index_.find(name);
+        if (c != capture_index_.end()) {
+            out = var_ref{var_ref::where::capture, c->second};
+            return true;
+        }
+        if (capture_from_outer(name, out)) {
+            return true;
         }
         auto g = globals_.find(name);
         if (g != globals_.end()) {
-            return g->second;
+            out = var_ref{var_ref::where::global, g->second};
+            return true;
         }
-        fail("unknown variable: " + name, where);
+        return false;
+    }
+
+    void emit_load_var(const var_ref& ref) {
+        if (ref.at == var_ref::where::capture) {
+            emit("load_local 0");
+            emit("load_capture " + std::to_string(ref.index));
+            return;
+        }
+        const char* kind =
+            ref.at == var_ref::where::local ? "load_local" : "load_global";
+        emit(std::string(kind) + " " + std::to_string(ref.index));
+    }
+
+    void emit_store_var(const var_ref& ref) {
+        if (ref.at == var_ref::where::capture) {
+            emit("load_local 0");
+            emit("store_capture " + std::to_string(ref.index));
+            return;
+        }
+        const char* kind =
+            ref.at == var_ref::where::local ? "store_local" : "store_global";
+        emit(std::string(kind) + " " + std::to_string(ref.index));
     }
 
     void local_decl() {
@@ -1559,6 +1753,23 @@ private:
                 emit("load_index");
                 continue;
             }
+            // any expression that evaluates to a function value can be called,
+            // including a parenthesized literal or a field read.
+            if (accept("(")) {
+                std::uint32_t argc = 0;
+                if (!accept(")")) {
+                    while (true) {
+                        expr();
+                        ++argc;
+                        if (accept(")")) {
+                            break;
+                        }
+                        expect(",");
+                    }
+                }
+                emit("call_value " + std::to_string(argc));
+                continue;
+            }
             if (peek().kind == tk::punct && peek().text == "." &&
                 peek(1).kind == tk::ident) {
                 take();
@@ -1577,7 +1788,7 @@ private:
                             expect(",");
                         }
                     }
-                    emit("call_method " + escape_string(name) + " " +
+                    emit("call_member " + escape_string(name) + " " +
                          std::to_string(argc));
                 } else {
                     emit("load_field " + escape_string(name));
@@ -1626,6 +1837,11 @@ private:
             emit("new_list " + std::to_string(count));
             return;
         }
+        if (t.kind == tk::ident && t.text == "fn") {
+            take();
+            parse_lambda();
+            return;
+        }
         if (t.kind == tk::ident) {
             std::string name = t.text;
             take();
@@ -1651,19 +1867,149 @@ private:
                     type_target = imported_type->second;
                 }
             }
+            var_ref ref;
+            bool is_variable = try_lookup_var(name, ref);
             if (accept("(")) {
-                if (type_target.empty()) {
-                    call(name, t);
-                } else {
+                if (is_variable) {
+                    emit_load_var(ref);
+                    std::uint32_t argc = 0;
+                    if (!accept(")")) {
+                        while (true) {
+                            expr();
+                            ++argc;
+                            if (accept(")")) {
+                                break;
+                            }
+                            expect(",");
+                        }
+                    }
+                    emit("call_value " + std::to_string(argc));
+                    return;
+                }
+                if (!type_target.empty()) {
                     construct(type_target, t);
+                } else {
+                    call(name, t);
                 }
                 return;
             }
-            std::string at = resolve(name, t);
-            emit("load_" + at + " " + std::to_string(slot_of(name, t)));
+            if (is_variable) {
+                emit_load_var(ref);
+                return;
+            }
+            if (!type_target.empty()) {
+                fail("type used as a value: " + name, t);
+            }
+            if (const builtin_value_info* info = builtin_value_info_for(name)) {
+                emit("make_function " +
+                     escape_string(builtin_target(name, *info)));
+                return;
+            }
+            if (const native_entry* native = native_by_name(name)) {
+                emit("make_function " + escape_string(native_target(*native)));
+                return;
+            }
+            if (local_functions_.count(name) == 0 &&
+                visible_functions_.count(name) == 0) {
+                fail("unknown variable: " + name, t);
+            }
+            emit("make_function " + escape_string(function_target(name, t)));
             return;
         }
         fail(std::string("expected an expression, got ") + token_name(t.kind), t);
+    }
+
+    // fn (a, b) { ... } compiles to a hidden function plus a closure object.
+    // captures are copied at the point where the closure is created; changes
+    // made through one closure are local to that closure's captured copy.
+    void parse_lambda() {
+        const token& where = peek();
+        std::string local_name = "__vx_lambda_" + std::to_string(++lambda_id_);
+        std::string mangled = mangle(local_name);
+
+        auto body = std::make_unique<std::ostringstream>();
+
+        auto saved_body = body_;
+        auto saved_locals = std::move(locals_);
+        auto saved_scopes = std::move(scopes_);
+        auto saved_captures = std::move(captures_);
+        auto saved_capture_index = std::move(capture_index_);
+        std::uint16_t saved_slots = slot_count_;
+        std::uint16_t saved_arity = arity_;
+        std::string saved_prefix = prefix_;
+        auto saved_loops = std::move(loops_);
+        std::size_t saved_try = try_depth_;
+
+        outer_.push_back(
+            outer_frame{&saved_locals, &saved_captures, &saved_capture_index});
+        locals_.clear();
+        scopes_.clear();
+        captures_.clear();
+        capture_index_.clear();
+        body_ = body.get();
+        // slot zero is the closure itself, user parameters follow it
+        slot_count_ = 1;
+        arity_ = 1;
+        prefix_ = label_prefix() + sanitize(local_name);
+        loops_.clear();
+        try_depth_ = 0;
+        push_scope();
+
+        expect("(");
+        if (!accept(")")) {
+            while (true) {
+                const token& p = peek();
+                if (p.kind != tk::ident) {
+                    fail("expected parameter name", p);
+                }
+                std::uint16_t slot = slot_count_++;
+                declare_local(p.text, slot, p);
+                ++arity_;
+                take();
+                if (accept(")")) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+
+        expect("{");
+        while (!accept("}")) {
+            if (peek().kind == tk::end) {
+                fail("unterminated function literal", peek());
+            }
+            statement();
+        }
+        emit("push_null");
+        emit("ret");
+
+        fn_out f;
+        f.name = mangled;
+        f.arity = arity_;
+        f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
+        f.body = body->str();
+        funcs_.push_back(std::move(f));
+
+        std::vector<std::string> captured = captures_;
+
+        outer_.pop_back();
+        locals_ = std::move(saved_locals);
+        scopes_ = std::move(saved_scopes);
+        captures_ = std::move(saved_captures);
+        capture_index_ = std::move(saved_capture_index);
+        slot_count_ = saved_slots;
+        arity_ = saved_arity;
+        prefix_ = saved_prefix;
+        loops_ = std::move(saved_loops);
+        try_depth_ = saved_try;
+        body_ = saved_body;
+
+        for (const auto& name : captured) {
+            var_ref ref = lookup_var(name, where);
+            emit_load_var(ref);
+        }
+        emit("make_closure " + escape_string(mangled) + " " +
+             std::to_string(captured.size()));
     }
 
     void construct(const std::string& type_name, const token& where) {
@@ -1789,6 +2135,21 @@ private:
     std::unique_ptr<std::ostringstream> init_body_;
 
     std::vector<fn_out> funcs_;
+
+    // lexical chain for nested functions. each entry points at the local and
+    // capture tables of one enclosing function, so a lambda can copy a value
+    // out of any visible frame.
+    struct outer_frame {
+        std::unordered_map<std::string, std::uint16_t>* locals = nullptr;
+        std::vector<std::string>* captures = nullptr;
+        std::unordered_map<std::string, std::uint16_t>* capture_index = nullptr;
+    };
+    std::vector<std::string> captures_;
+    std::unordered_map<std::string, std::uint16_t> capture_index_;
+    std::vector<outer_frame> outer_;
+    std::uint32_t lambda_id_ = 0;
+    std::unordered_map<std::string, std::string> value_thunks_;
+    std::uint32_t thunk_id_ = 0;
 
     std::ostringstream* body_ = nullptr;
     std::unordered_map<std::string, std::uint16_t> locals_;

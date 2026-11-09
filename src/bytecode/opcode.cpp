@@ -128,6 +128,12 @@ const char* op_name(op code) {
     case op::store_field: return "store_field";
     case op::call_method: return "call_method";
     case op::call_native: return "call_native";
+    case op::make_closure: return "make_closure";
+    case op::make_function: return "make_function";
+    case op::load_capture: return "load_capture";
+    case op::store_capture: return "store_capture";
+    case op::call_value: return "call_value";
+    case op::call_member: return "call_member";
     }
     return "?";
 }
@@ -142,6 +148,7 @@ bool has_target(op code) {
 
 bool ends_block(op code) {
     return is_branch(code) || code == op::call || code == op::call_method ||
+           code == op::call_value || code == op::call_member ||
            code == op::ret ||
            code == op::halt || code == op::throw_value;
 }
@@ -303,7 +310,22 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
         in.argc = u16();
         break;
     case op::call_native:
+    case op::call_member:
         in.slot = u16();
+        in.argc = u16();
+        break;
+    case op::make_closure:
+        in.fn = u16();
+        in.count = u16();
+        break;
+    case op::make_function:
+        in.fn = u16();
+        break;
+    case op::load_capture:
+    case op::store_capture:
+        in.slot = u16();
+        break;
+    case op::call_value:
         in.argc = u16();
         break;
     default:

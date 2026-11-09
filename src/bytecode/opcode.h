@@ -99,6 +99,17 @@ enum class op : std::uint8_t {
     store_field,
     call_method,
     call_native,
+    // first class functions. make_closure captures values into a heap object,
+    // load/store_capture reach them from the function body, and call_value
+    // invokes whatever function value is on the stack.
+    make_closure,
+    make_function,
+    load_capture,
+    store_capture,
+    call_value,
+    // a dotted call whose target may be either a method or a function valued
+    // field. the vm checks the method table first and falls back to the field.
+    call_member,
 };
 
 struct instruction {

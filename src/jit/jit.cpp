@@ -365,7 +365,13 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::load_field:
         case op::store_field:
         case op::call_method:
+        case op::call_member:
         case op::call_native:
+        case op::make_closure:
+        case op::make_function:
+        case op::load_capture:
+        case op::store_capture:
+        case op::call_value:
             return false;
         }
         pc += in.size;

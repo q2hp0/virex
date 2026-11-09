@@ -82,6 +82,7 @@ int main() {
         {"lang_records", test_lang_records},
         {"native_stdlib", test_native_stdlib},
         {"allocator_growth", test_allocator_growth},
+        {"lang_functions", test_lang_functions},
     };
 
     int failed = 0;

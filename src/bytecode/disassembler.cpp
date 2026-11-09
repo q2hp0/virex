@@ -170,6 +170,7 @@ std::string disassemble(const program& p) {
                                                    : "?" + num(in.slot));
                 break;
             case op::call_method:
+            case op::call_member:
                 out << " "
                     << (in.slot < p.members.size() ? p.members[in.slot]
                                                    : "?" + num(in.slot))
@@ -181,6 +182,25 @@ std::string disassemble(const program& p) {
                     << " " << in.argc;
                 break;
             }
+            case op::make_closure:
+                out << " \""
+                    << (in.fn < p.functions.size() ? p.functions[in.fn].name
+                                                   : "?" + num(in.fn))
+                    << "\" " << in.count;
+                break;
+            case op::make_function:
+                out << " \""
+                    << (in.fn < p.functions.size() ? p.functions[in.fn].name
+                                                   : "?" + num(in.fn))
+                    << "\"";
+                break;
+            case op::load_capture:
+            case op::store_capture:
+                out << " " << in.slot;
+                break;
+            case op::call_value:
+                out << " " << in.argc;
+                break;
             default:
                 break;
             }

@@ -88,8 +88,9 @@ use a dot or an exponent.
 ## the .vx language
 
 `.vx` is a small statically slotted language that compiles straight to virex
-bytecode. it has functions, globals, locals, lists, strings, integer and real
-arithmetic, bitwise operators, and normal control flow.
+bytecode. it has functions and function values, closures, globals, locals,
+lists, maps, strings, integer and real arithmetic, records with methods,
+bitwise operators, and normal control flow.
 
 ```virex
 var counter = 0;
@@ -125,6 +126,9 @@ fn main() {
 syntax notes:
 
 - `fn name(a, b) { ... }` defines a function; `main` is the entry point
+- `fn (a, b) { ... }` is a function literal. it becomes a closure when it
+  captures names from surrounding frames. `f(args)` calls a function value, and
+  any expression that yields one can be called: `(fn (x) { return x; })(1)`
 - `type Name { field, ... }` declares a record; `Name(args)` constructs one with
   positional fields, `x.field` reads or writes a field, and `x.method(args)`
   calls a method declared as `fn Name.method(self, ...)`
@@ -343,6 +347,58 @@ records are not classes: there is no inheritance, visibility, or per-instance
 method table. that keeps the representation one header, one `value*` field
 buffer, and a `type_id`.
 
+## functions and closures
+
+functions are first class values. a top level function name used without
+parentheses produces a callable value, and a function literal captures the names
+it can see.
+
+```virex
+fn make_adder(by) {
+    return fn (x) {
+        return x + by;
+    };
+}
+
+fn twice(f, x) {
+    return f(f(x));
+}
+
+fn main() {
+    let add2 = make_adder(2);
+    println(add2(40));
+    println(twice(add2, 0));
+}
+```
+
+rules:
+
+- captures are copied when the closure is created. a closure owns its copy, so
+  two closures made by the same function never share a slot. assigning through
+  one closure changes only that closure's copy, and the outer local keeps its
+  old value
+- captured heap objects are still shared objects. capturing a list copies the
+  pointer, so `push(xs, v)` inside a closure is visible outside it
+- nested functions may capture from any enclosing frame; the value is copied
+  outward through each frame on the way to the closure that needs it
+- globals are not captured. a nested function reads and writes them directly
+- a record field may hold a function value. `b.f(1)` uses a method of that name
+  when the record type has one, otherwise it calls the function in field `f`
+- builtins (`len`, `str`, `sqrt`, `push`, ...) and native library functions
+  (`split`, `read_file`, ...) are values too. the compiler emits a tiny hidden
+  thunk that forwards its arguments to the same opcode or native a direct call
+  would use, so `let n = len; n(xs)` behaves like `len(xs)`. as with direct
+  calls, a builtin or native name wins over a user function of the same name
+- function values print as `<fn name>`, or `<fn lambda>` for a literal
+- calling a non function value, a closure with the wrong argument count, or a
+  non callable field is a runtime error
+- closures are gc objects. captured values are marked transitively, so a
+  closure may outlive the frame that made it
+- the jit leaves blocks with closures and indirect calls to the interpreter
+
+see `examples/functions.vx` for composition, currying, counters, and function
+valued record fields.
+
 ## exceptions
 
 `throw expr;` raises a value. `try { ... } catch (e) { ... }` runs the body
@@ -486,10 +542,12 @@ values are 64-bit words.
 - object references are `pointer | 1`
 
 that leaves 63-bit signed integers and a cheap `is_int` check. strings, lists,
-maps, reals, and records are heap objects; every object starts with a header
-containing a link, length, kind, mark bit, and a record type id. a real stores
-one inline double after that header. records keep their fields in a separate
-`value*` buffer so the object address stays fixed.
+maps, reals, records, and closures are heap objects; every object starts with a
+header containing a link, length, kind, mark bit, and a record type id. a real
+stores one inline double after that header. records keep their fields in a
+separate `value*` buffer so the object address stays fixed. closures keep the
+captured values in their items buffer, the function id in the type id, and a bit
+in `pad` that says whether the function expects a hidden closure argument.
 
 strings compare by contents with `==`, `!=`, and the ordering operators. lists
 compare by identity. numbers compare by value across int and real.
@@ -584,6 +642,17 @@ stack effects are written as `before -> after`.
 | `list_pop` | 1 -> 1 | 1 |
 | `list_insert` | 3 -> 1 | 1 |
 | `list_remove` | 2 -> 1 | 1 |
+| `new_struct type n` | n -> 1 | 5 |
+| `load_field member` | 1 -> 1 | 3 |
+| `store_field member` | 2 -> 0 | 3 |
+| `call_method name argc` | argc+1 -> 1 | 5 |
+| `call_member name argc` | argc+1 -> 1 | 5 |
+| `call_native name argc` | argc -> 1 | 5 |
+| `make_closure "fn" n` | n -> 1 | 5 |
+| `make_function "fn"` | 0 -> 1 | 3 |
+| `load_capture slot` | 1 -> 1 | 3 |
+| `store_capture slot` | 2 -> 0 | 3 |
+| `call_value argc` | argc+1 -> 1 | 3 |
 | `assert` | 1 -> 1 | 1 |
 | `throw` | 1 -> 0 | 1 |
 | `try_begin label` | 0 -> 0 | 5 |
@@ -604,6 +673,14 @@ the builtins of the same name.
 `try_begin` pushes a handler that jumps to its label with the exception on the
 stack; `try_end` removes it on the normal path. `throw` consumes a value and
 unwinds to the newest live handler, or raises an uncaught error.
+
+`make_closure` consumes the top `n` values and pushes a closure over them.
+`make_function` pushes a closure over a named function with no environment.
+`call_value` expects the callee below its arguments and leaves the result in the
+callee's slot. `call_member` is a dotted call: it dispatches to a method when the
+record type has one, and otherwise calls the function held in the field. the new
+instructions were appended to the opcode enum, so older `.vxc` files keep their
+numeric values.
 
 bytecode is verified before execution. the verifier decodes every instruction,
 checks function bounds, branch targets, local and global indices, call arity, and
@@ -748,6 +825,7 @@ slot and every pair.
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
 | `examples/records.vx` | record types, constructors, methods, chaining, nesting |
+| `examples/functions.vx` | closures, higher order calls, currying, function fields |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -782,7 +860,10 @@ blocks. record coverage adds constructors, field reads and compound writes,
 nested field paths, method dispatch, method chaining, records inside collections,
 gc stress over linked records, formatting, constructor arity and duplicate field
 checks, missing methods, and a vxc roundtrip that keeps types and member tables.
-the native suite exercises file io, directory listing, split/join/sort/reverse,
+the function suite covers captured values returned from dead frames, independent
+closure copies, capture through several frames, shared captured objects, function
+valued fields, method preference over fields, formatting, gc stress, argument
+errors, and a vxc roundtrip. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
@@ -796,7 +877,8 @@ to see the jit doing useful work.
 ## limitations
 
 - x86-64 linux (or another posix system with `mmap` and `mprotect`) only
-- no closures yet; functions are top level and do not capture locals
+- closures capture by copy, not by reference. use a record or a list to share
+  mutable state between a closure and its caller
 - records have no inheritance, visibility, or per-instance method tables
 - the native set is fixed at build time; there is no dynamic library loading yet
 - jit support is limited to integer blocks and branches; allocation, reals,

@@ -163,6 +163,43 @@ object_header* heap::alloc_record(std::uint32_t type_id, std::size_t field_count
     return o;
 }
 
+object_header* heap::alloc_closure(std::uint32_t function_id,
+                                   const value* captures, std::size_t count,
+                                   bool has_env) {
+    checked_size(count, "closure is too large");
+
+    value* items = nullptr;
+    if (count != 0) {
+        items = alloc_items(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            items[i] = captures[i];
+        }
+    }
+
+    void* raw = allocator_.allocate(sizeof(object_header));
+    if (raw == nullptr) {
+        if (items != nullptr) {
+            allocator_.deallocate(items);
+        }
+        throw allocation_error("heap exhausted");
+    }
+    auto* o = new (raw) object_header;
+    o->next = nullptr;
+    o->items = items;
+    o->map_slots = nullptr;
+    o->length = static_cast<std::uint32_t>(count);
+    o->capacity = static_cast<std::uint32_t>(count);
+    o->map_slot_count = 0;
+    o->map_used = 0;
+    o->type_id = function_id;
+    o->kind = obj_kind::closure;
+    o->marked = false;
+    set_closure_env(o, has_env);
+    add_object(o);
+    bytes_ += sizeof(object_header) + count * sizeof(value);
+    return o;
+}
+
 value* heap::alloc_items(std::size_t count) {
     if (count == 0) {
         return nullptr;
@@ -219,7 +256,7 @@ void heap::collect(const value* stack, std::size_t sp,
         object_header* o = gray_.back();
         gray_.pop_back();
         if (o->kind == obj_kind::list || o->kind == obj_kind::map ||
-            o->kind == obj_kind::record) {
+            o->kind == obj_kind::record || o->kind == obj_kind::closure) {
             for (std::uint32_t i = 0; i < o->length; ++i) {
                 mark_value(o->items[i]);
             }
@@ -282,7 +319,8 @@ void heap::sweep() {
         --live_count_;
         ++freed;
         if ((o->kind == obj_kind::list || o->kind == obj_kind::map ||
-             o->kind == obj_kind::record) && o->items != nullptr) {
+             o->kind == obj_kind::record ||
+             o->kind == obj_kind::closure) && o->items != nullptr) {
             allocator_.deallocate(o->items);
         }
         if (o->kind == obj_kind::map && o->map_slots != nullptr) {
@@ -323,7 +361,7 @@ bool heap::validate() const {
             }
             continue;
         }
-        if (o->kind == obj_kind::record) {
+        if (o->kind == obj_kind::record || o->kind == obj_kind::closure) {
             if (o->map_slots != nullptr || o->map_slot_count != 0 ||
                 o->map_used != 0) {
                 return false;

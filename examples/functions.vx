@@ -1,0 +1,68 @@
+// functions are values. a literal captures the names it can see when the
+// literal is evaluated, and each closure keeps its own copy of them.
+
+fn make_adder(by) {
+    return fn (x) {
+        return x + by;
+    };
+}
+
+fn compose(f, g) {
+    return fn (x) {
+        return f(g(x));
+    };
+}
+
+fn twice(f, x) {
+    return f(f(x));
+}
+
+type handler { name, run }
+
+fn make_handler(name, by) {
+    return handler(name, fn (x) { return x + by; });
+}
+
+fn countdown(n) {
+    if (n <= 0) {
+        return [];
+    }
+    let rest = countdown(n - 1);
+    push(rest, n);
+    return rest;
+}
+
+fn main() {
+    let add2 = make_adder(2);
+    let add10 = make_adder(10);
+    print(add2(40));
+    print(add10(32));
+
+    // captured slots are copies, so bumping one does not touch the local
+    let total = 0;
+    let bump = fn () {
+        total = total + 1;
+        return total;
+    };
+    print(bump());
+    print(bump());
+    print(total);
+
+    let plus_three = compose(add2, fn (x) { return x + 1; });
+    print(plus_three(39));
+    print(twice(add2, 0));
+
+    // a record can hold a function, and it is called like a method
+    let h = make_handler("double", 21);
+    print(h.name);
+    print(h.run(21));
+
+    print(countdown(5));
+
+    // named functions and builtins work as values too
+    let inc = fn (x) { return x + 1; };
+    print(twice(inc, 10));
+    let size = len;
+    print(size([1, 2, 3, 4]));
+    print(inc);
+}
