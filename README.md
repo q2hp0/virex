@@ -383,6 +383,9 @@ rules:
   through each frame on the way to the closure that needs it
 - a function that contains a function literal boxes its parameters and locals.
   plain functions keep values directly in stack slots and stay on the fast path
+- `let f = fn (...) { ... };` may call `f` inside the literal. the compiler
+  binds the cell before compiling the body, so direct local recursion works.
+  mutual recursion between two literals still needs top level functions
 - globals are not captured. a nested function reads and writes them directly
 - a `for` loop variable and a local declared inside a loop body get a fresh
   cell each iteration, so a closure made in one pass keeps that pass's value

@@ -1434,13 +1434,36 @@ private:
             fail("expected local name", name);
         }
         take();
+        // let f = fn (...) { ... f(...) ... };  the name has to exist before
+        // the literal body is compiled, so bind an empty cell first and store
+        // the finished closure into that same cell. only a function that
+        // contains a literal has boxed locals, which is exactly the context
+        // where this self reference can work.
+        bool recursive = box_locals_ && peek().kind == tk::punct &&
+                         peek().text == "=" && peek(1).kind == tk::ident &&
+                         peek(1).text == "fn" && peek(2).kind == tk::punct &&
+                         peek(2).text == "(";
+        std::uint16_t slot = slot_count_;
+        if (recursive) {
+            ++slot_count_;
+            declare_user_local(name.text, slot, name);
+            emit("push_null");
+            emit("new_cell");
+            emit("store_local " + std::to_string(slot));
+            accept("=");
+            expr();
+            expect(";");
+            emit("load_local " + std::to_string(slot));
+            emit("store_cell");
+            return;
+        }
         if (accept("=")) {
             expr();
         } else {
             emit("push_null");
         }
         expect(";");
-        std::uint16_t slot = slot_count_++;
+        ++slot_count_;
         declare_user_local(name.text, slot, name);
         store_local_value(slot);
     }

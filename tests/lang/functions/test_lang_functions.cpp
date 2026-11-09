@@ -95,6 +95,25 @@ void test_lang_functions() {
         "  return f(10);\n"
         "}"), 55, "function values recurse through their name");
 
+    // the local name is bound before the literal body compiles, so a lambda
+    // can call itself through the shared cell
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fact = fn (n) {\n"
+        "    if (n <= 1) { return 1; }\n"
+        "    return n * fact(n - 1);\n"
+        "  };\n"
+        "  return fact(5);\n"
+        "}"), 120, "local function literals can recurse");
+
+    require_eq(eval_int(
+        "fn make(base) {\n"
+        "  let walk = fn (n) { if (n <= 0) { return base; } return walk(n - 1) + 1; };\n"
+        "  return walk(3);\n"
+        "}\n"
+        "fn main() { return make(10) * 100 + make(20); }"),
+        1323, "recursive literals capture outer cells too");
+
     // each call creates a fresh cell, so two counters never share state
     require_eq(eval_int(
         "fn counter(start) {\n"
