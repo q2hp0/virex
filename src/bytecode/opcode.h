@@ -110,6 +110,12 @@ enum class op : std::uint8_t {
     // a dotted call whose target may be either a method or a function valued
     // field. the vm checks the method table first and falls back to the field.
     call_member,
+    // heap cells hold one value. functions that contain closures box their
+    // captured locals into cells, so every closure over the same slot shares
+    // the cell and sees writes made through the other closures.
+    new_cell,
+    load_cell,
+    store_cell,
 };
 
 struct instruction {

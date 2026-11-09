@@ -46,6 +46,8 @@ std::size_t pop_count(op code) {
     case op::math_round:
     case op::load_field:
     case op::load_capture:
+    case op::new_cell:
+    case op::load_cell:
         return 1;
     case op::math_pow:
     case op::math_min:
@@ -86,6 +88,7 @@ std::size_t pop_count(op code) {
     case op::list_remove:
     case op::store_field:
     case op::store_capture:
+    case op::store_cell:
         return 2;
     case op::store_index:
     case op::str_slice:
@@ -149,6 +152,8 @@ std::size_t push_count(op code) {
     case op::new_struct:
     case op::load_field:
     case op::load_capture:
+    case op::new_cell:
+    case op::load_cell:
     case op::make_closure:
     case op::make_function:
     case op::call_value:

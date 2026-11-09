@@ -200,6 +200,32 @@ object_header* heap::alloc_closure(std::uint32_t function_id,
     return o;
 }
 
+object_header* heap::alloc_cell(value v) {
+    value* items = alloc_items(1);
+    items[0] = v;
+
+    void* raw = allocator_.allocate(sizeof(object_header));
+    if (raw == nullptr) {
+        allocator_.deallocate(items);
+        throw allocation_error("heap exhausted");
+    }
+    auto* o = new (raw) object_header;
+    o->next = nullptr;
+    o->items = items;
+    o->map_slots = nullptr;
+    o->length = 1;
+    o->capacity = 1;
+    o->map_slot_count = 0;
+    o->map_used = 0;
+    o->type_id = 0;
+    o->kind = obj_kind::cell;
+    o->marked = false;
+    o->pad = 0;
+    add_object(o);
+    bytes_ += sizeof(object_header) + sizeof(value);
+    return o;
+}
+
 value* heap::alloc_items(std::size_t count) {
     if (count == 0) {
         return nullptr;
@@ -256,7 +282,8 @@ void heap::collect(const value* stack, std::size_t sp,
         object_header* o = gray_.back();
         gray_.pop_back();
         if (o->kind == obj_kind::list || o->kind == obj_kind::map ||
-            o->kind == obj_kind::record || o->kind == obj_kind::closure) {
+            o->kind == obj_kind::record || o->kind == obj_kind::closure ||
+            o->kind == obj_kind::cell) {
             for (std::uint32_t i = 0; i < o->length; ++i) {
                 mark_value(o->items[i]);
             }
@@ -320,7 +347,8 @@ void heap::sweep() {
         ++freed;
         if ((o->kind == obj_kind::list || o->kind == obj_kind::map ||
              o->kind == obj_kind::record ||
-             o->kind == obj_kind::closure) && o->items != nullptr) {
+             o->kind == obj_kind::closure ||
+             o->kind == obj_kind::cell) && o->items != nullptr) {
             allocator_.deallocate(o->items);
         }
         if (o->kind == obj_kind::map && o->map_slots != nullptr) {
@@ -361,7 +389,8 @@ bool heap::validate() const {
             }
             continue;
         }
-        if (o->kind == obj_kind::record || o->kind == obj_kind::closure) {
+        if (o->kind == obj_kind::record || o->kind == obj_kind::closure ||
+            o->kind == obj_kind::cell) {
             if (o->map_slots != nullptr || o->map_slot_count != 0 ||
                 o->map_used != 0) {
                 return false;

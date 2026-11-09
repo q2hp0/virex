@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 namespace virex {
@@ -399,6 +400,9 @@ public:
     struct var_ref {
         enum class where { local, global, capture } at = where::local;
         std::uint16_t index = 0;
+        // true when the slot (or captured slot) holds a heap cell instead of
+        // the value itself. loads dereference it and stores write through it.
+        bool via_cell = false;
     };
 
     parser(std::vector<token> toks, module_unit& unit,
@@ -735,12 +739,16 @@ private:
         auto saved_arity = arity_;
         auto saved_prefix = prefix_;
         auto saved_loops = loops_;
+        bool saved_box_locals = box_locals_;
+        auto saved_boxed_slots = boxed_slots_;
         body_ = init_body_.get();
         locals_.clear();
         slot_count_ = 0;
         arity_ = 0;
         prefix_ = init_name();
         loops_.clear();
+        box_locals_ = false;
+        boxed_slots_.clear();
         expr();
         emit("store_global " + std::to_string(it->second));
         expect(";");
@@ -750,6 +758,8 @@ private:
         arity_ = saved_arity;
         prefix_ = saved_prefix;
         loops_ = saved_loops;
+        box_locals_ = saved_box_locals;
+        boxed_slots_ = std::move(saved_boxed_slots);
     }
 
     void parse_function() {
@@ -799,6 +809,8 @@ private:
         auto saved_prefix = prefix_;
         auto saved_loops = loops_;
         auto saved_try_depth = try_depth_;
+        bool saved_box_locals = box_locals_;
+        auto saved_boxed_slots = boxed_slots_;
 
         auto body = std::make_unique<std::ostringstream>();
         body_ = body.get();
@@ -830,6 +842,13 @@ private:
         }
 
         expect("{");
+        box_locals_ = body_contains_lambda();
+        boxed_slots_.clear();
+        if (box_locals_) {
+            for (std::uint16_t i = 0; i < arity_; ++i) {
+                box_parameter(i);
+            }
+        }
         while (!accept("}")) {
             if (peek().kind == tk::end) {
                 fail("unterminated function body", peek());
@@ -862,6 +881,8 @@ private:
         prefix_ = saved_prefix;
         loops_ = saved_loops;
         try_depth_ = saved_try_depth;
+        box_locals_ = saved_box_locals;
+        boxed_slots_ = std::move(saved_boxed_slots);
         body_ = saved_body;
         scopes_.clear();
     }
@@ -1224,9 +1245,57 @@ private:
         return slot_count_++;
     }
 
+    // a function that contains a function literal may hand its locals to a
+    // closure, so those locals live in heap cells shared by every closure over
+    // the same slot. scanning the body before compiling it keeps plain
+    // functions on direct stack slots and out of the cell path.
+    bool body_contains_lambda() const {
+        int depth = 1;
+        for (std::size_t i = pos_; i < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
+                ++depth;
+            } else if (t.kind == tk::punct && t.text == "}") {
+                if (--depth == 0) {
+                    return false;
+                }
+            } else if (t.kind == tk::ident && t.text == "fn" &&
+                       i + 1 < toks_.size() &&
+                       toks_[i + 1].kind == tk::punct &&
+                       toks_[i + 1].text == "(") {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void box_parameter(std::uint16_t slot) {
+        emit("load_local " + std::to_string(slot));
+        emit("new_cell");
+        emit("store_local " + std::to_string(slot));
+        boxed_slots_.insert(slot);
+    }
+
+    // the value to store is already on the stack. box it first when the slot
+    // was promoted to a cell.
+    void store_local_value(std::uint16_t slot) {
+        if (box_locals_ && boxed_slots_.count(slot) != 0) {
+            emit("new_cell");
+        }
+        emit("store_local " + std::to_string(slot));
+    }
+
+    void declare_user_local(const std::string& name, std::uint16_t slot,
+                            const token& where) {
+        declare_local(name, slot, where);
+        if (box_locals_) {
+            boxed_slots_.insert(slot);
+        }
+    }
+
     // a nested function may read a local from any enclosing frame. recording
-    // the capture on every frame on the way out lets each closure creation copy
-    // the value it needs without keeping a pointer to a dead stack slot.
+    // the capture on every frame on the way out lets each closure creation
+    // receive the same heap cell, so writes stay visible all the way out.
     bool capture_from_outer(const std::string& name, var_ref& out) {
         for (std::size_t fi = outer_.size(); fi-- > 0;) {
             outer_frame& f = outer_[fi];
@@ -1253,6 +1322,7 @@ private:
             }
             out.at = var_ref::where::capture;
             out.index = capture_index_[name];
+            out.via_cell = true;
             return true;
         }
         return false;
@@ -1261,11 +1331,11 @@ private:
     var_ref lookup_var(const std::string& name, const token& where) {
         auto l = locals_.find(name);
         if (l != locals_.end()) {
-            return var_ref{var_ref::where::local, l->second};
+            return local_ref(l->second);
         }
         auto c = capture_index_.find(name);
         if (c != capture_index_.end()) {
-            return var_ref{var_ref::where::capture, c->second};
+            return var_ref{var_ref::where::capture, c->second, true};
         }
         var_ref captured;
         if (capture_from_outer(name, captured)) {
@@ -1281,12 +1351,12 @@ private:
     bool try_lookup_var(const std::string& name, var_ref& out) {
         auto l = locals_.find(name);
         if (l != locals_.end()) {
-            out = var_ref{var_ref::where::local, l->second};
+            out = local_ref(l->second);
             return true;
         }
         auto c = capture_index_.find(name);
         if (c != capture_index_.end()) {
-            out = var_ref{var_ref::where::capture, c->second};
+            out = var_ref{var_ref::where::capture, c->second, true};
             return true;
         }
         if (capture_from_outer(name, out)) {
@@ -1300,7 +1370,31 @@ private:
         return false;
     }
 
+    var_ref local_ref(std::uint16_t slot) const {
+        var_ref r;
+        r.at = var_ref::where::local;
+        r.index = slot;
+        r.via_cell = box_locals_ && boxed_slots_.count(slot) != 0;
+        return r;
+    }
+
     void emit_load_var(const var_ref& ref) {
+        if (ref.at == var_ref::where::capture) {
+            emit("load_local 0");
+            emit("load_capture " + std::to_string(ref.index));
+        } else {
+            const char* kind =
+                ref.at == var_ref::where::local ? "load_local" : "load_global";
+            emit(std::string(kind) + " " + std::to_string(ref.index));
+        }
+        if (ref.via_cell) {
+            emit("load_cell");
+        }
+    }
+
+    // load the slot itself rather than the value inside a cell. closure
+    // creation uses this so captures alias the cell and not just its value.
+    void emit_load_var_address(const var_ref& ref) {
         if (ref.at == var_ref::where::capture) {
             emit("load_local 0");
             emit("load_capture " + std::to_string(ref.index));
@@ -1314,7 +1408,19 @@ private:
     void emit_store_var(const var_ref& ref) {
         if (ref.at == var_ref::where::capture) {
             emit("load_local 0");
-            emit("store_capture " + std::to_string(ref.index));
+            if (ref.via_cell) {
+                emit("load_capture " + std::to_string(ref.index));
+                emit("store_cell");
+            } else {
+                emit("store_capture " + std::to_string(ref.index));
+            }
+            return;
+        }
+        if (ref.via_cell) {
+            const char* load_kind =
+                ref.at == var_ref::where::local ? "load_local" : "load_global";
+            emit(std::string(load_kind) + " " + std::to_string(ref.index));
+            emit("store_cell");
             return;
         }
         const char* kind =
@@ -1335,8 +1441,8 @@ private:
         }
         expect(";");
         std::uint16_t slot = slot_count_++;
-        declare_local(name.text, slot, name);
-        emit("store_local " + std::to_string(slot));
+        declare_user_local(name.text, slot, name);
+        store_local_value(slot);
     }
 
     void push_scope() {
@@ -1422,10 +1528,10 @@ private:
                     fail("expected catch variable", name);
                 }
                 std::uint16_t slot = slot_count_++;
-                declare_local(name.text, slot, name);
+                declare_user_local(name.text, slot, name);
                 take();
                 expect(")");
-                emit("store_local " + std::to_string(slot));
+                store_local_value(slot);
                 bound = true;
             }
         }
@@ -1552,7 +1658,7 @@ private:
         emit("store_local " + std::to_string(index));
 
         std::uint16_t slot = slot_count_++;
-        declare_local(var.text, slot, var);
+        declare_user_local(var.text, slot, var);
 
         std::string start = label("forin_test");
         std::string step = label("forin_step");
@@ -1566,7 +1672,7 @@ private:
         emit("load_local " + std::to_string(coll));
         emit("load_local " + std::to_string(index));
         emit("load_index");
-        emit("store_local " + std::to_string(slot));
+        store_local_value(slot);
 
         loops_.push_back({end, step, try_depth_});
         scoped_statement();
@@ -1920,8 +2026,8 @@ private:
     }
 
     // fn (a, b) { ... } compiles to a hidden function plus a closure object.
-    // captures are copied at the point where the closure is created; changes
-    // made through one closure are local to that closure's captured copy.
+    // the closure stores the cells of the locals it captures, so the closure
+    // and the enclosing frame keep mutating the same bindings.
     void parse_lambda() {
         const token& where = peek();
         std::string local_name = "__vx_lambda_" + std::to_string(++lambda_id_);
@@ -1939,6 +2045,8 @@ private:
         std::string saved_prefix = prefix_;
         auto saved_loops = std::move(loops_);
         std::size_t saved_try = try_depth_;
+        bool saved_box_locals = box_locals_;
+        auto saved_boxed_slots = std::move(boxed_slots_);
 
         outer_.push_back(
             outer_frame{&saved_locals, &saved_captures, &saved_capture_index});
@@ -1974,6 +2082,13 @@ private:
         }
 
         expect("{");
+        box_locals_ = body_contains_lambda();
+        boxed_slots_.clear();
+        if (box_locals_) {
+            for (std::uint16_t i = 1; i < arity_; ++i) {
+                box_parameter(i);
+            }
+        }
         while (!accept("}")) {
             if (peek().kind == tk::end) {
                 fail("unterminated function literal", peek());
@@ -2002,11 +2117,13 @@ private:
         prefix_ = saved_prefix;
         loops_ = std::move(saved_loops);
         try_depth_ = saved_try;
+        box_locals_ = saved_box_locals;
+        boxed_slots_ = std::move(saved_boxed_slots);
         body_ = saved_body;
 
         for (const auto& name : captured) {
             var_ref ref = lookup_var(name, where);
-            emit_load_var(ref);
+            emit_load_var_address(ref);
         }
         emit("make_closure " + escape_string(mangled) + " " +
              std::to_string(captured.size()));
@@ -2157,6 +2274,11 @@ private:
     std::vector<std::vector<std::pair<std::string, int>>> scopes_;
     std::uint16_t slot_count_ = 0;
     std::uint16_t arity_ = 0;
+    // set while compiling a function that contains a function literal. every
+    // user local in that function is boxed into a cell, and boxed_slots_
+    // records which slot numbers hold cells.
+    bool box_locals_ = false;
+    std::unordered_set<std::uint16_t> boxed_slots_;
     std::string prefix_;
     struct loop_scope {
         std::string break_label;

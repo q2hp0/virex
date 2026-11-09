@@ -548,6 +548,11 @@ std::string format_value(value v, const heap& h, std::size_t pc, int depth) {
         result += "}";
         return result;
     }
+    if (o->kind == obj_kind::cell) {
+        // cells are an implementation detail; show the value inside so a raw
+        // one that somehow reaches print still reads sensibly
+        return format_value(cell_data(o)[0], h, pc, depth + 1);
+    }
     throw vm_error("unknown object kind", pc);
 }
 

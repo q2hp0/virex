@@ -14,6 +14,9 @@ enum class obj_kind : std::uint8_t {
     real,
     record,
     closure,
+    // a cell is one heap box holding another value. functions that contain
+    // closures promote their locals to cells so captures observe writes.
+    cell,
 };
 
 // every heap object starts with this header. strings store their bytes right
@@ -108,6 +111,14 @@ inline bool closure_has_env(const object_header* o) {
 
 inline void set_closure_env(object_header* o, bool has_env) {
     o->pad = static_cast<std::uint16_t>(has_env ? 1 : 0);
+}
+
+inline value* cell_data(object_header* o) {
+    return o->items;
+}
+
+inline const value* cell_data(const object_header* o) {
+    return o->items;
 }
 
 inline std::size_t object_bytes(const object_header* o) {

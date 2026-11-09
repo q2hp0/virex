@@ -95,7 +95,7 @@ void test_lang_functions() {
         "  return f(10);\n"
         "}"), 55, "function values recurse through their name");
 
-    // captured slots are copies owned by the closure
+    // each call creates a fresh cell, so two counters never share state
     require_eq(eval_int(
         "fn counter(start) {\n"
         "  let n = start;\n"
@@ -107,17 +107,108 @@ void test_lang_functions() {
         "  a();\n"
         "  a();\n"
         "  return a() * 100 + b();\n"
-        "}"), 311, "each closure owns its captured copy");
+        "}"), 311, "each counter call creates an independent cell");
 
+    // a shared cell stays alive after its frame when closures still hold it
+    require_eq(eval_int(
+        "fn pair() {\n"
+        "  let n = 0;\n"
+        "  return [fn () { n = n + 1; return n; }, fn () { return n; }];\n"
+        "}\n"
+        "fn main() {\n"
+        "  let p = pair();\n"
+        "  p[0]();\n"
+        "  p[0]();\n"
+        "  return p[1]();\n"
+        "}", true), 2, "shared cells survive dead frames under gc stress");
+
+    // writes through a closure update the outer local because both share a cell
     require_eq(eval_int(
         "fn main() {\n"
         "  let n = 1;\n"
         "  let bump = fn () { n = n + 10; return n; };\n"
         "  let inside = bump();\n"
         "  return n * 1000 + inside;\n"
-        "}"), 1011, "capturing by copy keeps the outer local intact");
+        "}"), 11011, "captured locals are shared by reference");
 
-    // two levels of nesting copies through the middle frame
+    // two closures over the same local observe each other's writes
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let n = 0;\n"
+        "  let inc = fn () { n = n + 1; return n; };\n"
+        "  let read = fn () { return n; };\n"
+        "  inc();\n"
+        "  inc();\n"
+        "  return read() * 100 + n;\n"
+        "}"), 202, "closures over one local share its cell");
+
+    // a captured parameter is a cell owned by its function call
+    require_eq(eval_int(
+        "fn make(n) {\n"
+        "  let bump = fn () { n = n + 1; return n; };\n"
+        "  let read = fn () { return n; };\n"
+        "  bump();\n"
+        "  return read() * 100 + n;\n"
+        "}\n"
+        "fn main() {\n"
+        "  let a = make(5);\n"
+        "  let b = make(20);\n"
+        "  return a * 1000 + b;\n"
+        "}"), 608121, "captured parameters follow call instances");
+
+    // two levels of nesting share the same cell through the middle frame
+    require_eq(eval_int(
+        "fn outer() {\n"
+        "  let n = 0;\n"
+        "  let mid = fn () {\n"
+        "    return fn () { n = n + 1; return n; };\n"
+        "  };\n"
+        "  let bump = mid();\n"
+        "  bump();\n"
+        "  bump();\n"
+        "  return n;\n"
+        "}\n"
+        "fn main() { return outer(); }"), 2, "shared cells cross several frames");
+
+    // a later write to the outer local is visible to an existing closure
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let n = 1;\n"
+        "  let read = fn () { return n; };\n"
+        "  n = 5;\n"
+        "  return read();\n"
+        "}"), 5, "closures see later writes to captured locals");
+
+    // for-in binds a fresh cell each iteration, so loop closures keep values
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fs = [];\n"
+        "  for (x in [1, 2, 3]) { push(fs, fn () { return x; }); }\n"
+        "  return fs[0]() * 100 + fs[1]() * 10 + fs[2]();\n"
+        "}"), 123, "for-in closures capture per iteration cells");
+
+    // a local declared inside a loop is a new cell each pass
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fs = [];\n"
+        "  let i = 0;\n"
+        "  while (i < 3) {\n"
+        "    let v = i;\n"
+        "    push(fs, fn () { return v; });\n"
+        "    i += 1;\n"
+        "  }\n"
+        "  return fs[0]() * 100 + fs[1]() * 10 + fs[2]();\n"
+        "}"), 12, "loop body locals get fresh cells");
+
+    // a catch variable can be captured after the handler returns
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let f;\n"
+        "  try { throw 7; } catch (e) { f = fn () { return e; }; }\n"
+        "  return f();\n"
+        "}"), 7, "catch variables can be captured");
+
+    // two levels of nesting shares values across frames
     require_eq(eval_int(
         "fn outer(a) {\n"
         "  let b = 10;\n"
@@ -131,7 +222,7 @@ void test_lang_functions() {
         "  return deep(1000) + deep(2000);\n"
         "}"), 3222, "captures cross several frames");
 
-    // captured objects stay shared even though the slot is a copy
+    // captured objects keep their identity inside a shared cell
     require_eq(eval_int(
         "fn main() {\n"
         "  let xs = [];\n"

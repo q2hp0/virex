@@ -340,6 +340,11 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(2);
         in.str = parse_string(w[1], line);
         in.code = op::make_function;
+    } else if (m == "new_cell" || m == "load_cell" || m == "store_cell") {
+        strict(1);
+        if (m == "new_cell") in.code = op::new_cell;
+        if (m == "load_cell") in.code = op::load_cell;
+        if (m == "store_cell") in.code = op::store_cell;
     } else if (m == "load_capture" || m == "store_capture") {
         strict(2);
         in.a = parse_u16(w[1], line);

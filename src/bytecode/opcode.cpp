@@ -134,6 +134,9 @@ const char* op_name(op code) {
     case op::store_capture: return "store_capture";
     case op::call_value: return "call_value";
     case op::call_member: return "call_member";
+    case op::new_cell: return "new_cell";
+    case op::load_cell: return "load_cell";
+    case op::store_cell: return "store_cell";
     }
     return "?";
 }
@@ -258,6 +261,9 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::math_floor:
     case op::math_ceil:
     case op::math_round:
+    case op::new_cell:
+    case op::load_cell:
+    case op::store_cell:
         break;
     case op::push_int:
         need(at, 8, size);

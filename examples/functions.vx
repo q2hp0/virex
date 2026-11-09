@@ -1,5 +1,6 @@
 // functions are values. a literal captures the names it can see when the
-// literal is evaluated, and each closure keeps its own copy of them.
+// literal is evaluated. captured locals live in shared cells, so a closure and
+// its outer function observe each other's writes.
 
 fn make_adder(by) {
     return fn (x) {
@@ -38,7 +39,7 @@ fn main() {
     print(add2(40));
     print(add10(32));
 
-    // captured slots are copies, so bumping one does not touch the local
+    // captured locals are shared by reference, so the outer total changes too
     let total = 0;
     let bump = fn () {
         total = total + 1;

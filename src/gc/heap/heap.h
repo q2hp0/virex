@@ -26,6 +26,7 @@ public:
     object_header* alloc_closure(std::uint32_t function_id,
                                  const value* captures, std::size_t count,
                                  bool has_env);
+    object_header* alloc_cell(value v);
 
     // record formatting and diagnostics need the type and member names that
     // live with the bytecode. the vm binds itself here after construction.

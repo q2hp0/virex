@@ -372,6 +372,9 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::load_capture:
         case op::store_capture:
         case op::call_value:
+        case op::new_cell:
+        case op::load_cell:
+        case op::store_cell:
             return false;
         }
         pc += in.size;

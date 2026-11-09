@@ -373,15 +373,19 @@ fn main() {
 
 rules:
 
-- captures are copied when the closure is created. a closure owns its copy, so
-  two closures made by the same function never share a slot. assigning through
-  one closure changes only that closure's copy, and the outer local keeps its
-  old value
-- captured heap objects are still shared objects. capturing a list copies the
-  pointer, so `push(xs, v)` inside a closure is visible outside it
-- nested functions may capture from any enclosing frame; the value is copied
-  outward through each frame on the way to the closure that needs it
+- captured locals live in heap cells. a closure captures the cell, so the
+  closure and the outer function see the same variable. assigning through a
+  closure updates the outer local, and two closures over one slot observe each
+  other's writes
+- capturing does not clone heap objects. a captured list still points at the
+  same list, and the cell only adds a layer for the variable binding itself
+- nested functions may capture from any enclosing frame; the cell is passed
+  through each frame on the way to the closure that needs it
+- a function that contains a function literal boxes its parameters and locals.
+  plain functions keep values directly in stack slots and stay on the fast path
 - globals are not captured. a nested function reads and writes them directly
+- a `for` loop variable and a local declared inside a loop body get a fresh
+  cell each iteration, so a closure made in one pass keeps that pass's value
 - a record field may hold a function value. `b.f(1)` uses a method of that name
   when the record type has one, otherwise it calls the function in field `f`
 - builtins (`len`, `str`, `sqrt`, `push`, ...) and native library functions
@@ -542,12 +546,14 @@ values are 64-bit words.
 - object references are `pointer | 1`
 
 that leaves 63-bit signed integers and a cheap `is_int` check. strings, lists,
-maps, reals, records, and closures are heap objects; every object starts with a
-header containing a link, length, kind, mark bit, and a record type id. a real
-stores one inline double after that header. records keep their fields in a
-separate `value*` buffer so the object address stays fixed. closures keep the
-captured values in their items buffer, the function id in the type id, and a bit
-in `pad` that says whether the function expects a hidden closure argument.
+maps, reals, records, closures, and cells are heap objects; every object starts
+with a header containing a link, length, kind, mark bit, and a record type id. a
+real stores one inline double after that header. records keep their fields in a
+separate `value*` buffer so the object address stays fixed. closures keep their
+captured cells in their items buffer, the function id in the type id, and a bit
+in `pad` that says whether the function expects a hidden closure argument. a cell
+is one header plus one `value*` word, so closing over a local costs one small
+allocation per boxed slot and every closure over that slot shares it.
 
 strings compare by contents with `==`, `!=`, and the ordering operators. lists
 compare by identity. numbers compare by value across int and real.
@@ -653,6 +659,9 @@ stack effects are written as `before -> after`.
 | `load_capture slot` | 1 -> 1 | 3 |
 | `store_capture slot` | 2 -> 0 | 3 |
 | `call_value argc` | argc+1 -> 1 | 3 |
+| `new_cell` | 1 -> 1 | 1 |
+| `load_cell` | 1 -> 1 | 1 |
+| `store_cell` | 2 -> 0 | 1 |
 | `assert` | 1 -> 1 | 1 |
 | `throw` | 1 -> 0 | 1 |
 | `try_begin label` | 0 -> 0 | 5 |
@@ -678,9 +687,13 @@ unwinds to the newest live handler, or raises an uncaught error.
 `make_function` pushes a closure over a named function with no environment.
 `call_value` expects the callee below its arguments and leaves the result in the
 callee's slot. `call_member` is a dotted call: it dispatches to a method when the
-record type has one, and otherwise calls the function held in the field. the new
-instructions were appended to the opcode enum, so older `.vxc` files keep their
-numeric values.
+record type has one, and otherwise calls the function held in the field.
+
+`new_cell` wraps the top value in a heap cell, `load_cell` replaces a cell with
+its contents, and `store_cell` writes a value into the cell below it. a function
+with a function literal emits `new_cell` for its parameters and user locals;
+`make_closure` then receives cell pointers, not values. the new instructions were
+appended to the opcode enum, so older `.vxc` files keep their numeric values.
 
 bytecode is verified before execution. the verifier decodes every instruction,
 checks function bounds, branch targets, local and global indices, call arity, and
@@ -860,10 +873,11 @@ blocks. record coverage adds constructors, field reads and compound writes,
 nested field paths, method dispatch, method chaining, records inside collections,
 gc stress over linked records, formatting, constructor arity and duplicate field
 checks, missing methods, and a vxc roundtrip that keeps types and member tables.
-the function suite covers captured values returned from dead frames, independent
-closure copies, capture through several frames, shared captured objects, function
-valued fields, method preference over fields, formatting, gc stress, argument
-errors, and a vxc roundtrip. the native suite exercises file io, directory listing, split/join/sort/reverse,
+the function suite covers captured values returned from dead frames, shared
+capture cells, independent counters, mutation through several frames, captured
+parameters and catch variables, per iteration loop closures, shared captured
+objects, function valued fields, method preference over fields, formatting, gc
+stress, argument errors, and a vxc roundtrip. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
@@ -877,8 +891,9 @@ to see the jit doing useful work.
 ## limitations
 
 - x86-64 linux (or another posix system with `mmap` and `mprotect`) only
-- closures capture by copy, not by reference. use a record or a list to share
-  mutable state between a closure and its caller
+- a function that contains a function literal boxes all of its locals, even
+  ones no closure touches. this keeps capture semantics simple; plain functions
+  do not pay the cost
 - records have no inheritance, visibility, or per-instance method tables
 - the native set is fixed at build time; there is no dynamic library loading yet
 - jit support is limited to integer blocks and branches; allocation, reals,

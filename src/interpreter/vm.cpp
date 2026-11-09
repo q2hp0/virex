@@ -488,6 +488,36 @@ void vm::step() {
         closure_data(o)[in.slot] = v;
         break;
     }
+    case op::new_cell: {
+        if (state.sp == 0) {
+            throw vm_error("cell is missing a value", here);
+        }
+        // keep the value on the operand stack while the cell allocates, so a
+        // collection triggered by the allocation can still see it
+        value v = state.stack[state.sp - 1];
+        value cell = with_gc([&] { return make_obj(heap_.alloc_cell(v)); });
+        state.stack[state.sp - 1] = cell;
+        break;
+    }
+    case op::load_cell: {
+        value v = pop();
+        object_header* o = heap_.object_of(v);
+        if (o == nullptr || o->kind != obj_kind::cell) {
+            throw vm_error("cell read on a non cell", here);
+        }
+        push(cell_data(o)[0]);
+        break;
+    }
+    case op::store_cell: {
+        value cell = pop();
+        value v = pop();
+        object_header* o = heap_.object_of(cell);
+        if (o == nullptr || o->kind != obj_kind::cell) {
+            throw vm_error("cell write on a non cell", here);
+        }
+        cell_data(o)[0] = v;
+        break;
+    }
     case op::call_value: {
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
             throw vm_error("function value call is missing arguments", here);
