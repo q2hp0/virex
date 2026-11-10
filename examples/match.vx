@@ -1,0 +1,29 @@
+# match compares a value against case expressions in order. bodies never fall
+# through, and default runs only when nothing matched.
+fn name_of(n) {
+    match (n) {
+        case 0: { return "zero"; }
+        case 1, 2, 3: { return "small"; }
+        case 10: { return "ten"; }
+        default: { return "other"; }
+    }
+    return "unreachable";
+}
+
+fn main() {
+    println(name_of(0));
+    println(name_of(2));
+    println(name_of(10));
+    println(name_of(99));
+
+    let total = 0;
+    for (i, v in [1, 2, 3, 4, 5]) {
+        match (v) {
+            case 2: { continue; }
+            case 4: { break; }
+            default: { total += v; }
+        }
+    }
+    println(total);
+    return total;
+}

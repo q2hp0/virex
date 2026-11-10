@@ -1010,6 +1010,10 @@ private:
             for_statement();
             return;
         }
+        if (is_ident("match")) {
+            match_statement();
+            return;
+        }
         if (is_ident("try")) {
             try_statement();
             return;
@@ -1673,6 +1677,51 @@ private:
         } else {
             emit_label(else_label);
         }
+    }
+
+    // match (value) { case a, b: { ... } default: { ... } }
+    // cases compare with == in source order and each body runs alone; there is
+    // no fallthrough. default must come last and runs only when none matched.
+    void match_statement() {
+        expect("match");
+        expect("(");
+        expr();
+        expect(")");
+        std::uint16_t value = temp_slot();
+        emit("store_local " + std::to_string(value));
+        expect("{");
+        std::string end = label("match_end");
+        while (!accept("}")) {
+            if (accept("case")) {
+                std::string body = label("match_body");
+                std::string after = label("match_next");
+                while (true) {
+                    emit("load_local " + std::to_string(value));
+                    expr();
+                    emit("eq");
+                    emit("jnz " + body);
+                    if (!accept(",")) {
+                        break;
+                    }
+                }
+                expect(":");
+                emit("jmp " + after);
+                emit_label(body);
+                scoped_statement();
+                emit("jmp " + end);
+                emit_label(after);
+                continue;
+            }
+            if (accept("default")) {
+                expect(":");
+                scoped_statement();
+                emit("jmp " + end);
+                expect("}");
+                break;
+            }
+            fail("expected case or default", peek());
+        }
+        emit_label(end);
     }
 
     // try { ... } catch (e) { ... }

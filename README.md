@@ -137,6 +137,8 @@ syntax notes:
 - `var name = expr;` at top level defines a global, initialised in source order
 - `let name = expr;` and `var name = expr;` inside a function define a local
 - `if (cond) { ... } else if (cond) { ... } else { ... }`
+- `match (value) { case a, b: { ... } default: { ... } }` compares the value
+  against case expressions in order; bodies do not fall through
 - `while (cond) { ... }`, plus `break;` and `continue;`
 - `try { ... } catch (e) { ... }` and `try { ... } catch { ... }` catch thrown
   values; `throw expr;` raises one. see [exceptions](#exceptions)
@@ -417,6 +419,29 @@ rules:
 
 see `examples/functions.vx` for composition, currying, counters, and function
 valued record fields.
+
+## match
+
+`match` compares one value against case expressions in source order. a case may
+list several expressions separated by commas. the first match runs its body and
+then leaves the match; there is no fallthrough and no automatic `break`.
+
+```virex
+fn name_of(n) {
+    match (n) {
+        case 0: { return "zero"; }
+        case 1, 2, 3: { return "small"; }
+        default: { return "other"; }
+    }
+    return "unreachable";
+}
+```
+
+the subject expression is evaluated once and may be an int, real, string, null,
+record, or any other comparable value. case expressions are ordinary
+expressions evaluated during dispatch, so they may call functions. `default`
+must be the last arm and runs only when nothing matched. `break` and `continue`
+inside an arm still target the enclosing loop, since a match is not a loop.
 
 ## exceptions
 
@@ -862,6 +887,7 @@ slot and every pair.
 | `examples/records.vx` | record types, constructors, methods, chaining, nesting |
 | `examples/functions.vx` | closures, higher order calls, currying, function fields |
 | `examples/iteration.vx` | destructuring, indexed for-in, map pairs, loop cells |
+| `examples/match.vx` | match arms, multiple labels, default, break/continue |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -904,7 +930,10 @@ stress, argument errors, and a vxc roundtrip. local named functions are covered
 for recursion, captured parameters, shared cells, per pass loop cells, and gc
 stress. the iteration suite adds list, string, and record destructuring, captured
 destructured names, destructuring assignment and swaps, indexed list, string, and
-map loops, fresh per pass pair cells, gc stress, and bad destructuring. the native suite exercises file io, directory listing, split/join/sort/reverse,
+map loops, fresh per pass pair cells, gc stress, and bad destructuring. the match
+suite adds ordered int and string cases, multiple labels, default, no match,
+nesting, one shot subject evaluation, empty arms, and loop control inside arms.
+the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.

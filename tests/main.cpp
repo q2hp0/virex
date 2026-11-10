@@ -84,6 +84,7 @@ int main() {
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},
+        {"lang_match", test_lang_match},
     };
 
     int failed = 0;
