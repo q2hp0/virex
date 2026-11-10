@@ -411,4 +411,54 @@ void test_lang_functions() {
         vm m(restored, h, o);
         require_eq(int_of(m.run()), 42, "closures survive a vxc roundtrip");
     }
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  fn fact(n) {\n"
+        "    if (n <= 1) { return 1; }\n"
+        "    return n * fact(n - 1);\n"
+        "  }\n"
+        "  return fact(5);\n"
+        "}"), 120, "named local functions can recurse");
+
+    require_eq(eval_int(
+        "fn make(by) {\n"
+        "  fn add(x) { return x + by; }\n"
+        "  return add;\n"
+        "}\n"
+        "fn main() { return make(10)(32); }"),
+        42, "named local functions capture outer parameters");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let n = 1;\n"
+        "  fn bump() { n += 1; return n; }\n"
+        "  bump();\n"
+        "  return n * 10 + bump();\n"
+        "}"), 23, "named local functions share outer cells");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fs = [];\n"
+        "  for (i, v in [1, 2, 3]) {\n"
+        "    fn f() { return i * 10 + v; }\n"
+        "    push(fs, f);\n"
+        "  }\n"
+        "  return fs[0]() + fs[1]() * 10 + fs[2]() * 100;\n"
+        "}"), 2421, "local functions get a fresh cell each loop pass");
+
+    require_eq(eval_int(
+        "fn make(by) {\n"
+        "  fn add(x) { return x + by; }\n"
+        "  return add;\n"
+        "}\n"
+        "fn main() { return make(2)(40); }", true),
+        42, "local function closures survive gc stress");
+
+    require(compile_fails(
+                "fn main() { return helper(1); fn helper(x) { return x; } }"),
+            "a local function must be declared before use");
+    require(compile_fails(
+                "fn main() { { fn inner() { return 1; } } return inner(); }"),
+            "a local function is scoped to its block");
 }

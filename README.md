@@ -129,6 +129,8 @@ syntax notes:
 - `fn (a, b) { ... }` is a function literal. it becomes a closure when it
   captures names from surrounding frames. `f(args)` calls a function value, and
   any expression that yields one can be called: `(fn (x) { return x; })(1)`
+- `fn name(a, b) { ... }` inside a function declares a named local closure; it
+  captures surrounding locals and may call itself
 - `type Name { field, ... }` declares a record; `Name(args)` constructs one with
   positional fields, `x.field` reads or writes a field, and `x.method(args)`
   calls a method declared as `fn Name.method(self, ...)`
@@ -145,7 +147,9 @@ syntax notes:
 - `for (i, v in list)` walks index and element, and `for (k, v in map)` walks
   key and value in insertion order; strings yield byte index and byte value
 - `let [a, b] = xs;` and `let (a, b) = xs;` destructure a list or string into
-  positional locals
+  positional locals; `let {x, y} = p;` binds record fields by name
+- `[a, b] = xs;` assigns list positions to existing names, and the right side
+  is evaluated first, so `[a, b] = [b, a];` swaps
 - `cond ? a : b` is a conditional expression
 - `{ ... }` blocks open a scope; inner declarations may shadow outer names
 - `xs[i] = v;` and `xs[i] += v;` assign through a list index
@@ -390,6 +394,10 @@ rules:
 - `let f = fn (...) { ... };` may call `f` inside the literal. the compiler
   binds the cell before compiling the body, so direct local recursion works.
   mutual recursion between two literals still needs top level functions
+- `fn name(...) { ... }` inside a function is a named local closure. it is
+  bound to its cell before the body compiles, so it may call itself, capture
+  outer locals, and be passed around like any other function value. mutual
+  recursion still needs top level functions or a forward `let` slot
 - globals are not captured. a nested function reads and writes them directly
 - a `for` loop variable and a local declared inside a loop body get a fresh
   cell each iteration, so a closure made in one pass keeps that pass's value
@@ -892,9 +900,11 @@ the function suite covers captured values returned from dead frames, shared
 capture cells, independent counters, mutation through several frames, captured
 parameters and catch variables, per iteration loop closures, shared captured
 objects, function valued fields, method preference over fields, formatting, gc
-stress, argument errors, and a vxc roundtrip. the iteration suite adds list and
-string destructuring, captured destructured names, indexed list, string, and map
-loops, fresh per pass pair cells, gc stress, and bad destructuring. the native suite exercises file io, directory listing, split/join/sort/reverse,
+stress, argument errors, and a vxc roundtrip. local named functions are covered
+for recursion, captured parameters, shared cells, per pass loop cells, and gc
+stress. the iteration suite adds list, string, and record destructuring, captured
+destructured names, destructuring assignment and swaps, indexed list, string, and
+map loops, fresh per pass pair cells, gc stress, and bad destructuring. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.

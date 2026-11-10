@@ -1,8 +1,14 @@
 # destructuring and the two name for in form
+type Point { x, y }
+
 fn main() {
     let [first, second] = [4, 9];
     println(first);
     println(second);
+
+    # records destructure by field name
+    let {x, y} = Point(3, 4);
+    println(x * 10 + y);
 
     # lists are visited as index and element
     let xs = [];

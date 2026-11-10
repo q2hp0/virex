@@ -92,6 +92,39 @@ void test_lang_iteration() {
 
     require_eq(eval_int(
         "fn main() {\n"
+        "  let [a, b] = [1, 2];\n"
+        "  [a, b] = [b, a];\n"
+        "  return a * 10 + b;\n"
+        "}"), 21, "destructuring assignment swaps through a temp");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let [a, b] = [1, 2];\n"
+        "  let c = 0;\n"
+        "  let f = fn () { [c, a] = [a, c]; return c; };\n"
+        "  let got = f();\n"
+        "  return a * 1000 + b * 100 + c * 10 + got;\n"
+        "}"), 211, "destructuring assignment writes captured cells");
+
+    require_eq(eval_int(
+        "type Point { x, y }\n"
+        "fn main() {\n"
+        "  let p = Point(3, 4);\n"
+        "  let {x, y} = p;\n"
+        "  return x * 10 + y;\n"
+        "}"), 34, "record destructuring binds fields by name");
+
+    require_eq(eval_int(
+        "type Point { x, y }\n"
+        "fn main() {\n"
+        "  let {x, y} = Point(1, 2);\n"
+        "  let f = fn () { x += 10; return x; };\n"
+        "  f();\n"
+        "  return x * 100 + y;\n"
+        "}"), 1102, "record destructured names can be captured");
+
+    require_eq(eval_int(
+        "fn main() {\n"
         "  let total = 0;\n"
         "  for (i, v in [10, 20, 30]) { total += i * 100 + v; }\n"
         "  return total;\n"
@@ -144,6 +177,12 @@ void test_lang_iteration() {
             "destructuring needs names");
     require(compile_fails("fn main() { let [a b] = []; }"),
             "destructuring needs commas");
+    require(compile_fails("fn main() { let {x y} = 0; }"),
+            "record destructuring needs commas");
     require(run_fails("fn main() { let [a, b] = 5; return a + b; }"),
             "destructuring an int fails at run time");
+    require(run_fails(
+                "type P { x }\n"
+                "fn main() { let {x, y} = P(1); return x + y; }"),
+            "record destructuring a missing field fails at run time");
 }

@@ -986,6 +986,14 @@ private:
             local_decl();
             return;
         }
+        if (is_ident("fn") && peek(1).kind == tk::ident) {
+            local_function();
+            return;
+        }
+        if (looks_like_destructuring_assignment()) {
+            destructuring_assignment();
+            return;
+        }
         if (is_ident("if")) {
             if_statement();
             return;
@@ -1245,10 +1253,11 @@ private:
         return slot_count_++;
     }
 
-    // a function that contains a function literal may hand its locals to a
-    // closure, so those locals live in heap cells shared by every closure over
-    // the same slot. scanning the body before compiling it keeps plain
-    // functions on direct stack slots and out of the cell path.
+    // a function that contains a function literal or a named local function
+    // may hand its locals to a closure, so those locals live in heap cells
+    // shared by every closure over the same slot. scanning the body before
+    // compiling it keeps plain functions on direct stack slots and out of the
+    // cell path.
     bool body_contains_lambda() const {
         int depth = 1;
         for (std::size_t i = pos_; i < toks_.size(); ++i) {
@@ -1260,10 +1269,16 @@ private:
                     return false;
                 }
             } else if (t.kind == tk::ident && t.text == "fn" &&
-                       i + 1 < toks_.size() &&
-                       toks_[i + 1].kind == tk::punct &&
-                       toks_[i + 1].text == "(") {
-                return true;
+                       i + 2 < toks_.size()) {
+                const token& next = toks_[i + 1];
+                if (next.kind == tk::punct && next.text == "(") {
+                    return true;
+                }
+                // fn helper(...) is a named local function
+                if (next.kind == tk::ident && toks_[i + 2].kind == tk::punct &&
+                    toks_[i + 2].text == "(") {
+                    return true;
+                }
             }
         }
         return false;
@@ -1430,7 +1445,8 @@ private:
 
     void local_decl() {
         if (peek().kind == tk::punct &&
-            (peek().text == "[" || peek().text == "(")) {
+            (peek().text == "[" || peek().text == "(" ||
+             peek().text == "{")) {
             destructuring_decl();
             return;
         }
@@ -1473,11 +1489,13 @@ private:
         store_local_value(slot);
     }
 
-    // let [a, b] = xs;  or  let (a, b) = xs;  binds positions of a list or
-    // string. the right side is evaluated once into a hidden temp, then each
-    // name gets its own slot so the usual capture boxing still applies.
+    // let [a, b] = xs;  binds positions of a list or string. let {x, y} = p;
+    // reads record fields by name. the right side is evaluated once into a
+    // hidden temp, then each name gets its own slot so capture boxing applies.
     void destructuring_decl() {
-        const char* close = peek().text == "[" ? "]" : ")";
+        const std::string open = peek().text;
+        const char* close = open == "[" ? "]" : (open == "{" ? "}" : ")");
+        bool fields = open == "{";
         take();
         std::vector<token> names;
         if (!accept(close)) {
@@ -1504,11 +1522,97 @@ private:
         emit("store_local " + std::to_string(source));
         for (std::size_t i = 0; i < names.size(); ++i) {
             emit("load_local " + std::to_string(source));
-            emit("push " + std::to_string(i));
-            emit("load_index");
+            if (fields) {
+                emit("load_field " + escape_string(names[i].text));
+            } else {
+                emit("push " + std::to_string(i));
+                emit("load_index");
+            }
             std::uint16_t slot = slot_count_++;
             declare_user_local(names[i].text, slot, names[i]);
             store_local_value(slot);
+        }
+    }
+
+    // fn helper(a) { ... } inside a function binds a closure to a local name.
+    // the slot is boxed and bound before the body compiles, so helper can call
+    // itself and may capture the surrounding locals by cell.
+    void local_function() {
+        take();
+        const token name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected function name", name);
+        }
+        take();
+        std::uint16_t slot = slot_count_++;
+        declare_user_local(name.text, slot, name);
+        emit("push_null");
+        emit("new_cell");
+        emit("store_local " + std::to_string(slot));
+        parse_lambda(name.text);
+        emit("load_local " + std::to_string(slot));
+        emit("store_cell");
+    }
+
+    // [a, b] = expr;  and  (a, b) = expr;  assign positions of a list or
+    // string to existing names. the right side is evaluated into a temp first,
+    // so [a, b] = [b, a]; swaps without a helper.
+    bool looks_like_destructuring_assignment() const {
+        if (peek().kind != tk::punct ||
+            (peek().text != "[" && peek().text != "(")) {
+            return false;
+        }
+        const char* close = peek().text == "[" ? "]" : ")";
+        std::size_t at = 1;
+        if (!(peek(at).kind == tk::punct && peek(at).text == close)) {
+            while (true) {
+                if (peek(at).kind != tk::ident) {
+                    return false;
+                }
+                ++at;
+                if (peek(at).kind == tk::punct && peek(at).text == close) {
+                    break;
+                }
+                if (!(peek(at).kind == tk::punct && peek(at).text == ",")) {
+                    return false;
+                }
+                ++at;
+            }
+        }
+        ++at;
+        return peek(at).kind == tk::punct && peek(at).text == "=";
+    }
+
+    void destructuring_assignment() {
+        const std::string open = peek().text;
+        const char* close = open == "[" ? "]" : ")";
+        take();
+        std::vector<token> names;
+        if (!accept(close)) {
+            while (true) {
+                const token& n = peek();
+                if (n.kind != tk::ident) {
+                    fail("expected destructured name", n);
+                }
+                names.push_back(n);
+                take();
+                if (accept(close)) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+        expect("=");
+        std::uint16_t source = temp_slot();
+        expr();
+        expect(";");
+        emit("store_local " + std::to_string(source));
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            var_ref ref = lookup_var(names[i].text, names[i]);
+            emit("load_local " + std::to_string(source));
+            emit("push " + std::to_string(i));
+            emit("load_index");
+            emit_store_var(ref);
         }
     }
 
@@ -2137,9 +2241,16 @@ private:
     // fn (a, b) { ... } compiles to a hidden function plus a closure object.
     // the closure stores the cells of the locals it captures, so the closure
     // and the enclosing frame keep mutating the same bindings.
-    void parse_lambda() {
+    // a named local function reuses the literal form but gets a stable symbol
+    // so a debugger and disassembly read better than a synthetic id.
+    void parse_lambda(const std::string& named = "") {
         const token& where = peek();
-        std::string local_name = "__vx_lambda_" + std::to_string(++lambda_id_);
+        std::string local_name;
+        if (named.empty()) {
+            local_name = "__vx_lambda_" + std::to_string(++lambda_id_);
+        } else {
+            local_name = sanitize(named) + "_" + std::to_string(++lambda_id_);
+        }
         std::string mangled = mangle(local_name);
 
         auto body = std::make_unique<std::ostringstream>();

@@ -60,6 +60,14 @@ fn main() {
 
     print(countdown(5));
 
+    // a function declared inside another function is a local closure and may
+    // call itself through its shared cell
+    fn local_sum(n) {
+        if (n <= 0) { return 0; }
+        return n + local_sum(n - 1);
+    }
+    print(local_sum(4));
+
     // named functions and builtins work as values too
     let inc = fn (x) { return x + 1; };
     print(twice(inc, 10));
