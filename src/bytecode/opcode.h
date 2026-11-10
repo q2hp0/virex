@@ -120,6 +120,10 @@ enum class op : std::uint8_t {
     // value in insertion order, lists and strings yield index then element.
     // indexed for in steps through the result two entries at a time.
     iter_pairs,
+    // membership test. left is the needle and right is a list, string, or
+    // map. lists compare elements, strings search a substring or byte, and
+    // maps test keys.
+    contains,
 };
 
 struct instruction {

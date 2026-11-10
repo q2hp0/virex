@@ -414,6 +414,42 @@ bool value_equal(value a, value b, const heap& h) {
     return std::memcmp(string_data(oa), string_data(ob), oa->length) == 0;
 }
 
+value builtin_contains(value container, value needle, const heap& h,
+                       std::size_t pc) {
+    object_header* o = h.object_of(container);
+    if (o == nullptr) {
+        throw vm_error("in expects a list, string, or map", pc);
+    }
+    if (o->kind == obj_kind::list) {
+        for (std::uint32_t i = 0; i < o->length; ++i) {
+            if (value_equal(list_data(o)[i], needle, h)) {
+                return make_bool(true);
+            }
+        }
+        return make_bool(false);
+    }
+    if (o->kind == obj_kind::map) {
+        return builtin_map_has(container, needle, h, pc);
+    }
+    if (o->kind == obj_kind::string) {
+        if (is_int(needle)) {
+            std::int64_t byte = int_of(needle);
+            if (byte < 0 || byte > 255) {
+                return make_bool(false);
+            }
+            for (std::uint32_t i = 0; i < o->length; ++i) {
+                if (static_cast<unsigned char>(string_data(o)[i]) ==
+                    static_cast<unsigned char>(byte)) {
+                    return make_bool(true);
+                }
+            }
+            return make_bool(false);
+        }
+        return builtin_str_contains(container, needle, h, pc);
+    }
+    throw vm_error("in expects a list, string, or map", pc);
+}
+
 int value_compare(value a, value b, const heap& h, std::size_t pc) {
     if (is_number_value(a, h) && is_number_value(b, h)) {
         number_order o = numeric_compare(a, b, h, pc);

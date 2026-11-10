@@ -2045,15 +2045,22 @@ private:
         unary();
         while (true) {
             const token& op_tok = peek();
-            if (op_tok.kind != tk::punct) {
+            bool membership = op_tok.kind == tk::ident && op_tok.text == "in";
+            if (!membership && op_tok.kind != tk::punct) {
                 break;
             }
-            int prec = precedence(op_tok.text);
-            if (prec < min_prec) {
+            int prec = membership ? 7 : precedence(op_tok.text);
+            if (prec < min_prec || prec == 0) {
                 break;
             }
             std::string op = op_tok.text;
             take();
+
+            if (membership) {
+                binary(prec + 1);
+                emit("contains");
+                continue;
+            }
 
             if (op == "&&" || op == "||") {
                 std::string branch = label(op == "&&" ? "and_false" : "or_true");

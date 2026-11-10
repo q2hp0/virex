@@ -20,6 +20,11 @@ void builtin_store_index(value container, value index, value item,
                          heap& h, std::size_t pc);
 
 bool value_equal(value a, value b, const heap& h);
+// membership test used by the `in` operator. the container is a list, string,
+// or map. lists compare elements, strings search a substring or byte, and maps
+// test keys.
+value builtin_contains(value container, value needle, const heap& h,
+                       std::size_t pc);
 int value_compare(value a, value b, const heap& h, std::size_t pc);
 value builtin_add(value a, value b, heap& h, std::size_t pc);
 

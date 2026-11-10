@@ -1,0 +1,30 @@
+# the in operator tests lists, strings, and map keys. precedence matches the
+# relational operators, so it composes with && and !.
+fn main() {
+    let xs = [3, 1, 4, 1, 5];
+
+    println(4 in xs);
+    println(9 in xs);
+    println(1 in xs && !(2 in xs));
+
+    let s = "virex jit";
+    println("jit" in s);
+    println("x86" in s);
+    println(118 in s);
+
+    let m = map();
+    set(m, "fox", 3);
+    set(m, "dog", 2);
+    println("fox" in m);
+    println("cat" in m);
+
+    # in yields a bool, so it works anywhere a condition does
+    let hits = 0;
+    for (i, v in xs) {
+        if (v in xs) {
+            hits += 1;
+        }
+    }
+    println(hits);
+    return hits;
+}

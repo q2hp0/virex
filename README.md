@@ -152,6 +152,8 @@ syntax notes:
   positional locals; `let {x, y} = p;` binds record fields by name
 - `[a, b] = xs;` assigns list positions to existing names, and the right side
   is evaluated first, so `[a, b] = [b, a];` swaps
+- `x in container` tests list elements, map keys, or a string substring; an int
+  needle on a string tests one byte
 - `cond ? a : b` is a conditional expression
 - `{ ... }` blocks open a scope; inner declarations may shadow outer names
 - `xs[i] = v;` and `xs[i] += v;` assign through a list index
@@ -164,7 +166,7 @@ operators, highest to lowest precedence:
 | 10 | `*`, `/`, `%` |
 | 9 | `+`, `-` |
 | 8 | `<<`, `>>` |
-| 7 | `<`, `<=`, `>`, `>=` |
+| 7 | `<`, `<=`, `>`, `>=`, `in` |
 | 6 | `==`, `!=` |
 | 5 | `&` |
 | 4 | `^` |
@@ -175,6 +177,18 @@ operators, highest to lowest precedence:
 `&&` and `||` short circuit. unary operators are `-`, `+`, `!`, and `~`.
 assignment supports `=` and the compound forms `+=`, `-=`, `*=`, `/=`, `%=`,
 `&=`, `|=`, `^=`, `<<=`, `>>=`.
+
+`in` is a membership test. `x in xs` compares each list element with `==`, and
+`k in m` tests a map key. When both sides are strings it searches for a
+substring; when the left side is an int it tests one byte of the string. it
+returns a bool and sits with the relational operators, so
+`x in xs && !(y in ys)` reads as expected.
+
+```virex
+if ("fox" in counts && 3 in [1, 2, 3]) {
+    println("both present");
+}
+```
 
 builtins:
 
@@ -704,6 +718,7 @@ stack effects are written as `before -> after`.
 | `store_cell` | 2 -> 0 | 1 |
 | `iter_keys` | 1 -> 1 | 1 |
 | `iter_pairs` | 1 -> 1 | 1 |
+| `contains` | 2 -> 1 | 1 |
 | `assert` | 1 -> 1 | 1 |
 | `throw` | 1 -> 0 | 1 |
 | `try_begin label` | 0 -> 0 | 5 |
@@ -739,8 +754,10 @@ with a function literal emits `new_cell` for its parameters and user locals;
 `iter_keys` leaves lists and strings alone and replaces a map with a list of its
 keys. `iter_pairs` builds an interleaved list of pairs: key then value for maps,
 index then element for lists and strings. a two name `for` walks that list two
-entries per step. the new instructions were appended to the opcode enum, so older
-`.vxc` files keep their numeric values.
+entries per step. `contains` pops a needle and a container and pushes a bool:
+lists compare elements, maps test keys, and strings search a substring or, for an
+int needle, a single byte. the new instructions were appended to the opcode enum,
+so older `.vxc` files keep their numeric values.
 
 bytecode is verified before execution. the verifier decodes every instruction,
 checks function bounds, branch targets, local and global indices, call arity, and
@@ -888,6 +905,7 @@ slot and every pair.
 | `examples/functions.vx` | closures, higher order calls, currying, function fields |
 | `examples/iteration.vx` | destructuring, indexed for-in, map pairs, loop cells |
 | `examples/match.vx` | match arms, multiple labels, default, break/continue |
+| `examples/membership.vx` | in over lists, strings, map keys, and loop conditions |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -933,6 +951,9 @@ destructured names, destructuring assignment and swaps, indexed list, string, an
 map loops, fresh per pass pair cells, gc stress, and bad destructuring. the match
 suite adds ordered int and string cases, multiple labels, default, no match,
 nesting, one shot subject evaluation, empty arms, and loop control inside arms.
+the membership suite covers list hits and misses, string content and byte
+needles, map keys, numeric equality, null, precedence with logical operators,
+loop and closure use, gc stress, printing, and non container errors.
 the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages

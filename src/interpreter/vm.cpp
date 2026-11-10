@@ -849,6 +849,12 @@ void vm::step() {
         }
         break;
     }
+    case op::contains: {
+        value container = pop();
+        value needle = pop();
+        push(builtin_contains(container, needle, heap_, here));
+        break;
+    }
     case op::str_upper: {
         value s = pop();
         push(builtin_str_upper(s, heap_, here));

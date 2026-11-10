@@ -138,6 +138,7 @@ const char* op_name(op code) {
     case op::load_cell: return "load_cell";
     case op::store_cell: return "store_cell";
     case op::iter_pairs: return "iter_pairs";
+    case op::contains: return "contains";
     }
     return "?";
 }
@@ -266,6 +267,7 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::load_cell:
     case op::store_cell:
     case op::iter_pairs:
+    case op::contains:
         break;
     case op::push_int:
         need(at, 8, size);
