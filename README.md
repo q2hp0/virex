@@ -142,6 +142,10 @@ syntax notes:
 - `for (let i = 0; i < n; i += 1) { ... }` with optional init, condition, and step
 - `for (x in list)` and `for (x in map)` walk values or keys; strings yield byte
   values, so use `chr(x)` for characters. parentheses are optional
+- `for (i, v in list)` walks index and element, and `for (k, v in map)` walks
+  key and value in insertion order; strings yield byte index and byte value
+- `let [a, b] = xs;` and `let (a, b) = xs;` destructure a list or string into
+  positional locals
 - `cond ? a : b` is a conditional expression
 - `{ ... }` blocks open a scope; inner declarations may shadow outer names
 - `xs[i] = v;` and `xs[i] += v;` assign through a list index
@@ -665,6 +669,8 @@ stack effects are written as `before -> after`.
 | `new_cell` | 1 -> 1 | 1 |
 | `load_cell` | 1 -> 1 | 1 |
 | `store_cell` | 2 -> 0 | 1 |
+| `iter_keys` | 1 -> 1 | 1 |
+| `iter_pairs` | 1 -> 1 | 1 |
 | `assert` | 1 -> 1 | 1 |
 | `throw` | 1 -> 0 | 1 |
 | `try_begin label` | 0 -> 0 | 5 |
@@ -695,8 +701,13 @@ record type has one, and otherwise calls the function held in the field.
 `new_cell` wraps the top value in a heap cell, `load_cell` replaces a cell with
 its contents, and `store_cell` writes a value into the cell below it. a function
 with a function literal emits `new_cell` for its parameters and user locals;
-`make_closure` then receives cell pointers, not values. the new instructions were
-appended to the opcode enum, so older `.vxc` files keep their numeric values.
+`make_closure` then receives cell pointers, not values.
+
+`iter_keys` leaves lists and strings alone and replaces a map with a list of its
+keys. `iter_pairs` builds an interleaved list of pairs: key then value for maps,
+index then element for lists and strings. a two name `for` walks that list two
+entries per step. the new instructions were appended to the opcode enum, so older
+`.vxc` files keep their numeric values.
 
 bytecode is verified before execution. the verifier decodes every instruction,
 checks function bounds, branch targets, local and global indices, call arity, and
@@ -842,6 +853,7 @@ slot and every pair.
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
 | `examples/records.vx` | record types, constructors, methods, chaining, nesting |
 | `examples/functions.vx` | closures, higher order calls, currying, function fields |
+| `examples/iteration.vx` | destructuring, indexed for-in, map pairs, loop cells |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -880,7 +892,9 @@ the function suite covers captured values returned from dead frames, shared
 capture cells, independent counters, mutation through several frames, captured
 parameters and catch variables, per iteration loop closures, shared captured
 objects, function valued fields, method preference over fields, formatting, gc
-stress, argument errors, and a vxc roundtrip. the native suite exercises file io, directory listing, split/join/sort/reverse,
+stress, argument errors, and a vxc roundtrip. the iteration suite adds list and
+string destructuring, captured destructured names, indexed list, string, and map
+loops, fresh per pass pair cells, gc stress, and bad destructuring. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.

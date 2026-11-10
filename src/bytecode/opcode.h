@@ -116,6 +116,10 @@ enum class op : std::uint8_t {
     new_cell,
     load_cell,
     store_cell,
+    // turn a container into an interleaved list of pairs. maps yield key then
+    // value in insertion order, lists and strings yield index then element.
+    // indexed for in steps through the result two entries at a time.
+    iter_pairs,
 };
 
 struct instruction {

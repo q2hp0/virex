@@ -1429,6 +1429,11 @@ private:
     }
 
     void local_decl() {
+        if (peek().kind == tk::punct &&
+            (peek().text == "[" || peek().text == "(")) {
+            destructuring_decl();
+            return;
+        }
         const token& name = peek();
         if (name.kind != tk::ident) {
             fail("expected local name", name);
@@ -1466,6 +1471,45 @@ private:
         ++slot_count_;
         declare_user_local(name.text, slot, name);
         store_local_value(slot);
+    }
+
+    // let [a, b] = xs;  or  let (a, b) = xs;  binds positions of a list or
+    // string. the right side is evaluated once into a hidden temp, then each
+    // name gets its own slot so the usual capture boxing still applies.
+    void destructuring_decl() {
+        const char* close = peek().text == "[" ? "]" : ")";
+        take();
+        std::vector<token> names;
+        if (!accept(close)) {
+            while (true) {
+                const token& n = peek();
+                if (n.kind != tk::ident) {
+                    fail("expected destructured name", n);
+                }
+                names.push_back(n);
+                take();
+                if (accept(close)) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+        std::uint16_t source = temp_slot();
+        if (accept("=")) {
+            expr();
+        } else {
+            emit("push_null");
+        }
+        expect(";");
+        emit("store_local " + std::to_string(source));
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            emit("load_local " + std::to_string(source));
+            emit("push " + std::to_string(i));
+            emit("load_index");
+            std::uint16_t slot = slot_count_++;
+            declare_user_local(names[i].text, slot, names[i]);
+            store_local_value(slot);
+        }
     }
 
     void push_scope() {
@@ -1604,16 +1648,26 @@ private:
 
     // c style for, the step expression is parsed into its own buffer so it can
     // be emitted at the step label instead of before the body
+    bool looks_like_for_in() const {
+        if (peek().kind != tk::ident) {
+            return false;
+        }
+        if (peek(1).kind == tk::ident && peek(1).text == "in") {
+            return true;
+        }
+        return peek(1).kind == tk::punct && peek(1).text == "," &&
+               peek(2).kind == tk::ident && peek(3).kind == tk::ident &&
+               peek(3).text == "in";
+    }
+
     void for_statement() {
         expect("for");
-        if (peek().kind == tk::ident && peek(1).kind == tk::ident &&
-            peek(1).text == "in") {
+        if (looks_like_for_in()) {
             for_in_statement(false);
             return;
         }
         expect("(");
-        if (peek().kind == tk::ident && peek(1).kind == tk::ident &&
-            peek(1).text == "in") {
+        if (looks_like_for_in()) {
             for_in_statement(true);
             return;
         }
@@ -1657,14 +1711,26 @@ private:
     }
 
     // for (x in collection) walks lists and strings by index and maps by key
-    // (iter_keys turns a map into a list of its keys first).
+    // (iter_keys turns a map into a list of its keys first). the two name form
+    // for (k, v in collection) uses iter_pairs and walks two entries per step,
+    // giving insertion ordered keys for maps and index/element for lists.
     void for_in_statement(bool parens) {
         push_scope();
-        const token& var = peek();
-        if (var.kind != tk::ident) {
-            fail("expected loop variable", var);
+        const token first = peek();
+        if (first.kind != tk::ident) {
+            fail("expected loop variable", first);
         }
         take();
+        bool pair = false;
+        token second;
+        if (accept(",")) {
+            second = peek();
+            if (second.kind != tk::ident) {
+                fail("expected loop variable", second);
+            }
+            take();
+            pair = true;
+        }
         expect("in");
         expr();
         if (parens) {
@@ -1673,7 +1739,7 @@ private:
         std::uint16_t coll = temp_slot();
         emit("store_local " + std::to_string(coll));
         emit("load_local " + std::to_string(coll));
-        emit("iter_keys");
+        emit(pair ? "iter_pairs" : "iter_keys");
         emit("store_local " + std::to_string(coll));
 
         std::uint16_t index = temp_slot();
@@ -1681,7 +1747,12 @@ private:
         emit("store_local " + std::to_string(index));
 
         std::uint16_t slot = slot_count_++;
-        declare_user_local(var.text, slot, var);
+        declare_user_local(first.text, slot, first);
+        std::uint16_t value_slot = 0;
+        if (pair) {
+            value_slot = slot_count_++;
+            declare_user_local(second.text, value_slot, second);
+        }
 
         std::string start = label("forin_test");
         std::string step = label("forin_step");
@@ -1692,10 +1763,25 @@ private:
         emit("len");
         emit("lt");
         emit("jz " + end);
-        emit("load_local " + std::to_string(coll));
-        emit("load_local " + std::to_string(index));
-        emit("load_index");
-        store_local_value(slot);
+        if (pair) {
+            // key or index first
+            emit("load_local " + std::to_string(coll));
+            emit("load_local " + std::to_string(index));
+            emit("load_index");
+            store_local_value(slot);
+            // then the value or element
+            emit("load_local " + std::to_string(coll));
+            emit("load_local " + std::to_string(index));
+            emit("push 1");
+            emit("add");
+            emit("load_index");
+            store_local_value(value_slot);
+        } else {
+            emit("load_local " + std::to_string(coll));
+            emit("load_local " + std::to_string(index));
+            emit("load_index");
+            store_local_value(slot);
+        }
 
         loops_.push_back({end, step, try_depth_});
         scoped_statement();
@@ -1703,7 +1789,7 @@ private:
 
         emit_label(step);
         emit("load_local " + std::to_string(index));
-        emit("push 1");
+        emit("push " + std::to_string(pair ? 2 : 1));
         emit("add");
         emit("store_local " + std::to_string(index));
         emit("jmp " + start);

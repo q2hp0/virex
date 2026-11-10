@@ -1,0 +1,30 @@
+# destructuring and the two name for in form
+fn main() {
+    let [first, second] = [4, 9];
+    println(first);
+    println(second);
+
+    # lists are visited as index and element
+    let xs = [];
+    for (i, v in [10, 20, 30]) {
+        push(xs, i * 100 + v);
+    }
+    println(xs);
+
+    # maps are visited as key and value in insertion order
+    let m = map();
+    set(m, "a", 1);
+    set(m, "b", 2);
+    for (k, v in m) {
+        println(k);
+        println(v);
+    }
+
+    # the loop variables are fresh cells per pass, so closures keep them
+    let fs = [];
+    for (i, v in [7, 8]) {
+        push(fs, fn () { return i * 10 + v; });
+    }
+    println(fs[0]() + fs[1]());
+    return first + second;
+}

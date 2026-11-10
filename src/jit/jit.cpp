@@ -337,6 +337,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::map_values:
         case op::map_get_or:
         case op::iter_keys:
+        case op::iter_pairs:
         case op::str_upper:
         case op::str_lower:
         case op::str_trim:

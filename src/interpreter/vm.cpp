@@ -798,6 +798,57 @@ void vm::step() {
         }
         break;
     }
+    case op::iter_pairs: {
+        // maps yield key, value in insertion order. lists and strings yield
+        // index, element. the result is interleaved so a loop steps by two.
+        value container = peek();
+        object_header* o = heap_.object_of(container);
+        if (o == nullptr) {
+            break;
+        }
+        if (o->kind == obj_kind::map || o->kind == obj_kind::list) {
+            std::uint32_t n = o->kind == obj_kind::map ? o->length / 2
+                                                       : o->length;
+            if (n > std::numeric_limits<std::uint32_t>::max() / 2) {
+                throw vm_error("container is too large to iterate", here);
+            }
+            value list = alloc_list_raw(n * 2);
+            object_header* lo = heap_.object_of(list);
+            value* dst = list_data(lo);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                if (o->kind == obj_kind::map) {
+                    dst[2 * i] = o->items[2 * i];
+                    dst[2 * i + 1] = o->items[2 * i + 1];
+                } else {
+                    dst[2 * i] = make_int(static_cast<std::int64_t>(i));
+                    dst[2 * i + 1] = o->items[i];
+                }
+            }
+            pop();
+            push(list);
+        } else if (o->kind == obj_kind::string) {
+            std::uint32_t n = o->length;
+            if (n > std::numeric_limits<std::uint32_t>::max() / 2) {
+                throw vm_error("string is too large to iterate", here);
+            }
+            value list = alloc_list_raw(n * 2);
+            // root the list while allocating one string per character, so a
+            // collection during an allocation cannot free the half built list
+            push(list);
+            for (std::uint32_t i = 0; i < n; ++i) {
+                value ch = builtin_load_index(
+                    container, make_int(static_cast<std::int64_t>(i)), heap_,
+                    here);
+                object_header* lo = heap_.object_of(list);
+                value* dst = list_data(lo);
+                dst[2 * i] = make_int(static_cast<std::int64_t>(i));
+                dst[2 * i + 1] = ch;
+            }
+            state.stack[state.sp - 2] = list;
+            --state.sp;
+        }
+        break;
+    }
     case op::str_upper: {
         value s = pop();
         push(builtin_str_upper(s, heap_, here));

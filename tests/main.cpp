@@ -83,6 +83,7 @@ int main() {
         {"native_stdlib", test_native_stdlib},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
+        {"lang_iteration", test_lang_iteration},
     };
 
     int failed = 0;

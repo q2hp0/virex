@@ -32,6 +32,7 @@ std::size_t pop_count(op code) {
     case op::map_keys:
     case op::map_values:
     case op::iter_keys:
+    case op::iter_pairs:
     case op::str_upper:
     case op::str_lower:
     case op::str_trim:
@@ -129,6 +130,7 @@ std::size_t push_count(op code) {
     case op::map_values:
     case op::map_get_or:
     case op::iter_keys:
+    case op::iter_pairs:
     case op::str_upper:
     case op::str_lower:
     case op::str_trim:

@@ -376,7 +376,7 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
                m == "new_map" || m == "map_get" || m == "map_set" ||
                m == "map_has" || m == "map_delete" || m == "map_len" ||
                m == "map_clear" || m == "map_keys" || m == "map_values" ||
-               m == "map_get_or" || m == "iter_keys" ||
+               m == "map_get_or" || m == "iter_keys" || m == "iter_pairs" ||
                m == "str_upper" || m == "str_lower" || m == "str_trim" ||
                m == "str_starts" || m == "str_ends" || m == "str_contains" ||
                m == "str_replace" || m == "str_repeat" || m == "chr" ||
@@ -405,6 +405,7 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         if (m == "map_values") in.code = op::map_values;
         if (m == "map_get_or") in.code = op::map_get_or;
         if (m == "iter_keys") in.code = op::iter_keys;
+        if (m == "iter_pairs") in.code = op::iter_pairs;
         if (m == "str_upper") in.code = op::str_upper;
         if (m == "str_lower") in.code = op::str_lower;
         if (m == "str_trim") in.code = op::str_trim;
