@@ -549,6 +549,97 @@ value n_sum(native_context& ctx, const value* args, std::size_t) {
     return total;
 }
 
+using object_pair = std::pair<const object_header*, const object_header*>;
+
+struct seen_guard {
+    std::vector<object_pair>& seen;
+    ~seen_guard() { seen.pop_back(); }
+};
+
+bool deep_equal_values(native_context& ctx, value a, value b,
+                       std::vector<object_pair>& seen, int depth) {
+    if (value_equal(a, b, ctx.h)) {
+        return true;
+    }
+    if (depth > 256) {
+        throw vm_error("deep_equal nested too deeply", ctx.pc);
+    }
+    object_header* oa = ctx.h.object_of(a);
+    object_header* ob = ctx.h.object_of(b);
+    if (oa == nullptr || ob == nullptr || oa->kind != ob->kind) {
+        return false;
+    }
+    object_pair pair{oa, ob};
+    if (std::find(seen.begin(), seen.end(), pair) != seen.end()) {
+        // already comparing this pair higher up, so treat the cycle as equal
+        return true;
+    }
+    seen.push_back(pair);
+    seen_guard guard{seen};
+
+    switch (oa->kind) {
+    case obj_kind::list:
+        if (oa->length != ob->length) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < oa->length; ++i) {
+            if (!deep_equal_values(ctx, list_data(oa)[i], list_data(ob)[i],
+                                   seen, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    case obj_kind::record:
+        if (oa->type_id != ob->type_id || oa->length != ob->length) {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < oa->length; ++i) {
+            if (!deep_equal_values(ctx, record_data(oa)[i],
+                                   record_data(ob)[i], seen, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    case obj_kind::map: {
+        const std::uint32_t pairs = oa->length / 2;
+        if (pairs != ob->length / 2) {
+            return false;
+        }
+        std::vector<bool> taken(pairs, false);
+        for (std::uint32_t i = 0; i < pairs; ++i) {
+            bool matched = false;
+            for (std::uint32_t j = 0; j < pairs; ++j) {
+                if (taken[j]) {
+                    continue;
+                }
+                if (deep_equal_values(ctx, map_data(oa)[2 * i],
+                                      map_data(ob)[2 * j], seen, depth + 1) &&
+                    deep_equal_values(ctx, map_data(oa)[2 * i + 1],
+                                      map_data(ob)[2 * j + 1], seen,
+                                      depth + 1)) {
+                    taken[j] = true;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                return false;
+            }
+        }
+        return true;
+    }
+    default:
+        // strings, reals, closures, and cells either compared equal above or
+        // are not structural. reals are numbers and were handled by value_equal.
+        return false;
+    }
+}
+
+value n_deep_equal(native_context& ctx, const value* args, std::size_t) {
+    std::vector<object_pair> seen;
+    return make_bool(deep_equal_values(ctx, args[0], args[1], seen, 0));
+}
+
 const native_entry table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
@@ -585,6 +676,7 @@ const native_entry table[] = {
     {"flatten", 1, n_flatten},
     {"zip", 2, n_zip},
     {"sum", 1, n_sum},
+    {"deep_equal", 2, n_deep_equal},
 };
 
 constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);

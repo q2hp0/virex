@@ -165,6 +165,70 @@ void test_lang_collections() {
         "fn main() { print(sum([1, 2.5])); print(sum([])); }\n"),
         "3.5\n0\n", "sum promotes reals and handles empty lists");
 
+    require_str(eval_output(
+        "fn main() {\n"
+        "  print(deep_equal([1, [2, 3]], [1, [2, 3]]));\n"
+        "  print(deep_equal([1, 2], [2, 1]));\n"
+        "  print(deep_equal([1, 2], [1, 2, 3]));\n"
+        "  print(deep_equal(1, 1.0));\n"
+        "  print(deep_equal(\"ab\", \"ab\"));\n"
+        "  print(deep_equal([1, 2], [1, 2]));\n"
+        "}\n"),
+        "1\n0\n0\n1\n1\n1\n", "deep_equal compares list contents");
+
+    require_str(eval_output(
+        "type P { x, y }\n"
+        "type Q { x, y }\n"
+        "fn main() {\n"
+        "  print(deep_equal(P(1, [2]), P(1, [2])));\n"
+        "  print(deep_equal(P(1, [2]), P(2, [2])));\n"
+        "  print(deep_equal(P(1, 2), Q(1, 2)));\n"
+        "}\n"),
+        "1\n0\n0\n", "deep_equal compares records by type and fields");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let a = map();\n"
+        "  set(a, \"x\", [1, 2]);\n"
+        "  set(a, \"y\", 3);\n"
+        "  let b = map();\n"
+        "  set(b, \"y\", 3);\n"
+        "  set(b, \"x\", [1, 2]);\n"
+        "  print(deep_equal(a, b));\n"
+        "  set(b, \"x\", [1, 3]);\n"
+        "  print(deep_equal(a, b));\n"
+        "}\n"),
+        "1\n0\n", "deep_equal compares maps without insertion order");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let a = [];\n"
+        "  push(a, a);\n"
+        "  let b = [];\n"
+        "  push(b, b);\n"
+        "  let c = [];\n"
+        "  push(c, []);\n"
+        "  return deep_equal(a, b) * 10 + deep_equal(a, c);\n"
+        "}\n"), 10, "deep_equal handles cycles");
+
+    require(run_fails(
+                "fn main() {\n"
+                "  let a = [];\n"
+                "  let b = [];\n"
+                "  for (i in range(300)) { a = [a]; b = [b]; }\n"
+                "  return deep_equal(a, b);\n"
+                "}\n"),
+            "deep_equal rejects absurd nesting");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let total = 0;\n"
+        "  for (i in range(50)) {\n"
+        "    total += deep_equal([i, [i + 1]], [i, [i + 1]]);\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n", true), 50, "deep_equal survives gc stress");
+
     require_eq(eval_int(
         "fn main() {\n"
         "  let total = 0;\n"

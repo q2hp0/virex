@@ -243,6 +243,7 @@ builtins:
 | `flatten(xs)` | new list with one level of nesting removed |
 | `zip(a, b)` | pairs up to the shorter list |
 | `sum(xs)` | add every number in a list |
+| `deep_equal(a, b)` | structural comparison of lists, records, and maps |
 | `args()` | program arguments after the source path |
 | `env(name)` | environment variable or null |
 | `time_ms()` / `sleep_ms(n)` | monotonic milliseconds, sleep |
@@ -280,6 +281,16 @@ returns it. `unique` keeps the first occurrence of each value using `==`,
 `flatten` removes one level of list nesting, and `zip` stops at the shorter
 input. `sum` folds a list of numbers and starts at int zero, promoting to a real
 when it meets one.
+
+`deep_equal` walks nested lists, records, and maps. records match only when they
+share a type and every field matches; maps match by key and value without caring
+about insertion order. cycles are treated as equal once the same pair is seen
+again, and nesting beyond 256 levels is an error.
+
+```virex
+deep_equal([1, [2, 3]], [1, [2, 3]]);   // true
+deep_equal([[1], [2]], [[2], [1]]);     // false
+```
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
@@ -938,7 +949,7 @@ slot and every pair.
 | --- | --- |
 | `examples/fib.vx` | recursion in the high level language |
 | `examples/lists.vx` | list push, insert, remove, pop, indexing |
-| `examples/collections.vx` | concat, extend, unique, flatten, zip, sum |
+| `examples/collections.vx` | concat, extend, unique, flatten, zip, sum, deep equality |
 | `examples/strings.vx` | concat, find, slice, str, int |
 | `examples/globals.vx` | global initialisation order and mutation |
 | `examples/loops.vx` | while, break, continue, labels, compound assignment |
@@ -1007,7 +1018,8 @@ loop and closure use, gc stress, printing, and non container errors. the
 collection suite covers one, two, and three argument ranges, positive and
 negative steps, empty and large bounds, oversized range rejection, range as a
 first class value, list slice copies, string slices, concat, extend, unique,
-flatten, zip, sum, gc stress, and argument errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
+flatten, zip, sum, deep equality over nested lists, records, maps, and cycles,
+nesting limits, gc stress, and argument errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, `format`
 placeholders and escapes, math natives, and error paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
@@ -1031,7 +1043,8 @@ to see the jit doing useful work.
 - the collector is stop-the-world and non-moving
 - the heap grows up to `--heap-max`, but a single allocation must still fit in
   the reserved address space
-- list equality is identity, not structural
+- `==` and map keys compare lists and records by identity; use `deep_equal` for
+  structural list, record, and map comparison
 - imports are whole module and by file path; there are no aliases, selective
   imports, or nested namespaces yet
 - line tables use source line numbers only, so the debugger does not name the
