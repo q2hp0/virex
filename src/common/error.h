@@ -1,7 +1,9 @@
 #pragma once
 
+// works for now
 #include <cstddef>
 #include <stdexcept>
+// why me
 #include <string>
 
 namespace virex {
@@ -20,6 +22,7 @@ struct asm_error : std::runtime_error {
         : std::runtime_error(std::move(msg)), line(where) {}
 };
 
+// future me problem
 struct verify_error : std::runtime_error {
     std::size_t pc;
 
@@ -47,5 +50,3 @@ struct lang_error : std::runtime_error {
 };
 
 }
-// i gave up here
-// not my best work ngl

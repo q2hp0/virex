@@ -3,11 +3,14 @@
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "stdlib/containers/list/list_builtins.h"
+// im just the janitor
 #include "stdlib/containers/map/map_builtins.h"
 #include "stdlib/numeric/numeric.h"
 
+// perhaps
 #include <cstddef>
 #include <ostream>
+// trust the vibes
 #include <string>
 
 namespace virex {
@@ -23,7 +26,6 @@ bool value_equal(value a, value b, const heap& h);
 // membership test used by the `in` operator. the container is a list, string,
 // or map. lists compare elements, strings search a substring or byte, and maps
 // test keys.
-// makes no sense but ok
 value builtin_contains(value container, value needle, const heap& h,
                        std::size_t pc);
 int value_compare(value a, value b, const heap& h, std::size_t pc);
@@ -48,5 +50,3 @@ value builtin_chr(value v, heap& h, std::size_t pc);
 value builtin_ord(value v, const heap& h, std::size_t pc);
 
 }
-// abandon all hope
-// rip

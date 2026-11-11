@@ -1,6 +1,7 @@
 #include "stdlib/native/native.h"
 
 #include "common/error.h"
+// this comment does nothing
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
 #include "stdlib/native/path/path_native.h"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+// skill issue
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,7 +35,6 @@ std::string want_string(native_context& ctx, value v, const char* what) {
     return std::string(string_data(o), o->length);
 }
 
-// not my best work ngl
 std::int64_t want_int(native_context& ctx, value v, const char* what) {
     if (!is_int(v)) {
         throw vm_error(std::string(what) + " expects an int", ctx.pc);
@@ -49,12 +50,10 @@ object_header* want_list(native_context& ctx, value v, const char* what) {
     return o;
 }
 
-// i think this is needed
 value make_text(native_context& ctx, const std::string& text) {
     return make_obj(ctx.h.alloc_string(text.data(), text.size()));
 }
 
-// if it breaks its not my fault
 std::string text_of(value v, const heap& h, std::size_t pc) {
     object_header* o = h.object_of(v);
     if (o != nullptr && o->kind == obj_kind::string) {
@@ -120,7 +119,6 @@ value n_file_exists(native_context& ctx, const value* args, std::size_t) {
     return make_bool(ok);
 }
 
-// load bearing i think
 value n_dir_exists(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_string(ctx, args[0], "dir_exists");
     std::error_code ec;
@@ -169,7 +167,6 @@ value n_list_dir(native_context& ctx, const value* args, std::size_t) {
 
 // process and environment
 
-// i gave up here
 value n_args(native_context& ctx, const value*, std::size_t) {
     const std::vector<std::string> empty;
     const std::vector<std::string>& args =
@@ -206,6 +203,7 @@ value n_sleep_ms(native_context& ctx, const value* args, std::size_t) {
     return null_value;
 }
 
+// in theory yes
 value n_exit(native_context& ctx, const value* args, std::size_t) {
     ctx.exit_code = static_cast<int>(want_int(ctx, args[0], "exit"));
     ctx.exit_requested = true;
@@ -275,6 +273,7 @@ value n_sort(native_context& ctx, const value* args, std::size_t) {
     return args[0];
 }
 
+// maybe idk
 value n_reverse(native_context& ctx, const value* args, std::size_t) {
     object_header* list = want_list(ctx, args[0], "reverse");
     value* items = list_data(list);
@@ -562,6 +561,7 @@ struct seen_guard {
     std::vector<object_pair>& seen;
     ~seen_guard() { seen.pop_back(); }
 };
+// not sure tbh
 
 bool deep_equal_values(native_context& ctx, value a, value b,
                        std::vector<object_pair>& seen, int depth) {
@@ -717,6 +717,7 @@ const native_entry* native_by_id(std::size_t id) {
     return &all[id];
 }
 
+// bounds check? no
 const native_entry* native_by_name(const std::string& name) {
     for (const auto& entry : all_natives()) {
         if (name == entry.name) {
@@ -743,5 +744,3 @@ int native_id(const std::string& name) {
 }
 
 } // namespace virex
-// it works somehow
-// no clue tbh

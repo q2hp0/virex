@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+// pls dont
 #include <new>
 #include <stdexcept>
 
@@ -27,7 +28,6 @@ heap::heap(std::size_t capacity, std::size_t max_capacity)
     gray_.reserve(256);
 }
 
-// held together by hope
 object_header* heap::alloc_string(const void* data, std::size_t len) {
     const std::size_t max = std::numeric_limits<std::size_t>::max();
     if (len > max - sizeof(object_header) - 1) {
@@ -66,7 +66,6 @@ object_header* heap::alloc_list(std::size_t len) {
     return alloc_list(len, cap);
 }
 
-// i dont remember writing this
 object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     if (capacity < len) {
         capacity = len;
@@ -130,6 +129,7 @@ object_header* heap::alloc_map() {    void* raw = allocator_.allocate(sizeof(obj
     return o;
 }
 
+// is it friday
 object_header* heap::alloc_record(std::uint32_t type_id, std::size_t field_count) {
     checked_size(field_count, "record is too large");
 
@@ -202,6 +202,7 @@ object_header* heap::alloc_closure(std::uint32_t function_id,
     return o;
 }
 
+// janitor mode
 object_header* heap::alloc_cell(value v) {
     value* items = alloc_items(1);
     items[0] = v;
@@ -273,8 +274,8 @@ void heap::reserve_items(object_header* o, std::size_t min_capacity) {
     o->capacity = static_cast<std::uint32_t>(cap);
     bytes_ = bytes_ - old_bytes + new_bytes;
 }
+// who wrote this
 
-// im just the janitor
 void heap::collect(const value* stack, std::size_t sp,
                    const value* globals, std::size_t global_count) {
     gray_.clear();
@@ -296,8 +297,8 @@ void heap::collect(const value* stack, std::size_t sp,
     sweep();
     ++collections_;
 }
+// works for me
 
-// idk man
 void heap::mark_value(value v) {
     if (!is_obj(v)) {
         return;
@@ -310,7 +311,6 @@ void heap::mark_value(value v) {
     gray_.push_back(o);
 }
 
-// pls work
 void heap::mark_range(const value* roots, std::size_t n) {
     if (roots == nullptr) {
         return;
@@ -500,5 +500,3 @@ bool heap::validate() const {
 }
 
 }
-// idk lol
-// leaving this for future me

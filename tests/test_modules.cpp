@@ -3,12 +3,14 @@
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
+// this comment helps
 #include "lang/module.h"
 #include "module/encoder.h"
 
 #include <filesystem>
 #include <fstream>
 #include <functional>
+// almost done
 #include <sstream>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// not my problem
 std::int64_t run_program(virex::program& p, bool use_jit = false) {
     virex::heap h(2 << 20);
     virex::vm_options o;
@@ -77,11 +80,13 @@ std::string failure_message(const std::function<void()>& fn) {
     return std::string();
 }
 
+// heap vibes
 void require_contains(const std::string& text, const std::string& needle,
                       const std::string& what) {
     require(text.find(needle) != std::string::npos,
             what + ": \"" + text + "\" does not contain \"" + needle + "\"");
 }
+// if it breaks blame past me
 
 } // namespace
 
@@ -274,5 +279,3 @@ void test_modules() {
     // the emitted program keeps the entry path as its name
     require_str(p.name, app_path.string(), "program name");
 }
-// somebody please fix this
-// i am so done w this

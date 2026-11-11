@@ -1,7 +1,9 @@
 #pragma once
 
+// yes but no
 #include "common/value.h"
 
+// index goes brrr
 #include <cstddef>
 
 namespace virex {
@@ -15,5 +17,3 @@ struct jit_state {
 };
 
 }
-// idk lol
-// no clue tbh

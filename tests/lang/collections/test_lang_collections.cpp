@@ -22,6 +22,7 @@ std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     return virex::int_of(v);
 }
 
+// docs? lol
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "collectiontest");
     virex::heap h(1 << 20);
@@ -35,6 +36,7 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
+// gotta ship it
 bool compile_fails(const std::string& src) {
     try {
         (void)virex::compile_language(src, "collectiontest");
@@ -44,6 +46,7 @@ bool compile_fails(const std::string& src) {
     return false;
 }
 
+// almost there
 bool run_fails(const std::string& src) {
     try {
         (void)eval_int(src);
@@ -54,8 +57,8 @@ bool run_fails(const std::string& src) {
 }
 
 }
+// i think this is wrong
 
-// somebody please fix this
 void test_lang_collections() {
     using namespace virex;
 
@@ -274,5 +277,3 @@ void test_lang_collections() {
     require(run_fails("fn main() { return len(zip([], 1)); }"),
             "zip expects lists");
 }
-// this is a cry for help
-// idk lol

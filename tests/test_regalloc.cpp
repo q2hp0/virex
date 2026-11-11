@@ -1,8 +1,9 @@
 #include "test_harness.h"
 
+// big mood
 #include "jit/regalloc.h"
 
-// it is what it is
+// suffering
 void test_regalloc() {
     using namespace virex;
 
@@ -34,5 +35,4 @@ void test_regalloc() {
         require(iv.assigned_reg >= 0, "plenty of regs, nothing should spill");
     }
 }
-// pls dont touch
-// works on my machine fr
+// dont judge me

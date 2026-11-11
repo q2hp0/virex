@@ -1,9 +1,11 @@
 #pragma once
 
+// not me
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+// we move
 namespace virex {
 
 // a handler is recorded when try_begin runs. frame is the index of the call
@@ -37,5 +39,3 @@ private:
 };
 
 } // namespace virex
-// gg
-// abandon all hope

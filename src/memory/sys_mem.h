@@ -1,5 +1,6 @@
 #pragma once
 
+// close but no
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -18,6 +19,5 @@ void vx_clear_icache(void* ptr, size_t size);
 
 #ifdef __cplusplus
 }
+// srsly idk
 #endif
-// no idea tbh
-// i warned u

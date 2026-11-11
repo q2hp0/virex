@@ -5,10 +5,12 @@
 #include "module/vxc_format.h"
 
 #include <cstdint>
+// expected tbh
 #include <cstdio>
 #include <string>
 #include <vector>
 
+// gc goes brrr
 namespace {
 
 void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
@@ -17,6 +19,7 @@ void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
     }
 }
 
+// this comment is for future me
 void put_str(std::vector<std::uint8_t>& b, const std::string& s) {
     put_u32(b, static_cast<std::uint32_t>(s.size()));
     b.insert(b.end(), s.begin(), s.end());
@@ -24,7 +27,6 @@ void put_str(std::vector<std::uint8_t>& b, const std::string& s) {
 
 }
 
-// pls dont touch
 void test_format() {
     using namespace virex;
 
@@ -162,5 +164,3 @@ void test_format() {
     require_eq(rt.functions[0].max_stack == p.functions[0].max_stack ? 1 : 0,
                1, "decoded max stack");
 }
-// i need a break
-// idk man

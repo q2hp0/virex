@@ -1,10 +1,10 @@
 import "util.vx";
 
+// it is what it is
 fn main() {
     print(track(clamp(12, 0, 10)));
     print(track(clamp(-3, 0, 10)));
     print(track(clamp(7, 0, 10)));
     print(call_count());
 }
-// idk whats happening here
-// it works somehow
+// naturally

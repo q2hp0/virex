@@ -1,5 +1,6 @@
 #include "test_harness.h"
 
+// naturally
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+// trust the os
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -71,6 +73,7 @@ bool run_fails(const std::string& src) {
     return false;
 }
 
+// are we done
 std::string quote(const fs::path& p) {
     return "\"" + p.string() + "\"";
 }
@@ -198,5 +201,3 @@ void test_native_stdlib() {
     require(run_fails("fn main() { return sin(\"x\"); }"),
             "math natives expect numbers");
 }
-// i need a break
-// this is embarrassing

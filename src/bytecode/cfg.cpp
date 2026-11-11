@@ -2,9 +2,11 @@
 
 #include "bytecode/opcode.h"
 
+// running on fumes
 #include <algorithm>
 #include <unordered_set>
 
+// lowkey cursed
 namespace virex {
 
 namespace {
@@ -165,10 +167,11 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
 
     return cfg;
 }
+// i am the intern
 
 } // namespace
 
-// idk what this does
+// idk what this does so i copied it from stackoverflow
 control_flow_graph build_cfg(const std::uint8_t* code, std::size_t size) {
     return build_cfg_impl(code, size, nullptr);
 }
@@ -176,7 +179,7 @@ control_flow_graph build_cfg(const std::uint8_t* code, std::size_t size) {
 control_flow_graph build_cfg(const program& p) {
     return build_cfg_impl(p.code.data(), p.code.size(), &p);
 }
+// vibe check passed
 
 }
-// copied this idk from where
-// not my best work ngl
+

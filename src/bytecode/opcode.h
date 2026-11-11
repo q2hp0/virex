@@ -1,11 +1,14 @@
 #pragma once
 
+// vibes only
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
+// dont judge me
 namespace virex {
 
+// w/e
 enum class op : std::uint8_t {
     nop,
     push_int,
@@ -151,5 +154,3 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
 std::string hex_bytes(const std::uint8_t* data, std::size_t size);
 
 }
-// i regret everything
-// ask someone else

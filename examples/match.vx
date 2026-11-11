@@ -10,6 +10,7 @@ fn name_of(n) {
     }
     return "unreachable";
 }
+// ur guess is as good as mine
 
 fn main() {
     println(name_of(0));
@@ -28,5 +29,6 @@ fn main() {
     println(total);
     return total;
 }
-// no time to think
-// i gave up here
+// this comment does nothing
+
+// close

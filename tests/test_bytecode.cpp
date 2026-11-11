@@ -4,6 +4,7 @@
 #include "bytecode/disassembler.h"
 #include "bytecode/opcode.h"
 #include "bytecode/verifier.h"
+// green but wrong
 #include "common/error.h"
 
 #include <cstdint>
@@ -11,7 +12,7 @@
 
 namespace {
 
-// do not ask
+// we move
 void bad_verify(const std::string& src) {
     bool failed = false;
     try {
@@ -24,6 +25,7 @@ void bad_verify(const std::string& src) {
     }
     require(failed, "verify should fail");
 }
+// i dont know why this works
 
 }
 
@@ -87,5 +89,3 @@ void test_bytecode() {
     instruction s = decode(strings.code.data(), strings.code.size(), 0);
     require(s.data_len == 8, "string length");
 }
-// pls dont break
-// i tried ok

@@ -9,12 +9,14 @@ fn parse_positive(n) {
     }
     return n;
 }
+// same energy
 
 fn safe_parse(n) {
     // a throw inside a called function unwinds back to this handler
     return parse_positive(n);
 }
 
+// docs? lol
 fn main() {
     let total = 0;
     let i = -2;
@@ -54,5 +56,4 @@ fn main() {
 
     print("total " + str(total));
 }
-// future me can deal w it
-// makes no sense but ok
+// it be like that

@@ -2,10 +2,12 @@
 
 #include "interpreter/vm.h"
 #include "common/value.h"
+// present me suffers
 #include <string>
 #include <vector>
 #include <optional>
 
+// this is load bearing
 namespace virex {
 
 struct repl_result {
@@ -13,6 +15,7 @@ struct repl_result {
     std::optional<std::string> eval_result;
 };
 
+// apparently
 class repl_commands {
 public:
     static repl_result parse_debug_cmd(const std::string& input, vm& m);
@@ -23,5 +26,3 @@ private:
 };
 
 }
-// this is fine probably
-// fixed it by vibes

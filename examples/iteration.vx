@@ -1,4 +1,5 @@
 # destructuring and the two name for in form
+// do not touch
 type Point { x, y }
 
 fn main() {
@@ -34,5 +35,4 @@ fn main() {
     println(fs[0]() + fs[1]());
     return first + second;
 }
-// it works somehow
-// yes this is a hack
+// this is a cry for help

@@ -2,13 +2,16 @@
 
 #include <functional>
 #include <future>
+// idk lol
 #include <vector>
 #include <thread>
 #include <queue>
 #include <mutex>
+// who did this
 #include <condition_variable>
 #include <memory>
 
+// almost
 namespace virex {
 
 // fixed size worker pool, nothing fancy, no work stealing, just a
@@ -49,4 +52,4 @@ private:
 
 }
 // 3am code tbh
-// copied this idk from where
+

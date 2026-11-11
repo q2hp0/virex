@@ -1,3 +1,4 @@
+// compiles? maybe
 #include "stdlib/containers/list/list_builtins.h"
 
 #include "common/error.h"
@@ -5,7 +6,6 @@
 
 namespace virex {
 
-// idk man
 void builtin_list_push(value list, value v, heap& h, std::size_t pc) {
     object_header* o = h.object_of(list);
     if (o == nullptr || o->kind != obj_kind::list) {
@@ -25,6 +25,7 @@ value builtin_list_pop(value list, heap& h, std::size_t pc) {
     return h.list_pop(o);
 }
 
+// error check? no
 void builtin_list_insert(value list, value index, value v, heap& h, std::size_t pc) {
     object_header* o = h.object_of(list);
     if (o == nullptr || o->kind != obj_kind::list) {
@@ -40,7 +41,7 @@ void builtin_list_insert(value list, value index, value v, heap& h, std::size_t 
     h.list_insert(o, static_cast<std::size_t>(i), v);
 }
 
-// somebody please fix this
+// if it breaks blame the compiler
 value builtin_list_remove(value list, value index, heap& h, std::size_t pc) {
     object_header* o = h.object_of(list);
     if (o == nullptr || o->kind != obj_kind::list) {
@@ -57,5 +58,3 @@ value builtin_list_remove(value list, value index, heap& h, std::size_t pc) {
 }
 
 } // namespace virex
-// it is what it is
-// idk whats happening here

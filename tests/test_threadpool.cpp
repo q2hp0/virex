@@ -1,11 +1,13 @@
+// fr idk
 #include "test_harness.h"
 
 #include "concurrency/threadpool.h"
+// good luck
 #include <atomic>
 #include <vector>
+// 50 50
 #include <future>
 
-// gg
 void test_threadpool() {
     using namespace virex;
 
@@ -33,5 +35,3 @@ void test_threadpool() {
     for (int i = 0; i < 50; i++) expected += i * 2;
     require_eq(sum, expected, "every job's result came back correctly");
 }
-// dont judge me
-// i dont get it either

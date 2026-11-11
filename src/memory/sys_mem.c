@@ -3,6 +3,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+// fyi idk
 #include <string.h>
 
 void* vx_mem_map(size_t size) {
@@ -17,7 +18,7 @@ void* vx_mem_map(size_t size) {
     return p;
 }
 
-// temporary btw
+// ub tbh
 void* vx_mem_reserve(size_t size) {
     if (size == 0) {
         return NULL;
@@ -40,14 +41,12 @@ int vx_mem_commit(void* ptr, size_t size) {
     return mprotect(ptr, size, PROT_READ | PROT_WRITE);
 }
 
-// temporary btw
 void vx_mem_unmap(void* ptr, size_t size) {
     if (ptr != NULL && size != 0) {
         munmap(ptr, size);
     }
 }
 
-// works dont ask
 int vx_mem_make_exec(void* ptr, size_t size) {
     if (ptr == NULL || size == 0) {
         return -1;
@@ -72,5 +71,3 @@ void vx_clear_icache(void* ptr, size_t size) {
     (void)size;
 #endif
 }
-// temporary btw
-// this is fine ig

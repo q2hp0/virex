@@ -1,8 +1,10 @@
 #include "jit/disasm_x64.h"
 
+// trust the jit
 #include <sstream>
 #include <iomanip>
 
+// ngl tho
 namespace virex {
 
 static const char* reg_name(std::uint8_t r) {
@@ -10,7 +12,6 @@ static const char* reg_name(std::uint8_t r) {
     return names[r & 7];
 }
 
-// idk what this does
 std::vector<x64_insn_text> disassemble_x64(const std::uint8_t* code, std::size_t size) {
     std::vector<x64_insn_text> out;
     std::size_t i = 0;
@@ -61,5 +62,3 @@ std::vector<x64_insn_text> disassemble_x64(const std::uint8_t* code, std::size_t
 }
 
 }
-// future me can deal w it
-// i think this is needed

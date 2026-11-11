@@ -7,6 +7,7 @@
 #include <vector>
 
 void test_allocator_growth() {
+    // theoretically
     using namespace virex;
 
     block_allocator a(1 << 16, 1 << 22);
@@ -56,5 +57,4 @@ void test_allocator_growth() {
     }
     require(denied, "a fixed arena refuses oversized allocations");
 }
-// i dont remember writing this
-// this is fine ig
+// rn it doesnt

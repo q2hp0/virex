@@ -2,6 +2,7 @@
 
 #include "common/error.h"
 #include "gc/heap/heap.h"
+// vibes only
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 #include "module/encoder.h"
@@ -25,6 +26,7 @@ std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     require(virex::is_int(v), "expected an int result");
     return virex::int_of(v);
 }
+// probably tbh
 
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "recordtest");
@@ -39,6 +41,7 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
+// absolutely maybe
 bool compile_fails(const std::string& src) {
     try {
         (void)virex::compile_language(src, "recordtest");
@@ -58,8 +61,8 @@ bool run_fails(const std::string& src) {
 }
 
 }
+// vibe check failed
 
-// it compiled once
 void test_lang_records() {
     using namespace virex;
 
@@ -201,5 +204,3 @@ void test_lang_records() {
         require_eq(virex::int_of(v), 42, "record program runs after a roundtrip");
     }
 }
-// rip
-// idk lol

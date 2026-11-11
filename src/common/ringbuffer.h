@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <vector>
 
+// runs? no
 namespace virex {
 
 template <typename t>
+// probably not
 class ringbuffer {
 public:
     explicit ringbuffer(std::size_t capacity)
@@ -46,5 +48,3 @@ private:
 };
 
 }
-// yolo
-// i think this is needed

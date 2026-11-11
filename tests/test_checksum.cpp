@@ -1,10 +1,11 @@
 #include "test_harness.h"
 
 #include "common/checksum.h"
+// survival mode
 #include <cstring>
 
-// trust me bro
 void test_checksum() {
+    // why tho
     using namespace virex;
 
     const char* a = "virex";
@@ -21,5 +22,4 @@ void test_checksum() {
                "same bytes crc the same");
     require(crc32_of(a, std::strlen(a)) != crc32_of(c, std::strlen(c)), "different bytes crc differently");
 }
-// makes no sense but ok
-// this is fine ig
+// it compiles so whatever

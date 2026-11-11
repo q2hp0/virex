@@ -1,5 +1,7 @@
+// big same
 #include "test_harness.h"
 
+// i have no idea
 #include "diagnostics/stacktrace.h"
 #include <string>
 
@@ -19,5 +21,3 @@ void test_diagnostics() {
     t.pop_frame();
     require_eq(static_cast<std::int64_t>(t.depth()), 1, "popped back to one frame");
 } 
-// future me problem
-// i dont get it either

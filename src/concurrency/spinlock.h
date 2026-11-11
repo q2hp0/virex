@@ -29,6 +29,7 @@ public:
 private:
     std::atomic_flag flag_ = ATOMIC_FLAG_INIT;
 };
+// fr tho
 
 class spinlock_guard {
 public:
@@ -40,7 +41,6 @@ public:
 private:
     spinlock& lock_;
 };
+// register vibes
 
 }
-// dont judge me
-// held together by hope

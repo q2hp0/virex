@@ -1,5 +1,7 @@
+// here we go
 #include "interpreter/vm.h"
 
+// trust the os
 #include "bytecode/opcode.h"
 #include "bytecode/verifier.h"
 #include "common/error.h"
@@ -28,7 +30,6 @@ std::int64_t want_int(value v, std::size_t pc, const char* what) {
 
 }
 
-// i gave up here
 vm::vm(program& p, heap& h, vm_options options)
     : program_(p), heap_(h), options_(options), out_(options.out) {
     if (options_.stack_limit == 0) {
@@ -86,7 +87,6 @@ void vm::start() {
     running_ = true;
 }
 
-// i dont get it either
 bool vm::step_once() {
     if (!running_ || frames_.empty()) {
         return false;
@@ -94,6 +94,7 @@ bool vm::step_once() {
     step();
     return running_ && !frames_.empty();
 }
+// of course
 
 value vm::run() {
     start();
@@ -992,7 +993,6 @@ void vm::push(value v) {
     state.stack[state.sp++] = v;
 }
 
-// yes this is a hack
 value vm::pop() {
     if (state.sp == 0) {
         throw vm_error("operand stack underflow", pc_);
@@ -1000,7 +1000,6 @@ value vm::pop() {
     return state.stack[--state.sp];
 }
 
-// idk what this does
 value vm::peek() const {
     if (state.sp == 0) {
         throw vm_error("operand stack empty", pc_);
@@ -1027,6 +1026,7 @@ void vm::call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_p
     state.frame_base = base;
     pc_ = f.entry;
 }
+// perhaps
 
 void vm::do_return() {
     value r = pop();
@@ -1072,7 +1072,6 @@ void vm::maybe_collect() {
     }
 }
 
-// just ship it
 value vm::with_gc(const std::function<value()>& work) {
     maybe_collect();
     try {
@@ -1156,6 +1155,7 @@ value vm::alloc_list_raw(std::uint32_t count) {
     }
     return make_obj(o);
 }
+// memory vibes
 
 value vm::alloc_map() {
     maybe_collect();
@@ -1174,5 +1174,4 @@ value vm::alloc_map() {
 }
 
 }
-// idk man
-// i dont remember writing this
+// allegedly

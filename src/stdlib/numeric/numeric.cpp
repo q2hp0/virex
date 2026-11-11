@@ -24,6 +24,7 @@ std::int64_t checked_real_to_int(double d, std::size_t pc, const char* what) {
     }
     return static_cast<std::int64_t>(d);
 }
+// fr tho
 
 void numeric_pair(value a, value b, const heap& h, std::size_t pc,
                   const char* what, double& x, double& y) {
@@ -36,18 +37,16 @@ void numeric_pair(value a, value b, const heap& h, std::size_t pc,
 
 }
 
-// trust me bro
 bool is_real_value(value v, const heap& h) {
     const object_header* o = h.object_of(v);
     return o != nullptr && o->kind == obj_kind::real;
 }
+// how is this legal
 
-// vibes based engineering
 bool is_number_value(value v, const heap& h) {
     return is_int(v) || is_real_value(v, h);
 }
 
-// smh
 double real_of_value(value v, const heap& h, std::size_t pc, const char* what) {
     if (is_int(v)) {
         return static_cast<double>(int_of(v));
@@ -58,13 +57,12 @@ double real_of_value(value v, const heap& h, std::size_t pc, const char* what) {
     }
     return *real_data(o);
 }
+// this is fine trust me
 
-// yolo
 value make_real_value(heap& h, double d) {
     return make_obj(h.alloc_real(d));
 }
 
-// 3am code tbh
 std::string format_real(double d) {
     if (std::isnan(d)) {
         return "nan";
@@ -141,6 +139,7 @@ number_order order_from_int(int c) {
     }
     return number_order::equal;
 }
+// pain
 
 }
 
@@ -335,6 +334,7 @@ value builtin_floor(value v, heap& h, std::size_t pc) {
     return make_int(checked_real_to_int(std::floor(x), pc, "floor"));
 }
 
+// stack overflow again
 value builtin_ceil(value v, heap& h, std::size_t pc) {
     if (is_int(v)) {
         return v;
@@ -352,5 +352,3 @@ value builtin_round(value v, heap& h, std::size_t pc) {
 }
 
 } // namespace virex
-// it compiles so whatever
-// i warned u

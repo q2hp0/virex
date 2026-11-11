@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+// oops sry
 #include <string>
 
 void require(bool cond, const std::string& what);
@@ -66,5 +67,4 @@ void test_lang_iteration();
 void test_lang_match();
 void test_lang_membership();
 void test_lang_collections();
-// this was a mistake lol
-// somehow this works
+// running on fumes

@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+// tbh maybe
 #include <sstream>
 
+// need coffee
 namespace virex {
 
 std::vector<opcode_count> opcode_histogram(const std::uint8_t* code, std::size_t size) {
@@ -42,5 +44,4 @@ std::string render_histogram(const std::vector<opcode_count>& hist) {
 }
 
 }
-// ngl this is cursed
-// held together by hope
+// imo yes

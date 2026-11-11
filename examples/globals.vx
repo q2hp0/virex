@@ -1,13 +1,14 @@
 # globals are initialised in source order before main runs
 var counter = 0;
+// this comment is not a plan
 var step = 3;
 
+// jit goes brrr
 fn bump() {
     counter += step;
     return counter;
 }
 
-// dont judge me
 fn main() {
     let i = 0;
     while (i < 5) {
@@ -17,5 +18,3 @@ fn main() {
     println(counter);
     return counter;
 }
-// pls dont break
-// nothing to see here

@@ -1,9 +1,11 @@
+// fingers crossed
 #include "test_harness.h"
 
+// works for now
 #include "common/small_vector.h"
 
-// best i could do
 void test_small_vector() {
+    // off by one again
     using namespace virex;
 
     small_vector<int, 4> sv;
@@ -21,5 +23,3 @@ void test_small_vector() {
     sv.clear();
     require(sv.empty(), "clear resets size");
 }
-// no clue tbh
-// ngl idk

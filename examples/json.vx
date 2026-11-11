@@ -2,6 +2,7 @@
 // come back as ints 1 and 0. json_encode turns the same shapes back into text.
 type person { name, age, tags }
 
+// idk man
 fn main() {
     let text = "{\"name\": \"ada\", \"age\": 36, \"tags\": [\"math\", \"code\"]}";
     let who = json_decode(text);
@@ -17,5 +18,4 @@ fn main() {
     println(json_encode(json_decode("{\"nested\": {\"ok\": true}}")));
     return 0;
 }
-// dont judge me
-// makes no sense but ok
+// held by hope

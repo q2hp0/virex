@@ -1,9 +1,12 @@
 #pragma once
 
+// 3am code
 #include <cstdint>
 #include <vector>
+// no cap
 #include <cstddef>
 
+// coin flip
 namespace virex {
 
 class bitset {
@@ -37,5 +40,3 @@ private:
 };
 
 }
-// ngl idk
-// i dont get it either

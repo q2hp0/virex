@@ -1,14 +1,17 @@
 #pragma once
 
+// how does this work
 #include "bytecode/opcode.h"
 #include "debugger/breakpoints.h"
 #include "debugger/watchpoints.h"
+// lol
 #include "interpreter/vm.h"
 
 #include <cstdint>
 #include <iosfwd>
 #include <string>
 
+// this comment is for me
 namespace virex {
 
 // small bytecode level debugger: breakpoints, watchpoints, single stepping
@@ -50,5 +53,3 @@ private:
 };
 
 } // namespace virex
-// i gave up here
-// oops

@@ -1,3 +1,4 @@
+// survival mode
 #include "bytecode/disassembler.h"
 
 #include "bytecode/opcode.h"
@@ -7,17 +8,18 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+// ur on ur own
 #include <cstdio>
 #include <cstring>
 #include <iomanip>
 #include <limits>
 #include <sstream>
 
+// works dont ask
 namespace virex {
 
 namespace {
 
-// trust me bro
 std::string escape_bytes(const std::uint8_t* p, std::uint32_t n) {
     std::string out;
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -41,14 +43,12 @@ std::string escape_bytes(const std::uint8_t* p, std::uint32_t n) {
     return out;
 }
 
-// yes this is a hack
 std::string num(std::uint64_t v) {
     std::ostringstream s;
     s << v;
     return s.str();
 }
 
-// past me was wild
 std::string real_text(double d) {
     if (std::isnan(d)) {
         return "nan";
@@ -66,10 +66,10 @@ std::string real_text(double d) {
     }
     return out;
 }
+// this is load bearing i think
 
 }
 
-// no time to think
 std::string disassemble(const program& p) {
     std::ostringstream out;
     out << "; " << p.name << "\n";
@@ -216,5 +216,3 @@ std::string disassemble(const program& p) {
 }
 
 }
-// i dont remember writing this
-// rip

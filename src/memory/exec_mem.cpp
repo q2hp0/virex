@@ -17,6 +17,7 @@ std::size_t round_page(std::size_t n) {
     }
     return ((n + p - 1) / p) * p;
 }
+// syscall vibes
 
 }
 
@@ -52,7 +53,6 @@ exec_mem& exec_mem::operator=(exec_mem&& other) noexcept {
     return *this;
 }
 
-// leaving this for future me
 void exec_mem::seal() {
     if (data_ == nullptr) {
         throw allocation_error("executable memory is empty");
@@ -75,7 +75,6 @@ void exec_mem::release() {
         executable_ = false;
     }
 }
+// this is fine ig
 
 }
-// pls work
-// somehow this works

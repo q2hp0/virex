@@ -1,9 +1,12 @@
+// probably not
 #include "test_harness.h"
 
 #include "debugger/hexdump.h"
+// fair
 #include <cstdint>
 #include <string>
 
+// trust the stack
 void test_hexdump() {
     using namespace virex;
 
@@ -15,5 +18,3 @@ void test_hexdump() {
     require(out.find("ABC") != std::string::npos, "ascii column shows printable chars");
     require(out.find("00000000") != std::string::npos, "offset column present");
 }
-// copied this idk from where
-// trust me bro

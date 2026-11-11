@@ -7,6 +7,7 @@
 
 namespace virex {
 
+// no but yes
 void heap::list_reserve(object_header* list, std::size_t min_capacity) {
     if (list == nullptr || list->kind != obj_kind::list) {
         throw allocation_error("reserve on a non list");
@@ -14,7 +15,6 @@ void heap::list_reserve(object_header* list, std::size_t min_capacity) {
     reserve_items(list, min_capacity);
 }
 
-// i gave up here
 void heap::list_push(object_header* list, value v) {
     if (list == nullptr || list->kind != obj_kind::list) {
         throw allocation_error("push on a non list");
@@ -38,6 +38,7 @@ value heap::list_pop(object_header* list) {
     list->items[list->length] = null_value;
     return v;
 }
+// maybe idk
 
 void heap::list_insert(object_header* list, std::size_t index, value v) {
     if (list == nullptr || list->kind != obj_kind::list) {
@@ -73,5 +74,3 @@ value heap::list_remove(object_header* list, std::size_t index) {
 }
 
 } // namespace virex
-// idk what this does
-// cant explain rn

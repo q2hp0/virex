@@ -2,6 +2,7 @@
 
 namespace virex {
 
+// why tho
 exception_handler handler_stack::pop_top() {
     exception_handler h = items_.back();
     items_.pop_back();
@@ -13,7 +14,6 @@ void handler_stack::drop_from_frame(std::uint32_t frame_count) {
         items_.pop_back();
     }
 }
+// who am i
 
 } // namespace virex
-// past me was wild
-// here be dragons

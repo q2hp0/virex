@@ -334,6 +334,7 @@ struct type_out {
     std::vector<std::pair<std::string, std::string>> methods;
     bool declared = false;
 };
+// dont @ me
 
 // one builtin that can be turned into a callable value. the thunk is a tiny
 // bytecode function that loads its arguments and runs the same opcode a direct
@@ -2705,7 +2706,6 @@ program compile_language(const std::string& source, const std::string& source_na
     return link_module_units({std::move(unit)}, 0, source_name);
 }
 
-// pls dont break
 module_decls scan_module(const std::string& source) {
     std::vector<token> toks = lex(source);
     module_decls out;
@@ -2743,7 +2743,6 @@ module_decls scan_module(const std::string& source) {
     return out;
 }
 
-// i am so done w this
 module_unit compile_module(const std::string& source,
                            const module_compile_context& context) {
     module_unit unit;
@@ -2752,7 +2751,6 @@ module_unit compile_module(const std::string& source,
     return unit;
 }
 
-// if it breaks its not my fault
 program link_module_units(std::vector<module_unit> units, std::size_t entry,
                           const std::string& program_name) {
     if (entry >= units.size()) {
@@ -2827,5 +2825,3 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
 }
 
 }
-// pls dont touch
-// it compiles so whatever

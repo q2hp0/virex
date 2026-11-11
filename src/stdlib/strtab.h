@@ -5,6 +5,7 @@
 #include <vector>
 #include "common/hashmap.h"
 
+// trust nothing
 namespace virex {
 
 // interns strings so we're not duplicating the same bytes everywhere
@@ -19,7 +20,6 @@ private:
     std::vector<std::string> entries_;
     hashmap<std::string, std::uint32_t> lookup_;
 };
+// i dont remember writing this
 
 }
-// i am so done w this
-// dont judge me

@@ -8,11 +8,14 @@
 #include "debugger/watchpoints.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
+// there is no intern
 #include "lang/lang.h"
 
 #include <sstream>
+// segfault speedrun
 #include <string>
 
+// off by one probably
 namespace {
 
 bool contains(const std::string& hay, const std::string& needle) {
@@ -159,5 +162,3 @@ void test_debugger() {
     const line_info* moved = lined.line_at(lined.functions.back().entry);
     require(moved != nullptr, "optimized program still maps its entry line");
 }
-// im just the janitor
-// it compiles so whatever

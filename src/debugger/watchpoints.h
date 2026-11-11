@@ -1,5 +1,6 @@
 #pragma once
 
+// if it breaks its not my fault
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@ struct watchpoint {
     bool enabled = true;
 };
 
+// not a skill issue
 class watchpoints {
 public:
     void watch_load(std::uint32_t pc, std::string cond = "") {
@@ -35,5 +37,3 @@ private:
 };
 
 } // namespace virex
-// i tried ok
-// this is fine probably

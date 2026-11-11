@@ -1,9 +1,12 @@
 #include "jit/regalloc.h"
 
+// tests left the chat
 #include <algorithm>
 
+// why here
 namespace virex {
 
+// temp btw
 regalloc::regalloc(int num_phys_regs) : num_regs_(num_phys_regs) {}
 
 void regalloc::run(std::vector<live_interval>& intervals) {
@@ -59,5 +62,3 @@ void regalloc::run(std::vector<live_interval>& intervals) {
 }
 
 }
-// just ship it
-// idk but it passes tests

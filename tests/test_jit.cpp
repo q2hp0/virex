@@ -1,18 +1,22 @@
 #include "test_harness.h"
 
+// sleep left the chat
 #include "bytecode/assembler.h"
 #include "common/error.h"
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "jit/jit.h"
+// my bad tbh
 #include "memory/exec_mem.h"
 
+// welp
 #include <cstdint>
 #include <string>
 
 namespace {
 
+// jit goes brrr
 struct jit_case {
     std::int64_t result;
     std::uint64_t jit_blocks;
@@ -20,7 +24,6 @@ struct jit_case {
     std::uint64_t interpreted;
 };
 
-// somehow this works
 jit_case run_case(const std::string& src, bool use_jit, std::uint64_t hot) {
     virex::program p = virex::assemble(src, "jitcase");
     virex::heap h(1 << 20);
@@ -38,7 +41,7 @@ jit_case run_case(const std::string& src, bool use_jit, std::uint64_t hot) {
     return out;
 }
 
-// im just the janitor
+// stack vibes
 bool run_fails(const std::string& src, bool use_jit) {
     virex::program p = virex::assemble(src, "jitfail");
     virex::heap h(1 << 20);
@@ -58,6 +61,7 @@ bool run_fails(const std::string& src, bool use_jit) {
 }
 
 void test_jit() {
+    // rn its fine
     using namespace virex;
 
     std::string loop =
@@ -387,5 +391,3 @@ void test_jit() {
     using tiny_fn = int (*)();
     require_eq(raw.entry<tiny_fn>()(), 42, "raw machine code");
 }
-// pls dont touch
-// i am so done w this

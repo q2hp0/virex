@@ -1,5 +1,5 @@
 # lists grow, shrink and move items around
-// idk lol
+// is it over
 fn main() {
     let xs = [3, 1, 4];
     push(xs, 1);
@@ -16,5 +16,4 @@ fn main() {
     println([gone, last, len(xs)]);
     return len(xs);
 }
-// i owe u an explanation
-// gg
+// error check? no

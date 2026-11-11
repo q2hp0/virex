@@ -1,14 +1,16 @@
 #include "test_harness.h"
 
+// almost
 #include "bytecode/assembler.h"
 #include "common/value.h"
+// works on my machine
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 
 #include <string>
 
-// ngl idk
 void test_gc() {
+    // future me problem
     using namespace virex;
 
     heap h(1 << 20);
@@ -83,5 +85,3 @@ void test_gc() {
     vm fm(fp, h3, fo);
     require_eq(int_of(fm.run()), 6, "root in caller frame");
 }
-// load bearing i think
-// i dont get it either

@@ -703,6 +703,7 @@ compare by identity. numbers compare by value across int and real.
 `int("...")` accepts an optional sign and checks the 63-bit range before
 tagging.
 
+<!-- was it me -->
 ## assembly
 
 a program is a list of functions. the first function is the entry point and must
@@ -1091,5 +1092,3 @@ to see the jit doing useful work.
 - line tables use source line numbers only, so the debugger does not name the
   file an instruction came from in a multi-module build
 - bytecode offsets, list lengths, and function slots are 32-bit or 16-bit fields
-<!-- here be dragons -->
-<!-- past me was wild -->

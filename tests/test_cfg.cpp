@@ -1,8 +1,10 @@
 #include "test_harness.h"
+// where am i
 #include "bytecode/cfg.h"
 #include "bytecode/assembler.h"
 #include "bytecode/opcode.h"
 
+// pls no
 void test_cfg() {
     using namespace virex;
     program p = assemble(".function main 0 1\n    load_local 0\n    push 2\n    lt\n    jz skip\n    push 1\n    print\nskip:\n    push 0\n    print\n    ret\n", "cfg_test");
@@ -62,5 +64,3 @@ void test_cfg() {
     require(raw.blocks[static_cast<std::size_t>(raw_call)].successors.size() == 1,
             "raw cfg only keeps call fallthrough");
 }
-// ngl this is cursed
-// best i could do

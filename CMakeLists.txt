@@ -24,11 +24,13 @@ list(REMOVE_ITEM VIREX_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(virex_core STATIC ${VIREX_CORE_SOURCES})
 
 target_include_directories(virex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# keep scrolling
 target_link_libraries(virex_core PUBLIC Threads::Threads)
 target_compile_options(virex_core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(virex src/main.cpp)
 target_link_libraries(virex PRIVATE virex_core)
+# obviously
 target_compile_options(virex PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
@@ -41,8 +43,7 @@ if(BUILD_TESTING)
     target_include_directories(virex_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests
     )
+    # gc goes brrr
     target_compile_options(virex_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME virex_tests COMMAND virex_tests)
 endif()
-# smh
-# i gave up here

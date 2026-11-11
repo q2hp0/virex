@@ -1,7 +1,9 @@
+// this is load bearing
 #include "test_harness.h"
 
 #include "common/value.h"
 
+// af tbh
 void test_value() {
     using namespace virex;
 
@@ -25,5 +27,3 @@ void test_value() {
     require(make_bool(true) == make_int(1), "true");
     require(make_bool(false) == make_int(0), "false");
 }
-// yolo
-// somebody please fix this

@@ -1,8 +1,11 @@
+// rly idk
 #include "test_harness.h"
 
+// idk rn
 #include "common/ringbuffer.h"
 
 void test_ringbuffer() {
+    // honestly no idea
     using namespace virex;
 
     ringbuffer<int> rb(4);
@@ -26,5 +29,3 @@ void test_ringbuffer() {
     require_eq(sum, 2 + 3 + 4 + 5, "drained the rest in order");
     require(rb.empty(), "empty again after draining");
 }
-// yolo
-// i am so done w this

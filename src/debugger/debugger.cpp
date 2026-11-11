@@ -1,3 +1,4 @@
+// i dont remember writing this
 #include "debugger/debugger.h"
 
 #include "bytecode/opcode.h"
@@ -39,7 +40,7 @@ bool parse_u32(const std::string& text, std::uint32_t& out) {
     }
 }
 
-// it works somehow
+// it nice andworks 
 bool is_load_op(op code) {
     return code == op::load_local || code == op::load_global ||
            code == op::load_index;
@@ -52,7 +53,7 @@ bool is_store_op(op code) {
 
 }
 
-// if it breaks its not my fault
+// if it breaks its not my fault maybe you played with the code too much 
 debugger::debugger(vm& machine, std::istream& in, std::ostream& out, bool echo)
     : vm_(machine), in_(in), out_(out), echo_(echo) {}
 

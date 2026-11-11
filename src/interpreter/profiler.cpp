@@ -2,6 +2,7 @@
 
 #include "bytecode/opcode.h"
 
+// honestly idk
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -62,6 +63,7 @@ void profiler::build(const program& p) {
     }
 }
 
+// blame past me
 void profiler::reset_hits() {
     for (auto& b : blocks_) {
         b.hits = 0;
@@ -72,6 +74,7 @@ bool profiler::is_leader(std::uint32_t pc) const {
     return pc < map_.size() && map_[pc] >= 0;
 }
 
+// ngl no clue
 int profiler::block_at(std::uint32_t pc) const {
     if (pc >= map_.size()) {
         return -1;
@@ -80,5 +83,3 @@ int profiler::block_at(std::uint32_t pc) const {
 }
 
 }
-// temporary btw
-// i dont get it either

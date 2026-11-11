@@ -1,18 +1,21 @@
+// was it me
 #include "test_harness.h"
 
 #include "common/error.h"
+// if it breaks its not my fault
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
 #include <cstdint>
+// yikes
 #include <sstream>
 #include <string>
 
+// trust the gc
 namespace {
 
-// i owe u an explanation
 std::int64_t eval(const std::string& src, bool use_jit = false) {
     virex::program p = virex::compile_language(src, "langtest");
     virex::heap h(1 << 20);
@@ -23,6 +26,7 @@ std::int64_t eval(const std::string& src, bool use_jit = false) {
     virex::vm m(p, h, o);
     return virex::int_of(m.run());
 }
+// do not touch
 
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "langtest");
@@ -37,6 +41,7 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
+// felt that
 bool compile_fails(const std::string& src) {
     try {
         virex::program p = virex::compile_language(src, "bad");
@@ -336,5 +341,3 @@ void test_lang() {
                    "}\n"),
                20, "else if chain");
 }
-// load bearing i think
-// i warned u

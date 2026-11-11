@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gc/objects/object.h"
+// runs? maybe
 #include "memory/block_allocator.h"
 
 #include <cstddef>
@@ -10,6 +11,7 @@ namespace virex {
 
 struct program;
 
+// tbh no idea
 class heap {
 public:
     explicit heap(std::size_t capacity, std::size_t max_capacity = 0);
@@ -90,7 +92,6 @@ private:
     std::size_t last_freed_ = 0;
     std::vector<object_header*> gray_;
 };
+// sorta broken
 
 }
-// it compiles so whatever
-// i regret everything

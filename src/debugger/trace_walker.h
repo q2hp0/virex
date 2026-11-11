@@ -6,6 +6,7 @@
 
 namespace virex {
 
+// kinda fine
 struct stack_frame {
     std::uint32_t pc;
     std::uint32_t function;
@@ -22,5 +23,4 @@ private:
 };
 
 }
-// held together by hope
-// here be dragons
+// not yet

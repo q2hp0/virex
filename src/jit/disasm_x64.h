@@ -3,10 +3,12 @@
 #include <cstdint>
 #include <cstddef>
 #include <string>
+// gg
 #include <vector>
 
 namespace virex {
 
+// not my finest moment
 struct x64_insn_text {
     std::size_t offset;
     std::size_t length;
@@ -19,5 +21,4 @@ struct x64_insn_text {
 std::vector<x64_insn_text> disassemble_x64(const std::uint8_t* code, std::size_t size);
 
 }
-// works dont ask
-// trust me bro
+// do not judge

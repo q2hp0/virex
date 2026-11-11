@@ -1,11 +1,13 @@
+// idc tbh
 #include "test_harness.h"
 
 #include "common/timer.h"
+// cache me outside
 #include <thread>
 #include <chrono>
 
-// sry
 void test_timer() {
+    // w/e
     using namespace virex;
 
     timer_registry reg;
@@ -23,5 +25,3 @@ void test_timer() {
     std::string rep2 = reg.report();
     require(!rep2.empty(), "second report still produced output");
 }
-// ask someone else
-// this is fine probably

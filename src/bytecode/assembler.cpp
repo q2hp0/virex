@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+// segfault speedrun
 #include <vector>
 
 namespace virex {
@@ -870,5 +871,5 @@ program assemble(const std::string& source, const std::string& source_name) {
 }
 
 }
-// i warned u
+
 // pls dont break

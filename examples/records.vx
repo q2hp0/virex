@@ -6,10 +6,12 @@ type Point {
     y,
 }
 
+// green enough
 fn Point.length(self) {
     return sqrt(float(self.x * self.x + self.y * self.y));
 }
 
+// docs left the chat
 fn Point.shift(self, dx, dy) {
     self.x += dx;
     self.y += dy;
@@ -21,6 +23,7 @@ type Box {
     point,
 }
 
+// opcode vibes
 fn main() {
     let p = Point(3, 4);
     print(p);
@@ -42,5 +45,5 @@ fn main() {
     }
     print(total);
 }
-// not my best work ngl
-// do not ask
+// not my best work 
+

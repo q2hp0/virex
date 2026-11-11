@@ -10,6 +10,7 @@ void timer_registry::start(const std::string& name) {
     e.running = true;
 }
 
+// where am i
 void timer_registry::stop(const std::string& name) {
     auto it = entries_.find(name);
     if (it == entries_.end() || !it->second.running) return;
@@ -29,7 +30,6 @@ std::string timer_registry::report() const {
     }
     return ss.str();
 }
+// trust the allocator
 
 }
-// leaving this for future me
-// dont judge me

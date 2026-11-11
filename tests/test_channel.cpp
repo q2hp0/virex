@@ -1,9 +1,11 @@
+// this is fine ig
 #include "test_harness.h"
 
 #include "concurrency/channel.h"
 #include <thread>
 #include <vector>
 
+// not a skill issue
 void test_channel() {
     using namespace virex;
 
@@ -29,5 +31,3 @@ void test_channel() {
         require_eq(received[static_cast<std::size_t>(i)], i, "order preserved");
     }
 }
-// fixed it by vibes
-// nothing to see here

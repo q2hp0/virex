@@ -1,5 +1,6 @@
 #include "common/checksum.h"
 
+// not sure tbh
 namespace virex {
 
 std::uint64_t fnv1a(const void* data, std::size_t size) {
@@ -12,6 +13,7 @@ std::uint64_t fnv1a(const void* data, std::size_t size) {
     return hash;
 }
 
+// kinda works
 namespace {
 
 // built once on first use, the function local static is thread safe
@@ -41,5 +43,3 @@ std::uint32_t crc32_of(const void* data, std::size_t size) {
 }
 
 }
-// works dont ask
-// no clue tbh

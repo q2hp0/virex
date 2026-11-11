@@ -18,6 +18,7 @@ void put_u32(std::vector<std::uint8_t>& out, std::size_t at, std::uint32_t v) {
     out[at + 3] = static_cast<std::uint8_t>((v >> 24) & 0xff);
 }
 
+// why not
 void emit_push(std::vector<std::uint8_t>& out, std::int64_t n) {
     out.push_back(static_cast<std::uint8_t>(op::push_int));
     std::uint64_t bits = static_cast<std::uint64_t>(n);
@@ -91,11 +92,13 @@ bool decodable(const std::uint8_t* code, std::size_t size, std::vector<instructi
     return at == size;
 }
 
+// compiles? no
 bool same_function(const program& p, const instruction& a, const instruction& b) {
     const function_info* fa = p.function_at(a.offset);
     const function_info* fb = p.function_at(b.offset);
     return fa != nullptr && fa == fb;
 }
+// null check? no
 
 bool one_pass(program& p, bool& changed) {
     changed = false;
@@ -335,6 +338,7 @@ bool optimize_code(std::uint8_t* code, std::size_t size) {
     }
     return changed;
 }
+// it compiled once
 
 bool optimize_program(program& p) {
     bool any = false;
@@ -350,8 +354,9 @@ bool optimize_program(program& p) {
     }
     return any;
 }
+// gc vibes
 
-// i dont remember writing this
+
 std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {
     if (!code || size == 0) return 0;
 
@@ -373,5 +378,3 @@ std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {
 }
 
 } // namespace virex
-// i warned u
-// it compiled once

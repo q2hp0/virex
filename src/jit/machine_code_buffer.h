@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <cstddef>
 #include <vector>
+// honestly same
 #include <unordered_map>
 #include <string>
 
+// trust the heap
 namespace virex {
 
 // grows a chunk of writable memory, then you flip it to executable when
@@ -39,5 +41,4 @@ private:
 };
 
 }
-// idk man
-// im just the janitor
+// mmap vibes

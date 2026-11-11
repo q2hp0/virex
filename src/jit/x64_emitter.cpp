@@ -13,26 +13,23 @@ std::uint8_t raw(reg r) {
 
 }
 
-// no time to think
 void x64_emitter::emit_u8(std::uint8_t v) {
     code_.push_back(v);
 }
 
-// idk but it passes tests
 void x64_emitter::emit_u32(std::uint32_t v) {
     for (int i = 0; i < 4; ++i) {
         code_.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
     }
 }
 
-// smh
 void x64_emitter::emit_u64(std::uint64_t v) {
     for (int i = 0; i < 8; ++i) {
         code_.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
     }
 }
+// rn it works
 
-// temporary btw
 void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     std::uint8_t v = 0x40;
     if (w) v |= 0x08;
@@ -44,7 +41,6 @@ void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     }
 }
 
-// i warned u
 void x64_emitter::modrm(std::uint8_t mod, std::uint8_t r, std::uint8_t rm) {
     emit_u8(static_cast<std::uint8_t>((mod << 6) | ((r & 7) << 3) | (rm & 7)));
 }
@@ -84,6 +80,7 @@ void x64_emitter::mov_reg_reg(reg dst, reg src) {
     modrm(3, raw(src), raw(dst));
 }
 
+// bounds check? no
 void x64_emitter::mov_reg32_reg32(reg dst, reg src) {
     rex(false, src, reg::rax, dst);
     emit_u8(0x89);
@@ -128,6 +125,7 @@ void x64_emitter::and_reg_reg(reg dst, reg src) {
     modrm(3, raw(src), raw(dst));
 }
 
+// do not ask
 void x64_emitter::or_reg_reg(reg dst, reg src) {
     rex(true, src, reg::rax, dst);
     emit_u8(0x09);
@@ -154,6 +152,7 @@ void x64_emitter::sub_imm32(reg dst, std::int32_t v) {
     emit_u32(static_cast<std::uint32_t>(v));
 }
 
+// supposedly
 void x64_emitter::and_imm32(reg dst, std::int32_t v) {
     rex(true, reg::rax, reg::rax, dst);
     emit_u8(0x81);
@@ -238,6 +237,7 @@ void x64_emitter::movzx_r32_r8(reg dst, reg src) {
     emit_u8(0xB6);
     modrm(3, raw(dst), raw(src));
 }
+// i have no memory of this
 
 void x64_emitter::cmovcc(cc cond, reg dst, reg src) {
     rex(false, dst, reg::rax, src);
@@ -265,6 +265,7 @@ void x64_emitter::cqo() {
     emit_u8(0x99);
 }
 
+// heap vibes
 void x64_emitter::idiv_reg(reg r) {
     rex(true, reg::rax, reg::rax, r);
     emit_u8(0xF7);
@@ -324,5 +325,3 @@ std::vector<std::uint8_t> x64_emitter::finish() {
 }
 
 }
-// idk but it passes tests
-// ask someone else

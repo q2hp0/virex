@@ -1,4 +1,5 @@
 # string builtins, concat is structural so == compares bytes
+// works on my machine
 fn main() {
     let a = "virex";
     let b = " " + "jit";
@@ -14,5 +15,4 @@ fn main() {
 
     return len(s);
 }
-// idk lol
-// why is this here
+// smh

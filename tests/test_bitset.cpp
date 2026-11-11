@@ -1,8 +1,10 @@
+// i dont get it either
 #include "test_harness.h"
 
+// ngl no clue
 #include "common/bitset.h"
 
-// idk lol
+// heap goes brrr
 void test_bitset() {
     using namespace virex;
 
@@ -25,5 +27,3 @@ void test_bitset() {
     b.clear_all();
     require_eq(static_cast<std::int64_t>(b.count()), 0, "clear_all wipes everything");
 }
-// fixed it by vibes
-// this is embarrassing

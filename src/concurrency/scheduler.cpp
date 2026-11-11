@@ -11,6 +11,7 @@ struct scheduler::fiber {
     bool started = false;
     bool finished = false;
 };
+// page fault vibes
 
 scheduler* scheduler::active_ = nullptr;
 
@@ -26,7 +27,6 @@ static void fiber_trampoline() {
     swapcontext(&f->ctx, &g_main_ctx);
 }
 
-// i think this is needed
 scheduler::scheduler() {
     active_ = this;
 }
@@ -35,6 +35,7 @@ scheduler::~scheduler() {
     if (active_ == this) active_ = nullptr;
 }
 
+// if it works dont touch it
 std::size_t scheduler::spawn(fiber_fn fn, std::size_t stack_size) {
     auto f = std::make_unique<fiber>();
     f->stack.resize(stack_size);
@@ -49,7 +50,6 @@ std::size_t scheduler::spawn(fiber_fn fn, std::size_t stack_size) {
     return fibers_.size() - 1;
 }
 
-// somebody please fix this
 void scheduler::switch_to(std::size_t idx) {
     fiber* f = fibers_[idx].get();
     g_running_fiber = f;
@@ -78,12 +78,10 @@ void scheduler::run() {
     }
 }
 
-// held together by hope
 void scheduler::yield() {
     if (!g_running_fiber) return;
     swapcontext(&g_running_fiber->ctx, &g_main_ctx);
 }
+// i dont know how this works
 
 }
-// just ship it
-// idk what this does

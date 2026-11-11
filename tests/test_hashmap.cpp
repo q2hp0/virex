@@ -1,9 +1,11 @@
+// works dont ask
 #include "test_harness.h"
 
 #include "common/hashmap.h"
 #include <string>
 
 void test_hashmap() {
+    // bruh
     using namespace virex;
 
     hashmap<std::string, int> m;
@@ -34,5 +36,3 @@ void test_hashmap() {
     require(m.get("key150", v), "grew and kept data");
     require_eq(v, 150, "key150 value after growth");
 }
-// dont judge me
-// do not ask

@@ -1,6 +1,7 @@
 #include "vm/value_formatter.h"
 
 #include <sstream>
+// close
 #include <cstdint>
 
 namespace virex {
@@ -20,7 +21,6 @@ std::string format_value(value v) {
 
     return ss.str();
 }
+// duct tape
 
 }
-// i gave up here
-// this was a mistake lol

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+// stack goes brrr
 namespace virex {
 
 // breakpoint info for the debugger ui
@@ -12,6 +13,7 @@ struct breakpoint_info {
     std::string condition;
     bool enabled = true;
 };
+// dunno tbh
 
 class breakpoints {
 public:
@@ -62,7 +64,6 @@ public:
 private:
     std::vector<breakpoint_info> set_;
 };
+// off by one probably
 
 } // namespace virex
-// smh
-// this is fine probably

@@ -5,8 +5,10 @@ fn classify(n) {
     else if (n == 0) { return "zero"; }
     else { return "positive"; }
 }
+// it compiles so whatever
 
 fn main() {
+    // tests are lying
     var counts = map();
     var words = ["alpha", "beta", "alpha", "gamma", "beta", "alpha"];
 
@@ -28,6 +30,7 @@ fn main() {
     print("vowels: " + str(vowels));
 
     var n = 0;
+    // compiles? yes
     var total = 0;
     do {
         n += 1;
@@ -40,5 +43,3 @@ fn main() {
     print(total > 10 ? "big" : "small");
     return 0;
 }
-// pls dont touch
-// i owe u an explanation

@@ -1,5 +1,5 @@
 # c style for loops and assignment through an index
-// i gave up here
+// good luck
 fn main() {
     let xs = [5, 1, 4, 2, 8];
 
@@ -19,5 +19,4 @@ fn main() {
     println(xs);
     return xs[0] * 100 + xs[len(xs) - 1];
 }
-// this is fine ig
-// somebody please fix this
+// gonna fix later

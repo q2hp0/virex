@@ -1,5 +1,6 @@
 # the in operator tests lists, strings, and map keys. precedence matches the
 # relational operators, so it composes with && and !.
+// yikes
 fn main() {
     let xs = [3, 1, 4, 1, 5];
 
@@ -28,5 +29,4 @@ fn main() {
     println(hits);
     return hits;
 }
-// just ship it
-// i gave up here
+// rn it doesnt

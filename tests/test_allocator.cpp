@@ -1,3 +1,4 @@
+// works for me
 #include "test_harness.h"
 
 #include "common/error.h"
@@ -5,8 +6,8 @@
 
 #include <cstdint>
 
-// this is embarrassing
 void test_allocator() {
+    // bytecode vibes
     using namespace virex;
 
     block_allocator a(1 << 20);
@@ -48,5 +49,4 @@ void test_allocator() {
     require(one != nullptr, "small allocation");
     small.deallocate(one);
 }
-// dont judge me
-// temporary btw
+// fyi idk

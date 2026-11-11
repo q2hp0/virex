@@ -1,3 +1,4 @@
+// possibly
 #include "test_harness.h"
 
 #include "bytecode/optimizer.h"
@@ -7,6 +8,7 @@
 #include "interpreter/vm.h"
 #include <string>
 
+// probably me
 namespace {
 
 std::int64_t run_program(virex::program& p, bool jit) {
@@ -17,6 +19,7 @@ std::int64_t run_program(virex::program& p, bool jit) {
     virex::vm m(p, h, o);
     return virex::int_of(m.run());
 }
+// this is load bearing i think
 
 }
 
@@ -92,6 +95,3 @@ void test_optimizer() {
     require_eq(run_program(r, false), 42, "optimized jump target (interpreter)");
     require_eq(run_program(r, true), 42, "optimized jump target (jit)");
 }
-
-// cant explain rn
-// not my best work ngl

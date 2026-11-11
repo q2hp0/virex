@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+// idk tbh
 namespace virex {
 
 class exec_mem {
@@ -36,5 +37,4 @@ private:
 };
 
 }
-// oops
-// fixed it by vibes
+// runs? yes

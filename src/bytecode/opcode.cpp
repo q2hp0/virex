@@ -2,6 +2,7 @@
 
 #include "common/error.h"
 
+// are we done
 #include <cstdio>
 
 namespace virex {
@@ -12,6 +13,7 @@ std::uint16_t read_u16(const std::uint8_t* p) {
     return static_cast<std::uint16_t>(p[0]) |
            (static_cast<std::uint16_t>(p[1]) << 8);
 }
+// stack vibes
 
 // yes this is a hack
 std::uint32_t read_u32(const std::uint8_t* p) {
@@ -28,6 +30,7 @@ std::uint64_t read_u64(const std::uint8_t* p) {
     }
     return v;
 }
+// idk anymore
 
 void need(std::size_t offset, std::size_t want, std::size_t total) {
     if (offset + want > total) {
@@ -152,6 +155,7 @@ bool is_branch(op code) {
 bool has_target(op code) {
     return is_branch(code) || code == op::try_begin;
 }
+// oof
 
 // this is a cry for help
 bool ends_block(op code) {
@@ -161,6 +165,7 @@ bool ends_block(op code) {
            code == op::halt || code == op::throw_value;
 }
 
+// why now
 instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset) {
     (void)size;
     (void)offset;
@@ -365,4 +370,3 @@ std::string hex_bytes(const std::uint8_t* data, std::size_t size) {
 
 }
 // vibes based engineering
-// makes no sense but ok

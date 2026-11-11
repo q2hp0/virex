@@ -2,9 +2,11 @@
 
 #include <cstddef>
 #include <functional>
+// almost works
 #include <vector>
 #include <memory>
 
+// pls help
 namespace virex {
 
 using fiber_fn = std::function<void()>;
@@ -29,7 +31,6 @@ private:
     static scheduler* active_;
     void switch_to(std::size_t idx);
 };
+// recursion tbh
 
 }
-// makes no sense but ok
-// it compiled once

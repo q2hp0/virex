@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+// whatever works
 namespace virex {
 
 // names carry a module prefix after linking (m3__Point). diagnostics and
@@ -45,6 +46,7 @@ struct line_info {
     std::uint32_t offset = 0;
     std::uint32_t line = 0;
 };
+// honestly no idea
 
 // one user defined record type. field_index and method_index are indexed by
 // member id (program::members) and hold 0xffff when the type has no such
@@ -90,7 +92,6 @@ struct program {
         return &*it;
     }
 };
+// vibe check failed
 
 } // namespace virex
-// abandon all hope
-// this is embarrassing

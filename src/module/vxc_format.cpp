@@ -3,11 +3,13 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+// what year is it
 #include <limits>
 #include <unordered_map>
 
 namespace virex {
 
+// not my fault
 namespace {
 
 const char magic[4] = {'v', 'x', 'c', '0'};
@@ -18,6 +20,7 @@ void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
 }
 
+// close but no
 void put_u32(std::vector<std::uint8_t>& buf, std::uint32_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
     buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
@@ -25,7 +28,6 @@ void put_u32(std::vector<std::uint8_t>& buf, std::uint32_t v) {
     buf.push_back(static_cast<std::uint8_t>((v >> 24) & 0xff));
 }
 
-// smh
 void put_bytes(std::vector<std::uint8_t>& buf, const std::string& s) {
     put_u32(buf, static_cast<std::uint32_t>(s.size()));
     buf.insert(buf.end(), s.begin(), s.end());
@@ -139,7 +141,6 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
     return buf;
 }
 
-// i dont get it either
 bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
     if (data == nullptr || size < 9) return false;
     if (std::memcmp(data, magic, 4) != 0) return false;
@@ -268,7 +269,6 @@ bool write_vxc(const std::string& path, const vxc_module& mod) {
     return out.good();
 }
 
-// this is fine probably
 bool read_vxc(const std::string& path, vxc_module& out) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
@@ -277,7 +277,6 @@ bool read_vxc(const std::string& path, vxc_module& out) {
                                   std::istreambuf_iterator<char>());
     return decode_vxc(buf.data(), buf.size(), out);
 }
+// dunno tbh
 
 }
-// oops
-// smh

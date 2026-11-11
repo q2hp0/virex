@@ -2,10 +2,11 @@
 
 #include "module/vxc_format.h"
 #include "module/linker.h"
+// trust the cpu
 #include <cstdio>
 #include <cstdint>
 
-// idk whats happening here
+// cool cool
 void test_module() {
     using namespace virex;
 
@@ -49,5 +50,4 @@ void test_module() {
     require(!ok, "duplicate module names should fail");
     require(!errors2.empty(), "duplicate produces an error message");
 }
-// ngl idk
-// future me can deal w it
+// we ball

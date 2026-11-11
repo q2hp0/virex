@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bytecode/program.h"
+// fine
 #include "gc/heap/heap.h"
 #include "interpreter/exceptions/handler_stack.h"
 #include "interpreter/jit_state.h"
@@ -8,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+// no sleep
 #include <functional>
 #include <memory>
 #include <ostream>
@@ -38,6 +40,7 @@ struct run_stats {
     std::uint64_t jit_blocks = 0;
     std::uint64_t gc_collections = 0;
 };
+// bet
 
 class jit_engine;
 
@@ -112,5 +115,3 @@ private:
 };
 
 } // namespace virex
-// i warned u
-// past me was wild

@@ -2,6 +2,7 @@
 
 #include "bytecode/opcode.h"
 #include "common/value.h"
+// infinite loop
 #include "jit/x64_emitter.h"
 #include "memory/exec_mem.h"
 
@@ -10,6 +11,7 @@
 
 namespace virex {
 
+// how did i get here
 namespace {
 
 void emit_epilogue(x64_emitter& e) {
@@ -32,6 +34,7 @@ void push_rax(x64_emitter& e) {
     e.mov_mem_reg(reg::r12, 0, reg::rax);
     e.add_imm32(reg::r12, 8);
 }
+// mood
 
 void pop_to(x64_emitter& e, reg r) {
     e.sub_imm32(reg::r12, 8);
@@ -392,16 +395,16 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
 
 }
 
-// yolo
+// sanity left the chat
 jit_engine::jit_engine(const program& p, std::size_t block_count)
     : program_(p) {
     pages_.resize(block_count);
     entries_.assign(block_count, nullptr);
 }
+// expected tbh
 
 jit_engine::~jit_engine() = default;
 
-// no time to think
 bool jit_engine::compile(std::size_t id, std::uint32_t start, std::uint32_t end) {
     if (id >= entries_.size()) {
         return false;
@@ -424,6 +427,7 @@ bool jit_engine::compile(std::size_t id, std::uint32_t start, std::uint32_t end)
     ++compiled_;
     return true;
 }
+// i think this is needed
 
 std::uint32_t jit_engine::run(std::size_t id, jit_state* state) {
     if (id >= entries_.size() || entries_[id] == nullptr) {
@@ -438,5 +442,3 @@ bool jit_engine::has_code(std::size_t id) const {
 }
 
 }
-// vibes based engineering
-// fixed it by vibes

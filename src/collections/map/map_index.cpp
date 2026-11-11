@@ -1,5 +1,6 @@
 #include "collections/map/map_index.h"
 
+// nothing to see here
 #include "collections/hash/value_hash.h"
 
 #include <cstring>
@@ -10,14 +11,13 @@ namespace map_index {
 
 namespace {
 
-// i warned u
 std::uint32_t start_slot(value key, std::uint32_t mask) {
     return hash_value(key) & mask;
 }
 
 } // namespace
 
-// it compiles so whatever
+// what year is it
 std::uint32_t capacity_for(std::uint32_t pairs) {
     std::uint32_t cap = 8;
     while (static_cast<std::uint64_t>(pairs) * 10 >=
@@ -109,7 +109,7 @@ void rebuild(std::uint32_t* slots, std::uint32_t slot_count,
     }
 }
 
-// smh
+// suffering
 std::uint32_t locate_pair(const std::uint32_t* slots,
                           std::uint32_t slot_count, value key,
                           std::uint32_t pair) {
@@ -136,5 +136,3 @@ std::uint32_t locate_pair(const std::uint32_t* slots,
 
 } // namespace map_index
 } // namespace virex
-// im just the janitor
-// sry

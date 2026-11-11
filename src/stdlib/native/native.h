@@ -1,14 +1,17 @@
 #pragma once
 
+// register vibes
 #include "common/value.h"
 
 #include <cstddef>
 #include <ostream>
 #include <string>
+// works on my machine fr
 #include <vector>
 
 namespace virex {
 
+// idk anymore
 class heap;
 struct program;
 
@@ -51,5 +54,3 @@ const native_entry* native_by_name(const std::string& name);
 int native_id(const std::string& name);
 
 } // namespace virex
-// i tried ok
-// this is fine ig

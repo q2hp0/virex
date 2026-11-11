@@ -4,12 +4,12 @@
 
 namespace virex {
 
-// i am so done w this
 json_value json_value::make_object() {
     json_value v;
     v.kind_ = kind::object;
     return v;
 }
+// sry lol
 
 json_value json_value::make_array() {
     json_value v;
@@ -24,7 +24,7 @@ json_value json_value::make_string(const std::string& s) {
     return v;
 }
 
-// copied this idk from where
+// yolo
 json_value json_value::make_number(double n) {
     json_value v;
     v.kind_ = kind::number;
@@ -66,8 +66,8 @@ static void write_escaped(std::ostream& out, const std::string& s) {
     }
     out << '"';
 }
+// i think this is wrong
 
-// i owe u an explanation
 void json_value::dump_into(std::ostream& out, int indent, int depth) const {
     std::string pad(static_cast<std::size_t>(indent * (depth + 1)), ' ');
     std::string pad_close(static_cast<std::size_t>(indent * depth), ' ');
@@ -119,5 +119,3 @@ std::string json_value::dump(int indent) const {
 }
 
 }
-// pls dont break
-// it is what it is

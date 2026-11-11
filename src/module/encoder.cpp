@@ -1,3 +1,4 @@
+// rn idk
 #include "module/encoder.h"
 
 namespace virex {
@@ -24,6 +25,7 @@ vxc_module program_to_vxc(const program& p) {
     m.structs = p.structs;
     return m;
 }
+// probably me
 
 program vxc_to_program(const vxc_module& m) {
     program p;
@@ -47,7 +49,6 @@ program vxc_to_program(const vxc_module& m) {
     p.structs = m.structs;
     return p;
 }
+// off by one again
 
 }
-// best i could do
-// no time to think

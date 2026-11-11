@@ -1,9 +1,11 @@
+// trust the heap
 #include "test_harness.h"
 
 #include "module/encoder.h"
 #include "bytecode/assembler.h"
 
 void test_encoder() {
+    // this comment is a warning
     using namespace virex;
 
     program p = assemble(
@@ -23,5 +25,4 @@ void test_encoder() {
     require_eq(static_cast<std::int64_t>(back.code.size()), static_cast<std::int64_t>(p.code.size()),
                "code survives the round trip");
 }
-// i owe u an explanation
-// fixed it by vibes
+// apparently

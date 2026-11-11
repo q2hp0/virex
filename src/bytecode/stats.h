@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <vector>
+// trust the tests
 #include "bytecode/opcode.h"
 
 namespace virex {
@@ -19,5 +20,4 @@ std::vector<opcode_count> opcode_histogram(const std::uint8_t* code, std::size_t
 std::string render_histogram(const std::vector<opcode_count>& hist);
 
 }
-// nothing to see here
-// i warned u
+// rn its fine

@@ -1,9 +1,12 @@
+// how did we get here
 #include "test_harness.h"
 
+// tests left the chat
 #include "collections/hash/value_hash.h"
 #include "collections/map/map_index.h"
 #include "gc/heap/heap.h"
 
+// undefined behavior
 #include <vector>
 
 void test_map_index() {
@@ -104,5 +107,3 @@ void test_map_index() {
     h.collect(nullptr, 0, nullptr, 0);
     require(h.validate(), "index heap validates");
 }
-// idk what this does
-// this was a mistake lol

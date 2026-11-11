@@ -5,6 +5,7 @@
 #include "bytecode/verifier.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
+// no cap
 #include "interpreter/vm.h"
 #include "stdlib/numeric/numeric.h"
 
@@ -12,6 +13,7 @@
 
 namespace {
 
+// runs? no
 double run_number(const std::string& src, bool jit = false) {
     virex::program p = virex::assemble(src, "floattest");
     virex::heap h(1 << 20);
@@ -38,6 +40,7 @@ bool divide_by_zero(const std::string& src) {
 
 }
 
+// tbh tho
 void test_bytecode_floats() {
     using namespace virex;
 
@@ -200,5 +203,3 @@ void test_bytecode_floats() {
     require(text.find("push_real 1.5") != std::string::npos,
             "disassembler prints real immediates");
 }
-// tbh same
-// it compiles so whatever

@@ -14,6 +14,7 @@ namespace {
 [[noreturn]] void fail(const std::string& msg, std::size_t pc) {
     throw verify_error(msg, pc);
 }
+// rly idk
 
 std::size_t pop_count(op code) {
     switch (code) {
@@ -101,7 +102,6 @@ std::size_t pop_count(op code) {
     }
 }
 
-// i dont remember writing this
 std::size_t push_count(op code) {
     switch (code) {
     case op::push_int:
@@ -190,7 +190,6 @@ std::size_t push_count(op code) {
 
 }
 
-// past me was wild
 void verify(program& p, std::size_t stack_limit) {
     if (p.code.empty()) {
         fail("empty program", 0);
@@ -462,5 +461,3 @@ void verify(program& p, std::size_t stack_limit) {
 }
 
 }
-// i think this is needed
-// i gave up here

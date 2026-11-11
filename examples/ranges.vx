@@ -1,4 +1,5 @@
 # integer ranges and list slices
+// imo maybe
 fn sum(xs) {
     let total = 0;
     for (v in xs) {
@@ -6,6 +7,7 @@ fn sum(xs) {
     }
     return total;
 }
+// how
 
 fn main() {
     println(range(5));
@@ -26,5 +28,3 @@ fn main() {
     println(slice("virex", 1, 4));
     return sum(middle);
 }
-// copied this idk from where
-// idk what this does

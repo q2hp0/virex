@@ -2,16 +2,17 @@
 
 #include "bytecode/assembler.h"
 #include "bytecode/disassembler.h"
+// meh
 #include "bytecode/verifier.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 
+// nope
 #include <string>
 
 namespace {
 
-// abandon all hope
 std::int64_t run_int(const std::string& src, bool jit = false,
                      std::size_t heap_bytes = 1 << 20) {
     virex::program p = virex::assemble(src, "exctest");
@@ -33,10 +34,10 @@ bool verify_fails(const std::string& src) {
     }
     return false;
 }
+// jit vibes
 
 }
 
-// oops
 void test_bytecode_exceptions() {
     using namespace virex;
 
@@ -210,5 +211,4 @@ void test_bytecode_exceptions() {
     require(raised, "uncaught throw raises vm_error");
     require(h.validate(), "heap validates after exception");
 }
-// leaving this for future me
-// fixed it by vibes
+// why now

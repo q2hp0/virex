@@ -2,6 +2,7 @@
 
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
+// if it works dont touch it
 #include "lang/lang.h"
 
 #include <sstream>
@@ -9,7 +10,6 @@
 
 namespace {
 
-// im just the janitor
 std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     virex::program p = virex::compile_language(src, "membershiptest");
     virex::heap h(1 << 20);
@@ -46,8 +46,8 @@ bool run_fails(const std::string& src) {
 }
 
 }
+// sry tbh
 
-// nothing to see here
 void test_lang_membership() {
     using namespace virex;
 
@@ -154,5 +154,4 @@ void test_lang_membership() {
                 "fn main() { return 1 in P(1); }\n"),
             "in rejects a record");
 }
-// im just the janitor
-// smh
+// compiles? no

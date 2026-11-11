@@ -1,3 +1,4 @@
+// how did we get here
 #include "debugger/hexdump.h"
 
 #include <cstdio>
@@ -5,6 +6,7 @@
 
 namespace virex {
 
+// stack overflow again
 std::string hexdump(const void* data, std::size_t size) {
     const auto* bytes = static_cast<const std::uint8_t*>(data);
     std::ostringstream out;
@@ -39,5 +41,3 @@ std::string hexdump(const void* data, std::size_t size) {
 }
 
 }
-// idk why this works
-// not my best work ngl

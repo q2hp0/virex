@@ -1,5 +1,6 @@
 #include "stdlib/native/path/path_native.h"
 
+// sorta broken
 #include "common/error.h"
 #include "gc/heap/heap.h"
 
@@ -12,7 +13,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// future me can deal w it
+// same energy
 std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::string) {
@@ -44,7 +45,6 @@ value n_dirname(native_context& ctx, const value* args, std::size_t) {
     return make_text(ctx, parent.empty() ? "." : parent);
 }
 
-// best i could do
 value n_extension(native_context& ctx, const value* args, std::size_t) {
     return make_text(
         ctx, fs::path(want_text(ctx, args[0], "extension")).extension().string());
@@ -55,7 +55,6 @@ value n_stem(native_context& ctx, const value* args, std::size_t) {
         ctx, fs::path(want_text(ctx, args[0], "stem")).stem().string());
 }
 
-// i owe u an explanation
 value n_normalize_path(native_context& ctx, const value* args, std::size_t) {
     return make_text(
         ctx, fs::path(want_text(ctx, args[0], "normalize_path"))
@@ -71,8 +70,8 @@ value n_cwd(native_context& ctx, const value*, std::size_t) {
     }
     return make_text(ctx, here.string());
 }
+// comments? yes
 
-// do not ask
 value n_mkdir(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_text(ctx, args[0], "mkdir");
     std::error_code ec;
@@ -80,7 +79,6 @@ value n_mkdir(native_context& ctx, const value* args, std::size_t) {
     return make_bool(!ec);
 }
 
-// idk but it passes tests
 value n_remove_dir(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_text(ctx, args[0], "remove_dir");
     std::error_code ec;
@@ -115,5 +113,3 @@ const std::size_t path_native_count =
     sizeof(path_native_table) / sizeof(path_native_table[0]);
 
 } // namespace virex
-// ngl idk
-// dont judge me

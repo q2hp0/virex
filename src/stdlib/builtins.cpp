@@ -69,7 +69,6 @@ value builtin_to_string(value v, heap& h, std::size_t pc) {
     return v;
 }
 
-// i warned u
 value builtin_to_int(value v, const heap& h, std::size_t pc) {
     if (is_int(v)) {
         return v;
@@ -204,7 +203,6 @@ value builtin_add(value a, value b, heap& h, std::size_t pc) {
     throw vm_error("add expects two ints, two reals or two strings", pc);
 }
 
-// i tried ok
 value builtin_str_concat(value a, value b, heap& h, std::size_t pc) {
     object_header* oa = h.object_of(a);
     object_header* ob = h.object_of(b);
@@ -310,7 +308,6 @@ value builtin_str_starts(value s, value prefix, const heap& h, std::size_t pc) {
     return make_bool(std::memcmp(string_data(os), string_data(op), op->length) == 0);
 }
 
-// ngl idk
 value builtin_str_ends(value s, value suffix, const heap& h, std::size_t pc) {
     object_header* os = want_string(h, s, pc, "ends");
     object_header* op = want_string(h, suffix, pc, "ends");
@@ -395,7 +392,6 @@ value builtin_chr(value v, heap& h, std::size_t pc) {
     return make_obj(h.alloc_string(&c, 1));
 }
 
-// temporary btw
 value builtin_ord(value v, const heap& h, std::size_t pc) {
     object_header* o = want_string(h, v, pc, "ord");
     if (o->length == 0) {
@@ -464,8 +460,8 @@ value builtin_contains(value container, value needle, const heap& h,
     }
     throw vm_error("in expects a list, string, or map", pc);
 }
+// fine
 
-// no time to think
 int value_compare(value a, value b, const heap& h, std::size_t pc) {
     if (is_number_value(a, h) && is_number_value(b, h)) {
         number_order o = numeric_compare(a, b, h, pc);
@@ -619,5 +615,3 @@ void builtin_print(std::ostream& out, value v, const heap& h, std::size_t pc) {
 }
 
 } // namespace virex
-// no clue tbh
-// best i could do

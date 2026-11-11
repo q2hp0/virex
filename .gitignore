@@ -21,5 +21,3 @@ cmake-build-*/
 *.vxc
 *.vxbc
 *.log
-# past me was wild
-# why is this here

@@ -1,4 +1,5 @@
 # while with break and continue, plus compound assignment and loop labels
+// possibly
 fn main() {
     let total = 0;
     let i = 0;
@@ -43,5 +44,4 @@ fn main() {
 
     return total;
 }
-// pls dont touch
-// 3am code tbh
+// wanna rewrite this

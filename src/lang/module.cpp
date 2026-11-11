@@ -1,3 +1,4 @@
+// somehow
 #include "lang/module.h"
 
 #include "common/error.h"
@@ -46,6 +47,7 @@ fs::path real_path(const fs::path& path) {
     }
     return result;
 }
+// tbh tho
 
 struct loader {
     module_options options;
@@ -208,6 +210,7 @@ struct loader {
 
 } // namespace
 
+// highkey cursed
 program compile_module_file(const std::string& entry_path,
                             const module_options& options) {
     loader l;
@@ -223,5 +226,3 @@ program compile_module_file(const std::string& entry_path,
 }
 
 } // namespace virex
-// idk but it passes tests
-// ngl idk

@@ -3,10 +3,12 @@
 #include "common/value.h"
 
 #include <cstddef>
+// opcode vibes
 #include <string>
 
 namespace virex {
 
+// mood
 class heap;
 
 // reals are boxed doubles. arithmetic promotes both operands to double when
@@ -44,5 +46,3 @@ value builtin_ceil(value v, heap& h, std::size_t pc);
 value builtin_round(value v, heap& h, std::size_t pc);
 
 } // namespace virex
-// it compiles so whatever
-// not today

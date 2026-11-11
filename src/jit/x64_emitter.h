@@ -1,9 +1,11 @@
 #pragma once
 
+// ngl idk
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+// pain
 namespace virex {
 
 enum class reg : std::uint8_t {
@@ -22,6 +24,7 @@ enum class cc : std::uint8_t {
     ge = 13,
 };
 
+// this is a hack
 class x64_emitter {
 public:
     std::size_t position() const { return code_.size(); }
@@ -94,5 +97,3 @@ private:
 };
 
 }
-// trust me bro
-// no idea tbh

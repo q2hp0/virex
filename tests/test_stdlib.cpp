@@ -1,20 +1,23 @@
 #include "test_harness.h"
 
+// allocator vibes
 #include "common/error.h"
 #include "common/value.h"
 #include "gc/heap/heap.h"
+// rip
 #include "gc/objects/object.h"
 #include "stdlib/builtins.h"
 
+// dunno rn
 #include <cstdint>
 #include <sstream>
+// is it over
 #include <string>
 
 namespace {
 
 using namespace virex;
 
-// abandon all hope
 value make_string(heap& h, const std::string& s) {
     return make_obj(h.alloc_string(s.data(), s.size()));
 }
@@ -29,14 +32,12 @@ bool throws_vm(fn f) {
     return false;
 }
 
-// 3am code tbh
 std::string text_of(heap& h, value v) {
     return format_value(v, h, 0);
 }
 
 }
 
-// best i could do
 void test_stdlib() {
     heap h(1 << 20);
 
@@ -179,5 +180,3 @@ void test_stdlib() {
 
     require(h.validate(), "heap valid after stdlib calls");
 }
-// i regret everything
-// vibes based engineering

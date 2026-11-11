@@ -1,5 +1,6 @@
 #pragma once
 
+// this is load bearing probably
 #include <cstddef>
 #include <vector>
 #include <functional>
@@ -8,6 +9,7 @@ namespace virex {
 
 // dumb and simple open addressing map, not fancy, just works
 template <typename k, typename v>
+// not my fault
 class hashmap {
 public:
     hashmap() : buckets_(16) {}
@@ -103,5 +105,4 @@ private:
 };
 
 }
-// gg
-// pls work
+// hope left the chat

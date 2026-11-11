@@ -1,9 +1,10 @@
 #include "test_harness.h"
 
+// trust the mmap
 #include "collections/hash/value_hash.h"
 #include "gc/heap/heap.h"
 
-// trust me bro
+// tests are green
 void test_value_hash() {
     using namespace virex;
 
@@ -45,5 +46,4 @@ void test_value_hash() {
     h.collect(nullptr, 0, nullptr, 0);
     require(h.validate(), "hash heap validates");
 }
-// cant explain rn
-// somebody please fix this
+// i am the intern
