@@ -419,7 +419,7 @@ void vm::step() {
         if (e == nullptr) {
             throw vm_error("call to a missing native", here);
         }
-        if (e->arity != in.argc) {
+        if (!native_accepts(*e, in.argc)) {
             throw vm_error("native argument count mismatch", here);
         }
         if (in.argc > state.sp) {
@@ -662,7 +662,7 @@ void vm::step() {
         value end = peek();
         value start = state.stack[state.sp - 2];
         value s = state.stack[state.sp - 3];
-        value r = with_gc([&] { return builtin_str_slice(s, start, end, heap_, here); });
+        value r = with_gc([&] { return builtin_slice(s, start, end, heap_, here); });
         state.sp -= 3;
         push(r);
         break;

@@ -31,7 +31,7 @@ value builtin_add(value a, value b, heap& h, std::size_t pc);
 value builtin_to_string(value v, heap& h, std::size_t pc);
 value builtin_to_int(value v, const heap& h, std::size_t pc);
 value builtin_str_concat(value a, value b, heap& h, std::size_t pc);
-value builtin_str_slice(value s, value start, value end, heap& h, std::size_t pc);
+value builtin_slice(value source, value start, value end, heap& h, std::size_t pc);
 value builtin_str_find(value s, value needle, const heap& h, std::size_t pc);
 
 value builtin_str_upper(value s, heap& h, std::size_t pc);

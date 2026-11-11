@@ -339,7 +339,7 @@ void verify(program& p, std::size_t stack_limit) {
                 if (e == nullptr) {
                     fail("call to missing native", pc);
                 }
-                if (e->arity != in.argc) {
+                if (!native_accepts(*e, in.argc)) {
                     fail("native argument count mismatch", pc);
                 }
                 need(in.argc);

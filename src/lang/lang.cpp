@@ -2495,7 +2495,7 @@ private:
         }
 
         if (const native_entry* native = native_by_name(name)) {
-            if (argc != native->arity) {
+            if (!native_accepts(*native, argc)) {
                 fail("wrong number of arguments for " + name, where);
             }
             emit("call_native " + escape_string(name) + " " +

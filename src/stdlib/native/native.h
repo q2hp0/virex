@@ -29,7 +29,15 @@ struct native_entry {
     const char* name;
     std::size_t arity;
     native_fn fn;
+    // optional argument range. zero means "same as arity". arity stays the
+    // count used when the native is turned into a first class value.
+    std::size_t min_arity = 0;
+    std::size_t max_arity = 0;
 };
+
+// true when argc is acceptable for this native. most natives accept exactly
+// arity arguments; variadic ones set min_arity and max_arity.
+bool native_accepts(const native_entry& entry, std::size_t argc);
 
 std::size_t native_count();
 const native_entry* native_by_id(std::size_t id);

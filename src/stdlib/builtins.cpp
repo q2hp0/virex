@@ -222,21 +222,32 @@ value builtin_str_concat(value a, value b, heap& h, std::size_t pc) {
     return make_obj(out);
 }
 
-value builtin_str_slice(value s, value start, value end, heap& h, std::size_t pc) {
-    object_header* os = h.object_of(s);
-    if (os == nullptr || os->kind != obj_kind::string) {
-        throw vm_error("slice expects a string", pc);
+value builtin_slice(value source, value start, value end, heap& h,
+                    std::size_t pc) {
+    object_header* o = h.object_of(source);
+    if (o == nullptr ||
+        (o->kind != obj_kind::string && o->kind != obj_kind::list)) {
+        throw vm_error("slice expects a string or list", pc);
     }
     if (!is_int(start) || !is_int(end)) {
         throw vm_error("slice bounds must be ints", pc);
     }
     std::int64_t a = int_of(start);
     std::int64_t b = int_of(end);
-    if (a < 0 || b < a || static_cast<std::uint64_t>(b) > os->length) {
+    if (a < 0 || b < a || static_cast<std::uint64_t>(b) > o->length) {
         throw vm_error("slice out of range", pc);
     }
     std::size_t n = static_cast<std::size_t>(b - a);
-    object_header* out = h.alloc_string(string_data(os) + a, n);
+    if (o->kind == obj_kind::list) {
+        object_header* out = h.alloc_list(n);
+        value* dst = list_data(out);
+        value* src = list_data(o);
+        for (std::size_t i = 0; i < n; ++i) {
+            dst[i] = src[a + i];
+        }
+        return make_obj(out);
+    }
+    object_header* out = h.alloc_string(string_data(o) + a, n);
     return make_obj(out);
 }
 

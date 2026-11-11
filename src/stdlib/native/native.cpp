@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -292,6 +293,59 @@ value n_index_of(native_context& ctx, const value* args, std::size_t) {
     return make_int(-1);
 }
 
+// range(end), range(start, end), or range(start, end, step). the count is
+// computed with unsigned arithmetic so extreme bounds cannot overflow, then
+// the list is filled directly instead of growing one push at a time.
+value n_range(native_context& ctx, const value* args, std::size_t argc) {
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    std::int64_t step = 1;
+    if (argc == 1) {
+        end = want_int(ctx, args[0], "range");
+    } else {
+        start = want_int(ctx, args[0], "range");
+        end = want_int(ctx, args[1], "range");
+        if (argc >= 3) {
+            step = want_int(ctx, args[2], "range");
+        }
+    }
+    if (step == 0) {
+        throw vm_error("range step must not be zero", ctx.pc);
+    }
+
+    std::uint64_t distance = 0;
+    std::uint64_t magnitude = 0;
+    if (step > 0) {
+        magnitude = static_cast<std::uint64_t>(step);
+        if (start < end) {
+            distance = static_cast<std::uint64_t>(end) -
+                       static_cast<std::uint64_t>(start);
+        }
+    } else {
+        magnitude = static_cast<std::uint64_t>(-(step + 1)) + 1;
+        if (start > end) {
+            distance = static_cast<std::uint64_t>(start) -
+                       static_cast<std::uint64_t>(end);
+        }
+    }
+    std::uint64_t count = distance / magnitude;
+    if (distance % magnitude != 0) {
+        ++count;
+    }
+    if (count > std::numeric_limits<std::uint32_t>::max()) {
+        throw vm_error("range is too large", ctx.pc);
+    }
+
+    object_header* list = ctx.h.alloc_list(static_cast<std::size_t>(count));
+    value* items = list_data(list);
+    std::int64_t current = start;
+    for (std::uint64_t i = 0; i < count; ++i) {
+        items[i] = make_int(current);
+        current += step;
+    }
+    return make_obj(list);
+}
+
 const native_entry table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
@@ -312,6 +366,7 @@ const native_entry table[] = {
     {"sort", 1, n_sort},
     {"reverse", 1, n_reverse},
     {"index_of", 2, n_index_of},
+    {"range", 2, n_range, 1, 3},
 };
 
 constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);
@@ -336,6 +391,12 @@ const native_entry* native_by_name(const std::string& name) {
         }
     }
     return nullptr;
+}
+
+bool native_accepts(const native_entry& entry, std::size_t argc) {
+    std::size_t low = entry.min_arity == 0 ? entry.arity : entry.min_arity;
+    std::size_t high = entry.max_arity == 0 ? entry.arity : entry.max_arity;
+    return argc >= low && argc <= high;
 }
 
 int native_id(const std::string& name) {

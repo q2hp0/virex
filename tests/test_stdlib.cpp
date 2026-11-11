@@ -50,21 +50,21 @@ void test_stdlib() {
 
     require_str(text_of(h, builtin_str_concat(ab, make_string(h, ""), h, 0)), "\"ab\"",
                 "concat with empty");
-    require_str(text_of(h, builtin_str_slice(make_string(h, "abcdef"), make_int(1),
+    require_str(text_of(h, builtin_slice(make_string(h, "abcdef"), make_int(1),
                                              make_int(4), h, 0)),
                 "\"bcd\"", "slice middle");
-    require_str(text_of(h, builtin_str_slice(make_string(h, "abcdef"), make_int(0),
+    require_str(text_of(h, builtin_slice(make_string(h, "abcdef"), make_int(0),
                                              make_int(6), h, 0)),
                 "\"abcdef\"", "slice full");
-    require_str(text_of(h, builtin_str_slice(make_string(h, "abcdef"), make_int(3),
+    require_str(text_of(h, builtin_slice(make_string(h, "abcdef"), make_int(3),
                                              make_int(3), h, 0)),
                 "\"\"", "slice empty range");
     require(throws_vm([&] {
-                builtin_str_slice(make_string(h, "abc"), make_int(2), make_int(4), h, 0);
+                builtin_slice(make_string(h, "abc"), make_int(2), make_int(4), h, 0);
             }),
             "slice past end rejected");
     require(throws_vm([&] {
-                builtin_str_slice(make_string(h, "abc"), make_int(2), make_int(1), h, 0);
+                builtin_slice(make_string(h, "abc"), make_int(2), make_int(1), h, 0);
             }),
             "reversed slice rejected");
 

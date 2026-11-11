@@ -63,3 +63,4 @@ void test_lang_functions();
 void test_lang_iteration();
 void test_lang_match();
 void test_lang_membership();
+void test_lang_collections();

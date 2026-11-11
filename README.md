@@ -207,8 +207,9 @@ builtins:
 | `pow(base, exp)` | real exponentiation |
 | `min(a, b)` / `max(a, b)` | smaller or larger numeric value |
 | `floor(x)` / `ceil(x)` / `round(x)` | nearest integer, returned as an int |
-| `slice(s, start, end)` | substring, end exclusive |
+| `slice(x, start, end)` | substring or list copy, end exclusive |
 | `find(s, needle)` | byte index or -1 |
+| `range(end)` / `range(start, end)` / `range(start, end, step)` | new list from a half open integer range |
 | `map()` | create an empty map |
 | `get(m, k)` / `set(m, k, v)` | read or write a map entry |
 | `has(m, k)` / `del(m, k)` | test or remove a key |
@@ -237,6 +238,18 @@ builtins:
 record fields and methods are not builtins. `p.x` and `p.method()` are
 instructions, so a user type and a builtin may share a name without ambiguity.
 builtin and native names win over user functions of the same name.
+
+`range` returns a fresh list from a half open interval. `range(4)` is
+`[0, 1, 2, 3]`, `range(2, 5)` is `[2, 3, 4]`, and `range(5, 0, -2)` walks down.
+a zero step is an error. `slice` works on lists as well as strings and always
+returns a fresh object, so writing through a list slice leaves the source alone.
+
+```virex
+for (i in range(len(xs))) {
+    println(xs[i]);
+}
+let middle = slice(xs, 1, len(xs) - 1);
+```
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
@@ -729,7 +742,8 @@ stack effects are written as `before -> after`.
 container and an index. `store_index` expects a container, an index, and a value.
 `call` leaves the return value in place of the arguments. `list_push` keeps the
 list on the stack so calls can chain; `list_insert` likewise drops the value and
-the index but leaves the list.
+the index but leaves the list. `str_slice` also accepts a list and copies the
+selected run into a new list; its name is kept for bytecode compatibility.
 
 `push_real` stores the raw IEEE-754 bits as its immediate. `add`, `sub`, `mul`,
 `div`, `mod`, and `neg` promote to double when either operand is a real.
@@ -906,6 +920,7 @@ slot and every pair.
 | `examples/iteration.vx` | destructuring, indexed for-in, map pairs, loop cells |
 | `examples/match.vx` | match arms, multiple labels, default, break/continue |
 | `examples/membership.vx` | in over lists, strings, map keys, and loop conditions |
+| `examples/ranges.vx` | integer ranges, list copies, and string slices |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
@@ -953,8 +968,11 @@ suite adds ordered int and string cases, multiple labels, default, no match,
 nesting, one shot subject evaluation, empty arms, and loop control inside arms.
 the membership suite covers list hits and misses, string content and byte
 needles, map keys, numeric equality, null, precedence with logical operators,
-loop and closure use, gc stress, printing, and non container errors.
-the native suite exercises file io, directory listing, split/join/sort/reverse,
+loop and closure use, gc stress, printing, and non container errors. the
+collection suite covers one, two, and three argument ranges, positive and
+negative steps, empty and large bounds, oversized range rejection, range as a
+first class value, list slice copies, string slices, gc stress, and argument
+errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, and error
 paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.

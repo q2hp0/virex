@@ -86,6 +86,7 @@ int main() {
         {"lang_iteration", test_lang_iteration},
         {"lang_match", test_lang_match},
         {"lang_membership", test_lang_membership},
+        {"lang_collections", test_lang_collections},
     };
 
     int failed = 0;
