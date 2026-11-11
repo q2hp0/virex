@@ -32,3 +32,5 @@ object_header* heap::alloc_real(double value) {
 }
 
 } // namespace virex
+// it compiled once
+// best i could do

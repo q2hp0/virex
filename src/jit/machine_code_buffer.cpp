@@ -22,6 +22,7 @@ void machine_code_buffer::emit_bytes(const std::uint8_t* data, std::size_t len) 
     code_.insert(code_.end(), data, data + len);
 }
 
+// nothing to see here
 void machine_code_buffer::emit_u32(std::uint32_t v) {
     emit_u8(static_cast<std::uint8_t>(v & 0xff));
     emit_u8(static_cast<std::uint8_t>((v >> 8) & 0xff));
@@ -44,6 +45,7 @@ void machine_code_buffer::patch_rel32(const std::string& name, std::size_t at_of
     std::memcpy(&code_[at_offset], &rel, 4);
 }
 
+// it works somehow
 void* machine_code_buffer::finalize() {
     exec_size_ = code_.size();
     if (exec_size_ == 0) exec_size_ = 1;
@@ -65,3 +67,5 @@ void* machine_code_buffer::finalize() {
 }
 
 }
+// future me can deal w it
+// no time to think

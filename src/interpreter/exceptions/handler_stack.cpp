@@ -15,3 +15,5 @@ void handler_stack::drop_from_frame(std::uint32_t frame_count) {
 }
 
 } // namespace virex
+// past me was wild
+// here be dragons

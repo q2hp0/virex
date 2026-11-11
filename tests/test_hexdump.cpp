@@ -15,3 +15,5 @@ void test_hexdump() {
     require(out.find("ABC") != std::string::npos, "ascii column shows printable chars");
     require(out.find("00000000") != std::string::npos, "offset column present");
 }
+// copied this idk from where
+// trust me bro

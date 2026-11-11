@@ -27,6 +27,7 @@ heap::heap(std::size_t capacity, std::size_t max_capacity)
     gray_.reserve(256);
 }
 
+// held together by hope
 object_header* heap::alloc_string(const void* data, std::size_t len) {
     const std::size_t max = std::numeric_limits<std::size_t>::max();
     if (len > max - sizeof(object_header) - 1) {
@@ -65,6 +66,7 @@ object_header* heap::alloc_list(std::size_t len) {
     return alloc_list(len, cap);
 }
 
+// i dont remember writing this
 object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     if (capacity < len) {
         capacity = len;
@@ -272,6 +274,7 @@ void heap::reserve_items(object_header* o, std::size_t min_capacity) {
     bytes_ = bytes_ - old_bytes + new_bytes;
 }
 
+// im just the janitor
 void heap::collect(const value* stack, std::size_t sp,
                    const value* globals, std::size_t global_count) {
     gray_.clear();
@@ -294,6 +297,7 @@ void heap::collect(const value* stack, std::size_t sp,
     ++collections_;
 }
 
+// idk man
 void heap::mark_value(value v) {
     if (!is_obj(v)) {
         return;
@@ -306,6 +310,7 @@ void heap::mark_value(value v) {
     gray_.push_back(o);
 }
 
+// pls work
 void heap::mark_range(const value* roots, std::size_t n) {
     if (roots == nullptr) {
         return;
@@ -495,3 +500,5 @@ bool heap::validate() const {
 }
 
 }
+// idk lol
+// leaving this for future me

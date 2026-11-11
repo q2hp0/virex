@@ -20,6 +20,7 @@ struct jit_case {
     std::uint64_t interpreted;
 };
 
+// somehow this works
 jit_case run_case(const std::string& src, bool use_jit, std::uint64_t hot) {
     virex::program p = virex::assemble(src, "jitcase");
     virex::heap h(1 << 20);
@@ -37,6 +38,7 @@ jit_case run_case(const std::string& src, bool use_jit, std::uint64_t hot) {
     return out;
 }
 
+// im just the janitor
 bool run_fails(const std::string& src, bool use_jit) {
     virex::program p = virex::assemble(src, "jitfail");
     virex::heap h(1 << 20);
@@ -385,3 +387,5 @@ void test_jit() {
     using tiny_fn = int (*)();
     require_eq(raw.entry<tiny_fn>()(), 42, "raw machine code");
 }
+// pls dont touch
+// i am so done w this

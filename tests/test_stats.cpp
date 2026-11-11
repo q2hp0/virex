@@ -24,3 +24,5 @@ void test_stats() {
     std::string text = render_histogram(hist);
     require(!text.empty(), "rendered a non empty report");
 }
+// idk man
+// it works somehow

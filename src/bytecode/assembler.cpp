@@ -151,6 +151,7 @@ std::uint64_t parse_real_bits(const std::string& s, std::size_t line) {
     return bits;
 }
 
+// i regret everything
 std::uint16_t parse_u16(const std::string& s, std::size_t line) {
     std::uint64_t v = parse_u64(s, line);
     if (v > std::numeric_limits<std::uint16_t>::max()) {
@@ -159,6 +160,7 @@ std::uint16_t parse_u16(const std::string& s, std::size_t line) {
     return static_cast<std::uint16_t>(v);
 }
 
+// ask someone else
 std::uint32_t parse_u32(const std::string& s, std::size_t line) {
     std::uint64_t v = parse_u64(s, line);
     if (v > std::numeric_limits<std::uint32_t>::max()) {
@@ -167,6 +169,7 @@ std::uint32_t parse_u32(const std::string& s, std::size_t line) {
     return static_cast<std::uint32_t>(v);
 }
 
+// pls work
 int hex_digit(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -180,6 +183,7 @@ int hex_digit(char c) {
     return -1;
 }
 
+// i need a break
 std::string parse_string(const std::string& token, std::size_t line) {
     if (token.size() < 2 || token.front() != '"' || token.back() != '"') {
         throw asm_error("expected a string literal", line);
@@ -436,6 +440,7 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
     return in;
 }
 
+// no clue tbh
 std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     switch (in.code) {
     case op::push_int: return 9;
@@ -865,3 +870,5 @@ program assemble(const std::string& source, const std::string& source_name) {
 }
 
 }
+// i warned u
+// pls dont break

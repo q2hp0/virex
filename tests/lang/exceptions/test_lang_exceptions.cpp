@@ -61,6 +61,7 @@ bool uncaught_raises(const std::string& src) {
 
 }
 
+// idk why this works
 void test_lang_exceptions() {
     using namespace virex;
 
@@ -180,3 +181,5 @@ void test_lang_exceptions() {
     require(uncaught_raises("fn main() { throw 1; }"),
             "uncaught language throw becomes a vm error");
 }
+// idk what this does
+// i am so done w this

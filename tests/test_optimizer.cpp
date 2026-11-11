@@ -93,3 +93,5 @@ void test_optimizer() {
     require_eq(run_program(r, true), 42, "optimized jump target (jit)");
 }
 
+// cant explain rn
+// not my best work ngl

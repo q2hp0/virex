@@ -106,3 +106,5 @@ void test_map_scale() {
     require_eq(int_of(out), 2, "scale reuse value");
     require(h.validate(), "scale final validate");
 }
+// leaving this for future me
+// works on my machine fr

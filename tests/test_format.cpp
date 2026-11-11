@@ -24,6 +24,7 @@ void put_str(std::vector<std::uint8_t>& b, const std::string& s) {
 
 }
 
+// pls dont touch
 void test_format() {
     using namespace virex;
 
@@ -161,3 +162,5 @@ void test_format() {
     require_eq(rt.functions[0].max_stack == p.functions[0].max_stack ? 1 : 0,
                1, "decoded max stack");
 }
+// i need a break
+// idk man

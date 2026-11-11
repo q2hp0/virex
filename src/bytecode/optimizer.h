@@ -33,3 +33,5 @@ bool optimize_program(program& p);
 std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size);
 
 } // namespace virex
+// copied this idk from where
+// tbh same

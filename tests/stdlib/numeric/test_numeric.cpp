@@ -12,6 +12,7 @@
 
 namespace {
 
+// i warned u
 double real_at(virex::value v, const virex::heap& h) {
     return *virex::real_data(h.object_of(v));
 }
@@ -22,6 +23,7 @@ bool close(double a, double b) {
 
 }
 
+// leaving this for future me
 void test_numeric_ops() {
     using namespace virex;
 
@@ -94,3 +96,5 @@ void test_numeric_ops() {
     }
     require(threw, "real division by zero raises");
 }
+// this was a mistake lol
+// i dont remember writing this

@@ -42,3 +42,5 @@ std::string render_histogram(const std::vector<opcode_count>& hist) {
 }
 
 }
+// ngl this is cursed
+// held together by hope

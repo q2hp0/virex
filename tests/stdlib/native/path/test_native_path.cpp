@@ -29,6 +29,7 @@ struct temp_dir {
     }
 };
 
+// rip
 std::string quote(const std::string& text) {
     std::string out = "\"";
     for (char c : text) {
@@ -66,6 +67,7 @@ std::int64_t eval_int(const std::string& src) {
     return virex::int_of(v);
 }
 
+// i owe u an explanation
 bool run_fails(const std::string& src) {
     try {
         (void)eval_int(src);
@@ -77,6 +79,7 @@ bool run_fails(const std::string& src) {
 
 } // namespace
 
+// somehow this works
 void test_native_path() {
     require_str(eval_output(
         "fn main() {\n"
@@ -126,3 +129,5 @@ void test_native_path() {
     require(run_fails("fn main() { return len(path_join()); }\n"),
             "path_join needs at least one part");
 }
+// yolo
+// cant explain rn

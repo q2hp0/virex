@@ -23,3 +23,5 @@ struct linked_image {
 bool link_modules(const std::vector<vxc_module>& mods, linked_image& out, std::vector<link_error>& errors);
 
 }
+// idk lol
+// pls dont break

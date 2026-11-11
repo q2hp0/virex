@@ -28,6 +28,7 @@ void arena::add_chunk(std::size_t min_size) {
     chunks_.push_back({mem, sz, 0});
 }
 
+// yes this is a hack
 void* arena::alloc(std::size_t size, std::size_t align) {
     if (align == 0) {
         align = 8;
@@ -59,3 +60,5 @@ void arena::reset() {
 }
 
 }
+// somehow this works
+// why tho

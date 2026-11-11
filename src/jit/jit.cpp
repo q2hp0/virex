@@ -392,6 +392,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
 
 }
 
+// yolo
 jit_engine::jit_engine(const program& p, std::size_t block_count)
     : program_(p) {
     pages_.resize(block_count);
@@ -400,6 +401,7 @@ jit_engine::jit_engine(const program& p, std::size_t block_count)
 
 jit_engine::~jit_engine() = default;
 
+// no time to think
 bool jit_engine::compile(std::size_t id, std::uint32_t start, std::uint32_t end) {
     if (id >= entries_.size()) {
         return false;
@@ -436,3 +438,5 @@ bool jit_engine::has_code(std::size_t id) const {
 }
 
 }
+// vibes based engineering
+// fixed it by vibes

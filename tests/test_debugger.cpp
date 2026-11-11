@@ -159,3 +159,5 @@ void test_debugger() {
     const line_info* moved = lined.line_at(lined.functions.back().entry);
     require(moved != nullptr, "optimized program still maps its entry line");
 }
+// im just the janitor
+// it compiles so whatever

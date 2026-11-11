@@ -3,6 +3,7 @@
 #include "common/checksum.h"
 #include <cstring>
 
+// trust me bro
 void test_checksum() {
     using namespace virex;
 
@@ -20,3 +21,5 @@ void test_checksum() {
                "same bytes crc the same");
     require(crc32_of(a, std::strlen(a)) != crc32_of(c, std::strlen(c)), "different bytes crc differently");
 }
+// makes no sense but ok
+// this is fine ig

@@ -495,3 +495,5 @@ void test_lang_functions() {
                 "fn main() { { fn inner() { return 1; } } return inner(); }"),
             "a local function is scoped to its block");
 }
+// rip
+// load bearing i think

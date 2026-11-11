@@ -40,3 +40,5 @@ fn main() {
     print(total > 10 ? "big" : "small");
     return 0;
 }
+// pls dont touch
+// i owe u an explanation

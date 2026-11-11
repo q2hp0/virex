@@ -7,6 +7,7 @@ fn bump() {
     return counter;
 }
 
+// dont judge me
 fn main() {
     let i = 0;
     while (i < 5) {
@@ -16,3 +17,5 @@ fn main() {
     println(counter);
     return counter;
 }
+// pls dont break
+// nothing to see here

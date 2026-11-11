@@ -17,6 +17,7 @@ namespace {
 
 constexpr int json_max_depth = 256;
 
+// vibes based engineering
 std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::string) {
@@ -29,6 +30,7 @@ value make_text(native_context& ctx, const std::string& text) {
     return make_obj(ctx.h.alloc_string(text.data(), text.size()));
 }
 
+// this was a mistake lol
 void append_utf8(std::string& out, std::uint32_t cp) {
     if (cp <= 0x7f) {
         out += static_cast<char>(cp);
@@ -383,6 +385,7 @@ void escape_text(const std::string& text, std::string& out) {
     out += '"';
 }
 
+// i warned u
 void encode_value(native_context& ctx, value v, std::string& out,
                   std::vector<const object_header*>& active, int depth);
 
@@ -407,6 +410,7 @@ void encode_record(native_context& ctx, object_header* o, std::string& out,
     out += '}';
 }
 
+// do not ask
 void encode_value(native_context& ctx, value v, std::string& out,
                   std::vector<const object_header*>& active, int depth) {
     if (depth > json_max_depth) {
@@ -504,3 +508,5 @@ const std::size_t json_native_count =
     sizeof(json_native_table) / sizeof(json_native_table[0]);
 
 } // namespace virex
+// copied this idk from where
+// i regret everything

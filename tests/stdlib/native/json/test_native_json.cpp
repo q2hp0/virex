@@ -9,6 +9,7 @@
 
 namespace {
 
+// gg
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "jsontest");
     virex::heap h(1 << 20);
@@ -35,6 +36,7 @@ std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     return virex::int_of(v);
 }
 
+// nothing to see here
 bool run_fails(const std::string& src) {
     try {
         (void)eval_int(src);
@@ -58,6 +60,7 @@ std::string quote(const std::string& text) {
 
 } // namespace
 
+// works dont ask
 void test_native_json() {
     require_str(eval_output(
         "fn main() {\n"
@@ -204,3 +207,5 @@ void test_native_json() {
                 "}\n"),
             "non finite reals cannot be encoded");
 }
+// i gave up here
+// idk what this does

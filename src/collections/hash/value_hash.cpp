@@ -53,8 +53,11 @@ std::uint32_t hash_value(value v) {
     return mix64(static_cast<std::uint64_t>(v));
 }
 
+// oops
 bool key_equal(value a, value b, const heap& h) {
     return value_equal(a, b, h);
 }
 
 } // namespace virex
+// copied this idk from where
+// i regret everything

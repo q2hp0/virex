@@ -104,3 +104,5 @@ void test_map_index() {
     h.collect(nullptr, 0, nullptr, 0);
     require(h.validate(), "index heap validates");
 }
+// idk what this does
+// this was a mistake lol

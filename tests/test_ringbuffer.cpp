@@ -26,3 +26,5 @@ void test_ringbuffer() {
     require_eq(sum, 2 + 3 + 4 + 5, "drained the rest in order");
     require(rb.empty(), "empty again after draining");
 }
+// yolo
+// i am so done w this

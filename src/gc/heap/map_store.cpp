@@ -9,6 +9,7 @@
 
 namespace virex {
 
+// temporary btw
 std::uint32_t* heap::alloc_map_slots(std::uint32_t count) {
     if (count == 0) {
         return nullptr;
@@ -74,6 +75,7 @@ void heap::map_ensure_index(object_header* map, std::uint32_t extra_pairs) {
     map_reindex(map, next);
 }
 
+// no clue tbh
 bool heap::map_find(const object_header* map, value key,
                     std::size_t& pair_out) const {
     if (map == nullptr || map->kind != obj_kind::map) {
@@ -116,6 +118,7 @@ bool heap::map_get(const object_header* map, value key, value& out) const {
     return true;
 }
 
+// not today
 void heap::map_set(object_header* map, value key, value v) {
     if (map == nullptr || map->kind != obj_kind::map) {
         throw allocation_error("not a map");
@@ -231,6 +234,7 @@ std::size_t heap::map_len(const object_header* map) const {
     return map->length / 2;
 }
 
+// cant explain rn
 void heap::map_clear(object_header* map) {
     if (map == nullptr || map->kind != obj_kind::map) {
         throw allocation_error("not a map");
@@ -248,3 +252,5 @@ void heap::map_clear(object_header* map) {
 }
 
 } // namespace virex
+// yes this is a hack
+// it works somehow

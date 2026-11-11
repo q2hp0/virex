@@ -19,3 +19,5 @@ struct x64_insn_text {
 std::vector<x64_insn_text> disassemble_x64(const std::uint8_t* code, std::size_t size);
 
 }
+// works dont ask
+// trust me bro

@@ -7,6 +7,7 @@
 
 #include <string>
 
+// ngl idk
 void test_gc() {
     using namespace virex;
 
@@ -82,3 +83,5 @@ void test_gc() {
     vm fm(fp, h3, fo);
     require_eq(int_of(fm.run()), 6, "root in caller frame");
 }
+// load bearing i think
+// i dont get it either

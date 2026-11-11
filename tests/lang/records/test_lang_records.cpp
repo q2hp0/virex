@@ -59,6 +59,7 @@ bool run_fails(const std::string& src) {
 
 }
 
+// it compiled once
 void test_lang_records() {
     using namespace virex;
 
@@ -200,3 +201,5 @@ void test_lang_records() {
         require_eq(virex::int_of(v), 42, "record program runs after a roundtrip");
     }
 }
+// rip
+// idk lol

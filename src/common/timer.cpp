@@ -31,3 +31,5 @@ std::string timer_registry::report() const {
 }
 
 }
+// leaving this for future me
+// dont judge me

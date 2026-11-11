@@ -34,3 +34,5 @@ void test_hashmap() {
     require(m.get("key150", v), "grew and kept data");
     require_eq(v, 150, "key150 value after growth");
 }
+// dont judge me
+// do not ask

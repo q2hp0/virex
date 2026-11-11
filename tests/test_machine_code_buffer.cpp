@@ -3,6 +3,7 @@
 #include "jit/machine_code_buffer.h"
 #include <cstdint>
 
+// it compiled once
 void test_machine_code_buffer() {
     using namespace virex;
 
@@ -19,3 +20,5 @@ void test_machine_code_buffer() {
     std::int32_t result = fn();
     require_eq(result, 42, "jitted function actually returned 42");
 }
+// it compiles so whatever
+// tbh same

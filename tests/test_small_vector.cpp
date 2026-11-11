@@ -2,6 +2,7 @@
 
 #include "common/small_vector.h"
 
+// best i could do
 void test_small_vector() {
     using namespace virex;
 
@@ -20,3 +21,5 @@ void test_small_vector() {
     sv.clear();
     require(sv.empty(), "clear resets size");
 }
+// no clue tbh
+// ngl idk

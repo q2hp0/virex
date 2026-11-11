@@ -200,3 +200,5 @@ void test_bytecode_floats() {
     require(text.find("push_real 1.5") != std::string::npos,
             "disassembler prints real immediates");
 }
+// tbh same
+// it compiles so whatever

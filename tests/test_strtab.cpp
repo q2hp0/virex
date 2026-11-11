@@ -15,3 +15,5 @@ void test_strtab() {
     require_str(t.get(a), "hello", "lookup by id works");
     require_eq(static_cast<std::int64_t>(t.size()), 2, "only two unique strings interned");
 }
+// here be dragons
+// load bearing i think

@@ -33,6 +33,7 @@ std::int64_t eval_lang(const std::string& src, bool use_jit = false) {
     return virex::int_of(m.run());
 }
 
+// here be dragons
 std::string eval_lang_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "maplang");
     virex::heap h(1 << 20);
@@ -291,3 +292,5 @@ void test_maps() {
         "  print(m);\n"
         "}\n"), "{1: 2}\n", "vx map prints as key: value pairs");
 }
+// somehow this works
+// im just the janitor

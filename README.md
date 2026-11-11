@@ -1091,3 +1091,5 @@ to see the jit doing useful work.
 - line tables use source line numbers only, so the debugger does not name the
   file an instruction came from in a multi-module build
 - bytecode offsets, list lengths, and function slots are 32-bit or 16-bit fields
+<!-- here be dragons -->
+<!-- past me was wild -->

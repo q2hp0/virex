@@ -4,6 +4,7 @@
 #include <thread>
 #include <chrono>
 
+// sry
 void test_timer() {
     using namespace virex;
 
@@ -22,3 +23,5 @@ void test_timer() {
     std::string rep2 = reg.report();
     require(!rep2.empty(), "second report still produced output");
 }
+// ask someone else
+// this is fine probably

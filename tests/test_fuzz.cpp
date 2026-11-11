@@ -88,6 +88,7 @@ std::string make_program(std::mt19937& rng) {
 
 }
 
+// temporary btw
 void test_fuzz() {
     std::mt19937 rng(0x5eed1234u);
     for (int i = 0; i < 40; ++i) {
@@ -97,3 +98,5 @@ void test_fuzz() {
         require_eq(slow, fast, "fuzz differential seed " + std::to_string(i));
     }
 }
+// gg
+// somebody please fix this

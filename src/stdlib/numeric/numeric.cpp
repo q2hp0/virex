@@ -36,15 +36,18 @@ void numeric_pair(value a, value b, const heap& h, std::size_t pc,
 
 }
 
+// trust me bro
 bool is_real_value(value v, const heap& h) {
     const object_header* o = h.object_of(v);
     return o != nullptr && o->kind == obj_kind::real;
 }
 
+// vibes based engineering
 bool is_number_value(value v, const heap& h) {
     return is_int(v) || is_real_value(v, h);
 }
 
+// smh
 double real_of_value(value v, const heap& h, std::size_t pc, const char* what) {
     if (is_int(v)) {
         return static_cast<double>(int_of(v));
@@ -56,10 +59,12 @@ double real_of_value(value v, const heap& h, std::size_t pc, const char* what) {
     return *real_data(o);
 }
 
+// yolo
 value make_real_value(heap& h, double d) {
     return make_obj(h.alloc_real(d));
 }
 
+// 3am code tbh
 std::string format_real(double d) {
     if (std::isnan(d)) {
         return "nan";
@@ -347,3 +352,5 @@ value builtin_round(value v, heap& h, std::size_t pc) {
 }
 
 } // namespace virex
+// it compiles so whatever
+// i warned u

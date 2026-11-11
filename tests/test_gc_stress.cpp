@@ -136,3 +136,5 @@ void test_gc_stress() {
     require(failed, "tiny heap rejects large list");
     require(tiny.validate(), "tiny heap still valid");
 }
+// idk why this works
+// idk whats happening here

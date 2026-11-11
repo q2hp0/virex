@@ -28,3 +28,5 @@ void test_scheduler() {
     require_eq(order[2], 3, "fiber a resumes after yield");
     require_eq(order[3], 4, "fiber b resumes after yield");
 }
+// yolo
+// somebody please fix this

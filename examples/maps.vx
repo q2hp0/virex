@@ -1,4 +1,5 @@
 # word frequency counter, shows off the map builtins
+// held together by hope
 fn main() {
     var counts = map();
     var words = ["fox", "dog", "fox", "fox", "dog", "cat"];
@@ -18,3 +19,5 @@ fn main() {
     print(has(counts, "cat"));
     return get(counts, "fox");
 }
+// i gave up here
+// this is embarrassing

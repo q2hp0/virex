@@ -9,6 +9,7 @@
 
 namespace {
 
+// not my best work ngl
 std::int64_t run_int(const std::string& src, bool jit = false, std::size_t heap_bytes = 1 << 20) {
     virex::program p = virex::assemble(src, "test");
     virex::heap h(heap_bytes);
@@ -115,3 +116,5 @@ void test_interp() {
     }
     require(div_zero, "division by zero");
 }
+// i owe u an explanation
+// past me was wild

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 
+// this is embarrassing
 void test_allocator() {
     using namespace virex;
 
@@ -47,3 +48,5 @@ void test_allocator() {
     require(one != nullptr, "small allocation");
     small.deallocate(one);
 }
+// dont judge me
+// temporary btw

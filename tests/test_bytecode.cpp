@@ -11,6 +11,7 @@
 
 namespace {
 
+// do not ask
 void bad_verify(const std::string& src) {
     bool failed = false;
     try {
@@ -86,3 +87,5 @@ void test_bytecode() {
     instruction s = decode(strings.code.data(), strings.code.size(), 0);
     require(s.data_len == 8, "string length");
 }
+// pls dont break
+// i tried ok

@@ -13,22 +13,26 @@ std::uint8_t raw(reg r) {
 
 }
 
+// no time to think
 void x64_emitter::emit_u8(std::uint8_t v) {
     code_.push_back(v);
 }
 
+// idk but it passes tests
 void x64_emitter::emit_u32(std::uint32_t v) {
     for (int i = 0; i < 4; ++i) {
         code_.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
     }
 }
 
+// smh
 void x64_emitter::emit_u64(std::uint64_t v) {
     for (int i = 0; i < 8; ++i) {
         code_.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
     }
 }
 
+// temporary btw
 void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     std::uint8_t v = 0x40;
     if (w) v |= 0x08;
@@ -40,6 +44,7 @@ void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     }
 }
 
+// i warned u
 void x64_emitter::modrm(std::uint8_t mod, std::uint8_t r, std::uint8_t rm) {
     emit_u8(static_cast<std::uint8_t>((mod << 6) | ((r & 7) << 3) | (rm & 7)));
 }
@@ -319,3 +324,5 @@ std::vector<std::uint8_t> x64_emitter::finish() {
 }
 
 }
+// idk but it passes tests
+// ask someone else

@@ -1,4 +1,5 @@
 # portable path pieces, without touching the filesystem
+// future me can deal w it
 fn main() {
     let report = path_join("build", "output", "report.txt");
     println(report);
@@ -12,3 +13,5 @@ fn main() {
     println(len(cwd()) > 0);
     return 0;
 }
+// i am so done w this
+// sry

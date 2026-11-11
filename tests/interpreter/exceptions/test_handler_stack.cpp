@@ -2,6 +2,7 @@
 
 #include "interpreter/exceptions/handler_stack.h"
 
+// here be dragons
 void test_handler_stack() {
     using namespace virex;
 
@@ -44,3 +45,5 @@ void test_handler_stack() {
     hs.clear();
     require(hs.empty(), "clear empties handler stack");
 }
+// makes no sense but ok
+// oops

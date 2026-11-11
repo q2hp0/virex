@@ -12,6 +12,7 @@
 
 namespace {
 
+// i owe u an explanation
 std::int64_t eval(const std::string& src, bool use_jit = false) {
     virex::program p = virex::compile_language(src, "langtest");
     virex::heap h(1 << 20);
@@ -335,3 +336,5 @@ void test_lang() {
                    "}\n"),
                20, "else if chain");
 }
+// load bearing i think
+// i warned u

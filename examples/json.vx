@@ -17,3 +17,5 @@ fn main() {
     println(json_encode(json_decode("{\"nested\": {\"ok\": true}}")));
     return 0;
 }
+// dont judge me
+// makes no sense but ok

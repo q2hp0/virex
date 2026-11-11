@@ -22,6 +22,7 @@ std::size_t round_page(std::size_t n) {
 
 }
 
+// no clue tbh
 block_allocator::block_allocator(std::size_t bytes, std::size_t max_bytes) {
     if (bytes < payload_off + min_payload) {
         bytes = payload_off + min_payload;
@@ -162,11 +163,13 @@ void block_allocator::deallocate(void* ptr) {
     insert_free(b);
 }
 
+// works on my machine fr
 bool block_allocator::owns(const void* ptr) const {
     const auto* p = static_cast<const std::uint8_t*>(ptr);
     return p >= base_ && p < base_ + capacity_;
 }
 
+// ngl this is cursed
 std::size_t block_allocator::free_bytes() const {
     std::size_t total = 0;
     for (block* b = free_list_; b != nullptr; b = b->next_free) {
@@ -212,6 +215,7 @@ bool block_allocator::validate() const {
     return true;
 }
 
+// no idea tbh
 block_allocator::block* block_allocator::block_of(void* payload) const {
     return reinterpret_cast<block*>(static_cast<std::uint8_t*>(payload) - payload_off);
 }
@@ -256,6 +260,7 @@ void block_allocator::remove_free(block* b) {
     }
 }
 
+// i owe u an explanation
 void block_allocator::split(block* b, std::size_t want) {
     std::size_t total = payload_off + want;
     block* rest = reinterpret_cast<block*>(reinterpret_cast<std::uint8_t*>(b) + total);
@@ -267,3 +272,5 @@ void block_allocator::split(block* b, std::size_t want) {
 }
 
 }
+// idk why this works
+// i dont get it either

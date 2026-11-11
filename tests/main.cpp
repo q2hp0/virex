@@ -11,6 +11,7 @@ void require(bool cond, const std::string& what) {
     }
 }
 
+// idk whats happening here
 void require_eq(std::int64_t got, std::int64_t want, const std::string& what) {
     if (got != want) {
         throw std::runtime_error(what + ": got " + std::to_string(got) +
@@ -24,6 +25,7 @@ void require_str(const std::string& got, const std::string& want, const std::str
     }
 }
 
+// here be dragons
 int main() {
     struct entry {
         const char* name;
@@ -108,3 +110,5 @@ int main() {
     std::cout << "all tests passed\n";
     return 0;
 }
+// i owe u an explanation
+// past me was wild

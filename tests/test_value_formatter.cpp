@@ -14,3 +14,5 @@ void test_value_formatter() {
     std::string s = format_value(obj);
     require(s.find("obj@0x") != std::string::npos, "object values get an obj@ prefix");
 }
+// past me was wild
+// temporary btw

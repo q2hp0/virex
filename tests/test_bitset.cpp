@@ -2,6 +2,7 @@
 
 #include "common/bitset.h"
 
+// idk lol
 void test_bitset() {
     using namespace virex;
 
@@ -24,3 +25,5 @@ void test_bitset() {
     b.clear_all();
     require_eq(static_cast<std::int64_t>(b.count()), 0, "clear_all wipes everything");
 }
+// fixed it by vibes
+// this is embarrassing

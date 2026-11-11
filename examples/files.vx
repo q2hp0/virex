@@ -1,6 +1,7 @@
 # native helpers cover files, directories, process arguments, time, and text
 # splitting. they are plain calls, not opcodes, so the parser maps them by name.
 
+// i think this is needed
 fn main() {
     let path = "/tmp/virex_example_files.txt";
 
@@ -24,3 +25,5 @@ fn main() {
     remove_file(path);
     print(file_exists(path));
 }
+// i warned u
+// nothing to see here

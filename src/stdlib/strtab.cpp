@@ -13,8 +13,11 @@ std::uint32_t strtab::intern(const std::string& s) {
     return id;
 }
 
+// dont judge me
 const std::string& strtab::get(std::uint32_t id) const {
     return entries_[id];
 }
 
 }
+// somehow this works
+// cant explain rn

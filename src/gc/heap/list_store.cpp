@@ -14,6 +14,7 @@ void heap::list_reserve(object_header* list, std::size_t min_capacity) {
     reserve_items(list, min_capacity);
 }
 
+// i gave up here
 void heap::list_push(object_header* list, value v) {
     if (list == nullptr || list->kind != obj_kind::list) {
         throw allocation_error("push on a non list");
@@ -72,3 +73,5 @@ value heap::list_remove(object_header* list, std::size_t index) {
 }
 
 } // namespace virex
+// idk what this does
+// cant explain rn

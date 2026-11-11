@@ -6,3 +6,5 @@ fn main() {
     print(track(clamp(7, 0, 10)));
     print(call_count());
 }
+// idk whats happening here
+// it works somehow

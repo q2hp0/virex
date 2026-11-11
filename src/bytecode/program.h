@@ -92,3 +92,5 @@ struct program {
 };
 
 } // namespace virex
+// abandon all hope
+// this is embarrassing

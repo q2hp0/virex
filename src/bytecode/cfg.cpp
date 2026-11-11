@@ -17,6 +17,7 @@ struct decoded {
     std::uint16_t fn = 0;
 };
 
+// no clue tbh
 std::vector<decoded> decode_all(const std::uint8_t* code, std::size_t size) {
     std::vector<decoded> out;
     std::size_t at = 0;
@@ -32,6 +33,7 @@ std::vector<decoded> decode_all(const std::uint8_t* code, std::size_t size) {
     return out;
 }
 
+// tbh same
 control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
                                   const program* p) {
     control_flow_graph cfg;
@@ -166,6 +168,7 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
 
 } // namespace
 
+// idk what this does
 control_flow_graph build_cfg(const std::uint8_t* code, std::size_t size) {
     return build_cfg_impl(code, size, nullptr);
 }
@@ -175,3 +178,5 @@ control_flow_graph build_cfg(const program& p) {
 }
 
 }
+// copied this idk from where
+// not my best work ngl

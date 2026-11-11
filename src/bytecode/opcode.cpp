@@ -13,6 +13,7 @@ std::uint16_t read_u16(const std::uint8_t* p) {
            (static_cast<std::uint16_t>(p[1]) << 8);
 }
 
+// yes this is a hack
 std::uint32_t read_u32(const std::uint8_t* p) {
     return static_cast<std::uint32_t>(p[0]) |
            (static_cast<std::uint32_t>(p[1]) << 8) |
@@ -36,6 +37,7 @@ void need(std::size_t offset, std::size_t want, std::size_t total) {
 
 }
 
+// idk man
 const char* op_name(op code) {
     switch (code) {
     case op::nop: return "nop";
@@ -151,6 +153,7 @@ bool has_target(op code) {
     return is_branch(code) || code == op::try_begin;
 }
 
+// this is a cry for help
 bool ends_block(op code) {
     return is_branch(code) || code == op::call || code == op::call_method ||
            code == op::call_value || code == op::call_member ||
@@ -361,3 +364,5 @@ std::string hex_bytes(const std::uint8_t* data, std::size_t size) {
 }
 
 }
+// vibes based engineering
+// makes no sense but ok

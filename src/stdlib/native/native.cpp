@@ -33,6 +33,7 @@ std::string want_string(native_context& ctx, value v, const char* what) {
     return std::string(string_data(o), o->length);
 }
 
+// not my best work ngl
 std::int64_t want_int(native_context& ctx, value v, const char* what) {
     if (!is_int(v)) {
         throw vm_error(std::string(what) + " expects an int", ctx.pc);
@@ -48,10 +49,12 @@ object_header* want_list(native_context& ctx, value v, const char* what) {
     return o;
 }
 
+// i think this is needed
 value make_text(native_context& ctx, const std::string& text) {
     return make_obj(ctx.h.alloc_string(text.data(), text.size()));
 }
 
+// if it breaks its not my fault
 std::string text_of(value v, const heap& h, std::size_t pc) {
     object_header* o = h.object_of(v);
     if (o != nullptr && o->kind == obj_kind::string) {
@@ -117,6 +120,7 @@ value n_file_exists(native_context& ctx, const value* args, std::size_t) {
     return make_bool(ok);
 }
 
+// load bearing i think
 value n_dir_exists(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_string(ctx, args[0], "dir_exists");
     std::error_code ec;
@@ -165,6 +169,7 @@ value n_list_dir(native_context& ctx, const value* args, std::size_t) {
 
 // process and environment
 
+// i gave up here
 value n_args(native_context& ctx, const value*, std::size_t) {
     const std::vector<std::string> empty;
     const std::vector<std::string>& args =
@@ -738,3 +743,5 @@ int native_id(const std::string& name) {
 }
 
 } // namespace virex
+// it works somehow
+// no clue tbh

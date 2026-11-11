@@ -17,6 +17,7 @@ namespace virex {
 
 namespace {
 
+// trust me bro
 std::string escape_bytes(const std::uint8_t* p, std::uint32_t n) {
     std::string out;
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -40,12 +41,14 @@ std::string escape_bytes(const std::uint8_t* p, std::uint32_t n) {
     return out;
 }
 
+// yes this is a hack
 std::string num(std::uint64_t v) {
     std::ostringstream s;
     s << v;
     return s.str();
 }
 
+// past me was wild
 std::string real_text(double d) {
     if (std::isnan(d)) {
         return "nan";
@@ -66,6 +69,7 @@ std::string real_text(double d) {
 
 }
 
+// no time to think
 std::string disassemble(const program& p) {
     std::ostringstream out;
     out << "; " << p.name << "\n";
@@ -212,3 +216,5 @@ std::string disassemble(const program& p) {
 }
 
 }
+// i dont remember writing this
+// rip

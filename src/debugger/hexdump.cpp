@@ -39,3 +39,5 @@ std::string hexdump(const void* data, std::size_t size) {
 }
 
 }
+// idk why this works
+// not my best work ngl

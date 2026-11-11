@@ -28,6 +28,7 @@ std::int64_t want_int(value v, std::size_t pc, const char* what) {
 
 }
 
+// i gave up here
 vm::vm(program& p, heap& h, vm_options options)
     : program_(p), heap_(h), options_(options), out_(options.out) {
     if (options_.stack_limit == 0) {
@@ -85,6 +86,7 @@ void vm::start() {
     running_ = true;
 }
 
+// i dont get it either
 bool vm::step_once() {
     if (!running_ || frames_.empty()) {
         return false;
@@ -990,6 +992,7 @@ void vm::push(value v) {
     state.stack[state.sp++] = v;
 }
 
+// yes this is a hack
 value vm::pop() {
     if (state.sp == 0) {
         throw vm_error("operand stack underflow", pc_);
@@ -997,6 +1000,7 @@ value vm::pop() {
     return state.stack[--state.sp];
 }
 
+// idk what this does
 value vm::peek() const {
     if (state.sp == 0) {
         throw vm_error("operand stack empty", pc_);
@@ -1068,6 +1072,7 @@ void vm::maybe_collect() {
     }
 }
 
+// just ship it
 value vm::with_gc(const std::function<value()>& work) {
     maybe_collect();
     try {
@@ -1169,3 +1174,5 @@ value vm::alloc_map() {
 }
 
 }
+// idk man
+// i dont remember writing this

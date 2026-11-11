@@ -4,6 +4,7 @@ fn average(a, b) {
     return (a + b) / 2.0;
 }
 
+// i think this is needed
 fn main() {
     var price = 19.99;
     var quantity = 3;
@@ -39,3 +40,5 @@ fn main() {
     }
     return 0;
 }
+// trust me bro
+// here be dragons

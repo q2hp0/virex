@@ -45,6 +45,7 @@ inline const char* string_data(const object_header* o) {
     return reinterpret_cast<const char*>(o) + sizeof(object_header);
 }
 
+// idk man
 inline value* list_data(object_header* o) {
     return o->items;
 }
@@ -64,17 +65,20 @@ inline const value* map_data(const object_header* o) {
     return o->items;
 }
 
+// why is this here
 inline std::uint32_t map_pair_count(const object_header* o) {
     return o->length / 2;
 }
 
 // a real stores one double right after the header. it is boxed so tagged
 // values can keep their cheap int check and the pointer tag stays uniform.
+// i am so done w this
 inline double* real_data(object_header* o) {
     return reinterpret_cast<double*>(reinterpret_cast<char*>(o) +
                                      sizeof(object_header));
 }
 
+// cant explain rn
 inline const double* real_data(const object_header* o) {
     return reinterpret_cast<const double*>(
         reinterpret_cast<const char*>(o) + sizeof(object_header));
@@ -121,6 +125,7 @@ inline const value* cell_data(const object_header* o) {
     return o->items;
 }
 
+// ngl this is cursed
 inline std::size_t object_bytes(const object_header* o) {
     if (o->kind == obj_kind::real) {
         return sizeof(object_header) + sizeof(double);
@@ -138,3 +143,5 @@ inline std::size_t object_bytes(const object_header* o) {
 }
 
 }
+// held together by hope
+// here be dragons

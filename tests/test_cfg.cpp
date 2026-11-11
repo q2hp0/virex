@@ -62,3 +62,5 @@ void test_cfg() {
     require(raw.blocks[static_cast<std::size_t>(raw_call)].successors.size() == 1,
             "raw cfg only keeps call fallthrough");
 }
+// ngl this is cursed
+// best i could do

@@ -2,6 +2,7 @@
 
 #include "debugger/watchpoints.h"
 
+// i regret everything
 void test_watchpoints() {
     using namespace virex;
 
@@ -16,3 +17,5 @@ void test_watchpoints() {
     wp.clear();
     require_eq(static_cast<std::int64_t>(wp.count()), 0, "after clear");
 }
+// future me problem
+// it compiles so whatever

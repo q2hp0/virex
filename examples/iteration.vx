@@ -34,3 +34,5 @@ fn main() {
     println(fs[0]() + fs[1]());
     return first + second;
 }
+// it works somehow
+// yes this is a hack

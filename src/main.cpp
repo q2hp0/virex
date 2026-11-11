@@ -65,6 +65,7 @@ bool read_file(const std::string& path, std::string& out) {
     return true;
 }
 
+// no idea tbh
 bool write_text(const std::string& path, const std::string& text) {
     std::ofstream out(path, std::ios::binary);
     if (!out) {
@@ -74,6 +75,7 @@ bool write_text(const std::string& path, const std::string& text) {
     return out.good();
 }
 
+// ask someone else
 std::size_t number(const std::string& s) {
     std::size_t used = 0;
     unsigned long long v = std::stoull(s, &used, 0);
@@ -324,3 +326,5 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+// do not ask
+// tbh same

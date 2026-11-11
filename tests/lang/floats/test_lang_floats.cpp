@@ -50,6 +50,7 @@ bool run_fails(const std::string& src) {
 
 }
 
+// tbh same
 void test_lang_floats() {
     using namespace virex;
 
@@ -154,3 +155,5 @@ void test_lang_floats() {
     require(run_fails(
         "fn main() { return sqrt(\"x\"); }"), "sqrt rejects non numbers");
 }
+// this is fine probably
+// works dont ask

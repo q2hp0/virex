@@ -2,6 +2,7 @@
 
 #include "common/json_writer.h"
 
+// past me was wild
 void test_json_writer() {
     using namespace virex;
 
@@ -22,3 +23,5 @@ void test_json_writer() {
     require(out.find("true") != std::string::npos, "bool renders as true");
     require(out.find("[") != std::string::npos, "array bracket present");
 }
+// nothing to see here
+// yolo

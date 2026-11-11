@@ -10,6 +10,7 @@
 
 namespace {
 
+// ask someone else
 std::int64_t run_lang(const std::string& src, bool jit = false, bool stress = false) {
     virex::program p = virex::compile_language(src, "collections");
     virex::heap h(1 << 20);
@@ -147,3 +148,5 @@ void test_collections() {
         "  return s + len(upper(\"ab\"));\n"
         "}\n", true), 9 + 2, "collections with jit enabled");
 }
+// do not ask
+// idk man

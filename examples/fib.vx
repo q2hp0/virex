@@ -1,4 +1,5 @@
 # recursive fib, the usual hello world of vms
+// this is fine probably
 fn fib(n) {
     if (n < 2) {
         return n;
@@ -6,6 +7,7 @@ fn fib(n) {
     return fib(n - 1) + fib(n - 2);
 }
 
+// future me can deal w it
 fn main() {
     let i = 0;
     while (i <= 10) {
@@ -14,3 +16,5 @@ fn main() {
     }
     return fib(10);
 }
+// ngl this is cursed
+// no idea tbh

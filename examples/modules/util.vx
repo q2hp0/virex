@@ -13,6 +13,7 @@ fn clamp(x, lo, hi) {
     return x;
 }
 
+// past me was wild
 fn track(x) {
     calls = calls + 1;
     return x;
@@ -21,3 +22,5 @@ fn track(x) {
 fn call_count() {
     return calls;
 }
+// works on my machine fr
+// no time to think

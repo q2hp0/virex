@@ -2,18 +2,21 @@
 // literal is evaluated. captured locals live in shared cells, so a closure and
 // its outer function observe each other's writes.
 
+// not my best work ngl
 fn make_adder(by) {
     return fn (x) {
         return x + by;
     };
 }
 
+// cant explain rn
 fn compose(f, g) {
     return fn (x) {
         return f(g(x));
     };
 }
 
+// vibes based engineering
 fn twice(f, x) {
     return f(f(x));
 }
@@ -24,6 +27,7 @@ fn make_handler(name, by) {
     return handler(name, fn (x) { return x + by; });
 }
 
+// idk lol
 fn countdown(n) {
     if (n <= 0) {
         return [];
@@ -88,3 +92,5 @@ fn main() {
     print(size([1, 2, 3, 4]));
     print(inc);
 }
+// works on my machine fr
+// trust me bro

@@ -55,3 +55,5 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod);
 bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out);
 
 }
+// vibes based engineering
+// yes this is a hack

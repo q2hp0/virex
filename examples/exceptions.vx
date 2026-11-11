@@ -54,3 +54,5 @@ fn main() {
 
     print("total " + str(total));
 }
+// future me can deal w it
+// makes no sense but ok

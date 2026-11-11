@@ -56,3 +56,5 @@ void test_allocator_growth() {
     }
     require(denied, "a fixed arena refuses oversized allocations");
 }
+// i dont remember writing this
+// this is fine ig

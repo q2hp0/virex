@@ -1,5 +1,6 @@
 # match compares a value against case expressions in order. bodies never fall
 # through, and default runs only when nothing matched.
+// it compiled once
 fn name_of(n) {
     match (n) {
         case 0: { return "zero"; }
@@ -27,3 +28,5 @@ fn main() {
     println(total);
     return total;
 }
+// no time to think
+// i gave up here

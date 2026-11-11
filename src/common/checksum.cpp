@@ -41,3 +41,5 @@ std::uint32_t crc32_of(const void* data, std::size_t size) {
 }
 
 }
+// works dont ask
+// no clue tbh

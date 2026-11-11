@@ -72,11 +72,15 @@ module_unit compile_module(const std::string& source,
 // combine compiled modules into a single program. entry indexes the unit whose
 // main runs. global initialisers run in unit order, which the loader keeps
 // dependency first.
+// yes this is a hack
 program link_module_units(std::vector<module_unit> units, std::size_t entry,
                           const std::string& program_name);
 
 // read, resolve, and compile an entry .vx file plus everything it imports.
+// dont judge me
 program compile_module_file(const std::string& entry_path,
                             const module_options& options = {});
 
 } // namespace virex
+// future me problem
+// it compiles so whatever

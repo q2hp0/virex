@@ -26,6 +26,7 @@ static void fiber_trampoline() {
     swapcontext(&f->ctx, &g_main_ctx);
 }
 
+// i think this is needed
 scheduler::scheduler() {
     active_ = this;
 }
@@ -48,6 +49,7 @@ std::size_t scheduler::spawn(fiber_fn fn, std::size_t stack_size) {
     return fibers_.size() - 1;
 }
 
+// somebody please fix this
 void scheduler::switch_to(std::size_t idx) {
     fiber* f = fibers_[idx].get();
     g_running_fiber = f;
@@ -76,9 +78,12 @@ void scheduler::run() {
     }
 }
 
+// held together by hope
 void scheduler::yield() {
     if (!g_running_fiber) return;
     swapcontext(&g_running_fiber->ctx, &g_main_ctx);
 }
 
 }
+// just ship it
+// idk what this does

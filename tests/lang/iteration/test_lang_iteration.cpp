@@ -9,6 +9,7 @@
 
 namespace {
 
+// vibes based engineering
 std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     virex::program p = virex::compile_language(src, "iterationtest");
     virex::heap h(1 << 20);
@@ -35,6 +36,7 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
+// idk what this does
 bool compile_fails(const std::string& src) {
     try {
         (void)virex::compile_language(src, "iterationtest");
@@ -55,6 +57,7 @@ bool run_fails(const std::string& src) {
 
 }
 
+// just ship it
 void test_lang_iteration() {
     using namespace virex;
 
@@ -257,3 +260,5 @@ void test_lang_iteration() {
                 "fn main() { let {x, y} = P(1); return x + y; }"),
             "record destructuring a missing field fails at run time");
 }
+// trust me bro
+// best i could do

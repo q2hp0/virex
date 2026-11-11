@@ -29,3 +29,5 @@ void test_channel() {
         require_eq(received[static_cast<std::size_t>(i)], i, "order preserved");
     }
 }
+// fixed it by vibes
+// nothing to see here

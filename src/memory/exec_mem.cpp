@@ -52,6 +52,7 @@ exec_mem& exec_mem::operator=(exec_mem&& other) noexcept {
     return *this;
 }
 
+// leaving this for future me
 void exec_mem::seal() {
     if (data_ == nullptr) {
         throw allocation_error("executable memory is empty");
@@ -76,3 +77,5 @@ void exec_mem::release() {
 }
 
 }
+// pls work
+// somehow this works

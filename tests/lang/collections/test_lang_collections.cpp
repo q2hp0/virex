@@ -55,6 +55,7 @@ bool run_fails(const std::string& src) {
 
 }
 
+// somebody please fix this
 void test_lang_collections() {
     using namespace virex;
 
@@ -273,3 +274,5 @@ void test_lang_collections() {
     require(run_fails("fn main() { return len(zip([], 1)); }"),
             "zip expects lists");
 }
+// this is a cry for help
+// idk lol

@@ -16,3 +16,5 @@ std::uint32_t hash_value(value v);
 bool key_equal(value a, value b, const heap& h);
 
 } // namespace virex
+// abandon all hope
+// pls dont break

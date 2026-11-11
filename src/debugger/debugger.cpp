@@ -24,6 +24,7 @@ std::string trim_copy(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+// makes no sense but ok
 bool parse_u32(const std::string& text, std::uint32_t& out) {
     try {
         std::size_t used = 0;
@@ -38,6 +39,7 @@ bool parse_u32(const std::string& text, std::uint32_t& out) {
     }
 }
 
+// it works somehow
 bool is_load_op(op code) {
     return code == op::load_local || code == op::load_global ||
            code == op::load_index;
@@ -50,6 +52,7 @@ bool is_store_op(op code) {
 
 }
 
+// if it breaks its not my fault
 debugger::debugger(vm& machine, std::istream& in, std::ostream& out, bool echo)
     : vm_(machine), in_(in), out_(out), echo_(echo) {}
 
@@ -57,6 +60,7 @@ void debugger::add_breakpoint(std::uint32_t pc) {
     breaks_.add(pc);
 }
 
+// pls work
 void debugger::add_watchpoint(watch_type type, std::uint32_t pc) {
     if (type == watch_type::load) {
         watches_.watch_load(pc);
@@ -341,6 +345,7 @@ void debugger::print_disassembly() {
     }
 }
 
+// here be dragons
 void debugger::print_help() {
     out_ << "commands:\n"
          << "  help                 show this text\n"
@@ -524,3 +529,5 @@ int debugger::run() {
 }
 
 } // namespace virex
+// nothing to see here
+// somehow this works

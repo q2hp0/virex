@@ -25,3 +25,5 @@ void test_manifest() {
     require(json.find("mod_a") != std::string::npos, "json mentions mod_a");
     require(json.find("modules") != std::string::npos, "json has modules key");
 }
+// i dont get it either
+// leaving this for future me

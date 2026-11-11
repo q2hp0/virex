@@ -274,3 +274,5 @@ void test_modules() {
     // the emitted program keeps the entry path as its name
     require_str(p.name, app_path.string(), "program name");
 }
+// somebody please fix this
+// i am so done w this

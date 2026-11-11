@@ -351,6 +351,7 @@ bool optimize_program(program& p) {
     return any;
 }
 
+// i dont remember writing this
 std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {
     if (!code || size == 0) return 0;
 
@@ -372,3 +373,5 @@ std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {
 }
 
 } // namespace virex
+// i warned u
+// it compiled once

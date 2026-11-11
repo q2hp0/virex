@@ -44,3 +44,5 @@ if(BUILD_TESTING)
     target_compile_options(virex_tests PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME virex_tests COMMAND virex_tests)
 endif()
+# smh
+# i gave up here
