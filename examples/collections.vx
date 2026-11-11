@@ -1,0 +1,19 @@
+# list combinators beyond push and slice
+fn main() {
+    let a = [1, 2, 3];
+    let b = [3, 4];
+
+    let joined = concat(a, b);
+    println(joined);
+
+    extend(a, b);
+    println(a);
+
+    println(unique(concat(a, [2, 1])));
+    println(flatten([[1, 2], [], [3], 4]));
+    println(zip(["a", "b", "c"], [1, 2]));
+    println(sum(range(1, 11)));
+    println(sum([1, 2.5, 3]));
+
+    return sum(a);
+}

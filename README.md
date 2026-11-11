@@ -234,6 +234,12 @@ builtins:
 | `split(s, sep)` / `join(list, sep)` | split and join text |
 | `sort(list)` / `reverse(list)` | in place list ordering |
 | `index_of(list_or_string, needle)` | first index or -1 |
+| `concat(a, b)` | new list holding both lists in order |
+| `extend(a, b)` | append `b` into `a` and return `a` |
+| `unique(xs)` | new list keeping first occurrences |
+| `flatten(xs)` | new list with one level of nesting removed |
+| `zip(a, b)` | pairs up to the shorter list |
+| `sum(xs)` | add every number in a list |
 | `args()` | program arguments after the source path |
 | `env(name)` | environment variable or null |
 | `time_ms()` / `sleep_ms(n)` | monotonic milliseconds, sleep |
@@ -265,6 +271,12 @@ formatter.
 ```virex
 println(format("{} scored {}/{}", name, score, total));
 ```
+
+`concat` returns a new list while `extend` appends into the first list and
+returns it. `unique` keeps the first occurrence of each value using `==`,
+`flatten` removes one level of list nesting, and `zip` stops at the shorter
+input. `sum` folds a list of numbers and starts at int zero, promoting to a real
+when it meets one.
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
@@ -922,6 +934,7 @@ slot and every pair.
 | --- | --- |
 | `examples/fib.vx` | recursion in the high level language |
 | `examples/lists.vx` | list push, insert, remove, pop, indexing |
+| `examples/collections.vx` | concat, extend, unique, flatten, zip, sum |
 | `examples/strings.vx` | concat, find, slice, str, int |
 | `examples/globals.vx` | global initialisation order and mutation |
 | `examples/loops.vx` | while, break, continue, compound assignment |
@@ -986,8 +999,8 @@ needles, map keys, numeric equality, null, precedence with logical operators,
 loop and closure use, gc stress, printing, and non container errors. the
 collection suite covers one, two, and three argument ranges, positive and
 negative steps, empty and large bounds, oversized range rejection, range as a
-first class value, list slice copies, string slices, gc stress, and argument
-errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
+first class value, list slice copies, string slices, concat, extend, unique,
+flatten, zip, sum, gc stress, and argument errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, `format`
 placeholders and escapes, math natives, and error paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.

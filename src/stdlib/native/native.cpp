@@ -446,6 +446,109 @@ value n_pi(native_context& ctx, const value*, std::size_t) {
     return make_real_value(ctx.h, 3.14159265358979323846);
 }
 
+value n_concat(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "concat");
+    object_header* b = want_list(ctx, args[1], "concat");
+    std::uint64_t total = static_cast<std::uint64_t>(a->length) + b->length;
+    if (total > std::numeric_limits<std::uint32_t>::max()) {
+        throw vm_error("concat result is too large", ctx.pc);
+    }
+    object_header* out = ctx.h.alloc_list(static_cast<std::size_t>(total));
+    value* dst = list_data(out);
+    for (std::uint32_t i = 0; i < a->length; ++i) {
+        dst[i] = list_data(a)[i];
+    }
+    for (std::uint32_t i = 0; i < b->length; ++i) {
+        dst[a->length + i] = list_data(b)[i];
+    }
+    return make_obj(out);
+}
+
+value n_extend(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "extend");
+    object_header* b = want_list(ctx, args[1], "extend");
+    // copy first so extend(xs, xs) cannot chase a list that grows as it reads
+    std::vector<value> items(list_data(b), list_data(b) + b->length);
+    for (value v : items) {
+        ctx.h.list_push(a, v);
+    }
+    return args[0];
+}
+
+value n_unique(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "unique");
+    object_header* out = ctx.h.alloc_list(0);
+    for (std::uint32_t i = 0; i < a->length; ++i) {
+        value item = list_data(a)[i];
+        bool seen = false;
+        for (std::uint32_t j = 0; j < out->length; ++j) {
+            if (value_equal(list_data(out)[j], item, ctx.h)) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            ctx.h.list_push(out, item);
+        }
+    }
+    return make_obj(out);
+}
+
+value n_flatten(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "flatten");
+    std::uint64_t total = 0;
+    for (std::uint32_t i = 0; i < a->length; ++i) {
+        value item = list_data(a)[i];
+        object_header* child = ctx.h.object_of(item);
+        if (child != nullptr && child->kind == obj_kind::list) {
+            total += child->length;
+        } else {
+            ++total;
+        }
+        if (total > std::numeric_limits<std::uint32_t>::max()) {
+            throw vm_error("flatten result is too large", ctx.pc);
+        }
+    }
+    object_header* out = ctx.h.alloc_list(static_cast<std::size_t>(total));
+    value* dst = list_data(out);
+    std::uint32_t at = 0;
+    for (std::uint32_t i = 0; i < a->length; ++i) {
+        value item = list_data(a)[i];
+        object_header* child = ctx.h.object_of(item);
+        if (child != nullptr && child->kind == obj_kind::list) {
+            for (std::uint32_t j = 0; j < child->length; ++j) {
+                dst[at++] = list_data(child)[j];
+            }
+        } else {
+            dst[at++] = item;
+        }
+    }
+    return make_obj(out);
+}
+
+value n_zip(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "zip");
+    object_header* b = want_list(ctx, args[1], "zip");
+    std::uint32_t n = std::min(a->length, b->length);
+    object_header* out = ctx.h.alloc_list(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        object_header* pair = ctx.h.alloc_list(2);
+        list_data(pair)[0] = list_data(a)[i];
+        list_data(pair)[1] = list_data(b)[i];
+        list_data(out)[i] = make_obj(pair);
+    }
+    return make_obj(out);
+}
+
+value n_sum(native_context& ctx, const value* args, std::size_t) {
+    object_header* a = want_list(ctx, args[0], "sum");
+    value total = make_int(0);
+    for (std::uint32_t i = 0; i < a->length; ++i) {
+        total = numeric_add(total, list_data(a)[i], ctx.h, ctx.pc);
+    }
+    return total;
+}
+
 const native_entry table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
@@ -476,6 +579,12 @@ const native_entry table[] = {
     {"exp", 1, n_exp},
     {"hypot", 2, n_hypot},
     {"pi", 0, n_pi},
+    {"concat", 2, n_concat},
+    {"extend", 2, n_extend},
+    {"unique", 1, n_unique},
+    {"flatten", 1, n_flatten},
+    {"zip", 2, n_zip},
+    {"sum", 1, n_sum},
 };
 
 constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);

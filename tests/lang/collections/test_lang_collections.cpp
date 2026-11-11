@@ -125,6 +125,53 @@ void test_lang_collections() {
         "fn main() { print(slice(\"abcdef\", 1, 4)); }\n"),
         "bcd\n", "string slice still works");
 
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let a = [1, 2];\n"
+        "  let b = [3, 4];\n"
+        "  let c = concat(a, b);\n"
+        "  c[0] = 99;\n"
+        "  print(a);\n"
+        "  print(c);\n"
+        "}\n"), "[1, 2]\n[99, 2, 3, 4]\n", "concat returns a fresh list");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let a = [1, 2];\n"
+        "  extend(a, [3, 4]);\n"
+        "  extend(a, a);\n"
+        "  print(a);\n"
+        "}\n"),
+        "[1, 2, 3, 4, 1, 2, 3, 4]\n",
+        "extend appends and handles a list appended to itself");
+
+    require_str(eval_output(
+        "fn main() { print(unique([1, 2, 1, \"a\", \"a\", 2, 3.0, 3])); }\n"),
+        "[1, 2, \"a\", 3.0]\n", "unique keeps first occurrences");
+
+    require_str(eval_output(
+        "fn main() { print(flatten([1, [2, 3], [], 4, [5]])); }\n"),
+        "[1, 2, 3, 4, 5]\n", "flatten joins one level");
+
+    require_str(eval_output(
+        "fn main() { print(zip([1, 2, 3], [\"a\", \"b\"])); }\n"),
+        "[[1, \"a\"], [2, \"b\"]]\n", "zip stops at the shorter list");
+
+    require_eq(eval_int(
+        "fn main() { return sum(range(1, 101)); }\n"),
+        5050, "sum adds a list");
+
+    require_str(eval_output(
+        "fn main() { print(sum([1, 2.5])); print(sum([])); }\n"),
+        "3.5\n0\n", "sum promotes reals and handles empty lists");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let total = 0;\n"
+        "  for (i, v in range(50)) { total += sum(flatten([[v]])); }\n"
+        "  return total;\n"
+        "}\n", true), 1225, "collection helpers survive gc stress");
+
     require_eq(eval_int(
         "fn main() {\n"
         "  let total = 0;\n"
@@ -151,4 +198,14 @@ void test_lang_collections() {
             "slice rejects a non container");
     require(run_fails("fn main() { return len(slice([1, 2], 0, 3)); }"),
             "list slice rejects an out of range end");
+    require(run_fails("fn main() { return len(concat(1, [])); }"),
+            "concat expects lists");
+    require(run_fails("fn main() { return len(extend([], 1)); }"),
+            "extend expects lists");
+    require(run_fails("fn main() { return len(unique(1)); }"),
+            "unique expects a list");
+    require(run_fails("fn main() { return sum([1, \"x\"]); }"),
+            "sum expects numbers");
+    require(run_fails("fn main() { return len(zip([], 1)); }"),
+            "zip expects lists");
 }
