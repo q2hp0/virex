@@ -4,6 +4,7 @@
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
 #include "stdlib/native/path/path_native.h"
+#include "stdlib/native/json/json_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -690,6 +691,8 @@ const std::vector<native_entry>& all_natives() {
         std::vector<native_entry> out(core_table, core_table + core_table_size);
         out.insert(out.end(), path_native_table,
                    path_native_table + path_native_count);
+        out.insert(out.end(), json_native_table,
+                   json_native_table + json_native_count);
         return out;
     }();
     return all;

@@ -82,6 +82,7 @@ int main() {
         {"lang_records", test_lang_records},
         {"native_stdlib", test_native_stdlib},
         {"native_path", test_native_path},
+        {"native_json", test_native_json},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},

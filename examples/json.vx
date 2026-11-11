@@ -1,0 +1,19 @@
+// json_decode returns lists, maps, numbers, strings, and null. true and false
+// come back as ints 1 and 0. json_encode turns the same shapes back into text.
+type person { name, age, tags }
+
+fn main() {
+    let text = "{\"name\": \"ada\", \"age\": 36, \"tags\": [\"math\", \"code\"]}";
+    let who = json_decode(text);
+    println(get(who, "name"));
+    println(get(who, "age"));
+    println(get(who, "tags"));
+
+    let p = person(get(who, "name"), get(who, "age"), get(who, "tags"));
+    println(json_encode(p));
+
+    let cfg = json_decode("[1, 2.5, true, false, null, \"x\"]");
+    println(json_encode(cfg));
+    println(json_encode(json_decode("{\"nested\": {\"ok\": true}}")));
+    return 0;
+}

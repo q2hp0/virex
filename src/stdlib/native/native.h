@@ -10,6 +10,7 @@
 namespace virex {
 
 class heap;
+struct program;
 
 // natives are plain C++ functions behind one opcode. they keep the language
 // surface out of the opcode table: adding a builtin is one table entry and one
@@ -21,6 +22,9 @@ struct native_context {
     const std::vector<std::string>* program_args = nullptr;
     bool exit_requested = false;
     int exit_code = 0;
+    // set by the vm so natives that need record field names, such as json, can
+    // read the type table without linking the interpreter into the stdlib
+    const program* code = nullptr;
 };
 
 using native_fn = value (*)(native_context&, const value* args, std::size_t argc);

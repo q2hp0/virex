@@ -426,6 +426,7 @@ void vm::step() {
             throw vm_error("native call is missing arguments", here);
         }
         native_context ctx{heap_, here, out_, &options_.program_args};
+        ctx.code = &program_;
         value r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);
         state.sp -= in.argc;
         push(r);

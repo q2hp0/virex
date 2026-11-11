@@ -59,6 +59,7 @@ void test_lang_floats();
 void test_lang_records();
 void test_native_stdlib();
 void test_native_path();
+void test_native_json();
 void test_allocator_growth();
 void test_lang_functions();
 void test_lang_iteration();

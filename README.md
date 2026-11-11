@@ -250,6 +250,7 @@ builtins:
 | `zip(a, b)` | pairs up to the shorter list |
 | `sum(xs)` | add every number in a list |
 | `deep_equal(a, b)` | structural comparison of lists, records, and maps |
+| `json_decode(text)` / `json_encode(value)` | parse or write json text |
 | `args()` | program arguments after the source path |
 | `env(name)` | environment variable or null |
 | `time_ms()` / `sleep_ms(n)` | monotonic milliseconds, sleep |
@@ -307,6 +308,22 @@ again, and nesting beyond 256 levels is an error.
 ```virex
 deep_equal([1, [2, 3]], [1, [2, 3]]);   // true
 deep_equal([[1], [2]], [[2], [1]]);     // false
+```
+
+`json_decode` reads one json value from a string. objects become maps with
+string keys, arrays become lists, and `true` and `false` become the ints `1` and
+`0` because the language has no separate boolean heap value. text escapes,
+including `\u` surrogate pairs, are decoded to utf-8.
+
+`json_encode` writes lists, maps, records, strings, numbers, and null. map keys
+must be strings and record fields are written in declaration order using their
+field names. cycles, non-finite reals, and nesting deeper than 256 levels are
+errors.
+
+```virex
+let who = json_decode("{\"name\": \"ada\", \"tags\": [\"math\"]}");
+println(get(who, "name"));
+println(json_encode(who));
 ```
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
@@ -649,7 +666,7 @@ src/
   memory/       mmap shim, first-fit block allocator, executable pages
   stdlib/       core values, strings, printing, string table,
                 containers/list, containers/map, native/ (files, process,
-                time, text, and native/path helpers)
+                time, text, and native/path and native/json helpers)
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -983,6 +1000,7 @@ slot and every pair.
 | `examples/ranges.vx` | integer ranges, list copies, and string slices |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
+| `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
@@ -1041,7 +1059,10 @@ nesting limits, gc stress, and argument errors. the native suite exercises file 
 `index_of`, environment variables, program arguments, clocks, `exit`, `format`
 placeholders and escapes, math natives, and error paths. the path suite covers
 joining, basename, dirname, extension, stem, normalization, cwd, mkdir, rename,
-and directory removal. the allocator growth suite checks that a reserved arena commits more pages
+and directory removal. the json suite covers scalars, escapes and unicode,
+arrays, objects, records, decode/encode roundtrips, malformed input, surrogate
+errors, depth limits, cycles, non string keys, gc stress, and argument errors.
+the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
 the differential fuzz test generates deterministic random loop programs and runs
