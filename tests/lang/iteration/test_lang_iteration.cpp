@@ -173,6 +173,77 @@ void test_lang_iteration() {
         "  return out;\n"
         "}"), 4, "map pair keys compare as ordinary values");
 
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let out = [];\n"
+        "  outer: for (i in range(4)) {\n"
+        "    for (j in range(4)) {\n"
+        "      if (j == 2) { continue outer; }\n"
+        "      if (i == 3) { break outer; }\n"
+        "      push(out, i * 10 + j);\n"
+        "    }\n"
+        "  }\n"
+        "  return len(out) * 1000 + out[0] * 100 + out[5];\n"
+        "}\n"), 6021, "a labelled break leaves both loops");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let n = 0;\n"
+        "  again: while (n < 10) {\n"
+        "    n += 1;\n"
+        "    if (n == 3) { continue again; }\n"
+        "    if (n == 6) { break again; }\n"
+        "  }\n"
+        "  return n;\n"
+        "}\n"), 6, "labelled while honours continue and break");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let d = 0;\n"
+        "  once: do {\n"
+        "    d += 1;\n"
+        "    if (d < 3) { continue once; }\n"
+        "  } while (d < 5);\n"
+        "  return d;\n"
+        "}\n"), 5, "labelled do while continues at the test");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let out = [];\n"
+        "  for (i in range(3)) {\n"
+        "    for (j in range(3)) {\n"
+        "      if (j == 1) { break; }\n"
+        "      push(out, i * 10 + j);\n"
+        "    }\n"
+        "  }\n"
+        "  return len(out) * 100 + out[0] * 10 + out[2];\n"
+        "}\n"), 320, "an unlabelled break still leaves the inner loop");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fs = [];\n"
+        "  rows: for (i, v in [[1, 2], [3, 4]]) {\n"
+        "    for (j in v) {\n"
+        "      if (j == 3) { break rows; }\n"
+        "      push(fs, fn () { return i * 10 + j; });\n"
+        "    }\n"
+        "  }\n"
+        "  return fs[0]() + fs[1]();\n"
+        "}\n", true), 3, "labelled loops keep per pass cells under gc stress");
+
+    require(compile_fails(
+                "fn main() { break nowhere; }"),
+            "break needs a known label");
+    require(compile_fails(
+                "fn main() { for (i in range(2)) { break nope; } }"),
+            "a label must name an active loop");
+    require(compile_fails(
+                "fn main() { continue nope; }"),
+            "continue needs a known label");
+    require(compile_fails(
+                "fn main() { here: if (1) { } }"),
+            "a label must precede a loop");
+
     require(compile_fails("fn main() { let [1] = []; }"),
             "destructuring needs names");
     require(compile_fails("fn main() { let [a b] = []; }"),

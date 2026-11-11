@@ -1,4 +1,4 @@
-# while with break and continue, plus compound assignment
+# while with break and continue, plus compound assignment and loop labels
 fn main() {
     let total = 0;
     let i = 0;
@@ -13,7 +13,33 @@ fn main() {
         }
         total += i;
     }
-
     print(total);
+
+    let hits = [];
+    outer: for (row in range(4)) {
+        for (col in range(4)) {
+            if (col == 2) {
+                continue outer;
+            }
+            if (row == 3) {
+                break outer;
+            }
+            push(hits, row * 10 + col);
+        }
+    }
+    print(hits);
+
+    let n = 0;
+    again: while (n < 10) {
+        n += 1;
+        if (n == 3) {
+            continue again;
+        }
+        if (n == 6) {
+            break again;
+        }
+    }
+    print(n);
+
     return total;
 }

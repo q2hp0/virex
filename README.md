@@ -140,6 +140,8 @@ syntax notes:
 - `match (value) { case a, b: { ... } default: { ... } }` compares the value
   against case expressions in order; bodies do not fall through
 - `while (cond) { ... }`, plus `break;` and `continue;`
+- `name: for (...) { ... }`, `name: while (...)`, and `name: do { ... } while (...)`
+  label a loop, so `break name;` and `continue name;` can reach an outer one
 - `try { ... } catch (e) { ... }` and `try { ... } catch { ... }` catch thrown
   values; `throw expr;` raises one. see [exceptions](#exceptions)
 - `do { ... } while (cond);` runs the body at least once
@@ -937,7 +939,7 @@ slot and every pair.
 | `examples/collections.vx` | concat, extend, unique, flatten, zip, sum |
 | `examples/strings.vx` | concat, find, slice, str, int |
 | `examples/globals.vx` | global initialisation order and mutation |
-| `examples/loops.vx` | while, break, continue, compound assignment |
+| `examples/loops.vx` | while, break, continue, labels, compound assignment |
 | `examples/sort.vx` | nested for loops and indexed assignment |
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
 | `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
@@ -991,7 +993,9 @@ stress, argument errors, and a vxc roundtrip. local named functions are covered
 for recursion, captured parameters, shared cells, per pass loop cells, and gc
 stress. the iteration suite adds list, string, and record destructuring, captured
 destructured names, destructuring assignment and swaps, indexed list, string, and
-map loops, fresh per pass pair cells, gc stress, and bad destructuring. the match
+map loops, fresh per pass pair cells, gc stress, and bad destructuring. labelled
+loops cover named break and continue from nested loops, while and do while
+targets, unlabelled fallback, per pass cells, and unknown label errors. the match
 suite adds ordered int and string cases, multiple labels, default, no match,
 nesting, one shot subject evaluation, empty arms, and loop control inside arms.
 the membership suite covers list hits and misses, string content and byte

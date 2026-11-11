@@ -405,6 +405,15 @@ public:
         bool via_cell = false;
     };
 
+    // one active loop. name is empty unless the loop was labelled, and a break
+    // or continue may select it by name from any depth.
+    struct loop_scope {
+        std::string break_label;
+        std::string continue_label;
+        std::size_t try_depth = 0;
+        std::string name;
+    };
+
     parser(std::vector<token> toks, module_unit& unit,
            const module_compile_context& context)
         : toks_(std::move(toks)),
@@ -990,6 +999,22 @@ private:
             local_function();
             return;
         }
+        if (peek().kind == tk::ident && peek(1).kind == tk::punct &&
+            peek(1).text == ":" && peek(2).kind == tk::ident &&
+            (peek(2).text == "while" || peek(2).text == "do" ||
+             peek(2).text == "for")) {
+            std::string name = peek().text;
+            take();
+            take();
+            if (is_ident("while")) {
+                while_statement(name);
+            } else if (is_ident("do")) {
+                do_while_statement(name);
+            } else {
+                for_statement(name);
+            }
+            return;
+        }
         if (looks_like_destructuring_assignment()) {
             destructuring_assignment();
             return;
@@ -1037,24 +1062,21 @@ private:
             emit("ret");
             return;
         }
-        if (is_ident("break")) {
+        if (is_ident("break") || is_ident("continue")) {
+            const bool is_break = is_ident("break");
+            const token where = peek();
             take();
-            expect(";");
-            if (loops_.empty()) {
-                fail("break outside a loop", peek());
+            std::string name;
+            if (peek().kind == tk::ident) {
+                name = peek().text;
+                take();
             }
-            emit_try_exits(loops_.back().try_depth);
-            emit("jmp " + loops_.back().break_label);
-            return;
-        }
-        if (is_ident("continue")) {
-            take();
             expect(";");
-            if (loops_.empty()) {
-                fail("continue outside a loop", peek());
-            }
-            emit_try_exits(loops_.back().try_depth);
-            emit("jmp " + loops_.back().continue_label);
+            const loop_scope& target =
+                find_loop(name, is_break ? "break" : "continue", where);
+            emit_try_exits(target.try_depth);
+            emit("jmp " + (is_break ? target.break_label
+                                    : target.continue_label));
             return;
         }
         if (is_ident("assert") && peek(1).text != "(") {
@@ -1763,7 +1785,22 @@ private:
         emit_label(end);
     }
 
-    void while_statement() {
+    // an empty name picks the innermost loop. a named break or continue walks
+    // outward until it finds a matching label.
+    const loop_scope& find_loop(const std::string& name, const char* what,
+                                const token& where) const {
+        for (auto it = loops_.rbegin(); it != loops_.rend(); ++it) {
+            if (name.empty() || it->name == name) {
+                return *it;
+            }
+        }
+        if (name.empty()) {
+            fail(std::string(what) + " outside a loop", where);
+        }
+        fail("unknown loop label: " + name, where);
+    }
+
+    void while_statement(const std::string& name = "") {
         expect("while");
         std::string start = label("loop");
         std::string end = label("endloop");
@@ -1772,7 +1809,7 @@ private:
         expr();
         expect(")");
         emit("jz " + end);
-        loops_.push_back({end, start, try_depth_});
+        loops_.push_back({end, start, try_depth_, name});
         scoped_statement();
         loops_.pop_back();
         emit("jmp " + start);
@@ -1780,13 +1817,13 @@ private:
     }
 
     // do { body } while (cond);  continue jumps to the condition test
-    void do_while_statement() {
+    void do_while_statement(const std::string& name = "") {
         expect("do");
         std::string start = label("do");
         std::string test = label("dotest");
         std::string end = label("enddo");
         emit_label(start);
-        loops_.push_back({end, test, try_depth_});
+        loops_.push_back({end, test, try_depth_, name});
         scoped_statement();
         loops_.pop_back();
         emit_label(test);
@@ -1813,15 +1850,15 @@ private:
                peek(3).text == "in";
     }
 
-    void for_statement() {
+    void for_statement(const std::string& name = "") {
         expect("for");
         if (looks_like_for_in()) {
-            for_in_statement(false);
+            for_in_statement(false, name);
             return;
         }
         expect("(");
         if (looks_like_for_in()) {
-            for_in_statement(true);
+            for_in_statement(true, name);
             return;
         }
         push_scope();
@@ -1849,7 +1886,7 @@ private:
             expect(")");
         }
 
-        loops_.push_back({end, step, try_depth_});
+        loops_.push_back({end, step, try_depth_, name});
         scoped_statement();
         loops_.pop_back();
 
@@ -1867,7 +1904,7 @@ private:
     // (iter_keys turns a map into a list of its keys first). the two name form
     // for (k, v in collection) uses iter_pairs and walks two entries per step,
     // giving insertion ordered keys for maps and index/element for lists.
-    void for_in_statement(bool parens) {
+    void for_in_statement(bool parens, const std::string& name = "") {
         push_scope();
         const token first = peek();
         if (first.kind != tk::ident) {
@@ -1936,7 +1973,7 @@ private:
             store_local_value(slot);
         }
 
-        loops_.push_back({end, step, try_depth_});
+        loops_.push_back({end, step, try_depth_, name});
         scoped_statement();
         loops_.pop_back();
 
@@ -2556,11 +2593,6 @@ private:
     bool box_locals_ = false;
     std::unordered_set<std::uint16_t> boxed_slots_;
     std::string prefix_;
-    struct loop_scope {
-        std::string break_label;
-        std::string continue_label;
-        std::size_t try_depth = 0;
-    };
     std::vector<loop_scope> loops_;
     std::size_t try_depth_ = 0;
 };
