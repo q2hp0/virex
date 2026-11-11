@@ -3,6 +3,7 @@
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
+#include "stdlib/native/path/path_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -640,7 +641,7 @@ value n_deep_equal(native_context& ctx, const value* args, std::size_t) {
     return make_bool(deep_equal_values(ctx, args[0], args[1], seen, 0));
 }
 
-const native_entry table[] = {
+const native_entry core_table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
     {"append_file", 2, n_append_file},
@@ -679,23 +680,37 @@ const native_entry table[] = {
     {"deep_equal", 2, n_deep_equal},
 };
 
-constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);
+constexpr std::size_t core_table_size =
+    sizeof(core_table) / sizeof(core_table[0]);
+
+// core natives keep their original ids for older .vxc files. module tables are
+// appended after them, so a new native never renumbers an existing one.
+const std::vector<native_entry>& all_natives() {
+    static const std::vector<native_entry> all = [] {
+        std::vector<native_entry> out(core_table, core_table + core_table_size);
+        out.insert(out.end(), path_native_table,
+                   path_native_table + path_native_count);
+        return out;
+    }();
+    return all;
+}
 
 } // namespace
 
 std::size_t native_count() {
-    return table_size;
+    return all_natives().size();
 }
 
 const native_entry* native_by_id(std::size_t id) {
-    if (id >= table_size) {
+    const std::vector<native_entry>& all = all_natives();
+    if (id >= all.size()) {
         return nullptr;
     }
-    return &table[id];
+    return &all[id];
 }
 
 const native_entry* native_by_name(const std::string& name) {
-    for (const auto& entry : table) {
+    for (const auto& entry : all_natives()) {
         if (name == entry.name) {
             return &entry;
         }
@@ -710,8 +725,9 @@ bool native_accepts(const native_entry& entry, std::size_t argc) {
 }
 
 int native_id(const std::string& name) {
-    for (std::size_t i = 0; i < table_size; ++i) {
-        if (name == table[i].name) {
+    const std::vector<native_entry>& all = all_natives();
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (name == all[i].name) {
             return static_cast<int>(i);
         }
     }

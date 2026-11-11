@@ -233,6 +233,12 @@ builtins:
 | `assert(x)` | fail unless `x` is truthy |
 | `read_file(p)` / `write_file(p, s)` / `append_file(p, s)` | whole file io |
 | `file_exists(p)` / `dir_exists(p)` / `file_size(p)` | filesystem queries |
+| `path_join(part, ...)` | join path parts, an absolute part replaces the rest |
+| `basename(p)` / `dirname(p)` | final component and parent directory |
+| `extension(p)` / `stem(p)` | suffix such as `.txt`, and the name without it |
+| `normalize_path(p)` | lexically collapse `.` and `..` |
+| `cwd()` | current working directory |
+| `mkdir(p)` / `remove_dir(p)` / `rename_file(a, b)` | create, remove, and rename |
 | `remove_file(p)` / `list_dir(p)` | delete a file, list a directory sorted |
 | `split(s, sep)` / `join(list, sep)` | split and join text |
 | `sort(list)` / `reverse(list)` | in place list ordering |
@@ -274,6 +280,17 @@ formatter.
 
 ```virex
 println(format("{} scored {}/{}", name, score, total));
+```
+
+`path_join` accepts one or more parts and inserts separators. a later absolute
+part replaces everything before it, matching normal path joining. `normalize_path`
+collapses `.` and `..` without touching the disk. `basename`, `dirname`,
+`extension`, and `stem` only inspect the text of a path.
+
+```virex
+let report = path_join("build", "logs", "run.txt");
+println(dirname(report));
+println(extension(report));
 ```
 
 `concat` returns a new list while `extend` appends into the first list and
@@ -631,8 +648,8 @@ src/
   collections/  map key hashing and the open addressing map index
   memory/       mmap shim, first-fit block allocator, executable pages
   stdlib/       core values, strings, printing, string table,
-                containers/list and containers/map builtins,
-                native/ (files, process, time, text helpers)
+                containers/list, containers/map, native/ (files, process,
+                time, text, and native/path helpers)
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -965,6 +982,7 @@ slot and every pair.
 | `examples/membership.vx` | in over lists, strings, map keys, and loop conditions |
 | `examples/ranges.vx` | integer ranges, list copies, and string slices |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
+| `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
@@ -1021,7 +1039,9 @@ first class value, list slice copies, string slices, concat, extend, unique,
 flatten, zip, sum, deep equality over nested lists, records, maps, and cycles,
 nesting limits, gc stress, and argument errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
 `index_of`, environment variables, program arguments, clocks, `exit`, `format`
-placeholders and escapes, math natives, and error paths. the allocator growth suite checks that a reserved arena commits more pages
+placeholders and escapes, math natives, and error paths. the path suite covers
+joining, basename, dirname, extension, stem, normalization, cwd, mkdir, rename,
+and directory removal. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
 the differential fuzz test generates deterministic random loop programs and runs

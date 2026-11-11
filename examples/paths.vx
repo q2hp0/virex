@@ -1,0 +1,14 @@
+# portable path pieces, without touching the filesystem
+fn main() {
+    let report = path_join("build", "output", "report.txt");
+    println(report);
+    println(dirname(report));
+    println(basename(report));
+    println(extension(report));
+    println(stem(report));
+
+    println(normalize_path(path_join("src", ".", "..", "tests")));
+    println(path_join("root", "child", "/absolute"));
+    println(len(cwd()) > 0);
+    return 0;
+}

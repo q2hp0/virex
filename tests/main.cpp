@@ -81,6 +81,7 @@ int main() {
         {"lang_floats", test_lang_floats},
         {"lang_records", test_lang_records},
         {"native_stdlib", test_native_stdlib},
+        {"native_path", test_native_path},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},
