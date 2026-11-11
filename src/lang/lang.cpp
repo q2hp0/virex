@@ -750,6 +750,7 @@ private:
         auto saved_loops = loops_;
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = boxed_slots_;
+        auto saved_predeclared = predeclared_slots_;
         body_ = init_body_.get();
         locals_.clear();
         slot_count_ = 0;
@@ -758,6 +759,7 @@ private:
         loops_.clear();
         box_locals_ = false;
         boxed_slots_.clear();
+        predeclared_slots_.clear();
         expr();
         emit("store_global " + std::to_string(it->second));
         expect(";");
@@ -769,6 +771,7 @@ private:
         loops_ = saved_loops;
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
+        predeclared_slots_ = std::move(saved_predeclared);
     }
 
     void parse_function() {
@@ -820,6 +823,7 @@ private:
         auto saved_try_depth = try_depth_;
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = boxed_slots_;
+        auto saved_predeclared = predeclared_slots_;
 
         auto body = std::make_unique<std::ostringstream>();
         body_ = body.get();
@@ -853,11 +857,13 @@ private:
         expect("{");
         box_locals_ = body_contains_lambda();
         boxed_slots_.clear();
+        predeclared_slots_.clear();
         if (box_locals_) {
             for (std::uint16_t i = 0; i < arity_; ++i) {
                 box_parameter(i);
             }
         }
+        predeclare_local_functions();
         while (!accept("}")) {
             if (peek().kind == tk::end) {
                 fail("unterminated function body", peek());
@@ -892,6 +898,7 @@ private:
         try_depth_ = saved_try_depth;
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
+        predeclared_slots_ = std::move(saved_predeclared);
         body_ = saved_body;
         scopes_.clear();
     }
@@ -1562,7 +1569,8 @@ private:
 
     // fn helper(a) { ... } inside a function binds a closure to a local name.
     // the slot is boxed and bound before the body compiles, so helper can call
-    // itself and may capture the surrounding locals by cell.
+    // itself and may capture the surrounding locals by cell. when the block was
+    // pre-scanned the cell already exists, so mutual recursion works too.
     void local_function() {
         take();
         const token name = peek();
@@ -1570,14 +1578,96 @@ private:
             fail("expected function name", name);
         }
         take();
-        std::uint16_t slot = slot_count_++;
-        declare_user_local(name.text, slot, name);
-        emit("push_null");
-        emit("new_cell");
-        emit("store_local " + std::to_string(slot));
+        auto found = locals_.find(name.text);
+        bool predeclared = found != locals_.end() &&
+                           declared_in_current_scope(name.text) &&
+                           predeclared_slots_.count(found->second) != 0;
+        std::uint16_t slot = predeclared ? found->second : slot_count_++;
+        if (!predeclared) {
+            declare_user_local(name.text, slot, name);
+            emit("push_null");
+            emit("new_cell");
+            emit("store_local " + std::to_string(slot));
+        }
         parse_lambda(name.text);
         emit("load_local " + std::to_string(slot));
         emit("store_cell");
+    }
+
+    // scan the current braced block for direct child `fn name(...)` declarations
+    // and create their cells up front. a function body is skipped by brace depth,
+    // so only declarations at this level are hoisted. this lets two local
+    // functions call each other and lets a body name one declared later.
+    void predeclare_local_functions() {
+        if (body_ == nullptr) {
+            return;
+        }
+        std::size_t at = pos_;
+        int depth = 0;
+        std::vector<std::string> names;
+        while (at < toks_.size()) {
+            const token& t = toks_[at];
+            if (t.kind == tk::end) {
+                break;
+            }
+            if (t.kind == tk::punct) {
+                if (t.text == "{") {
+                    ++depth;
+                    ++at;
+                    continue;
+                }
+                if (t.text == "}") {
+                    if (depth == 0) {
+                        break;
+                    }
+                    --depth;
+                    ++at;
+                    continue;
+                }
+            }
+            if (depth == 0 && t.kind == tk::ident && t.text == "fn" &&
+                at + 1 < toks_.size() && toks_[at + 1].kind == tk::ident) {
+                bool at_statement_start = at == pos_;
+                if (!at_statement_start && at > 0) {
+                    const token& before = toks_[at - 1];
+                    at_statement_start =
+                        before.kind == tk::punct &&
+                        (before.text == ";" || before.text == "}");
+                }
+                if (!at_statement_start) {
+                    ++at;
+                    continue;
+                }
+                const token& name = toks_[at + 1];
+                for (const auto& seen : names) {
+                    if (seen == name.text) {
+                        fail("duplicate local: " + name.text, name);
+                    }
+                }
+                names.push_back(name.text);
+                std::uint16_t slot = slot_count_++;
+                declare_user_local(name.text, slot, name);
+                emit("push_null");
+                emit("new_cell");
+                emit("store_local " + std::to_string(slot));
+                predeclared_slots_.insert(slot);
+                at += 2;
+                continue;
+            }
+            ++at;
+        }
+    }
+
+    bool declared_in_current_scope(const std::string& name) const {
+        if (scopes_.empty()) {
+            return false;
+        }
+        for (const auto& entry : scopes_.back()) {
+            if (entry.first == name) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // [a, b] = expr;  and  (a, b) = expr;  assign positions of a list or
@@ -2002,6 +2092,7 @@ private:
     void scoped_statement() {
         push_scope();
         if (accept("{")) {
+            predeclare_local_functions();
             while (!accept("}")) {
                 if (peek().kind == tk::end) {
                     fail("unterminated block", peek());
@@ -2360,6 +2451,7 @@ private:
         std::size_t saved_try = try_depth_;
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = std::move(boxed_slots_);
+        auto saved_predeclared = std::move(predeclared_slots_);
 
         outer_.push_back(
             outer_frame{&saved_locals, &saved_captures, &saved_capture_index});
@@ -2397,11 +2489,13 @@ private:
         expect("{");
         box_locals_ = body_contains_lambda();
         boxed_slots_.clear();
+        predeclared_slots_.clear();
         if (box_locals_) {
             for (std::uint16_t i = 1; i < arity_; ++i) {
                 box_parameter(i);
             }
         }
+        predeclare_local_functions();
         while (!accept("}")) {
             if (peek().kind == tk::end) {
                 fail("unterminated function literal", peek());
@@ -2432,6 +2526,7 @@ private:
         try_depth_ = saved_try;
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
+        predeclared_slots_ = std::move(saved_predeclared);
         body_ = saved_body;
 
         for (const auto& name : captured) {
@@ -2592,6 +2687,9 @@ private:
     // records which slot numbers hold cells.
     bool box_locals_ = false;
     std::unordered_set<std::uint16_t> boxed_slots_;
+    // cells created by the block pre-scan. local_function reuses them instead
+    // of creating a fresh binding, which keeps forward and mutual calls alive.
+    std::unordered_set<std::uint16_t> predeclared_slots_;
     std::string prefix_;
     std::vector<loop_scope> loops_;
     std::size_t try_depth_ = 0;

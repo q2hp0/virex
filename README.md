@@ -130,7 +130,8 @@ syntax notes:
   captures names from surrounding frames. `f(args)` calls a function value, and
   any expression that yields one can be called: `(fn (x) { return x; })(1)`
 - `fn name(a, b) { ... }` inside a function declares a named local closure; it
-  captures surrounding locals and may call itself
+  captures surrounding locals, may call itself, and may call other local
+  functions in the same block even when they are declared later
 - `type Name { field, ... }` declares a record; `Name(args)` constructs one with
   positional fields, `x.field` reads or writes a field, and `x.method(args)`
   calls a method declared as `fn Name.method(self, ...)`
@@ -451,11 +452,12 @@ rules:
   plain functions keep values directly in stack slots and stay on the fast path
 - `let f = fn (...) { ... };` may call `f` inside the literal. the compiler
   binds the cell before compiling the body, so direct local recursion works.
-  mutual recursion between two literals still needs top level functions
+  mutually recursive literals can use a forward `let` slot
 - `fn name(...) { ... }` inside a function is a named local closure. it is
   bound to its cell before the body compiles, so it may call itself, capture
-  outer locals, and be passed around like any other function value. mutual
-  recursion still needs top level functions or a forward `let` slot
+  outer locals, and be passed around like any other function value. named local
+  functions in one block are pre-scanned, so they may call each other or refer
+  to one declared later; the calls still run after the declarations execute
 - globals are not captured. a nested function reads and writes them directly
 - a `for` loop variable and a local declared inside a loop body get a fresh
   cell each iteration, so a closure made in one pass keeps that pass's value
@@ -946,7 +948,7 @@ slot and every pair.
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
 | `examples/records.vx` | record types, constructors, methods, chaining, nesting |
-| `examples/functions.vx` | closures, higher order calls, currying, function fields |
+| `examples/functions.vx` | closures, higher order calls, currying, local mutual recursion |
 | `examples/iteration.vx` | destructuring, indexed for-in, map pairs, loop cells |
 | `examples/match.vx` | match arms, multiple labels, default, break/continue |
 | `examples/membership.vx` | in over lists, strings, map keys, and loop conditions |
@@ -990,8 +992,9 @@ capture cells, independent counters, mutation through several frames, captured
 parameters and catch variables, per iteration loop closures, shared captured
 objects, function valued fields, method preference over fields, formatting, gc
 stress, argument errors, and a vxc roundtrip. local named functions are covered
-for recursion, captured parameters, shared cells, per pass loop cells, and gc
-stress. the iteration suite adds list, string, and record destructuring, captured
+for recursion, forward references, mutual recursion, captured parameters, shared
+cells, per pass loop cells, duplicate names, and gc stress. the iteration suite
+adds list, string, and record destructuring, captured
 destructured names, destructuring assignment and swaps, indexed list, string, and
 map loops, fresh per pass pair cells, gc stress, and bad destructuring. labelled
 loops cover named break and continue from nested loops, while and do while

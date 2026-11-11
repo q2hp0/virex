@@ -455,9 +455,42 @@ void test_lang_functions() {
         "fn main() { return make(2)(40); }", true),
         42, "local function closures survive gc stress");
 
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  fn early(n) { return later(n) + 1; }\n"
+        "  fn later(n) { return n * 2; }\n"
+        "  return early(5);\n"
+        "}\n"),
+        11, "a local function may refer to one declared later");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  fn even(n) { if (n == 0) { return true; } return odd(n - 1); }\n"
+        "  fn odd(n) { if (n == 0) { return false; } return even(n - 1); }\n"
+        "  return even(10) * 10 + odd(7);\n"
+        "}\n"), 11, "local functions can call each other");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let n = 3;\n"
+        "  fn add(x) { n += x; return n; }\n"
+        "  fn twice(x) { return add(x) + add(x); }\n"
+        "  return twice(2);\n"
+        "}\n"), 12, "mutually recursive local functions share cells");
+
+    require_eq(eval_int(
+        "fn main() {\n"
+        "  let fs = [];\n"
+        "  for (i in range(3)) {\n"
+        "    fn pair(n) { return n * 2; }\n"
+        "    push(fs, fn () { return pair(i); });\n"
+        "  }\n"
+        "  return fs[0]() + fs[1]() * 10 + fs[2]() * 100;\n"
+        "}\n", true), 420, "hoisted local functions survive gc stress");
+
     require(compile_fails(
-                "fn main() { return helper(1); fn helper(x) { return x; } }"),
-            "a local function must be declared before use");
+                "fn main() { fn dup() { return 1; } fn dup() { return 2; } }"),
+            "a local function name is declared once per block");
     require(compile_fails(
                 "fn main() { { fn inner() { return 1; } } return inner(); }"),
             "a local function is scoped to its block");
