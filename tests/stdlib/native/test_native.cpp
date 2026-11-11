@@ -160,4 +160,41 @@ void test_native_stdlib() {
     r = run_source("fn main() { remove_file(" + quote(a) + "); return file_exists(" +
                    quote(a) + "); }");
     require_eq(r.result, 0, "remove_file deletes the file");
+
+    r = run_source(
+        "fn main() {\n"
+        "  print(format(\"{} + {} = {}\", 1, 2, 3));\n"
+        "  print(format(\"{1}{0}\", \"a\", \"b\"));\n"
+        "  print(format(\"{{x}} {} {}\", \"y\", [1, 2]));\n"
+        "  print(format(\"value {} real {}\", true, 2.5));\n"
+        "}\n");
+    require_str(r.out,
+                "1 + 2 = 3\nba\n{x} y [1, 2]\nvalue 1 real 2.5\n",
+                "format fills placeholders");
+
+    r = run_source(
+        "fn main() {\n"
+        "  print(int(sin(0)));\n"
+        "  print(int(cos(0)));\n"
+        "  print(int(exp(0)));\n"
+        "  print(int(log(1)));\n"
+        "  print(int(hypot(3, 4)));\n"
+        "  print(int(pi()));\n"
+        "  return int(atan2(0, 1)) * 100 + int(tan(0));\n"
+        "}\n");
+    require_str(r.out, "0\n1\n1\n0\n5\n3\n", "math natives return reals");
+    require_eq(r.result, 0, "math natives compose with int");
+
+    require(run_fails("fn main() { return format(\"{} {}\", 1); }"),
+            "format rejects a missing argument");
+    require(run_fails("fn main() { return format(\"{x}\", 1); }"),
+            "format rejects a bad placeholder");
+    require(run_fails("fn main() { return format(\"}\", 1); }"),
+            "format rejects a stray brace");
+    require(run_fails("fn main() { return format(\"{9}\", 1); }"),
+            "format rejects an out of range index");
+    require(run_fails("fn main() { return format(5); }"),
+            "format expects a string");
+    require(run_fails("fn main() { return sin(\"x\"); }"),
+            "math natives expect numbers");
 }

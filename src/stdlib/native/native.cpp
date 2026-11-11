@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -346,6 +347,105 @@ value n_range(native_context& ctx, const value* args, std::size_t argc) {
     return make_obj(list);
 }
 
+// format(fmt, ...) replaces {} with the next argument and {n} with a chosen
+// one. {{ and }} are literal braces. strings are inserted raw, other values use
+// the usual formatter, so text stays readable.
+value n_format(native_context& ctx, const value* args, std::size_t argc) {
+    std::string fmt = want_string(ctx, args[0], "format");
+    std::string out;
+    std::size_t next = 1;
+    for (std::size_t i = 0; i < fmt.size();) {
+        char c = fmt[i];
+        if (c == '{') {
+            if (i + 1 < fmt.size() && fmt[i + 1] == '{') {
+                out += '{';
+                i += 2;
+                continue;
+            }
+            std::size_t close = fmt.find('}', i + 1);
+            if (close == std::string::npos) {
+                throw vm_error("format: missing }", ctx.pc);
+            }
+            std::string inside = fmt.substr(i + 1, close - i - 1);
+            std::size_t index = 0;
+            if (inside.empty()) {
+                index = next++;
+            } else {
+                for (char digit : inside) {
+                    if (digit < '0' || digit > '9') {
+                        throw vm_error("format: bad placeholder", ctx.pc);
+                    }
+                    index = index * 10 + static_cast<std::size_t>(digit - '0');
+                    if (index > 1000000) {
+                        throw vm_error("format: bad placeholder", ctx.pc);
+                    }
+                }
+                // explicit indexes count values after the format string
+                ++index;
+            }
+            if (index >= argc) {
+                throw vm_error("format: argument index out of range", ctx.pc);
+            }
+            out += text_of(args[index], ctx.h, ctx.pc);
+            i = close + 1;
+            continue;
+        }
+        if (c == '}') {
+            if (i + 1 < fmt.size() && fmt[i + 1] == '}') {
+                out += '}';
+                i += 2;
+                continue;
+            }
+            throw vm_error("format: stray }", ctx.pc);
+        }
+        out += c;
+        ++i;
+    }
+    return make_text(ctx, out);
+}
+
+value unary_math(native_context& ctx, value v, double (*fn)(double),
+                 const char* name) {
+    double x = real_of_value(v, ctx.h, ctx.pc, name);
+    return make_real_value(ctx.h, fn(x));
+}
+
+value n_sin(native_context& ctx, const value* args, std::size_t) {
+    return unary_math(ctx, args[0], std::sin, "sin");
+}
+
+value n_cos(native_context& ctx, const value* args, std::size_t) {
+    return unary_math(ctx, args[0], std::cos, "cos");
+}
+
+value n_tan(native_context& ctx, const value* args, std::size_t) {
+    return unary_math(ctx, args[0], std::tan, "tan");
+}
+
+value n_log(native_context& ctx, const value* args, std::size_t) {
+    return unary_math(ctx, args[0], std::log, "log");
+}
+
+value n_exp(native_context& ctx, const value* args, std::size_t) {
+    return unary_math(ctx, args[0], std::exp, "exp");
+}
+
+value n_atan2(native_context& ctx, const value* args, std::size_t) {
+    double y = real_of_value(args[0], ctx.h, ctx.pc, "atan2");
+    double x = real_of_value(args[1], ctx.h, ctx.pc, "atan2");
+    return make_real_value(ctx.h, std::atan2(y, x));
+}
+
+value n_hypot(native_context& ctx, const value* args, std::size_t) {
+    double x = real_of_value(args[0], ctx.h, ctx.pc, "hypot");
+    double y = real_of_value(args[1], ctx.h, ctx.pc, "hypot");
+    return make_real_value(ctx.h, std::hypot(x, y));
+}
+
+value n_pi(native_context& ctx, const value*, std::size_t) {
+    return make_real_value(ctx.h, 3.14159265358979323846);
+}
+
 const native_entry table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
@@ -367,6 +467,15 @@ const native_entry table[] = {
     {"reverse", 1, n_reverse},
     {"index_of", 2, n_index_of},
     {"range", 2, n_range, 1, 3},
+    {"format", 1, n_format, 1, 16},
+    {"sin", 1, n_sin},
+    {"cos", 1, n_cos},
+    {"tan", 1, n_tan},
+    {"atan2", 2, n_atan2},
+    {"log", 1, n_log},
+    {"exp", 1, n_exp},
+    {"hypot", 2, n_hypot},
+    {"pi", 0, n_pi},
 };
 
 constexpr std::size_t table_size = sizeof(table) / sizeof(table[0]);

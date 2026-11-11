@@ -9,6 +9,8 @@ fn main() {
     print(find(s, "jit"));
     print(slice(s, 0, 5));
     print(int("42") + 1);
+    print(format("{} has {} bytes", s, len(s)));
+    print(format("{1} {0}", "world", "hello"));
 
     return len(s);
 }

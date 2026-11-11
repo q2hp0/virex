@@ -207,6 +207,12 @@ builtins:
 | `pow(base, exp)` | real exponentiation |
 | `min(a, b)` / `max(a, b)` | smaller or larger numeric value |
 | `floor(x)` / `ceil(x)` / `round(x)` | nearest integer, returned as an int |
+| `sin(x)` / `cos(x)` / `tan(x)` | trigonometric functions, real results |
+| `atan2(y, x)` | angle of a vector, real result |
+| `log(x)` / `exp(x)` | natural logarithm and exponential |
+| `hypot(x, y)` | euclidean length |
+| `pi()` | the constant pi as a real |
+| `format(fmt, ...)` | fill `{}` and `{n}` placeholders |
 | `slice(x, start, end)` | substring or list copy, end exclusive |
 | `find(s, needle)` | byte index or -1 |
 | `range(end)` / `range(start, end)` / `range(start, end, step)` | new list from a half open integer range |
@@ -249,6 +255,15 @@ for (i in range(len(xs))) {
     println(xs[i]);
 }
 let middle = slice(xs, 1, len(xs) - 1);
+```
+
+`format` fills a template left to right. `{}` takes the next argument and `{n}`
+takes a specific one, counting from zero after the format string. `{{` and `}}`
+are literal braces. strings are inserted raw and other values use the usual
+formatter.
+
+```virex
+println(format("{} scored {}/{}", name, score, total));
 ```
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
@@ -973,8 +988,8 @@ collection suite covers one, two, and three argument ranges, positive and
 negative steps, empty and large bounds, oversized range rejection, range as a
 first class value, list slice copies, string slices, gc stress, and argument
 errors. the native suite exercises file io, directory listing, split/join/sort/reverse,
-`index_of`, environment variables, program arguments, clocks, `exit`, and error
-paths. the allocator growth suite checks that a reserved arena commits more pages
+`index_of`, environment variables, program arguments, clocks, `exit`, `format`
+placeholders and escapes, math natives, and error paths. the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
 the differential fuzz test generates deterministic random loop programs and runs

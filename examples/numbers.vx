@@ -18,6 +18,9 @@ fn main() {
     print("floor: " + str(floor(x)));
     print("ceil: " + str(ceil(x)));
     print("round: " + str(round(x)));
+    print("hypot: " + str(hypot(3.0, 4.0)));
+    print(format("sin(pi / 2) = {}", sin(pi() / 2.0)));
+    print(format("exp(0) = {}, log(1) = {}", exp(0), log(1)));
 
     var m = map();
     set(m, 1, "one");
