@@ -1,16 +1,16 @@
 #include "test_harness.h"
 
 #include "bytecode/assembler.h"
+#include "bytecode/disassembler.h"
+#include "common/checksum.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
 
 #include <cstdint>
-// expected tbh
 #include <cstdio>
 #include <string>
 #include <vector>
 
-// gc goes brrr
 namespace {
 
 void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
@@ -19,7 +19,6 @@ void put_u32(std::vector<std::uint8_t>& b, std::uint32_t v) {
     }
 }
 
-// this comment is for future me
 void put_str(std::vector<std::uint8_t>& b, const std::string& s) {
     put_u32(b, static_cast<std::uint32_t>(s.size()));
     b.insert(b.end(), s.begin(), s.end());
@@ -37,8 +36,9 @@ void test_format() {
     m.strings = {"alpha", "beta", ""};
     m.functions.push_back(vxc_function{"main", 0, 2, 2, 0, 5, 8});
     m.functions.push_back(vxc_function{"helper", 2, 1, 3, 5, 9, 6});
-    m.lines.push_back(line_info{0, 1});
-    m.lines.push_back(line_info{5, 2});
+    m.lines.push_back(line_info{0, 1, 0});
+    m.lines.push_back(line_info{5, 2, 1});
+    m.files = {"main.vx", "lib/util.vx"};
     m.members = {"x", "y", "sum"};
     struct_info point;
     point.name = "Point";
@@ -52,7 +52,7 @@ void test_format() {
 
     vxc_module back;
     require(decode_vxc(bytes.data(), bytes.size(), back), "decode in memory");
-    require_eq(back.version, 4, "version is 4");
+    require_eq(back.version, 5, "version is 5");
     require_str(back.name, "format_mod", "name round trip");
     require_eq(static_cast<std::int64_t>(back.code.size()), 5, "code size");
     require_eq(back.code[3], 0x40, "code byte");
@@ -70,6 +70,9 @@ void test_format() {
     require_eq(back.lines[0].offset, 0, "first line offset");
     require_eq(back.lines[0].line, 1, "first line number");
     require_eq(back.lines[1].line, 2, "second line number");
+    require_eq(back.lines[1].file, 1, "second line keeps its file id");
+    require_eq(static_cast<std::int64_t>(back.files.size()), 2, "file count");
+    require_str(back.files[1], "lib/util.vx", "file name round trip");
     require_eq(static_cast<std::int64_t>(back.members.size()), 3, "member count");
     require_str(back.members[2], "sum", "member name");
     require_eq(static_cast<std::int64_t>(back.structs.size()), 1, "struct count");
@@ -132,6 +135,32 @@ void test_format() {
     require_eq(static_cast<std::int64_t>(old.strings.size()), 2, "v1 strings");
     require_str(old.name, "legacy", "v1 name");
 
+    // version 4 line entries have no file column, and decoding them must not
+    // invent one
+    std::vector<std::uint8_t> v4;
+    v4.insert(v4.end(), {'v', 'x', 'c', '0'});
+    v4.push_back(4);
+    put_u32(v4, 2);
+    v4.push_back(0xAA);
+    v4.push_back(0xBB);
+    put_u32(v4, 0);
+    put_u32(v4, 0);
+    put_u32(v4, 1);
+    put_u32(v4, 0);
+    put_u32(v4, 7);
+    put_u32(v4, 0);
+    put_u32(v4, 0);
+    put_u32(v4, 0);
+    put_str(v4, "old4");
+
+    vxc_module old4;
+    require(decode_vxc(v4.data(), v4.size(), old4), "version 4 decodes");
+    require_eq(old4.version, 4, "version 4 marker");
+    require_eq(static_cast<std::int64_t>(old4.files.size()), 0,
+               "version 4 has no file table");
+    require_eq(old4.lines[0].line, 7, "version 4 line survives");
+    require_eq(old4.lines[0].file, 0, "version 4 line has no file");
+
     // encoder bridge, program metadata must survive the trip
     program p = assemble(
         ".globals 2\n"
@@ -163,4 +192,53 @@ void test_format() {
     require_str(rt.functions[0].name, "main", "decoded function entry");
     require_eq(rt.functions[0].max_stack == p.functions[0].max_stack ? 1 : 0,
                1, "decoded max stack");
+
+    // a .file directive names the source a later .line belongs to, and the
+    // disassembler has to put it back where the assembler can read it
+    program multi = assemble(
+        ".name \"multi\"\n"
+        ".function main 0 0\n"
+        ".file \"main.vx\"\n"
+        ".line 3\n"
+        "  push 1\n"
+        ".file \"lib/util.vx\"\n"
+        ".line 9\n"
+        "  pop\n"
+        "  ret\n",
+        "multi");
+    require_eq(static_cast<std::int64_t>(multi.files.size()), 2, "two files");
+    require_str(multi.files[1], "lib/util.vx", "second file name");
+    require_eq(static_cast<std::int64_t>(multi.lines.size()), 2, "two line entries");
+    require_eq(multi.lines[0].file, 0, "first line file");
+    require_eq(multi.lines[1].file, 1, "second line file");
+
+    std::string dump = disassemble(multi, disasm_style::assembly);
+    require(dump.find(".file \"lib/util.vx\"") != std::string::npos,
+            "assembly dump carries the file name");
+    program multi_round = assemble(dump, "multi");
+    require_eq(static_cast<std::int64_t>(multi_round.files.size()), 2,
+               "file table survives a round trip");
+    require_str(multi_round.files[1], "lib/util.vx", "round trip file name");
+    require_eq(multi_round.lines[1].file, 1, "round trip file id");
+
+    // a checkout path is not part of the program, so the same module encoded
+    // from two directories must land on one canonical byte string
+    vxc_module relocated = enc;
+    relocated.name = "somewhere/else/enc_prog";
+    std::vector<std::uint8_t> image_a = encode_vxc(enc);
+    std::vector<std::uint8_t> image_b = encode_vxc(relocated);
+    require(image_a == image_b, "artifact bytes ignore the build directory");
+
+    vxc_module canonical;
+    require(decode_vxc(image_b.data(), image_b.size(), canonical),
+            "canonical image decodes");
+    require_str(canonical.name, "enc_prog", "canonical name keeps the basename");
+    require_str(sha256_hex(image_a.data(), image_a.size()),
+                sha256_hex(image_b.data(), image_b.size()),
+                "canonical images seal to one digest");
+
+    p.name = "somewhere/else/enc_prog";
+    std::string plain = disassemble(p, disasm_style::assembly);
+    require(plain.find(".name \"enc_prog\"") != std::string::npos,
+            "assembly dump carries the basename too");
 }

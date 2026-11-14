@@ -15,7 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
-// segfault speedrun
 #include <vector>
 
 namespace virex {
@@ -36,9 +35,12 @@ struct item {
     std::uint32_t offset = 0;
     std::size_t line = 0;
     std::size_t src_line = 0;
+    std::uint32_t src_file = 0;
     std::string text;
 };
 
+// leading and trailing whitespace is stripped here so every later split can
+// assume the first character is real
 std::string trim(const std::string& s) {
     std::size_t a = 0;
     while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) {
@@ -51,6 +53,8 @@ std::string trim(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+// the quoted flag keeps a semicolon inside a string from starting a comment,
+// which happens more often than you would hope
 std::string strip_comment(const std::string& s) {
     bool quoted = false;
     bool escape = false;
@@ -75,6 +79,7 @@ std::string strip_comment(const std::string& s) {
     return s;
 }
 
+// a quoted token keeps its spaces, so this cannot be a plain stream extraction
 std::vector<std::string> split_words(const std::string& s, std::size_t line) {
     std::vector<std::string> out;
     std::size_t i = 0;
@@ -112,6 +117,8 @@ std::vector<std::string> split_words(const std::string& s, std::size_t line) {
     return out;
 }
 
+// base zero lets the same literal be decimal, hex or octal, and trailing junk
+// is refused on purpose
 std::uint64_t parse_u64(const std::string& s, std::size_t line) {
     if (s.empty() || s[0] == '-') {
         throw asm_error("expected unsigned number", line);
@@ -141,6 +148,8 @@ std::int64_t parse_i64(const std::string& s, std::size_t line) {
     }
 }
 
+// reals are stored as raw bits because every immediate field in the encoding
+// is eight bytes wide
 std::uint64_t parse_real_bits(const std::string& s, std::size_t line) {
     char* stop = nullptr;
     double d = std::strtod(s.c_str(), &stop);
@@ -152,7 +161,7 @@ std::uint64_t parse_real_bits(const std::string& s, std::size_t line) {
     return bits;
 }
 
-// i regret everything
+// dont edit its work
 std::uint16_t parse_u16(const std::string& s, std::size_t line) {
     std::uint64_t v = parse_u64(s, line);
     if (v > std::numeric_limits<std::uint16_t>::max()) {
@@ -170,7 +179,6 @@ std::uint32_t parse_u32(const std::string& s, std::size_t line) {
     return static_cast<std::uint32_t>(v);
 }
 
-// pls work
 int hex_digit(char c) {
     if (c >= '0' && c <= '9') {
         return c - '0';
@@ -255,6 +263,11 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(2);
         in.code = op::push_real;
         in.num = parse_real_bits(w[1], line);
+    } else if (m == "push_real_bits") {
+        // exact bits, including nan and inf, which strtod refuses
+        strict(2);
+        in.code = op::push_real;
+        in.num = parse_u64(w[1], line);
     } else if (m == "pop") {
         strict(1);
         in.code = op::pop;
@@ -441,7 +454,8 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
     return in;
 }
 
-// no clue tbh
+// the width of each operand lives here rather than in the encoder, so the
+// offset counting pass and the writing pass cannot disagree
 std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     switch (in.code) {
     case op::push_int: return 9;
@@ -483,6 +497,8 @@ void put_u16(std::vector<std::uint8_t>& code, std::uint32_t at, std::uint16_t v)
     code[at + 1] = static_cast<std::uint8_t>((v >> 8) & 0xff);
 }
 
+// bytes go out least significant first, which is fine until somebody builds
+// this on a big endian machine
 void put_u32(std::vector<std::uint8_t>& code, std::uint32_t at, std::uint32_t v) {
     for (int i = 0; i < 4; ++i) {
         code[at + static_cast<std::uint32_t>(i)] =
@@ -497,6 +513,9 @@ void put_u64(std::vector<std::uint8_t>& code, std::uint32_t at, std::uint64_t v)
     }
 }
 
+// labels were resolved to absolute offsets during the first walk, so this pass
+// only writes numbers into a buffer that is already the right size
+// pls dont break
 void encode_instruction(std::vector<std::uint8_t>& code,
                         std::uint32_t at,
                         const instruction_text& in,
@@ -628,7 +647,10 @@ void encode_instruction(std::vector<std::uint8_t>& code,
 
 }
 
-program assemble(const std::string& source, const std::string& source_name) {
+// null seed means a plain assembly from scratch. a seed is the program being
+// patched: its code, tables and symbol names stay, and new code lands after it
+program assemble_impl(const std::string& source, const std::string& source_name,
+                      const program* seed) {
     std::vector<item> items;
     std::unordered_map<std::string, std::uint32_t> labels;
     std::unordered_map<std::string, std::uint16_t> funcs;
@@ -645,6 +667,27 @@ program assemble(const std::string& source, const std::string& source_name) {
     };
     std::vector<pending_method> pending_methods;
 
+    // the patch has to resolve every name the target already knows, or a call
+    // to a function it does not touch becomes an unknown symbol
+    if (seed != nullptr) {
+        functions = seed->functions;
+        structs = seed->structs;
+        members = seed->members;
+        for (std::size_t i = 0; i < functions.size(); ++i) {
+            funcs[functions[i].name] = static_cast<std::uint16_t>(i);
+            labels[functions[i].name] = functions[i].entry;
+        }
+        for (std::size_t i = 0; i < structs.size(); ++i) {
+            struct_ids[structs[i].name] = static_cast<std::uint16_t>(i);
+        }
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            member_ids[members[i]] = static_cast<std::uint16_t>(i);
+        }
+    }
+    // a name may be redefined once by this patch, but never twice
+    std::unordered_map<std::string, bool> defined_here;
+    std::unordered_map<std::string, bool> declared_labels;
+
     auto add_member = [&](const std::string& name, std::size_t line) {
         auto it = member_ids.find(name);
         if (it != member_ids.end()) {
@@ -658,12 +701,25 @@ program assemble(const std::string& source, const std::string& source_name) {
         member_ids[name] = id;
         return id;
     };
-    std::uint32_t code_size = 0;
+    std::uint32_t code_size =
+        seed != nullptr ? static_cast<std::uint32_t>(seed->code.size()) : 0;
     std::int32_t current = -1;
-    std::uint32_t global_count = 0;
+    std::uint32_t global_count = seed != nullptr ? seed->global_count : 0;
     std::uint32_t source_line = 0;
+    std::vector<std::string> files = seed != nullptr ? seed->files
+                                                     : std::vector<std::string>{};
+    std::uint32_t source_file = 0;
+    auto intern_file = [&](const std::string& path) {
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            if (files[i] == path) {
+                return static_cast<std::uint32_t>(i);
+            }
+        }
+        files.push_back(path);
+        return static_cast<std::uint32_t>(files.size() - 1);
+    };
     bool saw_globals = false;
-    std::string program_name = source_name;
+    std::string program_name = seed != nullptr ? seed->name : source_name;
 
     std::istringstream input(source);
     std::string raw;
@@ -684,7 +740,10 @@ program assemble(const std::string& source, const std::string& source_name) {
                 if (saw_globals) {
                     throw asm_error("duplicate .globals", line);
                 }
-                global_count = parse_u32(w[1], line);
+                // a patch can ask for more globals but not fewer: the target's
+                // existing instructions still address the old slots
+                std::uint32_t declared = parse_u32(w[1], line);
+                global_count = std::max(global_count, declared);
                 saw_globals = true;
             } else if (w[0] == ".name") {
                 if (w.size() != 2) {
@@ -696,6 +755,11 @@ program assemble(const std::string& source, const std::string& source_name) {
                     throw asm_error(".line takes one number", line);
                 }
                 source_line = parse_u32(w[1], line);
+            } else if (w[0] == ".file") {
+                if (w.size() != 2) {
+                    throw asm_error(".file takes one string", line);
+                }
+                source_file = intern_file(parse_string(w[1], line));
             } else if (w[0] == ".struct") {
                 if (w.size() < 3) {
                     throw asm_error(".struct name field_count fields...", line);
@@ -745,16 +809,15 @@ program assemble(const std::string& source, const std::string& source_name) {
             } else if (w[0] == ".function") {
                 if (w.size() != 4) {
                     throw asm_error(".function name arity locals", line);
-                }                if (current >= 0) {
+                }
+                if (current >= 0) {
                     functions[static_cast<std::size_t>(current)].end = code_size;
                 }
                 std::string name = w[1];
-                if (funcs.count(name) != 0) {
+                if (defined_here.count(name) != 0) {
                     throw asm_error("duplicate function: " + name, line);
                 }
-                if (labels.count(name) != 0) {
-                    throw asm_error("function clashes with label: " + name, line);
-                }
+                defined_here[name] = true;
                 std::uint16_t arity = parse_u16(w[2], line);
                 std::uint16_t locals = parse_u16(w[3], line);
                 std::uint32_t slots = static_cast<std::uint32_t>(arity) + locals;
@@ -768,10 +831,26 @@ program assemble(const std::string& source, const std::string& source_name) {
                 f.slots = static_cast<std::uint16_t>(slots);
                 f.entry = code_size;
                 f.end = code_size;
-                funcs[name] = static_cast<std::uint16_t>(functions.size());
-                labels[name] = code_size;
-                functions.push_back(f);
-                current = static_cast<std::int32_t>(functions.size() - 1);
+
+                auto existing = funcs.find(name);
+                if (existing != funcs.end()) {
+                    // the old index survives, otherwise every call already
+                    // encoded in the target keeps calling the old body
+                    labels[name] = code_size;
+                    functions[existing->second] = f;
+                    current = existing->second;
+                } else {
+                    // a function name also becomes a label, so the two tables
+                    // have to stay disjoint
+                    if (declared_labels.count(name) != 0) {
+                        throw asm_error("function clashes with label: " + name,
+                                        line);
+                    }
+                    labels[name] = code_size;
+                    funcs[name] = static_cast<std::uint16_t>(functions.size());
+                    functions.push_back(f);
+                    current = static_cast<std::int32_t>(functions.size() - 1);
+                }
             } else if (w[0] == ".end") {
                 if (w.size() != 1) {
                     throw asm_error(".end takes no operands", line);
@@ -787,6 +866,7 @@ program assemble(const std::string& source, const std::string& source_name) {
             continue;
         }
 
+        // a bare label records the current offset and emits no bytes at all
         if (text.back() == ':') {
             std::string name = trim(text.substr(0, text.size() - 1));
             if (name.empty()) {
@@ -795,6 +875,7 @@ program assemble(const std::string& source, const std::string& source_name) {
             if (labels.count(name) != 0) {
                 throw asm_error("duplicate label: " + name, line);
             }
+            declared_labels[name] = true;
             labels[name] = code_size;
             continue;
         }
@@ -807,7 +888,7 @@ program assemble(const std::string& source, const std::string& source_name) {
         if (code_size > std::numeric_limits<std::uint32_t>::max() - n) {
             throw asm_error("program is too large", line);
         }
-        items.push_back(item{code_size, line, source_line, text});
+        items.push_back(item{code_size, line, source_line, source_file, text});
         code_size += n;
     }
 
@@ -821,16 +902,22 @@ program assemble(const std::string& source, const std::string& source_name) {
         throw asm_error("entry function must take no arguments", 0);
     }
 
+    // field_index is indexed by member id, so a field lookup is one array read
+    // instead of a string comparison. a patch can add members, so every struct
+    // grows an index row; seeded structs keep their method bindings while the
+    // ones declared here start empty
     for (auto& info : structs) {
-        info.field_index.assign(members.size(),
+        info.field_index.resize(members.size(),
                                 std::numeric_limits<std::uint16_t>::max());
-        info.method_index.assign(members.size(),
+        info.method_index.resize(members.size(),
                                  std::numeric_limits<std::uint16_t>::max());
         for (std::size_t i = 0; i < info.fields.size(); ++i) {
             info.field_index[member_ids.at(info.fields[i])] =
                 static_cast<std::uint16_t>(i);
         }
     }
+    // methods wait here until every function is known, because .method is
+    // allowed to appear before the body it names
     for (const auto& m : pending_methods) {
         auto fn = funcs.find(m.fn);
         if (fn == funcs.end()) {
@@ -850,19 +937,33 @@ program assemble(const std::string& source, const std::string& source_name) {
     p.functions = std::move(functions);
     p.structs = std::move(structs);
     p.members = std::move(members);
+    p.files = std::move(files);
     p.code.resize(code_size);
+    if (seed != nullptr) {
+        // the old body becomes unreachable but stays in place; offsets in the
+        // target keep their meaning, and the verifier is happy to walk dead
+        // instructions it can decode
+        std::copy(seed->code.begin(), seed->code.end(), p.code.begin());
+        p.lines = seed->lines;
+    }
 
-    // keep only the offsets where the source line actually changes
-    std::uint32_t last_line = 0;
+    // keep only the offsets where the source location actually changes
+    std::uint32_t last_line = p.lines.empty() ? 0 : p.lines.back().line;
+    std::uint32_t last_file = p.lines.empty() ? 0 : p.lines.back().file;
     for (const auto& it : items) {
-        if (it.src_line == 0 || it.src_line == last_line) {
+        if (it.src_line == 0 ||
+            (it.src_line == last_line && it.src_file == last_file)) {
             continue;
         }
-        p.lines.push_back(line_info{it.offset, static_cast<std::uint32_t>(it.src_line)});
+        p.lines.push_back(line_info{it.offset,
+                                    static_cast<std::uint32_t>(it.src_line),
+                                    it.src_file});
         last_line = static_cast<std::uint32_t>(it.src_line);
+        last_file = it.src_file;
     }
 
     for (const auto& it : items) {
+        // offsets and labels are already settled; this pass just writes the bytes
         instruction_text in = parse_instruction(it.text, it.line);
         encode_instruction(p.code, it.offset, in, labels, funcs, struct_ids,
                            p.structs, member_ids, it.line);
@@ -870,6 +971,13 @@ program assemble(const std::string& source, const std::string& source_name) {
     return p;
 }
 
+program assemble(const std::string& source, const std::string& source_name) {
+    return assemble_impl(source, source_name, nullptr);
 }
 
-// pls dont break
+program assemble_patch(const std::string& source, const program& target,
+                       const std::string& source_name) {
+    return assemble_impl(source, source_name, &target);
+}
+
+}

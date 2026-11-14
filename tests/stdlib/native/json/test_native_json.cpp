@@ -1,6 +1,5 @@
 #include "test_harness.h"
 
-// kinda works
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
@@ -22,7 +21,6 @@ std::string eval_output(const std::string& src) {
     m.run();
     return out.str();
 }
-// how
 
 std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     virex::program p = virex::compile_language(src, "jsontest");
@@ -37,7 +35,6 @@ std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     return virex::int_of(v);
 }
 
-// this is load bearing probably
 bool run_fails(const std::string& src) {
     try {
         (void)eval_int(src);
@@ -46,7 +43,6 @@ bool run_fails(const std::string& src) {
     }
     return false;
 }
-// ok
 
 std::string quote(const std::string& text) {
     std::string out = "\"";

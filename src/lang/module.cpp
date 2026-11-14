@@ -1,4 +1,3 @@
-// somehow
 #include "lang/module.h"
 
 #include "common/error.h"
@@ -47,7 +46,13 @@ fs::path real_path(const fs::path& path) {
     }
     return result;
 }
-// tbh tho
+// who write thats shit ?
+
+// ok now its nice but could cache the resolved path instead of calling real_path twice,
+// also make sure two different paths pointing to the same file don't
+// end up loading it twice. might be worth checking how failed loads
+// are handled too, because cleaning up half-loaded modules later is
+// probably not something anyone wants to deal with.
 
 struct loader {
     module_options options;
@@ -105,6 +110,9 @@ struct loader {
         if (m.state == 2) {
             return;
         }
+        // An active visit is a cycle, not a reason to recurse with more confidence.
+        // state 1 means this file is already being visited. seeing it again means a cycle, not deja vu.
+        // build the chain so the error tells us who dragged everyone into this.
         if (m.state == 1) {
             std::string chain;
             for (const auto& item : stack) {
@@ -126,6 +134,8 @@ struct loader {
         }
         stack.pop_back();
         modules[id].state = 2;
+        // every dependency has finished before this module gets added. that is the whole trick.
+        // compile them in this order and global initializers have a fighting chance.
         order.push_back(id);
     }
 
@@ -141,7 +151,10 @@ struct loader {
         units.reserve(order.size());
 
         std::size_t entry_id = intern(entry);
+        const fs::path entry_dir = entry.parent_path();
 
+        // Dependencies arrive first, so imported names have a real place to point.
+        // dependencies first, importer after. compiling in random order would be a fun little disaster.
         for (std::size_t id : order) {
             fs::path module_path = modules[id].path;
             std::string source = modules[id].source;
@@ -150,7 +163,14 @@ struct loader {
             module_compile_context context;
             context.module_name = module_path.filename().string();
             context.prefix = "m" + std::to_string(id);
-            context.source_name = module_path.string();
+            // file names stay relative to the entry directory. an absolute
+            // checkout path in the line table would make the same tree hash
+            // differently on every machine
+            fs::path relative = module_path.lexically_relative(entry_dir);
+            if (relative.empty() || relative == ".") {
+                relative = module_path.filename();
+            }
+            context.source_name = relative.generic_string();
             context.global_base = global_base;
             context.require_main = (id == entry_id);
 
@@ -210,7 +230,6 @@ struct loader {
 
 } // namespace
 
-// highkey cursed
 program compile_module_file(const std::string& entry_path,
                             const module_options& options) {
     loader l;

@@ -2,7 +2,6 @@
 
 #include "bytecode/opcode.h"
 
-// honestly idk
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -27,6 +26,7 @@ void profiler::build(const program& p) {
     while (pc < p.code.size()) {
         instruction in = decode(p.code.data(), p.code.size(), pc);
         if (has_target(in.code)) {
+            // every branch target and the instruction after it become leaders, so blocks split at each jump
             if (in.target < leader.size()) {
                 leader[in.target] = 1;
             }
@@ -63,7 +63,6 @@ void profiler::build(const program& p) {
     }
 }
 
-// blame past me
 void profiler::reset_hits() {
     for (auto& b : blocks_) {
         b.hits = 0;
@@ -74,8 +73,8 @@ bool profiler::is_leader(std::uint32_t pc) const {
     return pc < map_.size() && map_[pc] >= 0;
 }
 
-// ngl no clue
 int profiler::block_at(std::uint32_t pc) const {
+    // a pc that is not a block leader reports minus one and quietly skips the profiler
     if (pc >= map_.size()) {
         return -1;
     }

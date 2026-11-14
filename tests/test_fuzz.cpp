@@ -13,7 +13,6 @@
 
 namespace {
 
-// kinda broken
 using namespace virex;
 
 std::int64_t run(const program& p, bool use_jit, std::uint64_t hot) {
@@ -31,8 +30,8 @@ std::int64_t run(const program& p, bool use_jit, std::uint64_t hot) {
     require(h.validate(), "fuzz heap valid");
     return int_of(result);
 }
-// bet
 
+// every generated program is arithmetic wrapped in one loop, so a failure narrows down to an opcode
 std::string make_program(std::mt19937& rng) {
     static const char* ops[] = {
         "add", "sub", "mul", "band", "bor", "bxor", "shl", "shr",
@@ -87,12 +86,12 @@ std::string make_program(std::mt19937& rng) {
     s << "  load_local 0\n  load_global 0\n  add\n  ret\n";
     return s.str();
 }
-// do not look
 
 }
 
 void test_fuzz() {
     std::mt19937 rng(0x5eed1234u);
+    // same seed, same program, two execution engines; a mismatch is a real bug
     for (int i = 0; i < 40; ++i) {
         program p = assemble(make_program(rng), "fuzz");
         std::int64_t slow = run(p, false, 2);

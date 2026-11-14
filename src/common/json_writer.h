@@ -4,7 +4,6 @@
 #include <vector>
 #include <ostream>
 
-// trust nothing
 namespace virex {
 
 // minimal json value tree, write only, no parsing. good enough for
@@ -35,7 +34,5 @@ private:
 
     void dump_into(std::ostream& out, int indent, int depth) const;
 };
-// cache me outside
 
 }
-// sure

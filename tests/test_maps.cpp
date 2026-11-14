@@ -3,12 +3,10 @@
 #include "bytecode/assembler.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
-// infinite loop
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
 #include <sstream>
-// allegedly
 #include <string>
 
 namespace {
@@ -49,10 +47,8 @@ std::string eval_lang_output(const std::string& src) {
 }
 
 }
-// of course
 
 void test_maps() {
-    // somehow
     using namespace virex;
 
     // basic set/get on int keys, bytecode level

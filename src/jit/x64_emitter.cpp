@@ -12,7 +12,8 @@ std::uint8_t raw(reg r) {
 }
 
 }
-
+// this part very complex
+// so dont edit if you broke it  you should fix it
 void x64_emitter::emit_u8(std::uint8_t v) {
     code_.push_back(v);
 }
@@ -28,7 +29,6 @@ void x64_emitter::emit_u64(std::uint64_t v) {
         code_.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
     }
 }
-// rn it works
 
 void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     std::uint8_t v = 0x40;
@@ -36,6 +36,8 @@ void x64_emitter::rex(bool w, reg r, reg x, reg b) {
     if ((raw(r) >> 3) & 1) v |= 0x04;
     if ((raw(x) >> 3) & 1) v |= 0x02;
     if ((raw(b) >> 3) & 1) v |= 0x01;
+    // the bare 0x40 prefix does nothing, so it is dropped instead of emitted for
+    // every instruction that stays inside the low eight registers
     if (v != 0x40) {
         emit_u8(v);
     }
@@ -53,6 +55,8 @@ void x64_emitter::sib(std::uint8_t scale, std::uint8_t index, std::uint8_t base)
 
 void x64_emitter::mem_modrm(reg r, reg base, std::int32_t disp) {
     std::uint8_t b = raw(base);
+    // a base of rsp or r12 needs a sib byte just to say no index, because rm 100
+    // is how x86 spells that particular special case
     if ((b & 7) == 4) {
         modrm(2, raw(r), 4);
         sib(0, 4, 4);
@@ -63,6 +67,8 @@ void x64_emitter::mem_modrm(reg r, reg base, std::int32_t disp) {
 }
 
 void x64_emitter::mov_imm64(reg dst, std::uint64_t v) {
+    // a full sixty four bit immediate costs ten bytes, which is why the thirty
+    // two bit form exists and gets used everywhere it fits
     rex(true, reg::rax, reg::rax, dst);
     emit_u8(static_cast<std::uint8_t>(0xB8 + (raw(dst) & 7)));
     emit_u64(v);
@@ -80,7 +86,6 @@ void x64_emitter::mov_reg_reg(reg dst, reg src) {
     modrm(3, raw(src), raw(dst));
 }
 
-// bounds check? no
 void x64_emitter::mov_reg32_reg32(reg dst, reg src) {
     rex(false, src, reg::rax, dst);
     emit_u8(0x89);
@@ -95,6 +100,14 @@ void x64_emitter::mov_reg_mem(reg dst, reg base, std::int32_t disp) {
 
 void x64_emitter::mov_mem_reg(reg base, std::int32_t disp, reg src) {
     rex(true, src, reg::rax, base);
+    emit_u8(0x89);
+    mem_modrm(src, base, disp);
+}
+
+void x64_emitter::mov_mem_reg32(reg base, std::int32_t disp, reg src) {
+    // a four byte store, used for the small jit state fields that sit next to
+    // each other and would otherwise be trampled by an eight byte write
+    rex(false, src, reg::rax, base);
     emit_u8(0x89);
     mem_modrm(src, base, disp);
 }
@@ -125,7 +138,6 @@ void x64_emitter::and_reg_reg(reg dst, reg src) {
     modrm(3, raw(src), raw(dst));
 }
 
-// do not ask
 void x64_emitter::or_reg_reg(reg dst, reg src) {
     rex(true, src, reg::rax, dst);
     emit_u8(0x09);
@@ -152,7 +164,6 @@ void x64_emitter::sub_imm32(reg dst, std::int32_t v) {
     emit_u32(static_cast<std::uint32_t>(v));
 }
 
-// supposedly
 void x64_emitter::and_imm32(reg dst, std::int32_t v) {
     rex(true, reg::rax, reg::rax, dst);
     emit_u8(0x81);
@@ -237,7 +248,6 @@ void x64_emitter::movzx_r32_r8(reg dst, reg src) {
     emit_u8(0xB6);
     modrm(3, raw(dst), raw(src));
 }
-// i have no memory of this
 
 void x64_emitter::cmovcc(cc cond, reg dst, reg src) {
     rex(false, dst, reg::rax, src);
@@ -265,7 +275,6 @@ void x64_emitter::cqo() {
     emit_u8(0x99);
 }
 
-// heap vibes
 void x64_emitter::idiv_reg(reg r) {
     rex(true, reg::rax, reg::rax, r);
     emit_u8(0xF7);
@@ -305,6 +314,8 @@ void x64_emitter::patch() {
             throw std::logic_error("unbound jit label");
         }
         auto target = static_cast<std::int64_t>(labels_[f.label]);
+        // the displacement is counted from the byte after the four byte field, so
+        // the plus four is not optional and definitely not a typo
         auto here = static_cast<std::int64_t>(f.at + 4);
         auto rel = target - here;
         if (rel < -2147483648LL || rel > 2147483647LL) {

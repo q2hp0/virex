@@ -1,6 +1,5 @@
 #include "stdlib/native/path/path_native.h"
 
-// sorta broken
 #include "common/error.h"
 #include "gc/heap/heap.h"
 
@@ -13,7 +12,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// same energy
 std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::string) {
@@ -27,6 +25,7 @@ value make_text(native_context& ctx, const std::string& text) {
 }
 
 value n_path_join(native_context& ctx, const value* args, std::size_t argc) {
+    // let filesystem::path handle the separators; gluing strings together and hoping is not a path strategy
     fs::path out;
     for (std::size_t i = 0; i < argc; ++i) {
         out /= want_text(ctx, args[i], "path_join");
@@ -70,7 +69,6 @@ value n_cwd(native_context& ctx, const value*, std::size_t) {
     }
     return make_text(ctx, here.string());
 }
-// comments? yes
 
 value n_mkdir(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_text(ctx, args[0], "mkdir");

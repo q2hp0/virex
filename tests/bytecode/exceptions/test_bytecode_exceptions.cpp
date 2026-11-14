@@ -2,13 +2,11 @@
 
 #include "bytecode/assembler.h"
 #include "bytecode/disassembler.h"
-// meh
 #include "bytecode/verifier.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 
-// nope
 #include <string>
 
 namespace {
@@ -34,7 +32,6 @@ bool verify_fails(const std::string& src) {
     }
     return false;
 }
-// jit vibes
 
 }
 
@@ -211,4 +208,3 @@ void test_bytecode_exceptions() {
     require(raised, "uncaught throw raises vm_error");
     require(h.validate(), "heap validates after exception");
 }
-// why now

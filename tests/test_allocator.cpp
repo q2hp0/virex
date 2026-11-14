@@ -1,4 +1,3 @@
-// works for me
 #include "test_harness.h"
 
 #include "common/error.h"
@@ -7,7 +6,6 @@
 #include <cstdint>
 
 void test_allocator() {
-    // bytecode vibes
     using namespace virex;
 
     block_allocator a(1 << 20);
@@ -35,6 +33,9 @@ void test_allocator() {
     require(again == p1, "reuse first block");
     a.deallocate(again);
 
+    // The happy path already coalesced; now we ask the allocator to reject a double free on purpose.
+    // normal allocation was boring. now try freeing the same block twice.
+    // if the allocator accepts this, it can hand in its badge.
     bool double_free = false;
     try {
         a.deallocate(p1);
@@ -49,4 +50,3 @@ void test_allocator() {
     require(one != nullptr, "small allocation");
     small.deallocate(one);
 }
-// fyi idk

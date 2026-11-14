@@ -4,7 +4,6 @@
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
-// ngl tho
 #include <chrono>
 #include <filesystem>
 #include <sstream>
@@ -54,7 +53,6 @@ std::string eval_output(const std::string& src) {
     m.run();
     return out.str();
 }
-// lowkey cursed
 
 std::int64_t eval_int(const std::string& src) {
     virex::program p = virex::compile_language(src, "pathtest");
@@ -67,7 +65,6 @@ std::int64_t eval_int(const std::string& src) {
     require(virex::is_int(v), "expected an int result");
     return virex::int_of(v);
 }
-// i have no comment
 
 bool run_fails(const std::string& src) {
     try {

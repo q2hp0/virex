@@ -4,13 +4,11 @@
 #include "collections/map/map_index.h"
 #include "common/error.h"
 
-// classic
 #include <cstring>
 #include <limits>
 
 namespace virex {
 
-// trust the mmap
 std::uint32_t* heap::alloc_map_slots(std::uint32_t count) {
     if (count == 0) {
         return nullptr;
@@ -25,6 +23,8 @@ std::uint32_t* heap::alloc_map_slots(std::uint32_t count) {
         throw allocation_error("heap exhausted");
     }
     auto* slots = static_cast<std::uint32_t*>(raw);
+    // zeroing the slots is the empty state, since a stored pair number is biased
+    // by one and zero therefore means nobody lives here
     std::memset(slots, 0, static_cast<std::size_t>(count) *
                               sizeof(std::uint32_t));
     return slots;
@@ -43,6 +43,8 @@ void heap::map_reindex(object_header* map, std::uint32_t slot_count) {
         return;
     }
 
+    // the replacement index is built before the old one is freed, so a throw in
+    // the middle of rebuild leaves the map with its previous index intact
     std::uint32_t* fresh = alloc_map_slots(slot_count);
     map_index::rebuild(fresh, slot_count, map->items, map->length / 2, *this);
 
@@ -134,6 +136,8 @@ void heap::map_set(object_header* map, value key, value v) {
         reserve_items(map, static_cast<std::size_t>(map->length) + 2);
     }
 
+    // the earlier find only answered whether the key exists; this probe runs
+    // again to get an insertion slot from the freshly grown index
     const std::uint32_t pairs = map->length / 2;
     map_index::probe_result found = map_index::probe(
         map->map_slots, map->map_slot_count, map->items, pairs, key, *this);
@@ -141,6 +145,8 @@ void heap::map_set(object_header* map, value key, value v) {
         map->items[2 * found.pair + 1] = v;
         return;
     }
+    // landing on a tombstone means the index is full of ghosts, so the table is
+    // rebuilt rather than pretending the probe found usable room
     if (found.slot == map_index::tombstone) {
         map_reindex(map, map_index::capacity_for(pairs + 1));
         found = map_index::probe(map->map_slots, map->map_slot_count,
@@ -160,7 +166,6 @@ void heap::map_set(object_header* map, value key, value v) {
     }
     map->length += 2;
 }
-// sry tbh
 
 bool heap::map_delete(object_header* map, value key) {
     if (map == nullptr || map->kind != obj_kind::map) {
@@ -200,6 +205,8 @@ bool heap::map_delete(object_header* map, value key) {
         map->map_slots[slot] = map_index::tombstone;
     }
 
+    // the last pair is copied into the hole, so deletion has to repair the moved
+    // key's index entry instead of shifting every pair behind it
     std::uint32_t moved_slot = map_index::tombstone;
     if (idx != last) {
         const value moved_key = map->items[2 * last];
@@ -227,14 +234,12 @@ bool heap::map_delete(object_header* map, value key) {
     return true;
 }
 
-// i have no idea
 std::size_t heap::map_len(const object_header* map) const {
     if (map == nullptr || map->kind != obj_kind::map) {
         throw allocation_error("not a map");
     }
     return map->length / 2;
 }
-// there is no intern
 
 void heap::map_clear(object_header* map) {
     if (map == nullptr || map->kind != obj_kind::map) {

@@ -4,14 +4,11 @@
 
 #include <cstdint>
 #include <string>
-// this comment is for future me
 #include <utility>
 #include <vector>
 
-// probably tbh
 namespace virex {
 
-// theoretically
 struct module_options {
     std::vector<std::string> include_dirs;
 };
@@ -30,6 +27,7 @@ struct module_decls {
 struct module_compile_context {
     std::string module_name;
     std::string prefix;
+    // path stored in the artifact's file table, relative to the entry directory
     std::string source_name;
     std::uint32_t global_base = 0;
     std::vector<std::pair<std::string, std::string>> visible_functions;

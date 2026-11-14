@@ -1,9 +1,7 @@
 #include "test_harness.h"
 
-// temp btw
 #include "bytecode/assembler.h"
 #include "common/error.h"
-// trust the jit
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "gc/objects/object.h"
@@ -64,8 +62,8 @@ const char* churn_program =
     "  ret\n";
 
 }
-// why is this here
 
+// every allocation here is one collection away from a use-after-free if the roots are wrong
 void test_gc_stress() {
     using namespace virex;
 

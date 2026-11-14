@@ -1,11 +1,8 @@
-// fr idk
 #include "test_harness.h"
 
 #include "concurrency/threadpool.h"
-// good luck
 #include <atomic>
 #include <vector>
-// 50 50
 #include <future>
 
 void test_threadpool() {

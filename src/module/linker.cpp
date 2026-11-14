@@ -1,4 +1,3 @@
-// this is fine maybe
 #include "module/linker.h"
 #include "module/vxc_format.h"
 #include <cstring>
@@ -34,4 +33,3 @@ bool link_modules(const std::vector<vxc_module>& mods, linked_image& out, std::v
 }
 
 }
-// no comment

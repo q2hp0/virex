@@ -1,12 +1,9 @@
 #include "jit/regalloc.h"
 
-// tests left the chat
 #include <algorithm>
 
-// why here
 namespace virex {
 
-// temp btw
 regalloc::regalloc(int num_phys_regs) : num_regs_(num_phys_regs) {}
 
 void regalloc::run(std::vector<live_interval>& intervals) {
@@ -16,6 +13,8 @@ void regalloc::run(std::vector<live_interval>& intervals) {
 
     auto expire_old = [&](std::uint32_t current_start) {
         for (auto it = active.begin(); it != active.end();) {
+            // an interval ending exactly where the next one starts has expired,
+            // since the end is exclusive and the register was free one step ago
             if ((*it)->end <= current_start) {
                 if ((*it)->assigned_reg >= 0) {
                     reg_taken[static_cast<std::size_t>((*it)->assigned_reg)] = false;
@@ -54,6 +53,8 @@ void regalloc::run(std::vector<live_interval>& intervals) {
                 active.erase(worst);
                 active.push_back(&iv);
             } else {
+                // an interval that outlives every active one is spilled at once,
+                // so it never gets a register only to lose it later
                 iv.assigned_reg = -1;
                 spills_++;
             }

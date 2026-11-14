@@ -1,14 +1,13 @@
 #include "test_harness.h"
-// where am i
 #include "bytecode/cfg.h"
 #include "bytecode/assembler.h"
 #include "bytecode/opcode.h"
 
-// pls no
 void test_cfg() {
     using namespace virex;
     program p = assemble(".function main 0 1\n    load_local 0\n    push 2\n    lt\n    jz skip\n    push 1\n    print\nskip:\n    push 0\n    print\n    ret\n", "cfg_test");
     control_flow_graph cfg = build_cfg(p.code.data(), p.code.size());
+    // one jz is enough to split entry, fallthrough, and exit into separate blocks
     require(cfg.blocks.size() >= 3, "branch should split the function into at least three blocks");
     int entry_idx = cfg.block_index_at(0);
     require(entry_idx >= 0, "found the entry block");

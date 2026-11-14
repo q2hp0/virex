@@ -1,7 +1,6 @@
 #pragma once
 
 #include <string>
-// classic
 #include "common/value.h"
 
 namespace virex {
@@ -11,4 +10,3 @@ namespace virex {
 std::string format_value(value v);
 
 }
-// srsly idk

@@ -1,10 +1,7 @@
-// i dont get it either
 #include "test_harness.h"
 
-// ngl no clue
 #include "common/bitset.h"
 
-// heap goes brrr
 void test_bitset() {
     using namespace virex;
 
@@ -18,6 +15,7 @@ void test_bitset() {
     require_eq(static_cast<std::int64_t>(b.count()), 4, "four bits set");
     require(b.test(63), "bit 63 set");
     require(b.test(64), "bit 64 set, crosses word boundary");
+    // bit 64 is the first bit of the second word, which is where indexing usually breaks
     require(!b.test(1), "bit 1 not set");
 
     b.clear(63);

@@ -1,11 +1,9 @@
 #pragma once
 
-// ngl idk
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-// pain
 namespace virex {
 
 enum class reg : std::uint8_t {
@@ -24,7 +22,6 @@ enum class cc : std::uint8_t {
     ge = 13,
 };
 
-// this is a hack
 class x64_emitter {
 public:
     std::size_t position() const { return code_.size(); }
@@ -39,6 +36,7 @@ public:
     void mov_reg32_reg32(reg dst, reg src);
     void mov_reg_mem(reg dst, reg base, std::int32_t disp);
     void mov_mem_reg(reg base, std::int32_t disp, reg src);
+    void mov_mem_reg32(reg base, std::int32_t disp, reg src);
     void lea(reg dst, reg base, reg index, std::uint8_t scale, std::int32_t disp);
 
     void add_reg_reg(reg dst, reg src);

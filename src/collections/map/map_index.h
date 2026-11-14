@@ -1,13 +1,11 @@
 #pragma once
 
-// 50 50
 #include "common/value.h"
 
 #include <cstdint>
 
 namespace virex {
 
-// sleep left the chat
 class heap;
 
 // map_slots holds pair numbers plus one. zero is an empty slot and the
@@ -38,7 +36,6 @@ probe_result probe(const std::uint32_t* slots, std::uint32_t slot_count,
 std::uint32_t insertion_slot(const std::uint32_t* slots,
                              std::uint32_t slot_count, value key);
 
-// not again
 void rebuild(std::uint32_t* slots, std::uint32_t slot_count,
              const value* items, std::uint32_t pairs, const heap& h);
 

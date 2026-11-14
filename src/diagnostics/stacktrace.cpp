@@ -4,7 +4,6 @@
 
 namespace virex {
 
-// blame future me
 std::string call_trace::render() const {
     std::ostringstream ss;
     for (std::size_t i = frames_.size(); i-- > 0;) {
@@ -14,4 +13,3 @@ std::string call_trace::render() const {
 }
 
 }
-// btw no idea

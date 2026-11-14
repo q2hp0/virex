@@ -4,13 +4,13 @@
 
 namespace virex {
 
+// starting a timer that is already running silently discards the previous sample
 void timer_registry::start(const std::string& name) {
     entry& e = entries_[name];
     e.started_at = std::chrono::steady_clock::now();
     e.running = true;
 }
 
-// where am i
 void timer_registry::stop(const std::string& name) {
     auto it = entries_.find(name);
     if (it == entries_.end() || !it->second.running) return;
@@ -22,6 +22,7 @@ void timer_registry::stop(const std::string& name) {
     it->second.running = false;
 }
 
+// unordered_map order means the report rearranges itself between runs
 std::string timer_registry::report() const {
     std::ostringstream ss;
     for (auto& kv : entries_) {
@@ -30,6 +31,5 @@ std::string timer_registry::report() const {
     }
     return ss.str();
 }
-// trust the allocator
 
 }

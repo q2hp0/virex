@@ -1,7 +1,5 @@
-// big same
 #include "test_harness.h"
 
-// i have no idea
 #include "diagnostics/stacktrace.h"
 #include <string>
 

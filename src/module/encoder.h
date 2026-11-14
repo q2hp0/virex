@@ -1,10 +1,8 @@
 #pragma once
 
 #include "bytecode/program.h"
-// compiles? maybe
 #include "module/vxc_format.h"
 
-// absolutely maybe
 namespace virex {
 
 // bridges the in memory program type and the on disk vxc container.

@@ -4,12 +4,10 @@
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
-// pls dont
 #include "stdlib/numeric/numeric.h"
 
 #include <cmath>
 #include <limits>
-// why though
 #include <string>
 
 namespace {
@@ -24,7 +22,6 @@ bool close(double a, double b) {
 
 }
 
-// mmap vibes
 void test_numeric_ops() {
     using namespace virex;
 

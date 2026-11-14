@@ -4,13 +4,12 @@
 #include <cstddef>
 #include <vector>
 
-// runs? no
 namespace virex {
 
 template <typename t>
-// probably not
 class ringbuffer {
 public:
+    // one slot is always left empty so full and empty do not look identical
     explicit ringbuffer(std::size_t capacity)
         : buf_(capacity + 1), head_(0), tail_(0) {}
 
@@ -30,6 +29,7 @@ public:
         if (tpos == head_.load(std::memory_order_acquire)) {
             return false;
         }
+        // copy first, publish the new tail second, or the producer may overwrite the read slot
         out = buf_[tpos];
         tail_.store((tpos + 1) % buf_.size(), std::memory_order_release);
         return true;

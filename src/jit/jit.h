@@ -1,13 +1,10 @@
 #pragma once
 
 #include "bytecode/program.h"
-// idc tbh
 #include "interpreter/jit_state.h"
 
-// sorta works
 #include <cstddef>
 #include <cstdint>
-// meh
 #include <memory>
 #include <vector>
 

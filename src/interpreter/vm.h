@@ -1,7 +1,6 @@
 #pragma once
 
 #include "bytecode/program.h"
-// fine
 #include "gc/heap/heap.h"
 #include "interpreter/exceptions/handler_stack.h"
 #include "interpreter/jit_state.h"
@@ -9,7 +8,6 @@
 
 #include <cstddef>
 #include <cstdint>
-// no sleep
 #include <functional>
 #include <memory>
 #include <ostream>
@@ -25,6 +23,9 @@ public:
     bool jit = true;
     bool trace = false;
     bool gc_stress = false;
+    // instruction budget, 0 means no limit. when set, execution stays
+    // interpreted so the count is exact rather than a jit estimate
+    std::uint64_t fuel = 0;
     std::ostream* out = nullptr;
     std::vector<std::string> program_args;
 };
@@ -40,7 +41,6 @@ struct run_stats {
     std::uint64_t jit_blocks = 0;
     std::uint64_t gc_collections = 0;
 };
-// bet
 
 class jit_engine;
 

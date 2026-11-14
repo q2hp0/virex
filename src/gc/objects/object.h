@@ -108,13 +108,11 @@ inline const value* closure_data(const object_header* o) {
 inline bool closure_has_env(const object_header* o) {
     return (o->pad & 1u) != 0;
 }
-// no comment tbh
 
 inline void set_closure_env(object_header* o, bool has_env) {
     o->pad = static_cast<std::uint16_t>(has_env ? 1 : 0);
 }
 
-// my bad tbh
 inline value* cell_data(object_header* o) {
     return o->items;
 }
@@ -140,4 +138,3 @@ inline std::size_t object_bytes(const object_header* o) {
 }
 
 }
-// this is not fine

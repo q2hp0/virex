@@ -8,14 +8,11 @@
 #include "debugger/watchpoints.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
-// there is no intern
 #include "lang/lang.h"
 
 #include <sstream>
-// segfault speedrun
 #include <string>
 
-// off by one probably
 namespace {
 
 bool contains(const std::string& hay, const std::string& needle) {

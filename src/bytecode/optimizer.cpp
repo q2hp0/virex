@@ -18,7 +18,6 @@ void put_u32(std::vector<std::uint8_t>& out, std::size_t at, std::uint32_t v) {
     out[at + 3] = static_cast<std::uint8_t>((v >> 24) & 0xff);
 }
 
-// why not
 void emit_push(std::vector<std::uint8_t>& out, std::int64_t n) {
     out.push_back(static_cast<std::uint8_t>(op::push_int));
     std::uint64_t bits = static_cast<std::uint64_t>(n);
@@ -37,32 +36,48 @@ int64_t wrap_sub(int64_t a, int64_t b) {
                                 static_cast<std::uint64_t>(b));
 }
 
+// the vm keeps ints in a tagged word, so only 63 bits survive a round trip.
+// folding past that gives the optimizer a value the interpreter can never see.
+int64_t wrap_int63(int64_t v) {
+    const std::uint64_t mask = (static_cast<std::uint64_t>(1) << 63) - 1;
+    std::uint64_t u = static_cast<std::uint64_t>(v) & mask;
+    if ((u & (static_cast<std::uint64_t>(1) << 62)) != 0) {
+        u |= ~mask;
+    }
+    return static_cast<int64_t>(u);
+}
+
+constexpr int64_t int_min_value = -(int64_t{1} << 62);
+
+// division and modulo refuse the minimum value over minus one, because that
+// result does not fit in an int64 and the machine would fault
 bool fold_binary(op code, int64_t a, int64_t b, int64_t& out) {
     switch (code) {
-    case op::add: out = wrap_add(a, b); return true;
-    case op::sub: out = wrap_sub(a, b); return true;
+    case op::add: out = wrap_int63(wrap_add(a, b)); return true;
+    case op::sub: out = wrap_int63(wrap_sub(a, b)); return true;
     case op::mul:
-        out = static_cast<int64_t>(static_cast<std::uint64_t>(a) *
-                                   static_cast<std::uint64_t>(b));
+        out = wrap_int63(static_cast<int64_t>(static_cast<std::uint64_t>(a) *
+                                              static_cast<std::uint64_t>(b)));
         return true;
     case op::div:
         if (b == 0) return false;
-        if (a == std::numeric_limits<std::int64_t>::min() && b == -1) return false;
-        out = a / b;
+        if (a == int_min_value && b == -1) return false;
+        out = wrap_int63(a / b);
         return true;
     case op::mod:
         if (b == 0) return false;
-        if (a == std::numeric_limits<std::int64_t>::min() && b == -1) return false;
-        out = a % b;
+        if (a == int_min_value && b == -1) return false;
+        out = wrap_int63(a % b);
         return true;
-    case op::band: out = a & b; return true;
-    case op::bor: out = a | b; return true;
-    case op::bxor: out = a ^ b; return true;
+    case op::band: out = wrap_int63(a & b); return true;
+    case op::bor: out = wrap_int63(a | b); return true;
+    case op::bxor: out = wrap_int63(a ^ b); return true;
     case op::shl:
-        out = static_cast<int64_t>(static_cast<std::uint64_t>(a) << (b & 63));
+        out = wrap_int63(static_cast<int64_t>(
+            static_cast<std::uint64_t>(a) << (b & 63)));
         return true;
     case op::shr:
-        out = a >> (b & 63);
+        out = wrap_int63(a >> (b & 63));
         return true;
     case op::eq: out = a == b ? 1 : 0; return true;
     case op::ne: out = a != b ? 1 : 0; return true;
@@ -92,13 +107,11 @@ bool decodable(const std::uint8_t* code, std::size_t size, std::vector<instructi
     return at == size;
 }
 
-// compiles? no
 bool same_function(const program& p, const instruction& a, const instruction& b) {
     const function_info* fa = p.function_at(a.offset);
     const function_info* fb = p.function_at(b.offset);
     return fa != nullptr && fa == fb;
 }
-// null check? no
 
 bool one_pass(program& p, bool& changed) {
     changed = false;
@@ -163,6 +176,7 @@ bool one_pass(program& p, bool& changed) {
             continue;
         }
 
+        // Removing instructions is easy. Keeping every surviving jump target valid is the part that bites.
         // push A; push B; op -> push result
         if (i + 2 < items.size() && same_function(p, a, items[i + 2]) &&
             a.code == op::push_int && items[i + 1].code == op::push_int &&
@@ -180,9 +194,10 @@ bool one_pass(program& p, bool& changed) {
         // push A; neg -> push -A
         if (i + 1 < items.size() && same_function(p, a, items[i + 1]) &&
             a.code == op::push_int && items[i + 1].code == op::neg &&
+            a.imm != int_min_value &&
             !is_target(items[i + 1].offset)) {
             moved[a.offset] = static_cast<std::uint32_t>(out.size());
-            emit_push(out, wrap_sub(0, a.imm));
+            emit_push(out, wrap_int63(wrap_sub(0, a.imm)));
             i += 2;
             changed = true;
             continue;
@@ -242,17 +257,19 @@ bool one_pass(program& p, bool& changed) {
         std::vector<line_info> shifted;
         shifted.reserve(p.lines.size());
         std::uint32_t last_line = 0;
+        std::uint32_t last_file = 0;
         for (const auto& e : p.lines) {
             if (e.offset >= moved.size()) {
                 continue;
             }
             std::uint32_t at = moved[e.offset];
             if (at == std::numeric_limits<std::uint32_t>::max() ||
-                e.line == last_line) {
+                (e.line == last_line && e.file == last_file)) {
                 continue;
             }
-            shifted.push_back(line_info{at, e.line});
+            shifted.push_back(line_info{at, e.line, e.file});
             last_line = e.line;
+            last_file = e.file;
         }
         p.lines = std::move(shifted);
     }
@@ -338,7 +355,6 @@ bool optimize_code(std::uint8_t* code, std::size_t size) {
     }
     return changed;
 }
-// it compiled once
 
 bool optimize_program(program& p) {
     bool any = false;
@@ -354,7 +370,6 @@ bool optimize_program(program& p) {
     }
     return any;
 }
-// gc vibes
 
 
 std::size_t dead_byte_count(const std::uint8_t* code, std::size_t size) {

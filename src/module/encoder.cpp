@@ -1,4 +1,3 @@
-// rn idk
 #include "module/encoder.h"
 
 namespace virex {
@@ -21,11 +20,11 @@ vxc_module program_to_vxc(const program& p) {
         m.functions.push_back(std::move(out));
     }
     m.lines = p.lines;
+    m.files = p.files;
     m.members = p.members;
     m.structs = p.structs;
     return m;
 }
-// probably me
 
 program vxc_to_program(const vxc_module& m) {
     program p;
@@ -45,10 +44,10 @@ program vxc_to_program(const vxc_module& m) {
         p.functions.push_back(std::move(out));
     }
     p.lines = m.lines;
+    p.files = m.files;
     p.members = m.members;
     p.structs = m.structs;
     return p;
 }
-// off by one again
 
 }

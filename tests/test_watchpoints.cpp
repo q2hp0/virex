@@ -1,9 +1,7 @@
-// why does this work
 #include "test_harness.h"
 
 #include "debugger/watchpoints.h"
 
-// idc
 void test_watchpoints() {
     using namespace virex;
 
@@ -18,4 +16,3 @@ void test_watchpoints() {
     wp.clear();
     require_eq(static_cast<std::int64_t>(wp.count()), 0, "after clear");
 }
-// this comment is for me

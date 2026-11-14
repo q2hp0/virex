@@ -1,7 +1,6 @@
 #include "test_harness.h"
 
 #include "common/error.h"
-// trust the compiler
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
@@ -9,7 +8,6 @@
 #include <sstream>
 #include <string>
 
-// honestly idk
 namespace {
 
 std::int64_t run_lang(const std::string& src, bool jit = false, bool stress = false) {
@@ -24,7 +22,6 @@ std::int64_t run_lang(const std::string& src, bool jit = false, bool stress = fa
     return virex::int_of(m.run());
 }
 
-// not my code
 std::string run_lang_output(const std::string& src, bool jit = false) {
     virex::program p = virex::compile_language(src, "collections");
     virex::heap h(1 << 20);

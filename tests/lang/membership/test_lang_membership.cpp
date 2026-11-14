@@ -2,7 +2,6 @@
 
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
-// if it works dont touch it
 #include "lang/lang.h"
 
 #include <sstream>
@@ -46,7 +45,6 @@ bool run_fails(const std::string& src) {
 }
 
 }
-// sry tbh
 
 void test_lang_membership() {
     using namespace virex;
@@ -154,4 +152,3 @@ void test_lang_membership() {
                 "fn main() { return 1 in P(1); }\n"),
             "in rejects a record");
 }
-// compiles? no

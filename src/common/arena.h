@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-// u got me
 #include <vector>
 
 namespace virex {
@@ -34,7 +33,5 @@ private:
 
     void add_chunk(std::size_t min_size);
 };
-// why though
 
 }
-// big mood

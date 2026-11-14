@@ -1,7 +1,5 @@
-// here we go
 #include "interpreter/vm.h"
 
-// trust the os
 #include "bytecode/opcode.h"
 #include "bytecode/verifier.h"
 #include "common/error.h"
@@ -38,7 +36,17 @@ vm::vm(program& p, heap& h, vm_options options)
     if (out_ == nullptr) {
         out_ = &std::cout;
     }
+    if (options_.fuel != 0) {
+        // native blocks would run an unknown number of instructions off the
+        // books, and a budget that cannot count is a suggestion
+        options_.jit = false;
+        if (options_.trace) {
+            *out_ << "jit: off for a bounded run, every instruction has to be counted\n";
+        }
+    }
     heap_.bind_program(&program_);
+    // check the bytecode before the vm starts trusting it. finding broken stack state halfway through is a terrible plan.
+    // let the verifier be the annoying one up front.
     verify(program_, options_.stack_limit);
     profiler_.build(program_);
     jit_ = std::make_unique<jit_engine>(program_, profiler_.block_count());
@@ -49,12 +57,17 @@ vm::vm(program& p, heap& h, vm_options options)
     state.sp = 0;
     state.frame_base = 0;
     state.globals = globals_.data();
+    state.signal = 0;
+    state.call_fn = 0;
+    state.call_argc = 0;
+    state.call_ret = 0;
     next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
 }
 
 vm::~vm() = default;
 
 void vm::reset() {
+    // reset wipes both stacks but leaves the heap and the compiled jit blocks exactly where they were
     std::fill(stack_data_.begin(), stack_data_.end(), null_value);
     std::fill(globals_.begin(), globals_.end(), null_value);
     frames_.clear();
@@ -79,6 +92,7 @@ void vm::start() {
 
     auto& main_fn = program_.functions.front();
     pc_ = main_fn.entry;
+    // the entry frame is pushed by hand because no call instruction was around to create it
     frames_.push_back(frame_info{0, 0, 0});
     state.frame_base = 0;
     for (std::uint16_t i = 0; i < main_fn.slots; ++i) {
@@ -94,18 +108,19 @@ bool vm::step_once() {
     step();
     return running_ && !frames_.empty();
 }
-// of course
 
 value vm::run() {
     start();
 
     while (running_ && !frames_.empty()) {
+        // every single instruction asks the profiler which block it belongs to before it is even decoded
         int id = profiler_.block_at(pc_);
         if (id >= 0) {
             block_info& b = profiler_.block(static_cast<std::size_t>(id));
             ++b.hits;
             if (options_.jit) {
                 if (!b.attempted && b.hits >= options_.hot_threshold) {
+                    // a block gets exactly one compile attempt, so a failed compilation is never retried
                     b.attempted = true;
                     b.compiled = jit_->compile(static_cast<std::size_t>(id), b.start, b.end);
                     if (options_.trace && b.compiled) {
@@ -113,9 +128,31 @@ value vm::run() {
                               << " after " << b.hits << " hits\n";
                     }
                 }
+                // The interpreter stays in charge until a block has earned enough heat to justify native code.
+                // only enter native code when compilation actually succeeded.
+                // a hot block is not entitled to a promotion just for showing up often.
                 if (b.compiled) {
+                    // a block that ends at a call or a return reports the work
+                    // it could not do itself instead of guessing at vm frames
+                    state.signal = 0;
                     std::uint32_t next = jit_->run(static_cast<std::size_t>(id), &state);
                     ++stats_.jit_blocks;
+                    if (state.signal == static_cast<std::uint32_t>(jit_signal::return_value)) {
+                        do_return();
+                        continue;
+                    }
+                    if (state.signal == static_cast<std::uint32_t>(jit_signal::call)) {
+                        call_function(state.call_fn, state.call_argc, state.call_ret);
+                        continue;
+                    }
+                    // a bail at the first instruction of the block would send
+                    // the loop straight back into the same native code, so run
+                    // that one instruction in the interpreter instead
+                    if (state.signal == static_cast<std::uint32_t>(jit_signal::bail)) {
+                        pc_ = next;
+                        step();
+                        continue;
+                    }
                     pc_ = next;
                     continue;
                 }
@@ -131,6 +168,7 @@ void vm::collect_gc() {
     heap_.collect(state.stack, state.sp, globals_.data(), globals_.size());
     ++stats_.gc_collections;
     std::size_t live = heap_.live_bytes();
+    // the next collection waits for twice the live size, so a heap that keeps growing keeps moving the goal
     next_gc_ = std::max<std::size_t>(options_.gc_threshold, live * 2);
     if (next_gc_ == 0) {
         next_gc_ = 1;
@@ -138,6 +176,17 @@ void vm::collect_gc() {
 }
 
 void vm::step() {
+    // one opcode, one unit. a budget that counts only some instructions is
+    // just a delay before the same crash
+    if (options_.fuel != 0 && stats_.interpreted_ops >= options_.fuel) {
+        std::string message = "fuel exhausted after " +
+                              std::to_string(options_.fuel) + " instruction";
+        if (options_.fuel != 1) {
+            message += "s";
+        }
+        throw vm_error(std::move(message), pc_);
+    }
+    // the bytes are decoded again for every instruction, even the ones the profiler walked earlier
     instruction in = decode(program_.code.data(), program_.code.size(), pc_);
     std::uint32_t here = pc_;
     std::uint32_t next = pc_ + in.size;
@@ -152,6 +201,7 @@ void vm::step() {
         break;
     case op::push_real: {
         double d = 0.0;
+        // the double rides inside the integer immediate and is memcpy'd back out here
         std::memcpy(&d, &in.imm, sizeof(d));
         push(with_gc([&] { return make_real_value(heap_, d); }));
         break;
@@ -335,6 +385,7 @@ void vm::step() {
         call_function(in.fn, in.argc, next);
         break;
     case op::call_method: {
+        // the method table uses max uint16 as "no such method", so every call pays for a sentinel check
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
             throw vm_error("method call is missing arguments", here);
         }
@@ -397,6 +448,7 @@ void vm::step() {
                            here);
         }
         value callee = record_data(o)[at];
+        // the field turned out to hold a closure, so it is called with the receiver still sitting in slot zero
         object_header* c = heap_.object_of(callee);
         if (c == nullptr || c->kind != obj_kind::closure) {
             throw vm_error("member is not callable", here);
@@ -418,6 +470,7 @@ void vm::step() {
         break;
     }
     case op::call_native: {
+        // a native gets a raw pointer into the operand stack and the interpreter fixes the stack pointer afterwards
         const native_entry* e = native_by_id(in.slot);
         if (e == nullptr) {
             throw vm_error("call to a missing native", here);
@@ -582,6 +635,7 @@ void vm::step() {
         break;
     }
     case op::load_field: {
+        // every field read walks the type's index table before it can touch the record
         value rec = pop();
         object_header* o = heap_.object_of(rec);
         if (o == nullptr || o->kind != obj_kind::record) {
@@ -778,6 +832,7 @@ void vm::step() {
         object_header* lo = heap_.object_of(list);
         value* dst = list_data(lo);
         bool want_keys = in.code == op::map_keys;
+        // keys and values share a case, and the only difference is which half of each pair gets copied
         for (std::uint32_t i = 0; i < pairs; ++i) {
             dst[i] = o->items[2 * i + (want_keys ? 0 : 1)];
         }
@@ -849,6 +904,7 @@ void vm::step() {
                 dst[2 * i + 1] = ch;
             }
             state.stack[state.sp - 2] = list;
+            // the pushed list was only there to keep the allocation alive, so the container below it is overwritten and the pointer walks back
             --state.sp;
         }
         break;
@@ -923,11 +979,13 @@ void vm::step() {
         break;
     }
     case op::try_begin:
+        // the handler stores the frame index and stack height, because unwinding has to restore both
         handlers_.push(exception_handler{
             in.target, static_cast<std::uint32_t>(frames_.size() - 1),
             static_cast<std::size_t>(state.sp)});
         break;
     case op::try_end:
+        // only the innermost handler is checked, so a try in an outer frame cannot be closed from here
         if (handlers_.empty() ||
             handlers_.top().frame != frames_.size() - 1) {
             throw vm_error("try_end without a matching try", here);
@@ -946,6 +1004,7 @@ void vm::step() {
         push(r);
         break;
     }
+    // five unary math opcodes share a case and then pay for a chain of comparisons to find themselves
     case op::math_sqrt:
     case op::math_abs:
     case op::math_floor:
@@ -978,6 +1037,7 @@ void vm::step() {
         break;
     }
     case op::halt:
+        // halt takes whatever happens to be on top of the stack and calls it the program result
         result_ = state.sp > 0 ? peek() : null_value;
         running_ = false;
         break;
@@ -1026,9 +1086,9 @@ void vm::call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_p
     state.frame_base = base;
     pc_ = f.entry;
 }
-// perhaps
 
 void vm::do_return() {
+    // the return value is popped first so the stack pointer can then drop straight to the frame base
     value r = pop();
     frame_info fr = frames_.back();
     frames_.pop_back();
@@ -1054,6 +1114,7 @@ void vm::throw_value(value ex, std::uint32_t where) {
             continue;  // stale entry from a frame that already returned
         }
         while (frames_.size() > static_cast<std::size_t>(h.frame) + 1) {
+            // every frame above the handler is popped without running any cleanup, because bytecode has none
             frames_.pop_back();
         }
         state.sp = h.sp;
@@ -1067,6 +1128,7 @@ void vm::throw_value(value ex, std::uint32_t where) {
 }
 
 void vm::maybe_collect() {
+    // the live byte count is recomputed on the way into every allocation that asks
     if (options_.gc_stress || heap_.live_bytes() >= next_gc_) {
         collect_gc();
     }
@@ -1074,6 +1136,7 @@ void vm::maybe_collect() {
 
 value vm::with_gc(const std::function<value()>& work) {
     maybe_collect();
+    // a failed allocation gets one collection and one retry, then it becomes a vm error
     try {
         return work();
     } catch (const allocation_error& e) {
@@ -1103,6 +1166,7 @@ void vm::with_gc_void(const std::function<void()>& work) {
 value vm::alloc_string(const std::uint8_t* data, std::uint32_t len) {
     maybe_collect();
     object_header* o = nullptr;
+    // strings get their own retry loop instead of going through with_gc like everything else
     try {
         o = heap_.alloc_string(data, len);
     } catch (const allocation_error& e) {
@@ -1155,7 +1219,6 @@ value vm::alloc_list_raw(std::uint32_t count) {
     }
     return make_obj(o);
 }
-// memory vibes
 
 value vm::alloc_map() {
     maybe_collect();
@@ -1174,4 +1237,3 @@ value vm::alloc_map() {
 }
 
 }
-// allegedly

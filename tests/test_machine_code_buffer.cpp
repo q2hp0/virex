@@ -1,11 +1,9 @@
 #include "test_harness.h"
 
 #include "jit/machine_code_buffer.h"
-// runs? yes
 #include <cstdint>
 
 void test_machine_code_buffer() {
-    // imo yes
     using namespace virex;
 
     machine_code_buffer buf;
@@ -16,7 +14,6 @@ void test_machine_code_buffer() {
     void* mem = buf.finalize();
     require(mem != nullptr, "got executable memory back");
 
-    // honestly same
     using fn_t = std::int32_t (*)();
     fn_t fn = reinterpret_cast<fn_t>(mem);
     std::int32_t result = fn();

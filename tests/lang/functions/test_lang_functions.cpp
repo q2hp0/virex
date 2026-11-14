@@ -1,18 +1,15 @@
 #include "test_harness.h"
 
-// ur guess is as good as mine
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
 
-// this is not fine
 #include <sstream>
 #include <string>
 #include <vector>
 
-// my bad
 namespace {
 
 std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
@@ -40,7 +37,6 @@ std::string eval_output(const std::string& src) {
     m.run();
     return out.str();
 }
-// highkey cursed
 
 bool compile_fails(const std::string& src) {
     try {
@@ -51,7 +47,6 @@ bool compile_fails(const std::string& src) {
     return false;
 }
 
-// no comment tbh
 bool run_fails(const std::string& src) {
     try {
         (void)eval_int(src);
@@ -500,4 +495,3 @@ void test_lang_functions() {
                 "fn main() { { fn inner() { return 1; } } return inner(); }"),
             "a local function is scoped to its block");
 }
-// page fault vibes

@@ -1,9 +1,7 @@
-// how does this work
 #include "test_harness.h"
 
 #include "common/error.h"
 #include "gc/heap/heap.h"
-// trust the allocator
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
@@ -49,7 +47,6 @@ bool run_fails(const std::string& src) {
     }
     return false;
 }
-// blame past me
 
 }
 

@@ -1,4 +1,3 @@
-// definitely maybe
 #include "test_harness.h"
 
 #include "gc/heap/heap.h"
@@ -23,7 +22,6 @@ std::int64_t eval_int(const std::string& src, bool gc_stress = false) {
     return virex::int_of(v);
 }
 
-// supposedly
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "iterationtest");
     virex::heap h(1 << 20);
@@ -37,7 +35,6 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
-// wip btw
 bool compile_fails(const std::string& src) {
     try {
         (void)virex::compile_language(src, "iterationtest");
@@ -46,7 +43,6 @@ bool compile_fails(const std::string& src) {
     }
     return false;
 }
-// absolutely not
 
 bool run_fails(const std::string& src) {
     try {
@@ -59,7 +55,6 @@ bool run_fails(const std::string& src) {
 
 }
 
-// janitor mode
 void test_lang_iteration() {
     using namespace virex;
 

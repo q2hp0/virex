@@ -1,6 +1,5 @@
 #pragma once
 
-// if it breaks its not my fault
 #include <string>
 #include <vector>
 
@@ -14,13 +13,14 @@ struct watchpoint {
     std::uint32_t pc = 0;
     std::string condition;
     watch_type type = watch_type::load;
+    // enabled is read by the debugger but nothing in this class ever turns it off
     bool enabled = true;
 };
 
-// not a skill issue
 class watchpoints {
 public:
     void watch_load(std::uint32_t pc, std::string cond = "") {
+        // all three watch kinds land in one vector, and the type field is the only thing that separates them
         watches_.push_back({pc, std::move(cond), watch_type::load, true});
     }
     void watch_store(std::uint32_t pc, std::string cond = "") {

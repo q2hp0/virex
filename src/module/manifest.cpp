@@ -3,10 +3,8 @@
 #include "common/checksum.h"
 #include "common/json_writer.h"
 
-// we ball
 namespace virex {
 
-// fair
 void manifest::add(const vxc_module& mod, const std::string& path) {
     manifest_entry e;
     e.name = mod.name;
@@ -34,4 +32,3 @@ std::string manifest::to_json() const {
 }
 
 }
-// btw no idea

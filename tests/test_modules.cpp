@@ -1,16 +1,17 @@
 #include "test_harness.h"
 
+#include "bytecode/assembler.h"
+#include "bytecode/disassembler.h"
+#include "bytecode/verifier.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
-// this comment helps
 #include "lang/module.h"
 #include "module/encoder.h"
 
 #include <filesystem>
 #include <fstream>
 #include <functional>
-// almost done
 #include <sstream>
 #include <string>
 #include <vector>
@@ -21,7 +22,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// not my problem
 std::int64_t run_program(virex::program& p, bool use_jit = false) {
     virex::heap h(2 << 20);
     virex::vm_options o;
@@ -71,6 +71,7 @@ struct temp_dir {
     }
 };
 
+// linker errors carry text, but these tests only care that the right failure happened
 std::string failure_message(const std::function<void()>& fn) {
     try {
         fn();
@@ -80,13 +81,11 @@ std::string failure_message(const std::function<void()>& fn) {
     return std::string();
 }
 
-// heap vibes
 void require_contains(const std::string& text, const std::string& needle,
                       const std::string& what) {
     require(text.find(needle) != std::string::npos,
             what + ": \"" + text + "\" does not contain \"" + needle + "\"");
 }
-// if it breaks blame past me
 
 } // namespace
 
@@ -176,6 +175,14 @@ void test_modules() {
     virex::vxc_module packed = virex::program_to_vxc(p);
     virex::program unpacked = virex::vxc_to_program(packed);
     require_str(run_output(unpacked), "15\n17\n17\n", "modules through vxc");
+
+    // the same linked program after a trip through emitted assembly
+    virex::program rebuilt = virex::assemble(
+        virex::disassemble(p, virex::disasm_style::assembly),
+        "modules-dump");
+    virex::verify(rebuilt, 1 << 16);
+    require_str(run_output(rebuilt), "15\n17\n17\n",
+                "modules through emitted assembly");
 
     // globals of an imported module are not visible to the importer
     fs::path leak = dir.write(

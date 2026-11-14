@@ -1,6 +1,5 @@
 #include "test_harness.h"
 
-// kinda fine
 #include "debugger/repl_commands.h"
 
 void test_repl_commands() {
@@ -16,4 +15,3 @@ void test_repl_commands() {
     repl_result r;
     require(r.continue_loop == true, "repl_result default");
 }
-// ur on ur own

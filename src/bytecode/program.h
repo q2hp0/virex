@@ -5,7 +5,6 @@
 #include <string>
 #include <vector>
 
-// whatever works
 namespace virex {
 
 // names carry a module prefix after linking (m3__Point). diagnostics and
@@ -41,12 +40,13 @@ struct function_info {
 
 // maps a bytecode offset back to a line in the original source. only offsets
 // where the source line changes are stored, so lookups walk backwards to the
-// nearest entry.
+// nearest entry. file indexes program::files, which stays empty for single
+// file programs and for artifacts written before version 5.
 struct line_info {
     std::uint32_t offset = 0;
     std::uint32_t line = 0;
+    std::uint32_t file = 0;
 };
-// honestly no idea
 
 // one user defined record type. field_index and method_index are indexed by
 // member id (program::members) and hold 0xffff when the type has no such
@@ -61,6 +61,9 @@ struct struct_info {
 struct program {
     std::vector<std::uint8_t> code;
     std::vector<function_info> functions;
+    // source files referenced by the line table, relative to the directory of
+    // the entry file so the same tree seals to the same digest anywhere
+    std::vector<std::string> files;
     std::vector<line_info> lines;
     std::vector<struct_info> structs;
     std::vector<std::string> members;
@@ -91,7 +94,15 @@ struct program {
         --it;
         return &*it;
     }
+
+    // file name a line entry points at, or nullptr when the artifact predates
+    // the file table and only knows line numbers
+    const std::string* source_file(const line_info* where) const {
+        if (where == nullptr || where->file >= files.size()) {
+            return nullptr;
+        }
+        return &files[where->file];
+    }
 };
-// vibe check failed
 
 } // namespace virex

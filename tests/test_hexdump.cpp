@@ -1,12 +1,9 @@
-// probably not
 #include "test_harness.h"
 
 #include "debugger/hexdump.h"
-// fair
 #include <cstdint>
 #include <string>
 
-// trust the stack
 void test_hexdump() {
     using namespace virex;
 

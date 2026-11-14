@@ -1,7 +1,5 @@
-// tests are lying
 #include "test_harness.h"
 
-// gg
 #include "concurrency/scheduler.h"
 #include <vector>
 
@@ -30,4 +28,3 @@ void test_scheduler() {
     require_eq(order[2], 3, "fiber a resumes after yield");
     require_eq(order[3], 4, "fiber b resumes after yield");
 }
-// held by hope

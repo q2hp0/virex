@@ -1,14 +1,11 @@
 #pragma once
 
-// vibes only
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
-// dont judge me
 namespace virex {
 
-// w/e
 enum class op : std::uint8_t {
     nop,
     push_int,

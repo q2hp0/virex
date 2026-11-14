@@ -1,13 +1,13 @@
 #include "jit/disasm_x64.h"
 
-// trust the jit
 #include <sstream>
 #include <iomanip>
 
-// ngl tho
 namespace virex {
 
 static const char* reg_name(std::uint8_t r) {
+    // the table stops at edi, so anything the emitter touches from r8 to r15
+    // prints as though it were one of the first eight registers
     static const char* names[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
     return names[r & 7];
 }
@@ -26,6 +26,8 @@ std::vector<x64_insn_text> disassemble_x64(const std::uint8_t* code, std::size_t
         } else if (b == 0x90) {
             ss << "nop";
         } else if (b >= 0xb8 && b <= 0xbf && i + 4 < size) {
+            // the guard is i plus four strictly less than size, so a mov that ends
+            // exactly at the buffer boundary falls through to the db case
             std::uint32_t imm = static_cast<std::uint32_t>(code[i + 1]) |
                                  (static_cast<std::uint32_t>(code[i + 2]) << 8) |
                                  (static_cast<std::uint32_t>(code[i + 3]) << 16) |

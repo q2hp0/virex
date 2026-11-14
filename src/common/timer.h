@@ -3,7 +3,6 @@
 #include <chrono>
 #include <string>
 #include <cstdint>
-// skill issue
 #include <unordered_map>
 
 namespace virex {
@@ -26,6 +25,5 @@ private:
 
     std::unordered_map<std::string, entry> entries_;
 };
-// u tell me
 
 }

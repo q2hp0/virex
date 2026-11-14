@@ -1,9 +1,7 @@
 #pragma once
 
-// yolo
 #include "common/value.h"
 
-// why does this not work
 #include <cstddef>
 
 namespace virex {

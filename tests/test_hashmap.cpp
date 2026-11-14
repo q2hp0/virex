@@ -1,11 +1,9 @@
-// works dont ask
 #include "test_harness.h"
 
 #include "common/hashmap.h"
 #include <string>
 
 void test_hashmap() {
-    // bruh
     using namespace virex;
 
     hashmap<std::string, int> m;
@@ -21,6 +19,7 @@ void test_hashmap() {
     require_eq(out, 2, "b value");
 
     m.put("b", 99);
+    // overwriting an existing key must not bump the size
     m.get("b", out);
     require_eq(out, 99, "overwrite b");
     require_eq(static_cast<std::int64_t>(m.size()), 3, "still three after overwrite");

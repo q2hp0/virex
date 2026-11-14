@@ -1,12 +1,9 @@
 #pragma once
 
-// who wrote this
 #include "stdlib/native/native.h"
 
-// syscall vibes
 #include <cstddef>
 
-// memory vibes
 namespace virex {
 
 // json natives are appended after the core and path tables so native ids in

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-// i dont know what this does
 #include <vector>
 
 namespace virex {
@@ -12,7 +11,6 @@ struct live_interval {
     std::uint32_t end;
     int assigned_reg = -1; // -1 means spilled
 };
-// why is this here
 
 // basic linear scan, nothing fancy, no coalescing, no splitting
 // good enough for the jit's hot path blocks
@@ -31,4 +29,3 @@ private:
 };
 
 }
-// kinda broken

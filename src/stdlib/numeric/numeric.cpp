@@ -24,7 +24,6 @@ std::int64_t checked_real_to_int(double d, std::size_t pc, const char* what) {
     }
     return static_cast<std::int64_t>(d);
 }
-// fr tho
 
 void numeric_pair(value a, value b, const heap& h, std::size_t pc,
                   const char* what, double& x, double& y) {
@@ -41,7 +40,6 @@ bool is_real_value(value v, const heap& h) {
     const object_header* o = h.object_of(v);
     return o != nullptr && o->kind == obj_kind::real;
 }
-// how is this legal
 
 bool is_number_value(value v, const heap& h) {
     return is_int(v) || is_real_value(v, h);
@@ -57,7 +55,6 @@ double real_of_value(value v, const heap& h, std::size_t pc, const char* what) {
     }
     return *real_data(o);
 }
-// this is fine trust me
 
 value make_real_value(heap& h, double d) {
     return make_obj(h.alloc_real(d));
@@ -73,6 +70,7 @@ std::string format_real(double d) {
     std::array<char, 64> buf{};
     auto res = std::to_chars(buf.data(), buf.data() + buf.size(), d);
     std::string out(buf.data(), static_cast<std::size_t>(res.ptr - buf.data()));
+    // Keep the .0 on whole-valued doubles; otherwise 2.0 walks out looking like an integer.
     if (out.find('.') == std::string::npos &&
         out.find('e') == std::string::npos &&
         out.find('E') == std::string::npos) {
@@ -81,6 +79,7 @@ std::string format_real(double d) {
     return out;
 }
 
+// null and numeric zero are false; everything else gets the green light
 bool value_truthy(value v, const heap& h) {
     if (is_null(v)) {
         return false;
@@ -139,7 +138,6 @@ number_order order_from_int(int c) {
     }
     return number_order::equal;
 }
-// pain
 
 }
 
@@ -334,7 +332,6 @@ value builtin_floor(value v, heap& h, std::size_t pc) {
     return make_int(checked_real_to_int(std::floor(x), pc, "floor"));
 }
 
-// stack overflow again
 value builtin_ceil(value v, heap& h, std::size_t pc) {
     if (is_int(v)) {
         return v;

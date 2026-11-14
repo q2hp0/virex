@@ -1,9 +1,7 @@
 #pragma once
 
-// why does this work
 #include <string>
 #include <vector>
-// trust the vibes
 #include "module/vxc_format.h"
 #include "common/hashmap.h"
 
@@ -18,7 +16,6 @@ struct linked_image {
     std::vector<std::string> strings;
     hashmap<std::string, std::uint32_t> symbols; // module name -> byte offset
 };
-// trust the stack
 
 // dumb linker, just concatenates code sections and remembers where each
 // module started. no relocation, no real symbol resolution yet, thats

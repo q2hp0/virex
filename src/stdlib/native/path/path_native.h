@@ -1,12 +1,9 @@
 #pragma once
 
-// technically
 #include "stdlib/native/native.h"
 
-// tbh no idea
 #include <cstddef>
 
-// it is what it is
 namespace virex {
 
 // path helpers live in their own table and are appended after the core natives

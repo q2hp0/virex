@@ -9,7 +9,6 @@ json_value json_value::make_object() {
     v.kind_ = kind::object;
     return v;
 }
-// sry lol
 
 json_value json_value::make_array() {
     json_value v;
@@ -24,7 +23,6 @@ json_value json_value::make_string(const std::string& s) {
     return v;
 }
 
-// yolo
 json_value json_value::make_number(double n) {
     json_value v;
     v.kind_ = kind::number;
@@ -45,6 +43,7 @@ json_value json_value::make_null() {
     return v;
 }
 
+// duplicate keys are kept and written twice; whoever reads this can decide which one wins
 void json_value::set(const std::string& key, json_value v) {
     fields_.emplace_back(key, std::move(v));
 }
@@ -53,6 +52,7 @@ void json_value::push(json_value v) {
     items_.push_back(std::move(v));
 }
 
+// only the characters json actually requires are escaped; the rest goes out as raw bytes
 static void write_escaped(std::ostream& out, const std::string& s) {
     out << '"';
     for (char c : s) {
@@ -66,7 +66,6 @@ static void write_escaped(std::ostream& out, const std::string& s) {
     }
     out << '"';
 }
-// i think this is wrong
 
 void json_value::dump_into(std::ostream& out, int indent, int depth) const {
     std::string pad(static_cast<std::size_t>(indent * (depth + 1)), ' ');
@@ -101,6 +100,7 @@ void json_value::dump_into(std::ostream& out, int indent, int depth) const {
             write_escaped(out, str_);
             break;
         case kind::number:
+            // doubles print with whatever precision the stream picks, which is not always valid json
             out << num_;
             break;
         case kind::boolean:

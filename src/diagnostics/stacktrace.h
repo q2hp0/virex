@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-// im just the janitor
 #include <string>
 #include <vector>
 
@@ -11,7 +10,6 @@ struct trace_frame {
     std::string fn_name;
     std::uint32_t pc;
 };
-// definitely me
 
 // just a stack of frames we push/pop manually from the interpreter or jit
 // nothing automatic, somebody has to call push_frame/pop_frame themselves

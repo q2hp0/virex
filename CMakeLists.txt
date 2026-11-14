@@ -20,17 +20,15 @@ file(GLOB_RECURSE VIREX_CORE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
 )
 list(REMOVE_ITEM VIREX_CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
-
+# main.cpp is globbed with everything else, so it has to be removed or the library grows a second entry point
 add_library(virex_core STATIC ${VIREX_CORE_SOURCES})
 
 target_include_directories(virex_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-# keep scrolling
 target_link_libraries(virex_core PUBLIC Threads::Threads)
 target_compile_options(virex_core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(virex src/main.cpp)
 target_link_libraries(virex PRIVATE virex_core)
-# obviously
 target_compile_options(virex PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
@@ -38,12 +36,16 @@ if(BUILD_TESTING)
     file(GLOB_RECURSE VIREX_TEST_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp
     )
+    # tests are globbed separately so adding a new file never means editing this list
     add_executable(virex_tests ${VIREX_TEST_SOURCES})
     target_link_libraries(virex_tests PRIVATE virex_core)
     target_include_directories(virex_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests
     )
-    # gc goes brrr
     target_compile_options(virex_tests PRIVATE -Wall -Wextra -Wpedantic)
+    # the golden test reads examples and digests relative to the source tree,
+    # not the build directory it happens to be launched from
+    target_compile_definitions(virex_tests PRIVATE
+        VIREX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME virex_tests COMMAND virex_tests)
 endif()

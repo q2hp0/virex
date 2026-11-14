@@ -1,14 +1,12 @@
-// rly idk
 #include "test_harness.h"
 
-// idk rn
 #include "common/ringbuffer.h"
 
 void test_ringbuffer() {
-    // honestly no idea
     using namespace virex;
 
     ringbuffer<int> rb(4);
+    // asking for four gives room for four; the extra internal slot is not capacity
     require_eq(static_cast<std::int64_t>(rb.capacity()), 4, "capacity matches what we asked for");
     require(rb.empty(), "starts empty");
 

@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <new>
-// same
 #include <vector>
 
 namespace virex {
@@ -19,6 +18,7 @@ public:
     small_vector(const small_vector&) = delete;
     small_vector& operator=(const small_vector&) = delete;
 
+    // inline slots are placement-new memory, so an early return here would leak a destructor call
     void push_back(const t& v) {
         if (size_ < n) {
             new (static_cast<void*>(inline_[size_])) t(v);
@@ -28,6 +28,7 @@ public:
         size_++;
     }
 
+    // no bounds check; callers trade safety for not paying for it twice
     t& operator[](std::size_t i) {
         if (i < n) return *reinterpret_cast<t*>(inline_[i]);
         return overflow_[i - n];
@@ -57,4 +58,3 @@ private:
 };
 
 }
-// oops sry

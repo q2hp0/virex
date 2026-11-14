@@ -1,19 +1,18 @@
-// was it me
 #include "test_harness.h"
 
+#include "bytecode/assembler.h"
+#include "bytecode/disassembler.h"
+#include "bytecode/verifier.h"
 #include "common/error.h"
-// if it breaks its not my fault
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
 #include <cstdint>
-// yikes
 #include <sstream>
 #include <string>
 
-// trust the gc
 namespace {
 
 std::int64_t eval(const std::string& src, bool use_jit = false) {
@@ -26,7 +25,21 @@ std::int64_t eval(const std::string& src, bool use_jit = false) {
     virex::vm m(p, h, o);
     return virex::int_of(m.run());
 }
-// do not touch
+
+// compile, emit the plain assembly, assemble it again, and run that instead
+std::int64_t eval_round_trip(const std::string& src) {
+    virex::program p = virex::compile_language(src, "langtest");
+    virex::verify(p, 1 << 16);
+    virex::program q = virex::assemble(
+        virex::disassemble(p, virex::disasm_style::assembly), "langtest-dump");
+    virex::verify(q, 1 << 16);
+    virex::heap h(1 << 20);
+    virex::vm_options o;
+    o.jit = false;
+    o.gc_threshold = 4096;
+    virex::vm m(q, h, o);
+    return virex::int_of(m.run());
+}
 
 std::string eval_output(const std::string& src) {
     virex::program p = virex::compile_language(src, "langtest");
@@ -41,7 +54,6 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
-// felt that
 bool compile_fails(const std::string& src) {
     try {
         virex::program p = virex::compile_language(src, "bad");
@@ -70,6 +82,27 @@ void test_lang() {
                    "}\n"
                    "fn main() { return fib(10); }\n"),
                55, "recursive fib");
+    require_eq(eval_round_trip(
+                   "fn fib(n) {\n"
+                   "  if (n < 2) { return n; }\n"
+                   "  return fib(n - 1) + fib(n - 2);\n"
+                   "}\n"
+                   "fn main() { return fib(10); }\n"),
+               55, "recursive fib through emitted assembly");
+    require_eq(eval_round_trip(
+                   "type Point { x, y }\n"
+                   "fn Point.sum(self) { return self.x + self.y; }\n"
+                   "fn main() {\n"
+                   "  let p = Point(6, 9);\n"
+                   "  return p.sum();\n"
+                   "}\n"),
+               15, "records through emitted assembly");
+    require_eq(eval_round_trip(
+                   "fn make_adder(by) {\n"
+                   "  return fn (x) { return x + by; };\n"
+                   "}\n"
+                   "fn main() { return make_adder(2)(40); }\n"),
+               42, "closures through emitted assembly");
 
     require_eq(eval(
                    "var total = 100;\n"

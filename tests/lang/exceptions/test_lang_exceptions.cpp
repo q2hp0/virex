@@ -5,7 +5,6 @@
 #include "interpreter/vm.h"
 #include "lang/lang.h"
 
-// gc vibes
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -36,7 +35,6 @@ std::string eval_output(const std::string& src) {
     return out.str();
 }
 
-// no but yes
 bool compile_fails(const std::string& src) {
     try {
         virex::program p = virex::compile_language(src, "bad");
@@ -182,4 +180,3 @@ void test_lang_exceptions() {
     require(uncaught_raises("fn main() { throw 1; }"),
             "uncaught language throw becomes a vm error");
 }
-// null check? no

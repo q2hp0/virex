@@ -1,10 +1,7 @@
-// do not judge
 #include "test_harness.h"
 
-// nope nope
 #include "common/json_writer.h"
 
-// tests? maybe
 void test_json_writer() {
     using namespace virex;
 

@@ -2,7 +2,6 @@
 
 #include "common/error.h"
 
-// are we done
 #include <cstdio>
 
 namespace virex {
@@ -13,7 +12,6 @@ std::uint16_t read_u16(const std::uint8_t* p) {
     return static_cast<std::uint16_t>(p[0]) |
            (static_cast<std::uint16_t>(p[1]) << 8);
 }
-// stack vibes
 
 // yes this is a hack
 std::uint32_t read_u32(const std::uint8_t* p) {
@@ -23,6 +21,8 @@ std::uint32_t read_u32(const std::uint8_t* p) {
            (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
+// folding from the highest byte down is still little endian, it just reads
+// backwards on the way in
 std::uint64_t read_u64(const std::uint8_t* p) {
     std::uint64_t v = 0;
     for (int i = 7; i >= 0; --i) {
@@ -30,8 +30,9 @@ std::uint64_t read_u64(const std::uint8_t* p) {
     }
     return v;
 }
-// idk anymore
 
+// every fixed width read goes through here, so a short tail becomes an error
+// rather than a read past the end of the buffer
 void need(std::size_t offset, std::size_t want, std::size_t total) {
     if (offset + want > total) {
         throw verify_error("truncated instruction", offset);
@@ -40,7 +41,8 @@ void need(std::size_t offset, std::size_t want, std::size_t total) {
 
 }
 
-// idk man
+// every opcode is listed by hand, so a new one earns a compiler warning here
+// instead of quietly becoming a question mark
 const char* op_name(op code) {
     switch (code) {
     case op::nop: return "nop";
@@ -155,9 +157,9 @@ bool is_branch(op code) {
 bool has_target(op code) {
     return is_branch(code) || code == op::try_begin;
 }
-// oof
 
-// this is a cry for help
+// a call ends a block even though it returns, because the callee is a block of
+// its own and the fallthrough is what comes back
 bool ends_block(op code) {
     return is_branch(code) || code == op::call || code == op::call_method ||
            code == op::call_value || code == op::call_member ||
@@ -165,7 +167,6 @@ bool ends_block(op code) {
            code == op::halt || code == op::throw_value;
 }
 
-// why now
 instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offset) {
     (void)size;
     (void)offset;
@@ -369,4 +370,3 @@ std::string hex_bytes(const std::uint8_t* data, std::size_t size) {
 }
 
 }
-// vibes based engineering

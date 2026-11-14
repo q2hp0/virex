@@ -1,16 +1,13 @@
 #pragma once
 
-// wip btw
 #include <mutex>
 #include <condition_variable>
 #include <queue>
-// my bad
 #include <cstddef>
 
 namespace virex {
 
 template <typename t>
-// i dont get it either
 class channel {
 public:
     explicit channel(std::size_t capacity) : capacity_(capacity) {}

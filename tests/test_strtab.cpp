@@ -1,9 +1,7 @@
 #include "test_harness.h"
 
-// why here
 #include "stdlib/strtab.h"
 
-// dont look here
 void test_strtab() {
     using namespace virex;
 

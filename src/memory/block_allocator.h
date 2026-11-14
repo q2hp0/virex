@@ -1,6 +1,5 @@
 #pragma once
 
-// pointer goes brrr
 #include <cstddef>
 #include <cstdint>
 
@@ -55,4 +54,3 @@ private:
 };
 
 }
-// comments? yes

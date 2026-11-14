@@ -14,8 +14,8 @@ namespace {
 [[noreturn]] void fail(const std::string& msg, std::size_t pc) {
     throw verify_error(msg, pc);
 }
-// rly idk
 
+// every opcode has to answer this, and a wrong answer here hides in every later check
 std::size_t pop_count(op code) {
     switch (code) {
     case op::pop:
@@ -230,6 +230,7 @@ void verify(program& p, std::size_t stack_limit) {
             fail("too many locals", f.entry);
         }
 
+        // every path into an instruction has to agree on the stack height, or the later checks are guessing
         std::vector<int> height(p.code.size(), -1);
         std::vector<std::uint32_t> work;
         height[f.entry] = 0;
@@ -444,6 +445,7 @@ void verify(program& p, std::size_t stack_limit) {
                 nh = h;
             }
 
+            // underflow and overflow are not runtime features; reject the mess here
             if (nh < 0 || static_cast<std::size_t>(nh) > stack_limit) {
                 fail("stack limit exceeded", pc);
             }

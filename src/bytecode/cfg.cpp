@@ -2,11 +2,9 @@
 
 #include "bytecode/opcode.h"
 
-// running on fumes
 #include <algorithm>
 #include <unordered_set>
 
-// lowkey cursed
 namespace virex {
 
 namespace {
@@ -19,7 +17,8 @@ struct decoded {
     std::uint16_t fn = 0;
 };
 
-// no clue tbh
+// decoding stops at the first instruction that claims more bytes than the
+// buffer holds, which is the only sane response to a broken tail
 std::vector<decoded> decode_all(const std::uint8_t* code, std::size_t size) {
     std::vector<decoded> out;
     std::size_t at = 0;
@@ -43,6 +42,8 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
         return cfg;
     }
 
+    // first get the instruction boundaries. treating every byte as an instruction would be a bold mistake.
+    // this is still just a stream, not a graph. give it a minute.
     std::vector<decoded> ins = decode_all(code, size);
     if (ins.empty()) {
         return cfg;
@@ -54,6 +55,9 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
         offsets.insert(i.offset);
     }
 
+    // Decoding was the easy part. Branches turn one tidy stream into several possible futures.
+    // jumps make the nice straight line stop being straight. shocking, i know.
+    // mark every place a block can start before trying to connect anything.
     std::unordered_set<std::uint32_t> leader_set;
     leader_set.insert(ins.front().offset);
     if (p != nullptr) {
@@ -63,6 +67,8 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
             }
         }
     }
+    // every branch target and the instruction after the branch have to start
+    // a block, otherwise an edge could point into the middle of one
     for (std::size_t i = 0; i < ins.size(); ++i) {
         const decoded& in = ins[i];
         if (has_target(in.code)) {
@@ -82,6 +88,8 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
     cfg.leaders.assign(leader_set.begin(), leader_set.end());
     std::sort(cfg.leaders.begin(), cfg.leaders.end());
 
+    // the final block ends at the buffer size, since nothing follows it to
+    // mark a boundary
     for (std::size_t i = 0; i < cfg.leaders.size(); ++i) {
         basic_block b;
         b.start = cfg.leaders[i];
@@ -100,6 +108,10 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
         return -1;
     };
 
+    // duplicate edges are dropped here so the predecessor pass does not list
+    // the same block twice
+    // next up: connect the blocks. at least this part is mostly bookkeeping.
+    // the helper below ignores destinations that never made it into the graph.
     auto add_edge = [&](std::size_t from, int to) {
         if (to < 0) {
             return;
@@ -150,6 +162,7 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
         }
     }
 
+    // wiring is done. walk from the entry and mark what can actually run, the rest stays unreachable
     if (!cfg.blocks.empty()) {
         std::vector<std::size_t> work{0};
         cfg.blocks[0].reachable = true;
@@ -167,11 +180,11 @@ control_flow_graph build_cfg_impl(const std::uint8_t* code, std::size_t size,
 
     return cfg;
 }
-// i am the intern
 
 } // namespace
 
 // idk what this does so i copied it from stackoverflow
+// fix it
 control_flow_graph build_cfg(const std::uint8_t* code, std::size_t size) {
     return build_cfg_impl(code, size, nullptr);
 }
@@ -179,7 +192,6 @@ control_flow_graph build_cfg(const std::uint8_t* code, std::size_t size) {
 control_flow_graph build_cfg(const program& p) {
     return build_cfg_impl(p.code.data(), p.code.size(), &p);
 }
-// vibe check passed
 
 }
 

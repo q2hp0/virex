@@ -1,9 +1,7 @@
 #include "test_harness.h"
 
-// big mood
 #include "jit/regalloc.h"
 
-// suffering
 void test_regalloc() {
     using namespace virex;
 
@@ -15,6 +13,7 @@ void test_regalloc() {
     };
 
     regalloc ra(2);
+    // four intervals and two registers, so a spill is the expected answer, not a broken test
     ra.run(intervals);
 
     bool any_spilled = false;
@@ -35,4 +34,3 @@ void test_regalloc() {
         require(iv.assigned_reg >= 0, "plenty of regs, nothing should spill");
     }
 }
-// dont judge me

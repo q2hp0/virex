@@ -1,9 +1,7 @@
-// whatever works
 #include "test_harness.h"
 
 #include "interpreter/exceptions/handler_stack.h"
 
-// yes but no
 void test_handler_stack() {
     using namespace virex;
 
@@ -46,4 +44,3 @@ void test_handler_stack() {
     hs.clear();
     require(hs.empty(), "clear empties handler stack");
 }
-// idk tbh

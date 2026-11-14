@@ -2,16 +2,15 @@
 
 #include "bytecode/opcode.h"
 #include "common/value.h"
-// infinite loop
 #include "jit/x64_emitter.h"
 #include "memory/exec_mem.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <stdexcept>
 
 namespace virex {
 
-// how did i get here
 namespace {
 
 void emit_epilogue(x64_emitter& e) {
@@ -19,6 +18,8 @@ void emit_epilogue(x64_emitter& e) {
     e.mov_reg_reg(reg::rcx, reg::r12);
     e.mov_reg_mem(reg::rax, reg::r14, 0);
     e.sub_reg_reg(reg::rcx, reg::rax);
+    // the register holds a byte address, so it is divided by eight here just to
+    // be stored back into the state as a slot index
     e.shr_imm(reg::rcx, 3);
     e.mov_mem_reg(reg::r14, 8, reg::rcx);
 
@@ -34,13 +35,30 @@ void push_rax(x64_emitter& e) {
     e.mov_mem_reg(reg::r12, 0, reg::rax);
     e.add_imm32(reg::r12, 8);
 }
-// mood
+
+void emit_signal(x64_emitter& e, jit_signal s) {
+    // the signal field is four bytes wide. an eight byte store here would
+    // overwrite the call fields that sit right after it
+    e.mov_imm32(reg::rax, static_cast<std::uint32_t>(s));
+    e.mov_mem_reg32(reg::r14,
+                    static_cast<std::int32_t>(offsetof(jit_state, signal)),
+                    reg::rax);
+}
 
 void pop_to(x64_emitter& e, reg r) {
     e.sub_imm32(reg::r12, 8);
     e.mov_reg_mem(r, reg::r12, 0);
 }
 
+// try to turn one basic block into machine code. not every opcode is invited.
+// unsupported work can stay with the interpreter instead of pretending this emitter knows everything.
+//
+// i refuse to believe a bytecode-to-x86 translator needs this much ceremony.
+// half the function is checking whether it is allowed to do the other half,
+// and the other half is rearranging registers so the first half can pretend
+// it did not. the bail path alone carries more state than some whole
+// interpreters. this is not engineering, it is a group project between a
+// stack pointer and an instruction set that never learned to share.
 bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
                  std::vector<std::uint8_t>& out) {
     if (start >= end) {
@@ -89,12 +107,15 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
     };
 
     std::uint32_t pc = start;
+    bool stop = false;
     while (pc < end) {
         instruction in = decode(p.code.data(), p.code.size(), pc);
         if (pc + in.size > end) {
             return false;
         }
 
+        // a branch only compiles when it sits last in the block, so every path
+        // reaches the same epilogue instead of exiting from the middle
         if (is_branch(in.code)) {
             if (pc + in.size != end) {
                 return false;
@@ -111,6 +132,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             }
             emit_epilogue(e);
             e.bind(bail);
+            emit_signal(e, jit_signal::bail);
             emit_epilogue(e);
             out = e.finish();
             return true;
@@ -170,6 +192,8 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             guard_binary_ints(pc);
             pop_to(e, reg::rcx);
             pop_to(e, reg::rax);
+            // both operands lose the tag bit, multiply as plain integers, and get
+            // one back, which reproduces the interpreter's wrap on overflow
             e.sar_imm(reg::rax, 1);
             e.sar_imm(reg::rcx, 1);
             e.imul_reg_reg(reg::rax, reg::rcx);
@@ -200,6 +224,8 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             pop_to(e, reg::rax);
             e.sar_imm(reg::rax, 1);
             e.sar_imm(reg::rcx, 1);
+            // x86 already masks a variable shift count to six bits, but the and
+            // is explicit so counts above sixty three match the interpreter
             e.and_imm32(reg::rcx, 63);
             if (in.code == op::shl) e.shl_cl(reg::rax);
             if (in.code == op::shr) e.sar_cl(reg::rax);
@@ -237,6 +263,8 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             e.jmp_label(bail);
             e.bind(normal);
 
+            // cqo sign extends rax into rdx before the divide, since the hardware
+            // demands a double width dividend it is about to ignore
             e.cqo();
             e.idiv_reg(reg::rcx);
             if (in.code == op::mod) {
@@ -248,6 +276,8 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             break;
         }
         case op::load_global:
+            // the globals base sits in r10 for the whole block, so an array that
+            // reallocates inside a call would leave this pointer stale
             e.mov_reg_mem(reg::rax, reg::r10,
                           static_cast<std::int32_t>(in.slot) * 8);
             push_rax(e);
@@ -311,7 +341,33 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
             push_rax(e);
             break;
         case op::call:
+            if (pc + in.size != end) {
+                return false;
+            }
+            // the frame stack belongs to the interpreter, so keep the arguments
+            // on the vm stack and let it build the callee frame after this block exits
+            e.mov_imm32(reg::rax, in.fn);
+            e.mov_mem_reg32(reg::r14,
+                            static_cast<std::int32_t>(offsetof(jit_state, call_fn)),
+                            reg::rax);
+            e.mov_imm32(reg::rax, in.argc);
+            e.mov_mem_reg32(reg::r14,
+                            static_cast<std::int32_t>(offsetof(jit_state, call_argc)),
+                            reg::rax);
+            e.mov_imm32(reg::rax, pc + in.size);
+            e.mov_mem_reg32(reg::r14,
+                            static_cast<std::int32_t>(offsetof(jit_state, call_ret)),
+                            reg::rax);
+            emit_signal(e, jit_signal::call);
+            break;
         case op::ret:
+            if (pc + in.size != end) {
+                return false;
+            }
+            // the return value stays on the stack; the interpreter pops it and
+            // restores the caller frame in one step
+            emit_signal(e, jit_signal::return_value);
+            break;
         case op::halt:
         case op::push_string:
         case op::new_list:
@@ -362,7 +418,11 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::math_floor:
         case op::math_ceil:
         case op::math_round:
-            return false;
+            stop = true;
+            break;
+        // These instructions need runtime services this emitter does not reproduce. Saying no here is the safe path.
+        // exception handling needs vm state this block does not own.
+        // bail out and let the interpreter deal with the actual mess.
         case op::throw_value:
         case op::try_begin:
         case op::try_end:
@@ -380,14 +440,35 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::new_cell:
         case op::load_cell:
         case op::store_cell:
-            return false;
+            stop = true;
+            break;
+        }
+        if (stop) {
+            break;
         }
         pc += in.size;
+    }
+
+    if (stop) {
+        // the prefix is still worth keeping. stop at the first instruction
+        // this emitter cannot reproduce and let the interpreter run just that
+        // one, rather than throwing away the whole block
+        if (pc == start) {
+            return false;
+        }
+        e.mov_imm32(reg::r15, pc);
+        e.jmp_label(bail);
+        e.bind(bail);
+        emit_signal(e, jit_signal::bail);
+        emit_epilogue(e);
+        out = e.finish();
+        return true;
     }
 
     e.mov_imm32(reg::r15, end);
     emit_epilogue(e);
     e.bind(bail);
+    emit_signal(e, jit_signal::bail);
     emit_epilogue(e);
     out = e.finish();
     return true;
@@ -395,13 +476,11 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
 
 }
 
-// sanity left the chat
 jit_engine::jit_engine(const program& p, std::size_t block_count)
     : program_(p) {
     pages_.resize(block_count);
     entries_.assign(block_count, nullptr);
 }
-// expected tbh
 
 jit_engine::~jit_engine() = default;
 
@@ -418,8 +497,13 @@ bool jit_engine::compile(std::size_t id, std::uint32_t start, std::uint32_t end)
         return false;
     }
 
+    // each block gets its own mapping even when it holds twenty bytes of code, so
+    // a program with many tiny blocks spends whole pages on almost nothing
+    // The bytes are ready; the page still has to lose write permission before it gets to execute. Security has standards.
     auto mem = std::make_unique<exec_mem>(code.size());
     std::copy(code.begin(), code.end(), mem->data());
+    // bytes are written. now the page loses write permission before it gets to execute.
+    // writable and executable at the same time is a shortcut we are not taking.
     mem->seal();
 
     entries_[id] = mem->entry<block_fn>();
@@ -427,7 +511,6 @@ bool jit_engine::compile(std::size_t id, std::uint32_t start, std::uint32_t end)
     ++compiled_;
     return true;
 }
-// i think this is needed
 
 std::uint32_t jit_engine::run(std::size_t id, jit_state* state) {
     if (id >= entries_.size() || entries_[id] == nullptr) {

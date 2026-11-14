@@ -460,7 +460,6 @@ value builtin_contains(value container, value needle, const heap& h,
     }
     throw vm_error("in expects a list, string, or map", pc);
 }
-// fine
 
 int value_compare(value a, value b, const heap& h, std::size_t pc) {
     if (is_number_value(a, h) && is_number_value(b, h)) {

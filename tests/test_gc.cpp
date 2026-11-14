@@ -1,16 +1,13 @@
 #include "test_harness.h"
 
-// almost
 #include "bytecode/assembler.h"
 #include "common/value.h"
-// works on my machine
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 
 #include <string>
 
 void test_gc() {
-    // future me problem
     using namespace virex;
 
     heap h(1 << 20);
@@ -21,11 +18,13 @@ void test_gc() {
     list_data(list)[1] = make_obj(str);
     require_eq(static_cast<std::int64_t>(h.live_objects()), 2, "allocated two");
 
+    // the list is the only root; the string survives because the list still points at it
     value roots[] = {list_v};
     h.collect(roots, 1, nullptr, 0);
     require_eq(static_cast<std::int64_t>(h.live_objects()), 2, "nested object stays");
     require_eq(int_of(list_data(list)[0]), 5, "list value survives");
 
+    // no roots at all, so the sweep should take everything
     h.collect(nullptr, 0, nullptr, 0);
     require_eq(static_cast<std::int64_t>(h.live_objects()), 0, "empty heap");
 
@@ -68,6 +67,7 @@ void test_gc() {
     require_eq(int_of(list_data(r)[1]), 10, "result item 1");
     require_eq(static_cast<std::int64_t>(h2.live_objects()), 1, "gc cleaned churn");
 
+    // the only reference to the string lives in the caller frame, which is what a lazy scan would miss
     std::string frames =
         ".function main 0 0\n"
         "  push_string \"keepme\"\n"

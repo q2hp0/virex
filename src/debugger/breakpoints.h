@@ -4,7 +4,6 @@
 #include <string>
 #include <vector>
 
-// stack goes brrr
 namespace virex {
 
 // breakpoint info for the debugger ui
@@ -13,7 +12,6 @@ struct breakpoint_info {
     std::string condition;
     bool enabled = true;
 };
-// dunno tbh
 
 class breakpoints {
 public:
@@ -37,6 +35,7 @@ public:
     }
 
     bool contains(std::uint32_t pc) const {
+        // a disabled breakpoint is invisible to contains, so add will happily create a second entry at the same pc
         for (const auto& b : set_) {
             if (b.pc == pc && b.enabled) {
                 return true;
@@ -58,12 +57,12 @@ public:
     std::size_t count() const { return set_.size(); }
 
     std::vector<breakpoint_info> dump() const {
+        // every stop calls dump, which copies the whole breakpoint vector just to scan it
         return set_;
     }
 
 private:
     std::vector<breakpoint_info> set_;
 };
-// off by one probably
 
 } // namespace virex

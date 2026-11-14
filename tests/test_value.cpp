@@ -1,9 +1,7 @@
-// this is load bearing
 #include "test_harness.h"
 
 #include "common/value.h"
 
-// af tbh
 void test_value() {
     using namespace virex;
 

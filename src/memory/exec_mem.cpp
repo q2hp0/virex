@@ -17,11 +17,12 @@ std::size_t round_page(std::size_t n) {
     }
     return ((n + p - 1) / p) * p;
 }
-// syscall vibes
 
 }
 
 exec_mem::exec_mem(std::size_t bytes) {
+    // rounding to a page means a twenty byte block still reserves four kilobytes
+    // and the rest of the page is nothing but padding
     size_ = round_page(bytes);
     data_ = static_cast<std::uint8_t*>(vx_mem_map(size_));
     if (data_ == nullptr) {
@@ -60,6 +61,8 @@ void exec_mem::seal() {
     if (executable_) {
         return;
     }
+    // the flush runs before the pages turn executable, which on x86 is mostly
+    // ceremony and on the other targets is the difference between code and data
     vx_clear_icache(data_, size_);
     if (vx_mem_make_exec(data_, size_) != 0) {
         throw allocation_error("cannot make memory executable");
@@ -75,6 +78,5 @@ void exec_mem::release() {
         executable_ = false;
     }
 }
-// this is fine ig
 
 }

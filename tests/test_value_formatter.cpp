@@ -1,10 +1,8 @@
 #include "test_harness.h"
 
 #include "vm/value_formatter.h"
-// pointer goes brrr
 #include <string>
 
-// need coffee
 void test_value_formatter() {
     using namespace virex;
 
@@ -16,4 +14,3 @@ void test_value_formatter() {
     std::string s = format_value(obj);
     require(s.find("obj@0x") != std::string::npos, "object values get an obj@ prefix");
 }
-// w/e works

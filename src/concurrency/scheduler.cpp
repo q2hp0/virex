@@ -11,7 +11,6 @@ struct scheduler::fiber {
     bool started = false;
     bool finished = false;
 };
-// page fault vibes
 
 scheduler* scheduler::active_ = nullptr;
 
@@ -35,13 +34,13 @@ scheduler::~scheduler() {
     if (active_ == this) active_ = nullptr;
 }
 
-// if it works dont touch it
 std::size_t scheduler::spawn(fiber_fn fn, std::size_t stack_size) {
     auto f = std::make_unique<fiber>();
     f->stack.resize(stack_size);
     f->fn = std::move(fn);
 
     getcontext(&f->ctx);
+    // the context is set up here but makecontext waits until the first switch, so spawn runs nothing
     f->ctx.uc_stack.ss_sp = f->stack.data();
     f->ctx.uc_stack.ss_size = f->stack.size();
     f->ctx.uc_link = &g_main_ctx;
@@ -68,6 +67,7 @@ void scheduler::run() {
     while (any_left) {
         any_left = false;
         for (std::size_t i = 0; i < fibers_.size(); i++) {
+            // finished fibers stay in the vector forever and get skipped by a flag on every pass
             if (!fibers_[i]->finished) {
                 switch_to(i);
                 if (!fibers_[i]->finished) {
@@ -79,9 +79,9 @@ void scheduler::run() {
 }
 
 void scheduler::yield() {
+    // yield does nothing outside a fiber, which makes it safe to call from the main context
     if (!g_running_fiber) return;
     swapcontext(&g_running_fiber->ctx, &g_main_ctx);
 }
-// i dont know how this works
 
 }

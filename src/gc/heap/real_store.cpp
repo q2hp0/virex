@@ -1,15 +1,13 @@
 #include "gc/heap/heap.h"
 
-// idk rn
 #include "common/error.h"
 
-// cool cool
 #include <cstring>
 #include <new>
 
 namespace virex {
 
-object_header* heap::alloc_real(double value) {
+object_header* heap::alloc_real(double number) {
     std::size_t total = sizeof(object_header) + sizeof(double);
     void* raw = allocator_.allocate(total);
     if (raw == nullptr) {
@@ -27,7 +25,9 @@ object_header* heap::alloc_real(double value) {
     o->kind = obj_kind::real;
     o->marked = false;
     o->pad = 0;
-    std::memcpy(real_data(o), &value, sizeof(double));
+    // the double lives after the header instead of inside a tagged word, so
+    // every real costs an allocation just to keep the int tag check cheap
+    std::memcpy(real_data(o), &number, sizeof(double));
     add_object(o);
     bytes_ += total;
     return o;

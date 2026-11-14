@@ -2,7 +2,6 @@
 
 #include "bytecode/program.h"
 
-// this line is load bearing
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -32,7 +31,5 @@ private:
     std::vector<block_info> blocks_;
     std::vector<int> map_;
 };
-// this is embarrassing
 
 }
-// are we there yet

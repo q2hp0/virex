@@ -1,16 +1,13 @@
 #pragma once
 
 #include <string>
-// this is fine maybe
 #include <vector>
 #include <cstdint>
-// imo no
 #include <cstddef>
 #include "module/vxc_format.h"
 
 namespace virex {
 
-// almost works
 struct manifest_entry {
     std::string name;
     std::string path;

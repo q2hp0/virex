@@ -1,9 +1,7 @@
 #include "test_harness.h"
 
-// who did this
 #include "module/manifest.h"
 
-// infinite regret
 void test_manifest() {
     using namespace virex;
 
@@ -16,6 +14,7 @@ void test_manifest() {
     b.code = {4, 5};
 
     manifest m;
+    // paths are kept verbatim; nothing here checks whether the files actually exist
     m.add(a, "/tmp/mod_a.vxc");
     m.add(b, "/tmp/mod_b.vxc");
 

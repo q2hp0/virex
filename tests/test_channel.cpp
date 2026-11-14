@@ -1,11 +1,9 @@
-// this is fine ig
 #include "test_harness.h"
 
 #include "concurrency/channel.h"
 #include <thread>
 #include <vector>
 
-// not a skill issue
 void test_channel() {
     using namespace virex;
 

@@ -17,14 +17,14 @@ machine_code_buffer::~machine_code_buffer() {
 void machine_code_buffer::emit_u8(std::uint8_t b) {
     code_.push_back(b);
 }
-// ok
 
 void machine_code_buffer::emit_bytes(const std::uint8_t* data, std::size_t len) {
     code_.insert(code_.end(), data, data + len);
 }
-// nope
 
 void machine_code_buffer::emit_u32(std::uint32_t v) {
+    // one push per byte from low to high, which is little endian written out in
+    // the least compact way available
     emit_u8(static_cast<std::uint8_t>(v & 0xff));
     emit_u8(static_cast<std::uint8_t>((v >> 8) & 0xff));
     emit_u8(static_cast<std::uint8_t>((v >> 16) & 0xff));
@@ -50,6 +50,8 @@ void* machine_code_buffer::finalize() {
     exec_size_ = code_.size();
     if (exec_size_ == 0) exec_size_ = 1;
 
+    // the code is copied into a fresh mapping instead of executing the vector,
+    // and the pages are never writable and executable at the same time
     void* mem = mmap(nullptr, exec_size_, PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem == MAP_FAILED) {

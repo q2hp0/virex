@@ -1,4 +1,3 @@
-// i dont remember writing this
 #include "debugger/debugger.h"
 
 #include "bytecode/opcode.h"
@@ -80,6 +79,8 @@ bool debugger::should_stop() const {
     if (breaks_.contains(pc)) {
         return true;
     }
+    // decode the current instruction before deciding what to show or execute.
+    // a pc number by itself is not exactly a useful debugging experience.
     instruction in;
     try {
         in = decode(vm_.code().code.data(), vm_.code().code.size(), pc);
@@ -154,7 +155,12 @@ void debugger::print_location() {
         out_ << "at " << f->name << "+" << (pc - f->entry);
         const line_info* where = vm_.code().line_at(pc);
         if (where != nullptr) {
-            out_ << " (line " << where->line << ")";
+            const std::string* file = vm_.code().source_file(where);
+            if (file != nullptr) {
+                out_ << " (" << *file << ":" << where->line << ")";
+            } else {
+                out_ << " (line " << where->line << ")";
+            }
         }
         out_ << " : " << render_instruction(in) << "\n";
     } catch (const std::exception& e) {

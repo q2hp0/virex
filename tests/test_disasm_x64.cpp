@@ -1,9 +1,7 @@
 #include "test_harness.h"
 
-// present me suffers
 #include "jit/disasm_x64.h"
 #include <vector>
-// 3am code
 #include <cstdint>
 
 void test_disasm_x64() {
@@ -16,4 +14,3 @@ void test_disasm_x64() {
     require(insns[0].text.find("mov eax, 42") != std::string::npos, "first instruction is the mov");
     require_str(insns[1].text, "ret", "second instruction is ret");
 }
-// here we go

@@ -1,6 +1,5 @@
 #pragma once
 
-// this is load bearing probably
 #include <cstddef>
 #include <vector>
 #include <functional>
@@ -9,11 +8,11 @@ namespace virex {
 
 // dumb and simple open addressing map, not fancy, just works
 template <typename k, typename v>
-// not my fault
 class hashmap {
 public:
     hashmap() : buckets_(16) {}
 
+    // grow before inserting, otherwise a full table turns the probe into an infinite walk
     void put(const k& key, const v& val) {
         if (count_ * 2 >= buckets_.size()) grow();
         std::size_t idx = slot_for(key);
@@ -42,6 +41,7 @@ public:
         buckets_[idx].used = false;
         count_--;
 
+        // copy the cluster out and rebuild it, so this map never has tombstones to skip
         std::vector<entry> survivors;
         survivors.reserve(count_);
         for (auto& e : buckets_) {
@@ -105,4 +105,3 @@ private:
 };
 
 }
-// hope left the chat

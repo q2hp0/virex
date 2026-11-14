@@ -2,16 +2,13 @@
 
 #include <functional>
 #include <future>
-// idk lol
 #include <vector>
 #include <thread>
 #include <queue>
 #include <mutex>
-// who did this
 #include <condition_variable>
 #include <memory>
 
-// almost
 namespace virex {
 
 // fixed size worker pool, nothing fancy, no work stealing, just a
@@ -27,6 +24,7 @@ public:
     template <typename fn>
     auto submit(fn f) -> std::future<decltype(f())> {
         using ret_t = decltype(f());
+        // the task is copied into a shared pointer so the queue lambda can outlive this call
         auto task = std::make_shared<std::packaged_task<ret_t()>>(std::move(f));
         std::future<ret_t> fut = task->get_future();
 

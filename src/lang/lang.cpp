@@ -143,6 +143,8 @@ std::vector<token> lex(const std::string& src) {
             if (errno == ERANGE || stop == nullptr || *stop != '\0') {
                 throw lang_error("integer literal out of range", t.line, t.column);
             }
+            // the ceiling is two to the sixty second, one bit below int64, so
+            // negating any accepted literal still fits
             const long long limit = (1ll << 62) - 1;
             if (v > limit || v < -limit) {
                 throw lang_error("integer literal out of range", t.line, t.column);
@@ -187,6 +189,8 @@ std::vector<token> lex(const std::string& src) {
                 case '\\': text.push_back('\\'); break;
                 case '"': text.push_back('"'); break;
                 case 'x': {
+                    // hex escapes are two digits into one byte, so nothing
+                    // above latin-1 can be written this way
                     if (i + 1 >= src.size()) {
                         throw lang_error("short hex escape", line, col);
                     }
@@ -231,6 +235,8 @@ std::vector<token> lex(const std::string& src) {
             continue;
         }
 
+        // three character operators are tried before pairs, otherwise <<=
+        // would lex as two shifts and a stray equals
         static const char* three[] = {
             "<<=", ">>=",
         };
@@ -276,6 +282,8 @@ std::vector<token> lex(const std::string& src) {
             continue;
         }
 
+        // whatever survived the two tables is a one character symbol; a
+        // printable character missing from this list ends the lexer's patience
         if (std::string("{}()[];,=+-*/%!<>&|^?:~.").find(static_cast<char>(c)) !=
             std::string::npos) {
             t.kind = tk::punct;
@@ -296,6 +304,8 @@ std::vector<token> lex(const std::string& src) {
     return out;
 }
 
+// every byte outside printable ascii becomes a hex escape, which keeps the
+// assembler's line reader from meeting a raw newline
 std::string escape_string(const std::string& s) {
     std::string out = "\"";
     for (unsigned char c : s) {
@@ -334,7 +344,6 @@ struct type_out {
     std::vector<std::pair<std::string, std::string>> methods;
     bool declared = false;
 };
-// dont @ me
 
 // one builtin that can be turned into a callable value. the thunk is a tiny
 // bytecode function that loads its arguments and runs the same opcode a direct
@@ -512,6 +521,8 @@ private:
         }
         std::string local = "__vx_thunk_" + sanitize(base);
         std::string name = mangle(local);
+        // two modules can both ask for builtin_len, so the second thunk gets a
+        // counter on the end of its name
         while (function_name_taken(name)) {
             name = mangle(local + "_" + std::to_string(++thunk_id_));
         }
@@ -743,6 +754,8 @@ private:
             fail("global was not declared at top level", name);
         }
         expect("=");
+        // a global initialiser borrows the function body stream, so the whole
+        // parser state is put aside and restored by hand
         auto saved_body = body_;
         auto saved_locals = locals_;
         auto saved_slots = slot_count_;
@@ -809,6 +822,8 @@ private:
             take();
         }
         const std::string mangled = mangle(function_name);
+        // duplicates are caught by walking everything compiled so far, which is
+        // tolerable only because functions cannot nest at this level
         for (const auto& f : funcs_) {
             if (f.name == mangled) {
                 fail("duplicate function: " + function_name, name);
@@ -943,6 +958,8 @@ private:
             }
         }
         accept(";");
+        // the parsed field order must equal the scan exactly, which turns a
+        // reordered declaration into an error instead of a shifted record
         if (fields != found->second.fields) {
             fail("field list does not match the scanned type", name);
         }
@@ -974,6 +991,10 @@ private:
         }
     }
 
+    // the compiler does not build bytecode. it prints assembly into a string,
+    // then the assembler tokenizes that string right back into instructions. a
+    // parser feeding a printer feeding a parser, because apparently one parse
+    // was not enough ceremony for a language this size.
     void emit(const std::string& text) {
         if (body_ == nullptr) {
             throw lang_error("internal: no output stream", 1, 1);
@@ -1007,6 +1028,8 @@ private:
             local_function();
             return;
         }
+        // a loop label is recognised by looking three tokens ahead for a colon,
+        // so no extra keyword had to be reserved for it
         if (peek().kind == tk::ident && peek(1).kind == tk::punct &&
             peek(1).text == ":" && peek(2).kind == tk::ident &&
             (peek(2).text == "while" || peek(2).text == "do" ||
@@ -1137,6 +1160,8 @@ private:
         }
         take();
         take();
+        // the target is resolved before the right side is compiled, so
+        // x = x + 1 reads the same binding it later writes
         var_ref ref = lookup_var(target, peek());
         if (compound != nullptr) {
             emit_load_var(ref);
@@ -1178,6 +1203,8 @@ private:
         emit_load_var(base_ref);
         take();
         while (true) {
+            // every dot but the last is a plain read, because only the final
+            // member is the one being assigned
             expect(".");
             const token& member = peek();
             if (member.kind != tk::ident) {
@@ -1283,6 +1310,8 @@ private:
         emit("store_index");
     }
 
+    // temporaries are never recycled, they just raise the frame size, which is
+    // cheaper than tracking when a slot stops being live
     std::uint16_t temp_slot() {
         return slot_count_++;
     }
@@ -1293,6 +1322,8 @@ private:
     // compiling it keeps plain functions on direct stack slots and out of the
     // cell path.
     bool body_contains_lambda() const {
+        // the depth starts at one because the opening brace was already taken,
+        // so the matching close would otherwise look like the end of the body
         int depth = 1;
         for (std::size_t i = pos_; i < toks_.size(); ++i) {
             const token& t = toks_[i];
@@ -1354,6 +1385,9 @@ private:
             if (!in_locals && !in_captures) {
                 continue;
             }
+            // every frame between the use and the declaration records the
+            // capture, otherwise the middle closure would forward a cell it
+            // never received
             for (std::size_t k = outer_.size(); k-- > fi + 1;) {
                 outer_frame& mid = outer_[k];
                 if (mid.capture_index->count(name) == 0) {
@@ -1512,6 +1546,8 @@ private:
             emit("store_cell");
             return;
         }
+        // a declaration without a value still stores something, because a
+        // frame slot is not guaranteed to arrive zeroed
         if (accept("=")) {
             expr();
         } else {
@@ -1528,6 +1564,8 @@ private:
     // hidden temp, then each name gets its own slot so capture boxing applies.
     void destructuring_decl() {
         const std::string open = peek().text;
+        // braces destructure a record by field name, everything else goes by
+        // position, and parentheses are allowed because brackets seemed lonely
         const char* close = open == "[" ? "]" : (open == "{" ? "}" : ")");
         bool fields = open == "{";
         take();
@@ -1583,6 +1621,8 @@ private:
         bool predeclared = found != locals_.end() &&
                            declared_in_current_scope(name.text) &&
                            predeclared_slots_.count(found->second) != 0;
+        // reusing the pre-scanned cell matters; making a second one here would
+        // quietly break mutual recursion
         std::uint16_t slot = predeclared ? found->second : slot_count_++;
         if (!predeclared) {
             declare_user_local(name.text, slot, name);
@@ -1628,6 +1668,8 @@ private:
             }
             if (depth == 0 && t.kind == tk::ident && t.text == "fn" &&
                 at + 1 < toks_.size() && toks_[at + 1].kind == tk::ident) {
+                // there is no newline token to consult, so a declaration starts
+                // after a semicolon or a closing brace and nowhere else
                 bool at_statement_start = at == pos_;
                 if (!at_statement_start && at > 0) {
                     const token& before = toks_[at - 1];
@@ -1742,6 +1784,8 @@ private:
             return;
         }
         auto& scope = scopes_.back();
+        // unwinding backwards restores shadowed bindings in the reverse order
+        // they were stacked, which is the only order that works
         for (auto it = scope.rbegin(); it != scope.rend(); ++it) {
             if (it->second < 0) {
                 locals_.erase(it->first);
@@ -1820,6 +1864,8 @@ private:
                 expect(":");
                 emit("jmp " + after);
                 emit_label(body);
+                // each case ends with a jump to the shared exit, so one body
+                // never falls through into the next by accident
                 scoped_statement();
                 emit("jmp " + end);
                 emit_label(after);
@@ -1845,6 +1891,8 @@ private:
         std::string handler = label("catch");
         std::string end = label("try_end");
         emit("try_begin " + handler);
+        // the depth is bumped for the whole body, so a break leaving two nested
+        // tries emits two try_end instructions on the way out
         ++try_depth_;
         scoped_statement();
         --try_depth_;
@@ -1985,6 +2033,8 @@ private:
         if (body_ == nullptr) {
             throw lang_error("internal: no output stream", 1, 1);
         }
+        // the step was compiled into its own buffer and is pasted here, so the
+        // increment runs after the body rather than before the first test
         *body_ << step_buf.str();
         emit("jmp " + start);
         emit_label(end);
@@ -2373,6 +2423,44 @@ private:
             }
             var_ref ref;
             bool is_variable = try_lookup_var(name, ref);
+            // net.listen(...) is shorthand for net_listen(...). this only
+            // applies when "net" is not a real binding, so a local with that
+            // name keeps its field access instead of turning into a native.
+            if (!is_variable && type_target.empty() &&
+                local_functions_.count(name) == 0 &&
+                visible_functions_.count(name) == 0 &&
+                peek().kind == tk::punct && peek().text == "." &&
+                peek(1).kind == tk::ident) {
+                const std::string member = peek(1).text;
+                const std::string combined = name + "_" + member;
+                if (const native_entry* native = native_by_name(combined)) {
+                    take();
+                    take();
+                    if (accept("(")) {
+                        std::uint32_t argc = 0;
+                        if (!accept(")")) {
+                            while (true) {
+                                expr();
+                                ++argc;
+                                if (accept(")")) {
+                                    break;
+                                }
+                                expect(",");
+                            }
+                        }
+                        if (!native_accepts(*native, argc)) {
+                            fail("wrong number of arguments for " + combined,
+                                 t);
+                        }
+                        emit("call_native " + escape_string(combined) + " " +
+                             std::to_string(argc));
+                    } else {
+                        emit("make_function " +
+                             escape_string(native_target(*native)));
+                    }
+                    return;
+                }
+            }
             if (accept("(")) {
                 if (is_variable) {
                     emit_load_var(ref);
@@ -2697,7 +2785,8 @@ private:
 };
 
 }
-
+// well done guys
+// ill stop here im tired
 program compile_language(const std::string& source, const std::string& source_name) {
     module_compile_context context;
     context.source_name = source_name;
@@ -2805,6 +2894,9 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
     out << "    ret\n";
 
     for (const auto& unit : units) {
+        // every unit carries its own file name, so runtime errors can point at
+        // the module that actually contains the failing line
+        out << ".file " << escape_string(unit.source_name) << "\n";
         for (const auto& f : unit.functions) {
             out << ".function " << f.name << " " << f.arity << " " << f.locals
                 << "\n";
@@ -2815,12 +2907,16 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
         if (!unit.has_globals) {
             continue;
         }
+        out << ".file " << escape_string(unit.source_name) << "\n";
         out << ".function " << unit.init_name << " 0 0\n";
         out << unit.init_body;
         out << "    push_null\n";
         out << "    ret\n";
     }
 
+    // and here is the grand finale: everything above was just text. the labels,
+    // the .line directives, every escaped string, all of it gets handed to the
+    // assembler so the compiler can rediscover what it already knew.
     return assemble(out.str(), program_name);
 }
 

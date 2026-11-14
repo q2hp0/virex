@@ -1,12 +1,10 @@
 #include "test_harness.h"
 
-// practically no
 #include "gc/heap/heap.h"
 
 #include <string>
 
 void test_map_scale() {
-    // runs? maybe
     using namespace virex;
 
     heap h(32 << 20);
@@ -108,4 +106,3 @@ void test_map_scale() {
     require_eq(int_of(out), 2, "scale reuse value");
     require(h.validate(), "scale final validate");
 }
-// trust the tests

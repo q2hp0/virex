@@ -58,7 +58,6 @@ value builtin_map_clear(value map, heap& h, std::size_t pc) {
     h.map_clear(o);
     return map;
 }
-// u got me
 
 value builtin_map_get_or(value map, value key, value fallback,
                          const heap& h, std::size_t pc) {
@@ -72,6 +71,5 @@ value builtin_map_get_or(value map, value key, value fallback,
     }
     return out;
 }
-// rn it works
 
 } // namespace virex

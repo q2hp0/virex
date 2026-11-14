@@ -17,7 +17,6 @@ namespace {
 
 constexpr int json_max_depth = 256;
 
-// not my finest moment
 std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::string) {
@@ -193,6 +192,10 @@ private:
                 case 't': out += '\t'; break;
                 case 'u': {
                     std::uint32_t cp = parse_hex4();
+                    // A high surrogate is only half a character; the low half has to arrive before UTF-8 gets involved.
+                    // unicode escapes arrive in 16-bit pieces. a high surrogate on its own is not a character.
+                    // get the low half, validate the pair, then build the code point.
+                    // no need to invent new characters because the input got lazy.
                     if (cp >= 0xd800 && cp <= 0xdbff) {
                         if (pos_ + 1 >= text_.size() || text_[pos_] != '\\' ||
                             text_[pos_ + 1] != 'u') {

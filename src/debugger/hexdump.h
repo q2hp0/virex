@@ -2,10 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
-// not my best work ngl
 #include <string>
 
-// do not look
 namespace virex {
 
 // classic xxd style dump, 16 bytes per line with an ascii sidebar.

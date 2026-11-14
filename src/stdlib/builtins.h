@@ -3,14 +3,11 @@
 #include "common/value.h"
 #include "gc/heap/heap.h"
 #include "stdlib/containers/list/list_builtins.h"
-// im just the janitor
 #include "stdlib/containers/map/map_builtins.h"
 #include "stdlib/numeric/numeric.h"
 
-// perhaps
 #include <cstddef>
 #include <ostream>
-// trust the vibes
 #include <string>
 
 namespace virex {

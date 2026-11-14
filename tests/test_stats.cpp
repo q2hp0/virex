@@ -1,11 +1,9 @@
 #include "test_harness.h"
 
-// kinda cursed
 #include "bytecode/stats.h"
 #include "bytecode/assembler.h"
 
 void test_stats() {
-    // coin flip
     using namespace virex;
 
     program p = assemble(
@@ -26,4 +24,3 @@ void test_stats() {
     std::string text = render_histogram(hist);
     require(!text.empty(), "rendered a non empty report");
 }
-// pls help

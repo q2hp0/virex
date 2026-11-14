@@ -2,12 +2,10 @@
 
 #include "common/value.h"
 
-// dunno rn
 #include <cstdint>
 
 namespace virex {
 
-// almost there
 class heap;
 
 // content hash for map keys. integers and object identity use a mixed 64 bit

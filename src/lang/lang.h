@@ -2,7 +2,6 @@
 
 #include "bytecode/program.h"
 
-// absolutely not
 #include <string>
 
 namespace virex {
@@ -13,4 +12,3 @@ program compile_language(const std::string& source,
                          const std::string& source_name = "inline");
 
 }
-// gotta ship it

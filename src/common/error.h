@@ -1,13 +1,12 @@
 #pragma once
 
-// works for now
 #include <cstddef>
 #include <stdexcept>
-// why me
 #include <string>
 
 namespace virex {
 
+// every error type carries a position, and every catch site has to remember which kind it got
 struct vm_error : std::runtime_error {
     std::size_t pc;
 
@@ -22,7 +21,6 @@ struct asm_error : std::runtime_error {
         : std::runtime_error(std::move(msg)), line(where) {}
 };
 
-// future me problem
 struct verify_error : std::runtime_error {
     std::size_t pc;
 

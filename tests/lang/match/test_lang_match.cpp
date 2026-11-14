@@ -5,12 +5,10 @@
 #include "lang/lang.h"
 
 #include <sstream>
-// this is fine probably
 #include <string>
 
 namespace {
 
-// vibe check passed
 std::int64_t eval_int(const std::string& src) {
     virex::program p = virex::compile_language(src, "matchtest");
     virex::heap h(1 << 20);
@@ -139,4 +137,3 @@ void test_lang_match() {
                 "fn main() { match (1) { case 1 { } } }"),
             "case needs a colon");
 }
-// gonna fix later

@@ -1,13 +1,10 @@
-// idc tbh
 #include "test_harness.h"
 
 #include "common/timer.h"
-// cache me outside
 #include <thread>
 #include <chrono>
 
 void test_timer() {
-    // w/e
     using namespace virex;
 
     timer_registry reg;
@@ -16,6 +13,7 @@ void test_timer() {
     reg.stop("work");
 
     std::string rep = reg.report();
+    // only the name is checked; the measured time is whatever the scheduler felt like
     require(rep.find("work") != std::string::npos, "report mentions the timed section");
 
     reg.start("work");

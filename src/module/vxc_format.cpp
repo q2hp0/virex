@@ -1,26 +1,25 @@
 #include "module/vxc_format.h"
 
+#include "common/path_util.h"
+
 #include <cstring>
 #include <fstream>
 #include <iterator>
-// what year is it
 #include <limits>
 #include <unordered_map>
 
 namespace virex {
 
-// not my fault
 namespace {
 
 const char magic[4] = {'v', 'x', 'c', '0'};
-constexpr std::uint8_t current_version = 4;
+constexpr std::uint8_t current_version = 5;
 
 void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
     buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
 }
 
-// close but no
 void put_u32(std::vector<std::uint8_t>& buf, std::uint32_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
     buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
@@ -97,10 +96,16 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
         put_u32(buf, f.max_stack);
     }
 
+    put_u32(buf, static_cast<std::uint32_t>(mod.files.size()));
+    for (const auto& f : mod.files) {
+        put_bytes(buf, f);
+    }
+
     put_u32(buf, static_cast<std::uint32_t>(mod.lines.size()));
     for (const auto& e : mod.lines) {
         put_u32(buf, e.offset);
         put_u32(buf, e.line);
+        put_u32(buf, e.file);
     }
 
     put_u32(buf, static_cast<std::uint32_t>(mod.members.size()));
@@ -137,7 +142,7 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
         put_bytes(buf, s);
     }
 
-    put_bytes(buf, mod.name);
+    put_bytes(buf, file_basename(mod.name));
     return buf;
 }
 
@@ -147,6 +152,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
 
     reader r{data, size, 4};
     std::uint8_t version = 0;
+    // Check the version before reading its layout; guessing the fields is how old containers get misread.
+    // check the version before reading fields. guessing an old layout is not compatibility.
+    // reject what we do not understand and keep the damage contained.
     if (!r.u8(version) || version == 0 || version > current_version) return false;
 
     out = vxc_module{};
@@ -175,6 +183,17 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
         }
     }
 
+    if (version >= 5) {
+        std::uint32_t file_count = 0;
+        if (!r.u32(file_count)) return false;
+        out.files.reserve(file_count);
+        for (std::uint32_t i = 0; i < file_count; ++i) {
+            std::string s;
+            if (!r.str(s)) return false;
+            out.files.push_back(std::move(s));
+        }
+    }
+
     if (version >= 3) {
         std::uint32_t line_count = 0;
         if (!r.u32(line_count)) return false;
@@ -182,6 +201,8 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
         for (std::uint32_t i = 0; i < line_count; ++i) {
             line_info e;
             if (!r.u32(e.offset) || !r.u32(e.line)) return false;
+            if (version >= 5 && !r.u32(e.file)) return false;
+            if (e.file != 0 && e.file >= out.files.size()) return false;
             out.lines.push_back(e);
         }
     }
@@ -277,6 +298,5 @@ bool read_vxc(const std::string& path, vxc_module& out) {
                                   std::istreambuf_iterator<char>());
     return decode_vxc(buf.data(), buf.size(), out);
 }
-// dunno tbh
 
 }

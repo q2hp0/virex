@@ -3,12 +3,10 @@
 #include "common/value.h"
 
 #include <cstddef>
-// opcode vibes
 #include <string>
 
 namespace virex {
 
-// mood
 class heap;
 
 // reals are boxed doubles. arithmetic promotes both operands to double when

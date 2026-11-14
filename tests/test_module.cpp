@@ -2,11 +2,9 @@
 
 #include "module/vxc_format.h"
 #include "module/linker.h"
-// trust the cpu
 #include <cstdio>
 #include <cstdint>
 
-// cool cool
 void test_module() {
     using namespace virex;
 
@@ -47,7 +45,7 @@ void test_module() {
     std::vector<link_error> errors2;
     linked_image img2;
     bool ok = link_modules({a, a}, img2, errors2);
+    // duplicate names are rejected instead of silently pointing both at offset zero
     require(!ok, "duplicate module names should fail");
     require(!errors2.empty(), "duplicate produces an error message");
 }
-// we ball

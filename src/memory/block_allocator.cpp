@@ -7,7 +7,6 @@
 #include <limits>
 #include <string>
 
-// i have no comment
 namespace virex {
 
 namespace {
@@ -20,7 +19,6 @@ std::size_t round_page(std::size_t n) {
     std::size_t p = vx_page_size();
     return ((n + p - 1) / p) * p;
 }
-// why does this not work
 
 }
 
@@ -45,6 +43,8 @@ block_allocator::block_allocator(std::size_t bytes, std::size_t max_bytes) {
     }
     capacity_ = committed;
 
+    // the whole committed arena starts as one free block, so the first request
+    // splits it and the free list begins with a single entry to search
     block* first = reinterpret_cast<block*>(base_);
     first->size = capacity_;
     first->next_free = nullptr;
@@ -74,6 +74,8 @@ bool block_allocator::grow_for(std::size_t want) {
     if (need > reserved_ - capacity_) {
         need = reserved_ - capacity_;
     }
+    // growth commits at least a megabyte even when a four byte allocation asked,
+    // because a system call per tiny commit was worse than the wasted pages
     std::size_t step = std::max<std::size_t>(need, 1u << 20);
     std::size_t target = capacity_ + step;
     if (target < capacity_ || target > reserved_) {
@@ -99,11 +101,15 @@ bool block_allocator::grow_for(std::size_t want) {
     return true;
 }
 
+// first look for a block that can actually fit the request. pretty reasonable starting point.
+// a smaller block does not become bigger just because we really need it to.
 void* block_allocator::allocate(std::size_t bytes) {
     std::size_t want = align16(std::max<std::size_t>(bytes, 1));
 
     block* prev = nullptr;
     block* b = free_list_;
+    // the scan restarts from the head after a grow, since inserting the new block
+    // may have coalesced it with a block the scan already walked past
     while (true) {
         prev = nullptr;
         b = free_list_;
@@ -117,6 +123,9 @@ void* block_allocator::allocate(std::size_t bytes) {
         if (b != nullptr) {
             break;
         }
+        // The free list ran out of candidates, not necessarily the reserved arena. Ask the OS before giving up.
+        // no fit in the committed area, so ask for more pages before giving up.
+        // if the arena cannot grow either, then yeah, we are out of options.
         if (!grow_for(want)) {
             return nullptr;
         }
@@ -131,6 +140,8 @@ void* block_allocator::allocate(std::size_t bytes) {
     b->free = false;
 
     std::size_t total = payload_off + want;
+    // a remainder is only split off when it can hold a header plus the minimum
+    // payload, otherwise the fragment is too small to ever be handed out again
     if (b->size >= total + payload_off + min_payload) {
         block* rest = reinterpret_cast<block*>(reinterpret_cast<std::uint8_t*>(b) + total);
         rest->size = b->size - total;
@@ -140,6 +151,7 @@ void* block_allocator::allocate(std::size_t bytes) {
         insert_free(rest);
     }
 
+    // the header is not payload, so the accounting only counts what the caller can use
     used_ += b->size - payload_off;
     return reinterpret_cast<std::uint8_t*>(b) + payload_off;
 }
@@ -148,6 +160,8 @@ void block_allocator::deallocate(void* ptr) {
     if (ptr == nullptr) {
         return;
     }
+    // an address is not automatically ours just because someone passed it here.
+    // check ownership before touching the header; memory corruption is already annoying enough.
     if (!owns(ptr)) {
         throw allocation_error("free outside heap");
     }
@@ -155,6 +169,8 @@ void block_allocator::deallocate(void* ptr) {
     if (b->free) {
         throw allocation_error("double free");
     }
+    // the pointer has to be the payload of its own block, so freeing an interior
+    // address is rejected instead of quietly corrupting the block header
     if (reinterpret_cast<std::uint8_t*>(b) + payload_off != ptr) {
         throw allocation_error("free of a bad pointer");
     }
@@ -163,7 +179,6 @@ void block_allocator::deallocate(void* ptr) {
     b->next_free = nullptr;
     insert_free(b);
 }
-// tests? maybe
 
 bool block_allocator::owns(const void* ptr) const {
     const auto* p = static_cast<const std::uint8_t*>(ptr);
@@ -220,6 +235,8 @@ block_allocator::block* block_allocator::block_of(void* payload) const {
 }
 
 void block_allocator::insert_free(block* b) {
+    // insertion walks until the address order is right, because the merge below
+    // only looks at immediate neighbours and assumes the list is sorted
     block** link = &free_list_;
     block* prev = nullptr;
     while (*link != nullptr && *link < b) {
@@ -259,7 +276,6 @@ void block_allocator::remove_free(block* b) {
     }
 }
 
-// this is fine probably
 void block_allocator::split(block* b, std::size_t want) {
     std::size_t total = payload_off + want;
     block* rest = reinterpret_cast<block*>(reinterpret_cast<std::uint8_t*>(b) + total);
@@ -269,6 +285,5 @@ void block_allocator::split(block* b, std::size_t want) {
     b->size = total;
     insert_free(rest);
 }
-// idc
 
 }

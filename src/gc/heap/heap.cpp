@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
-// pls dont
 #include <new>
 #include <stdexcept>
 
@@ -33,6 +32,8 @@ object_header* heap::alloc_string(const void* data, std::size_t len) {
     if (len > max - sizeof(object_header) - 1) {
         throw allocation_error("string is too large");
     }
+    // the terminator is budgeted into the allocation even though length already
+    // knows where the string stops, so every string pays one byte for comfort
     std::size_t total = sizeof(object_header) + len + 1;
     void* raw = allocator_.allocate(total);
     if (raw == nullptr) {
@@ -73,6 +74,8 @@ object_header* heap::alloc_list(std::size_t len, std::size_t capacity) {
     checked_size(len, "list is too large");
     checked_size(capacity, "list is too large");
 
+    // the header and the item buffer are two separate allocator calls, so the
+    // catch below exists purely to hand the header back when items fail
     void* raw = allocator_.allocate(sizeof(object_header));
     if (raw == nullptr) {
         throw allocation_error("heap exhausted");
@@ -129,10 +132,11 @@ object_header* heap::alloc_map() {    void* raw = allocator_.allocate(sizeof(obj
     return o;
 }
 
-// is it friday
 object_header* heap::alloc_record(std::uint32_t type_id, std::size_t field_count) {
     checked_size(field_count, "record is too large");
 
+    // fields are allocated before the header, which is why the failure path has
+    // to remember the field buffer it already owns
     value* items = nullptr;
     if (field_count != 0) {
         items = alloc_items(field_count);
@@ -196,13 +200,14 @@ object_header* heap::alloc_closure(std::uint32_t function_id,
     o->type_id = function_id;
     o->kind = obj_kind::closure;
     o->marked = false;
+    // the pad bit records whether the calling convention expects the closure as
+    // a hidden argument, which is a lot of meaning for one bit
     set_closure_env(o, has_env);
     add_object(o);
     bytes_ += sizeof(object_header) + count * sizeof(value);
     return o;
 }
 
-// janitor mode
 object_header* heap::alloc_cell(value v) {
     value* items = alloc_items(1);
     items[0] = v;
@@ -248,6 +253,8 @@ void heap::reserve_items(object_header* o, std::size_t min_capacity) {
         return;
     }
 
+    // growth starts at four and doubles, so a list that ends up holding five
+    // items paid for eight and copied the first four to get there
     std::size_t cap = o->capacity == 0 ? 4 : o->capacity;
     while (cap < min_capacity) {
         if (cap > std::numeric_limits<std::size_t>::max() / 2) {
@@ -274,14 +281,17 @@ void heap::reserve_items(object_header* o, std::size_t min_capacity) {
     o->capacity = static_cast<std::uint32_t>(cap);
     bytes_ = bytes_ - old_bytes + new_bytes;
 }
-// who wrote this
 
 void heap::collect(const value* stack, std::size_t sp,
                    const value* globals, std::size_t global_count) {
+    // start from the vm stack and globals. miss a live root here and gc will happily ruin someone's day.
+    // so, maybe do not miss one.
     gray_.clear();
     mark_range(stack, sp);
     mark_range(globals, global_count);
 
+    // the gray stack is drained iteratively because marking a deeply nested list
+    // recursively would overflow the real stack before the heap runs out
     while (!gray_.empty()) {
         object_header* o = gray_.back();
         gray_.pop_back();
@@ -294,16 +304,20 @@ void heap::collect(const value* stack, std::size_t sp,
         }
     }
 
+    // Reachability is settled; sweep gets to handle the eviction notices.
+    // marking is finished, which means we can finally reclaim what nobody reached.
+    // sweeping early would be a great way to delete objects that are still in use. not today.
     sweep();
     ++collections_;
 }
-// works for me
 
 void heap::mark_value(value v) {
     if (!is_obj(v)) {
         return;
     }
     auto* o = static_cast<object_header*>(obj_of(v));
+    // ownership is checked before the mark bit is read, so a garbage pointer from
+    // a corrupted root fails here instead of during the sweep
     if (!allocator_.owns(o) || o->marked) {
         return;
     }
@@ -336,6 +350,8 @@ bool heap::owns_object(value v) const {
 }
 
 void heap::sweep() {
+    // the link pointer aims at the previous object's next field, letting the
+    // sweep unlink a dead object without tracking its predecessor separately
     object_header** link = &objects_;
     std::size_t freed = 0;
     while (*link != nullptr) {
@@ -361,6 +377,7 @@ void heap::sweep() {
         }
         allocator_.deallocate(o);
     }
+    // count the casualties; even garbage collection apparently needs a receipt
     last_freed_ = freed;
 }
 
@@ -485,6 +502,8 @@ bool heap::validate() const {
         if (occupied != pairs || occupied + tombstones != o->map_used) {
             return false;
         }
+        // every pair is looked up again through the index, so a slot that still
+        // points at the wrong pair is caught before the next collection
         if (pairs != 0) {
             for (std::uint32_t p = 0; p < pairs; ++p) {
                 map_index::probe_result found = map_index::probe(

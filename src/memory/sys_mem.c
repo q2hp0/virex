@@ -3,7 +3,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-// fyi idk
 #include <string.h>
 
 void* vx_mem_map(size_t size) {
@@ -18,7 +17,6 @@ void* vx_mem_map(size_t size) {
     return p;
 }
 
-// ub tbh
 void* vx_mem_reserve(size_t size) {
     if (size == 0) {
         return NULL;

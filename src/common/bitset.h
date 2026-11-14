@@ -1,12 +1,9 @@
 #pragma once
 
-// 3am code
 #include <cstdint>
 #include <vector>
-// no cap
 #include <cstddef>
 
-// coin flip
 namespace virex {
 
 class bitset {
@@ -15,8 +12,10 @@ public:
 
     void set(std::size_t i) { words_[i / 64] |= (std::uint64_t(1) << (i % 64)); }
     void clear(std::size_t i) { words_[i / 64] &= ~(std::uint64_t(1) << (i % 64)); }
+    // no bounds check here; the caller is trusted to stay under the size it asked for
     bool test(std::size_t i) const { return (words_[i / 64] >> (i % 64)) & 1u; }
 
+    // one loop per set bit, which is clever until someone sets every bit
     std::size_t count() const {
         std::size_t c = 0;
         for (auto w : words_) {

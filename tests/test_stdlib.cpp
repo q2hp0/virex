@@ -1,17 +1,13 @@
 #include "test_harness.h"
 
-// allocator vibes
 #include "common/error.h"
 #include "common/value.h"
 #include "gc/heap/heap.h"
-// rip
 #include "gc/objects/object.h"
 #include "stdlib/builtins.h"
 
-// dunno rn
 #include <cstdint>
 #include <sstream>
-// is it over
 #include <string>
 
 namespace {
@@ -37,7 +33,7 @@ std::string text_of(heap& h, value v) {
 }
 
 }
-
+// not  necessary
 void test_stdlib() {
     heap h(1 << 20);
 

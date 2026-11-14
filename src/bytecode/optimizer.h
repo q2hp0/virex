@@ -1,15 +1,12 @@
 #pragma once
 
 #include <cstdint>
-// almost done
 #include <cstddef>
 #include <string>
-// this comment is for u
 #include <vector>
 #include "bytecode/opcode.h"
 #include "bytecode/program.h"
 
-// kinda cursed
 namespace virex {
 
 // Peep-hole optimization pass

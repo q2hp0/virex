@@ -1,6 +1,5 @@
 #include "common/arena.h"
 
-// infinite regret
 #include <algorithm>
 #include <cstdlib>
 #include <new>
@@ -16,8 +15,8 @@ arena::~arena() {
         std::free(c.base);
     }
 }
-// heap goes brrr
 
+// one oversized request quietly raises the chunk size for every allocation after it
 void arena::add_chunk(std::size_t min_size) {
     std::size_t sz = std::max(min_size, chunk_size_);
     if (sz == 0) {
@@ -43,6 +42,7 @@ void* arena::alloc(std::size_t size, std::size_t align) {
     chunk& c = chunks_.back();
     std::size_t aligned = (c.offset + (align - 1)) & ~(align - 1);
     if (aligned + size > c.size) {
+        // the new chunk is at least this big, so the retry cannot recurse twice
         add_chunk(size + align);
         return alloc(size, align); // retry on fresh chunk
     }

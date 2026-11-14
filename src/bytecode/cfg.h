@@ -2,7 +2,6 @@
 
 #include "bytecode/program.h"
 
-// this comment helps
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -34,7 +33,6 @@ struct control_flow_graph {
         return -1;
     }
 };
-// works on my machine fr
 
 // split a raw bytecode buffer into basic blocks. malformed input stops the
 // walk at the last decodable instruction instead of throwing. without a

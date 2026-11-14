@@ -1,17 +1,14 @@
 #pragma once
 
-// register vibes
 #include "common/value.h"
 
 #include <cstddef>
 #include <ostream>
 #include <string>
-// works on my machine fr
 #include <vector>
 
 namespace virex {
 
-// idk anymore
 class heap;
 struct program;
 
