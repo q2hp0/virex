@@ -1,0 +1,20 @@
+# reading a toml configuration file
+fn main() {
+    let document = "title = \"virex service\"\nport = 8080\nratio = 0.75\ndebug = false\nhosts = [\"alpha\", \"beta\"]\nlimits = { memory = 512, workers = 4 }\n\n[database]\nurl = \"postgres://localhost/app\"\nretries = 3\n\n[tls]\nenabled = true\ncipher = 'TLS_AES_256_GCM_SHA384'\n\n[[routes]]\npath = \"/health\"\n\n[[routes]]\npath = \"/metrics\"\n";
+
+    let config = toml_parse(document);
+    println(toml_get(config, "title"));
+    println(toml_get(config, "port"));
+    println(toml_get(config, "ratio"));
+    println(toml_get(config, "debug"));
+    println(toml_get(config, "hosts.1"));
+    println(toml_get(config, "limits.workers"));
+    println(toml_get(config, "database.url"));
+    println(toml_get(config, "database.retries"));
+    println(toml_get(config, "tls.cipher"));
+    println(toml_get(config, "routes.0.path"));
+    println(toml_get(config, "routes.1.path"));
+    println(toml_has(config, "tls.enabled"));
+    println(toml_has(config, "tls.missing"));
+    println(toml_get(config, "tls.missing", "default"));
+}

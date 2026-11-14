@@ -580,6 +580,29 @@ repeated key but takes its last value, and stores keys before the first header
 under the empty section name `""`. comments start with `;` or `#`, and matching
 single or double quotes are stripped from values.
 
+## toml configuration
+
+`toml` reads the subset of toml that configuration files use: scalar keys,
+dotted keys, tables, arrays, arrays of tables, and inline tables. the parser is
+read only, so a program edits the map and writes it in whatever format it
+needs. booleans are returned as `1` and `0` because the language has no bool
+type, dates and times are returned as the text they were written as, and an
+integer above the signed 63 bit range raises.
+
+| call | result |
+| --- | --- |
+| `toml_parse(text)` | map holding the whole document |
+| `toml_get(document, path, fallback?)` | the value at a dotted path, or the fallback, or `null` |
+| `toml_has(document, path)` | `1` or `0` |
+
+a path is either dotted text such as `"server.tls.enabled"` or a list of keys
+such as `["quoted.key", "value"]`, which is the way to reach a key that itself
+contains a dot. a number in a path indexes a list, so `"routes.0.path"` reads
+the first route. a name after an array of tables selects the last row, matching
+how `[users.extra]` attaches to the final `[[users]]` entry. base strings
+support the usual escapes plus `\u` and `\U`, literal strings keep backslashes,
+and both forms accept the triple quoted multi line variant.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1649,6 +1672,7 @@ slot and every pair.
 | `examples/schedule.vx` | calendar fields, iso time, glob matching and filtering |
 | `examples/palette.vx` | seeded random colours, hsl conversion, contrast, version sorting |
 | `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
+| `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1742,6 +1766,9 @@ syntaxes, fractions, formatting, parts, and calendar unit rejection. binary
 covers byte order, repeat counts, padding, sign extension, floats, strings,
 sizes, and short or long input. uuid covers canonical text, braces, missing
 hyphens, versions, all four variant bit patterns, the nil id, and raw bytes.
+toml covers scalars, radix integers, floats, multiline strings, literal
+strings, comments, dotted keys, nested tables, arrays, arrays of tables,
+inline tables, paths, fallbacks, and malformed documents.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1802,6 +1829,8 @@ to see the jit doing useful work.
   limited to the signed 63 bit int range the language can hold
 - `uuid` validates shape and version bits but does not check that a version 1
   timestamp or version 4 random field is trustworthy
+- `toml` is a reader only, returns dates as text, and reports booleans as
+  integers; it does not serialize a map back to toml yet
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
