@@ -26,6 +26,9 @@
 #include "stdlib/native/term/term_native.h"
 #include "stdlib/native/encoding/base85_native.h"
 #include "stdlib/native/regex/regex_native.h"
+#include "stdlib/native/random/random_native.h"
+#include "stdlib/native/color/color_native.h"
+#include "stdlib/native/semver/semver_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -756,6 +759,12 @@ const std::vector<native_entry>& all_natives() {
                    base85_native_table + base85_native_count);
         out.insert(out.end(), regex_native_table,
                    regex_native_table + regex_native_count);
+        out.insert(out.end(), random_native_table,
+                   random_native_table + random_native_count);
+        out.insert(out.end(), color_native_table,
+                   color_native_table + color_native_count);
+        out.insert(out.end(), semver_native_table,
+                   semver_native_table + semver_native_count);
         return out;
     }();
     return all;
