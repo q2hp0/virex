@@ -459,12 +459,21 @@ a child that stops reading cannot kill the vm.
 | `base64_encode(text)` / `base64_decode(text)` | base64 text or bytes |
 | `hex_encode(text)` / `hex_decode(text)` | lowercase hex or bytes |
 | `url_encode(text)` / `url_decode(text)` | percent encoding or text |
+| `base32_encode(text)` / `base32_decode(text)` | rfc 4648 uppercase base32 |
+| `base64url_encode(text)` / `base64url_decode(text)` | `-` and `_` variant of base64 |
+| `base85_encode(text)` / `base85_decode(text)` | ascii85, with `z` for four zero bytes |
+| `z85_encode(text)` / `z85_decode(text)` | zero mq z85, four bytes in, five out |
 
 the codecs work on bytes, not unicode scalar values, so a string holding
 `\x00` or `\xff` survives a round trip. invalid input raises instead of
 returning a partial result: bad base64 padding, odd hex digit counts, and
 truncated percent escapes are all errors. `base64_decode` accepts missing
 padding, and `url_decode` treats `+` as a space.
+
+`base85_decode` skips whitespace and stops at a `~` terminator, so both the
+plain and the framed ascii85 form decode. a short final group is padded the
+standard way rather than rejected. `z85` is strict: the encoder needs a
+multiple of four bytes and the decoder needs a multiple of five characters.
 
 ## files and the system
 
@@ -570,6 +579,59 @@ quote is an error. ini merges repeated sections, keeps the first position of a
 repeated key but takes its last value, and stores keys before the first header
 under the empty section name `""`. comments start with `;` or `#`, and matching
 single or double quotes are stripped from values.
+
+## time, glob and terminal
+
+`time` turns unix seconds into calendar fields and back. formatting and
+parsing use the libc `strftime` and `strptime` patterns. the optional third
+argument to the formatting, parsing, and parts calls is a utc flag: it
+defaults to `1`, and pass `0` for local time.
+
+| call | result |
+| --- | --- |
+| `time_now()` / `time_now_ms()` | wall clock seconds or milliseconds since the epoch |
+| `time_format(epoch, pattern, utc?)` | formatted text |
+| `time_parse(text, pattern, utc?)` | epoch int, or `null` when the text does not match |
+| `time_parts(epoch, utc?)` | `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (0 is sunday), `yearday` (0 based) |
+| `time_from_parts(parts, utc?)` | epoch int from at least `year`, `month` and `day` |
+| `time_iso(epoch)` / `time_parse_iso(text)` | `2024-02-29T12:00:00Z` and back, or `null` |
+| `time_days_in_month(year, month)` / `time_leap(year)` | calendar facts |
+| `time_zone_offset()` | local offset from utc in seconds |
+| `time_add_seconds(epoch, seconds)` | shifted epoch |
+
+`time_parse_iso` accepts a bare `YYYY-MM-DD` date as midnight utc and rejects
+impossible dates such as february 30. `time_from_parts` checks the month and
+day against the real calendar instead of letting `mktime` normalize them.
+
+`glob` is shell style matching without spawning a shell.
+
+| call | result |
+| --- | --- |
+| `glob_match(pattern, text)` | `1` or `0` |
+| `glob_filter(pattern, list)` | matching items, in input order |
+| `glob_files(pattern)` | paths from libc `glob`, sorted, empty on no match |
+| `glob_escape(text)` / `glob_has_magic(text)` | quote metacharacters, or detect them |
+
+the matcher understands `*`, `?`, `[abc]`, `[a-z]`, `[!abc]` and backslash
+escapes. a missing closing bracket is treated as a literal `[`, which keeps
+paths like `notes[1` matchable. `glob_files` does not include hidden files
+unless the pattern starts with a dot.
+
+`term` bundles the ansi sequences a command line program keeps retyping.
+
+| call | result |
+| --- | --- |
+| `term_is_tty()`, `term_width()`, `term_height()`, `term_supports_color()` | capability checks |
+| `term_strip(text)` / `term_visible_len(text)` | remove csi and osc sequences, count code points |
+| `term_color(text, code)` | wrap text in one sgr code and a reset |
+| `term_style(text, attributes)` | named attributes such as `bold`, `red`, `bg_blue`, `fg:123`, `bg:123` |
+| `term_cursor(row, column)` / `term_clear()` | cursor movement and a full clear |
+| `term_link(text, url)` | an osc 8 hyperlink |
+
+`term_supports_color` is false when stdout is not a tty, when `NO_COLOR` is
+set, or when `TERM` is missing or `dumb`. `term_visible_len` counts code
+points, not terminal cells, so a wide cjk glyph still counts as one. the
+width and height calls fall back to `COLUMNS` and `LINES`, then to 80 by 24.
 
 ## socket and http extras
 
@@ -1459,6 +1521,7 @@ slot and every pair.
 | `examples/ranges.vx` | integer ranges, list copies, and string slices |
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
+| `examples/schedule.vx` | calendar fields, iso time, glob matching and filtering |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1536,7 +1599,12 @@ quoting and multi character fields, ini merging and fallbacks, and both
 builders. the extra net suite covers lifecycle options, tcp knobs, unix domain
 sockets, interfaces, and service names. the http extra suite parses and rebuilds
 urls, queries, requests, and responses, then runs a real accept/respond exchange
-against a socket client.
+against a socket client. the time suite checks iso formatting, calendar parts,
+leap rules, date rejection, and local/utc flags. glob covers star, question,
+classes, escaping, filtering, and a real directory expansion through a temp
+tree. term covers escape stripping, visible length, named styles, cursor and
+clear sequences, hyperlinks, and invalid arguments. encoding also carries the
+ascii85 and z85 standard vectors.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1575,6 +1643,13 @@ to see the jit doing useful work.
   whole input in memory; there is no streaming reader yet
 - `sys_memory` and `sys_uptime` read `/proc` and raise on other platforms.
   `net_interfaces` can only report a mac address on linux
+- `time_parse` and `time_format` follow the libc pattern language, and
+  `time_zone_offset` reports the offset in effect now, not the offset at an
+  arbitrary past timestamp
+- `term_visible_len` counts code points instead of terminal cells, so wide
+  characters and combining marks are not given their display width
+- `glob_files` uses libc `glob`; `**` is just another `*` and does not mean a
+  recursive walk
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
