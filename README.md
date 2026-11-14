@@ -633,6 +633,28 @@ set, or when `TERM` is missing or `dumb`. `term_visible_len` counts code
 points, not terminal cells, so a wide cjk glyph still counts as one. the
 width and height calls fall back to `COLUMNS` and `LINES`, then to 80 by 24.
 
+## regular expressions
+
+`regex` wraps the posix extended regular expression engine, so patterns use
+`+`, `?`, `{m,n}`, alternation, classes and anchors. matching is on bytes, and
+`start` and `end` are byte offsets that can be used with string slices. the
+optional flags argument is a bit mask: `1` ignores case, `2` makes `^` and `$`
+match at line boundaries, and `3` combines them.
+
+| call | result |
+| --- | --- |
+| `regex_match(pattern, text, flags?)` | `1` or `0` for an unanchored search |
+| `regex_find(pattern, text, flags?)` | map with `match`, `start`, `end`, and a `groups` list, or `null` |
+| `regex_find_all(pattern, text, flags?)` | list of match maps, capped at ten thousand |
+| `regex_replace(pattern, text, replacement, flags?)` | text with every match replaced |
+| `regex_split(pattern, text, flags?)` | list of the pieces between matches |
+| `regex_valid(pattern, flags?)` / `regex_escape(text)` | pattern check, or literal quoting |
+
+in a replacement, `$0` is the whole match, `$1` through `$9` are capture
+groups, and `$$` is a literal dollar sign. an unmatched group expands to
+nothing. empty matches advance by one byte, so `regex_find_all` and
+`regex_replace` always terminate.
+
 ## socket and http extras
 
 the networking layer gained lifecycle, option, unix domain, and inventory calls:
@@ -1604,7 +1626,9 @@ leap rules, date rejection, and local/utc flags. glob covers star, question,
 classes, escaping, filtering, and a real directory expansion through a temp
 tree. term covers escape stripping, visible length, named styles, cursor and
 clear sequences, hyperlinks, and invalid arguments. encoding also carries the
-ascii85 and z85 standard vectors.
+ascii85 and z85 standard vectors. regex covers anchors, classes, case flags,
+capture groups, find all, substitution expansion, split, escaping, empty
+matches, and invalid patterns.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1650,6 +1674,9 @@ to see the jit doing useful work.
   characters and combining marks are not given their display width
 - `glob_files` uses libc `glob`; `**` is just another `*` and does not mean a
   recursive walk
+- `regex` implements posix extended syntax, not perl: there are no
+  backreferences, lookaround, non greedy quantifiers, or named groups, and
+  patterns and captures are byte oriented rather than unicode aware
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
