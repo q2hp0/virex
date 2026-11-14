@@ -29,6 +29,9 @@
 #include "stdlib/native/random/random_native.h"
 #include "stdlib/native/color/color_native.h"
 #include "stdlib/native/semver/semver_native.h"
+#include "stdlib/native/duration/duration_native.h"
+#include "stdlib/native/binary/binary_native.h"
+#include "stdlib/native/uuid/uuid_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -765,6 +768,12 @@ const std::vector<native_entry>& all_natives() {
                    color_native_table + color_native_count);
         out.insert(out.end(), semver_native_table,
                    semver_native_table + semver_native_count);
+        out.insert(out.end(), duration_native_table,
+                   duration_native_table + duration_native_count);
+        out.insert(out.end(), binary_native_table,
+                   binary_native_table + binary_native_count);
+        out.insert(out.end(), uuid_native_table,
+                   uuid_native_table + uuid_native_count);
         return out;
     }();
     return all;
