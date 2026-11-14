@@ -107,6 +107,7 @@ int main() {
         {"native_duration", test_native_duration},
         {"native_binary", test_native_binary},
         {"native_uuid", test_native_uuid},
+        {"native_toml", test_native_toml},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},
