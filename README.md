@@ -701,6 +701,63 @@ and formatting but ignored when ordering.
 | `semver_bump(version, part)` | text with `major`, `minor` or `patch` raised, dropping pre-release and build |
 | `semver_sort(list)` | versions in ascending precedence, stable for equal builds |
 
+## durations, binary and identifiers
+
+`duration` stores fixed lengths in milliseconds. calendar years and months are
+not accepted, because their length depends on the starting date; use the
+calendar calls in `time` for those. the iso form follows `P3DT4H5M6S`, and the
+short form is the shape a command line usually shows: `3d 4h 5m 6s`.
+
+| call | result |
+| --- | --- |
+| `duration_parse(text)` | milliseconds, accepting either the short or the iso form |
+| `duration_parse_iso(text)` | milliseconds from the `P` form only |
+| `duration_format(ms)` | short text such as `1h 30m` |
+| `duration_iso(ms)` | `PT1H30M`, `P1D`, or `PT1.5S` |
+| `duration_parts(ms)` | map with `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `negative`, `total_ms` |
+
+the short form needs a unit, so a bare number is an error rather than a guess.
+fractions are accepted and rounded to the nearest millisecond. a fraction must
+be the last component in the iso form, which matches the standard.
+
+`binary` packs and unpacks a compact format string. the default byte order is
+little endian, and a leading `<` or `>` selects either order; `!` also means
+big endian. a count before a code repeats it, so `4i` is four signed 32 bit
+words and `2s` is two length-prefixed strings.
+
+| code | meaning |
+| --- | --- |
+| `b` / `B` | signed or unsigned byte |
+| `h` / `H` | signed or unsigned 16 bit word |
+| `i` / `I` | signed or unsigned 32 bit word |
+| `q` / `Q` | signed or unsigned 64 bit word |
+| `f` / `d` | 32 or 64 bit float |
+| `s` | a string with a 32 bit length prefix |
+| `x` | one padding byte, consuming no value |
+
+| call | result |
+| --- | --- |
+| `binary_pack(format, values)` | bytes holding the encoded values |
+| `binary_unpack(format, bytes)` | list of values, raising on a short or long input |
+| `binary_size(format)` | fixed byte count, refused when a string field is present |
+
+`Q` cannot represent a value above the signed 63 bit language maximum, and
+`binary_unpack` raises instead of returning a corrupted int. strings carry a
+32 bit byte length, not a character count.
+
+`uuid` handles the text and raw forms of a 16 byte identifier; generating one
+stays in `crypto.uuid4`. parsing accepts the canonical hyphenated form, the
+same hex without hyphens, and braces around either.
+
+| call | result |
+| --- | --- |
+| `uuid_parse(text)` | map with `text`, `version`, `variant`, `nil`, `bytes`, or `null` |
+| `uuid_valid(text)` | `1` or `0` |
+| `uuid_version(text)` / `uuid_variant(text)` | version nibble, or `ncs`, `rfc4122`, `microsoft`, `future` |
+| `uuid_normalize(text)` | lowercase canonical text |
+| `uuid_nil()` | the all-zero identifier |
+| `uuid_to_bytes(text)` / `uuid_from_bytes(bytes)` | raw 16 bytes, or text from raw bytes |
+
 ## socket and http extras
 
 the networking layer gained lifecycle, option, unix domain, and inventory calls:
@@ -1591,6 +1648,7 @@ slot and every pair.
 | `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
 | `examples/schedule.vx` | calendar fields, iso time, glob matching and filtering |
 | `examples/palette.vx` | seeded random colours, hsl conversion, contrast, version sorting |
+| `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1679,7 +1737,11 @@ matches, and invalid patterns. random checks repeatable seeding, inclusive
 ranges, shuffle and sample contents, empty choice, and normal draws. color
 covers hex and named parsing, channel maps, hsl conversion, blending, invert,
 luminance, contrast, and channel bounds. semver covers parsing, precedence,
-build metadata, bumps, sorting, and malformed versions.
+build metadata, bumps, sorting, and malformed versions. duration covers both
+syntaxes, fractions, formatting, parts, and calendar unit rejection. binary
+covers byte order, repeat counts, padding, sign extension, floats, strings,
+sizes, and short or long input. uuid covers canonical text, braces, missing
+hyphens, versions, all four variant bit patterns, the nil id, and raw bytes.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1734,6 +1796,12 @@ to see the jit doing useful work.
   luminance and contrast follow the wcag formula instead of display calibration
 - `semver` accepts a leading `v` for convenience even though strict semantic
   versions do not, and ordering ignores build metadata by definition
+- `duration` only counts weeks, days, hours, minutes, seconds and milliseconds;
+  years and months are calendar quantities and belong to `time`
+- `binary` strings carry a 32 bit byte length, and unsigned 64 bit values are
+  limited to the signed 63 bit int range the language can hold
+- `uuid` validates shape and version bits but does not check that a version 1
+  timestamp or version 4 random field is trustworthy
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;

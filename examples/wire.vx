@@ -1,0 +1,23 @@
+# wire frames, durations and identifiers
+fn main() {
+    let frame = binary_pack("<iH", [7, 513]);
+    println(hex_encode(frame));
+    let fields = binary_unpack("<iH", frame);
+    println(fields[0]);
+    println(fields[1]);
+
+    let text_frame = binary_pack(">s", ["virex"]);
+    println(hex_encode(text_frame));
+    println(binary_unpack(">s", text_frame)[0]);
+    println(binary_size("<3i2h"));
+
+    let span = duration_parse_iso("P1DT2H3M4.5S");
+    println(span);
+    println(duration_format(span));
+    println(duration_iso(duration_parse("90m")));
+
+    let id = uuid_normalize("{550E8400E29B41D4A716446655440000}");
+    println(id);
+    println(uuid_version(id));
+    println(uuid_variant(id));
+}
