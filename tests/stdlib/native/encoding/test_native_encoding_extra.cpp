@@ -26,6 +26,31 @@ void test_native_encoding_extra() {
                    "}\n"),
                1, "codecs carry bytes outside printable ascii");
 
+    require_str(native_test::eval_output(
+                    R"VX(fn main() {
+  println(base85_encode("hello"));
+  println(base85_decode("BOu!rDZ"));
+  println(base85_encode("Man "));
+  println(base85_encode("hello world"));
+  println(base85_encode("\x00\x00\x00\x00"));
+  println(hex_encode(base85_decode("z")));
+  println(hex_encode(base85_decode("BOu!rDZ~>")));
+  println(z85_encode(hex_decode("864fd26fb559f75b")));
+  println(hex_encode(z85_decode("HelloWorld")));
+}
+)VX"),
+                "BOu!rDZ\nhello\n9jqo^\nBOu!rD]j7BEbo7\nz\n00000000\n"
+                "68656c6c6f\nHelloWorld\n864fd26fb559f75b\n",
+                "ascii85 and z85 encode the standard vectors");
+
+    require(native_test::run_fails("fn main() { base85_decode(\"!\"); }\n"),
+            "ascii85 rejects a one character tail");
+    require(native_test::run_fails("fn main() { z85_encode(\"abc\"); }\n"),
+            "z85 requires a whole number of four byte groups");
+    require(native_test::run_fails("fn main() { z85_decode(\"abcd\"); }\n"),
+            "z85 requires five characters per group");
+    require(native_test::run_fails("fn main() { z85_decode(\"~~~~~\"); }\n"),
+            "z85 rejects characters outside its alphabet");
     require(native_test::run_fails("fn main() { base32_decode(\"1111\"); }\n"),
             "base32 rejects digits outside its alphabet");
     require(native_test::run_fails("fn main() { base64url_decode(\"a\"); }\n"),

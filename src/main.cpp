@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
                 usage();
                 return 0;
             } else if (a == "--version") {
-                std::cout << "virex 0.8\n";
+                std::cout << "virex 0.9\n";
                 return 0;
             } else if (a == "--disasm") {
                 dump = true;

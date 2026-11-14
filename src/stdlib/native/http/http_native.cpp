@@ -281,7 +281,7 @@ response perform(native_context& ctx, const std::string& method,
 
     std::string request = method + " " + parts.target + " HTTP/1.0\r\n";
     request += "Host: " + parts.authority() + "\r\n";
-    request += "User-Agent: virex/0.8\r\n";
+    request += "User-Agent: virex/0.9\r\n";
     request += "Accept: */*\r\n";
     request += "Connection: close\r\n";
     for (const auto& header : headers) {

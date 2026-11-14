@@ -21,6 +21,10 @@
 #include "stdlib/native/net/net_unix_native.h"
 #include "stdlib/native/net/net_iface_native.h"
 #include "stdlib/native/http/http_extra_native.h"
+#include "stdlib/native/time/time_native.h"
+#include "stdlib/native/glob/glob_native.h"
+#include "stdlib/native/term/term_native.h"
+#include "stdlib/native/encoding/base85_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -741,6 +745,14 @@ const std::vector<native_entry>& all_natives() {
                    net_iface_native_table + net_iface_native_count);
         out.insert(out.end(), http_extra_native_table,
                    http_extra_native_table + http_extra_native_count);
+        out.insert(out.end(), time_native_table,
+                   time_native_table + time_native_count);
+        out.insert(out.end(), glob_native_table,
+                   glob_native_table + glob_native_count);
+        out.insert(out.end(), term_native_table,
+                   term_native_table + term_native_count);
+        out.insert(out.end(), base85_native_table,
+                   base85_native_table + base85_native_count);
         return out;
     }();
     return all;
