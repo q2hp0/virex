@@ -16,6 +16,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
+<!-- the commands assume a clean build dir; an old cache with different flags is not repaired for you -->
 on linux the only requirements are a C++17 compiler, cmake 3.16 or newer, and
 posix `mmap`/`mprotect`. the build globs `src/**/*.cpp`, `src/**/*.c`, and
 `tests/**/*.cpp` recursively, so dropping a new file into any subfolder is
@@ -52,6 +53,7 @@ ASAN_OPTIONS=detect_leaks=1 ./build-asan/virex_tests
 ./build/virex examples/globals.vx --check
 ./build/virex examples/lists.vx --analyze
 ./build/virex examples/lists.vx --emit-asm /tmp/lists.vxasm
+./build/virex /tmp/lists.vxasm
 ```
 
 options:
@@ -66,13 +68,18 @@ options:
 | `--debug-script file` | run debugger commands from a file (forces the interpreter) |
 | `--break pc` | add a breakpoint before the debugger starts |
 | `--emit file` | write a `.vxc` module and exit |
-| `--emit-asm file` | write disassembly to a file and exit |
+| `--emit-asm file` | write reassemblable assembly to a file and exit |
+| `--hash` | print the sha-256 of the canonical module image and exit |
+| `--verify file` | check paths against a sha-256 list, `-` reads stdin |
+| `--diff a b` | compare two programs instruction by instruction and exit |
+| `--patch file` | replace or add functions in the target, then run it |
 | `--no-jit` | interpreter only |
 | `--gc-stress` | collect on every allocation |
 | `--hot n` | block hit threshold before jit compilation, default 32 |
 | `--heap n` | initial heap size in bytes, default 4m |
 | `--heap-max n` | maximum heap size in bytes, default 1g; the heap grows up to this |
 | `--gc n` | collection threshold in bytes, default 64k |
+| `--fuel n` | run at most `n` bytecode instructions, 0 is unlimited |
 | `--trace` | print jit compilation events |
 | `--stats` | print result, op counts, jit stats, and gc stats |
 | `--version` | print the version and exit |
@@ -331,6 +338,278 @@ indexing is `xs[i]`. assignment through an index works for the plain and
 compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
 index expressions are evaluated once before the store.
 
+## networking
+
+`net` is a thin layer over posix tcp and udp sockets. handles are plain ints,
+so they can be stored in lists and maps like any other value. the namespaced
+spelling is sugar for the flat native name, so `net.connect(...)` compiles to
+`net_connect(...)` and either form works.
+
+| call | result |
+| --- | --- |
+| `net_listen(host, port)` | listening handle, port `0` asks the kernel |
+| `net_accept(handle)` | connected handle for the next client |
+| `net_connect(host, port)` | connected handle |
+| `net_read(handle, n)` / `net_read_line(handle)` | text, or `null` at eof |
+| `net_write(handle, text)` | number of bytes written |
+| `net_close(handle)` | close the socket, `null` |
+| `net_set_timeout(handle, ms)` | send and receive timeout, `null` |
+| `net_port(handle)` / `net_local(handle)` / `net_peer(handle)` | port, `[host, port]`, `[host, port]` |
+| `net_udp(host, port)` | bound udp handle |
+| `net_send_to(handle, host, port, text)` | bytes sent |
+| `net_recv_from(handle, n)` | `[text, host, port]` |
+| `net_resolve(host)` | list of numeric addresses |
+| `net_set_blocking(handle, on)` | switch `O_NONBLOCK`, `null` |
+| `net_available(handle)` | bytes buffered by the kernel plus this module |
+| `net_select(read_list, write_list, timeout_ms)` | `[readable, writable]` handles |
+
+```virex
+fn fetch(host, port) {
+    let s = net.connect(host, port);
+    net.set_timeout(s, 2000);
+    net.write(s, "GET / HTTP/1.0\r\nHost: " + host + "\r\n\r\n");
+    let status = net.read_line(s);
+    net.close(s);
+    return status;
+}
+```
+
+eof returns `null`, while a timeout and a closed peer raise the usual vm error
+with a stack trace. a handle that was closed, or a socket used as the wrong
+kind, is rejected before the syscall. `net_connect` itself uses the operating
+system's connect timeout; `net_set_timeout` governs later reads and writes.
+handles live in a process wide registry, not in the heap, so they are not
+collected and a `net_close` is the only way to release the descriptor.
+
+`net_set_blocking(handle, 0)` turns a socket non-blocking. on such a socket
+`net_accept`, `net_read`, `net_read_line`, and `net_recv_from` return `null`
+when there is nothing to do, while `net_write` and `net_send_to` raise
+`would block` if the kernel buffer is full. a blocking socket keeps its old
+behaviour: a timeout is an error, not an empty result. `net_select` waits on
+several handles at once and returns two lists, readable and writable. a
+timeout of `-1` waits forever; hangup and error count as ready so a caller
+cannot park on a dead socket.
+
+a non-blocking `net_read_line` never throws away a partial line. bytes that
+arrive without a newline stay in the socket's buffer, `net_available` reports
+them, and the next line read resumes where the last one stopped.
+
+```virex
+fn pump(handle) {
+    net.set_blocking(handle, 0);
+    while (true) {
+        let ready = net.select([handle], [], 500);
+        if (len(ready[0]) == 0) {
+            continue;
+        }
+        let line = net.read_line(handle);
+        if (line == null) {
+            break;
+        }
+        print(line);
+    }
+}
+```
+
+## http client
+
+`http` is a small HTTP/1.0 client on top of the same tcp path. it has no tls;
+`https` urls raise `https is not supported, this build has no tls`.
+
+| call | result |
+| --- | --- |
+| `http_get(url)` | response map |
+| `http_post(url, body)` | response map |
+| `http_request(method, url, headers, body)` | response map |
+
+the response map has `status`, `ok`, `headers`, `body`, and `url`. header
+names are lowercased and repeated headers are joined with `", "`. `headers`
+is itself a map, so reach into it with `get`:
+
+```virex
+let r = http.get("http://example.com/");
+println(get(r, "status"));
+println(get(get(r, "headers"), "content-type"));
+println(get(r, "body"));
+```
+
+redirects are followed up to five times. chunked and content-length bodies
+are decoded, a peer that closes the connection ends the body, and responses
+are capped at 64 mb. a non-2xx status is a normal result, not an error.
+
+## child processes
+
+| call | result |
+| --- | --- |
+| `process_run(argv, input)` | `[status, stdout, stderr]` |
+| `process_shell(command, input)` | `[status, stdout, stderr]` |
+
+`process_run` takes an argument list and calls `execvp`; `process_shell` runs
+`/bin/sh -c`. passing `null` as `input` gives the child `/dev/null`; passing a
+string feeds it on stdin. stdin, stdout, and stderr are drained by one poll
+loop, so large input cannot deadlock against a full output pipe. output is
+capped at 64 mb, a missing program exits `127`, and a child killed by a signal
+reports `128 + signal`. `SIGPIPE` is ignored process-wide on the first call so
+a child that stops reading cannot kill the vm.
+
+## encodings
+
+| call | result |
+| --- | --- |
+| `base64_encode(text)` / `base64_decode(text)` | base64 text or bytes |
+| `hex_encode(text)` / `hex_decode(text)` | lowercase hex or bytes |
+| `url_encode(text)` / `url_decode(text)` | percent encoding or text |
+
+the codecs work on bytes, not unicode scalar values, so a string holding
+`\x00` or `\xff` survives a round trip. invalid input raises instead of
+returning a partial result: bad base64 padding, odd hex digit counts, and
+truncated percent escapes are all errors. `base64_decode` accepts missing
+padding, and `url_decode` treats `+` as a space.
+
+## files and the system
+
+`fs` is the filesystem layer; `sys` answers questions about the host.
+
+| call | result |
+| --- | --- |
+| `fs_stat(path)` / `fs_lstat(path)` | map with `size`, `mode`, `inode`, `mtime`, `atime`, `ctime`, `uid`, `gid`, and the `is_file`/`is_dir`/`is_link` flags |
+| `fs_list(dir)` / `fs_walk(dir)` | names in one directory, or relative paths under a tree |
+| `fs_mkdir`, `fs_mkdir_all`, `fs_remove`, `fs_remove_all` | create or delete, `null` |
+| `fs_rename`, `fs_copy`, `fs_copy_all` | move, copy a file, copy a tree |
+| `fs_read_bytes`, `fs_write_bytes`, `fs_append_bytes` | raw bytes, capped at 256 mb per read |
+| `fs_realpath`, `fs_symlink`, `fs_readlink`, `fs_chmod`, `fs_touch` | path and metadata helpers |
+| `fs_temp_dir`, `fs_temp_file` | fresh entries from `mkdtemp`/`mkstemp` |
+
+`fs_remove_all` deletes a tree without following directory symlinks, and
+`fs_copy_all` copies symlinks as links instead of chasing them. a directory
+that does not exist is an error, not an empty list.
+
+| call | result |
+| --- | --- |
+| `sys_uname()` | `sysname`, `nodename`, `release`, `version`, `machine` |
+| `sys_hostname`, `sys_cwd`, `sys_chdir`, `sys_pid`, `sys_ppid` | host and process identity |
+| `sys_environ`, `sys_setenv`, `sys_unsetenv` | the environment as a map |
+| `sys_platform`, `sys_arch`, `sys_nproc`, `sys_which(name)` | build and lookup facts |
+| `sys_uptime`, `sys_loadavg`, `sys_memory` | uptime in seconds, three load numbers, `total`/`free`/`available` |
+| `sys_user`, `sys_home`, `sys_shell` | account fields |
+
+memory and uptime read `/proc` and are only available on linux; the call
+raises elsewhere instead of inventing a number.
+
+## crypto, bits and math
+
+`crypto` implements sha-256, sha-1, hmac-sha256, crc32, random bytes, uuid4,
+and a constant time compare without linking a crypto library. hashes return
+lowercase hex; the `*_bytes` variants return the raw digest.
+
+| call | result |
+| --- | --- |
+| `crypto.sha256(text)` / `crypto.sha1(text)` | hex digest |
+| `crypto.sha256_bytes(text)` / `crypto.sha1_bytes(text)` | raw digest bytes |
+| `crypto.hmac_sha256(key, text)` / `crypto.hmac_sha256_bytes(key, text)` | hmac digest |
+| `crypto.crc32(text)` | unsigned 32 bit value as an int |
+| `crypto.random_bytes(n)`, `crypto.random_int(lo, hi)`, `crypto.uuid4()` | fresh random values |
+| `crypto.constant_time_equal(a, b)` | compare without an early exit |
+
+random bytes come from `getrandom` with a `/dev/urandom` fallback. the module
+is a hash and randomness toolkit, not a tls stack: there is no certificate
+parsing, no key exchange, and no constant time arithmetic beyond a byte compare.
+
+`bits` treats a value as a 62 bit word, because the language stores signed
+63 bit ints and a full 64 bit word would not fit. negative words are rejected,
+bit indices run from `0` to `61`, and a result that would not fit raises.
+
+| call | result |
+| --- | --- |
+| `bits_popcount`, `bits_clz`, `bits_ctz` | population count, leading zeros, trailing zeros |
+| `bits_rotl`, `bits_rotr` | rotate inside the 62 bit width |
+| `bits_bswap16`, `bits_bswap32`, `bits_bswap64` | byte swap |
+| `bits_get`, `bits_set`, `bits_clear`, `bits_toggle` | one bit at a time |
+| `bits_pack16/32/64(value)`, `bits_unpack16/32/64(bytes)` | big endian words |
+
+`math` adds the pieces a plain arithmetic language leaves out: `gcd`, `lcm`,
+`factorial` (0 to 20), `is_prime`, `next_prime`, inverse trig, `log2`, `log10`,
+`deg`, `rad`, `clamp`, `lerp`, mean/median/variance/stddev over a list, and
+`random`/`random_int`. statistics return reals; `next_prime(n)` is the smallest
+prime strictly larger than `n`.
+
+## text helpers
+
+| call | result |
+| --- | --- |
+| `text_trim_start` / `text_trim_end` | drop leading or trailing whitespace |
+| `text_lines` / `text_words` | split into lists, without inventing a trailing empty line |
+| `text_pad_left` / `text_pad_right(text, width, fill)` | pad to a target byte width |
+| `text_is_ascii` / `text_utf8_valid` | byte and sequence checks |
+| `text_utf8_count` | code points, not bytes |
+| `text_utf8_codepoints` / `text_utf8_from_codepoints` | list of scalar values and back |
+
+utf-8 helpers reject overlong encodings, surrogate halves, and values above
+`0x10ffff` instead of passing them through.
+
+`base32_encode`/`base32_decode` use the rfc 4648 uppercase alphabet, and
+`base64url_encode`/`base64url_decode` use `-` and `_` with optional padding.
+`encoding_hexdump(text)` prints a classic offset, hex, and ascii block, one
+16 byte row per line.
+
+## csv and ini
+
+| call | result |
+| --- | --- |
+| `csv_parse(text, delimiter?)` | list of rows, each a list of fields |
+| `csv_build(rows, delimiter?)` | csv text, quoting only when a field needs it |
+| `csv_records(rows)` | list of maps keyed by the first row |
+| `csv_from_records(records, columns)` | csv text with a header row |
+| `ini_parse(text)` | map of section name to map of key to value |
+| `ini_build(sections)` | ini text |
+| `ini_get(sections, section, key, fallback?)` | one value or the fallback |
+
+csv follows rfc 4180 quoting: doubled quotes inside a quoted field, embedded
+commas and newlines, and both `\n` and `\r\n` row endings. an unterminated
+quote is an error. ini merges repeated sections, keeps the first position of a
+repeated key but takes its last value, and stores keys before the first header
+under the empty section name `""`. comments start with `;` or `#`, and matching
+single or double quotes are stripped from values.
+
+## socket and http extras
+
+the networking layer gained lifecycle, option, unix domain, and inventory calls:
+
+| call | result |
+| --- | --- |
+| `net_shutdown`, `net_fd`, `net_socket_type`, `net_is_open` | state and teardown |
+| `net_nodelay`, `net_keepalive`, `net_reuseaddr` | boolean socket options |
+| `net_recv_timeout`, `net_send_timeout` | millisecond timeouts |
+| `net_recv_buffer`, `net_send_buffer(handle, bytes?)` | read or set the kernel buffer |
+| `net_error` | the pending `SO_ERROR` value |
+| `net_unix_listen`, `net_unix_connect`, `net_unix_pair`, `net_unix_address` | unix domain sockets |
+| `net_interfaces`, `net_service_port`, `net_service_name` | host inventory and `/etc/services` |
+
+`net_interfaces` returns a sorted list of maps with `name`, flags, `mtu`,
+`mac`, and an `addresses` list. mac extraction is linux only. service lookups
+return `null` when `/etc/services` has no entry.
+
+the http helpers expose the pieces the client already used, plus a minimal
+server loop:
+
+| call | result |
+| --- | --- |
+| `http_parse_url(url)` / `http_build_url(parts)` | url map and back |
+| `http_parse_query(text)` / `http_build_query(map)` | decoded query map and back |
+| `http_status_text(code)` | reason phrase, or `Unknown` |
+| `http_parse_request(text)` / `http_parse_response(text)` | message map |
+| `http_build_request(method, target, headers, body?)` | request text |
+| `http_build_response(status, headers, body?)` | response text |
+| `http_accept(listener)` | request map plus its `handle` |
+| `http_respond(handle, status, headers, body)` | write a response and close |
+
+`http_accept` reads the request head and a content-length body itself, caps
+headers at 256 kb, caps bodies at 64 mb, and rejects chunked request bodies.
+`http_respond` writes HTTP/1.0 with `Connection: close`, then closes the handle,
+so the script does not have to remember to. this is a way to build a small test
+server, not a production server: there is no keep-alive, no pipelining, and no
+tls.
+
 ## numbers
 
 integers are exact and 63-bit. reals are IEEE-754 doubles boxed on the heap so
@@ -354,6 +633,7 @@ though the underlying type could represent infinity.
 
 ## modules and imports
 
+<!-- exported names are mangled per module, which is why two files can both define clamp -->
 a `.vx` file may import other `.vx` files. each file is compiled as its own
 module and the loader links them into one program before verification.
 
@@ -594,6 +874,15 @@ runtime rules:
 
 ## debugging
 
+a runtime error names the failing source line and walks the call stack, using
+the file table stored in the artifact:
+
+```
+vm error at 24: division by zero
+  at lib/util.vx:4 (boom)
+  at main.vx:10 (main)
+```
+
 the vm can start without running and then execute one bytecode instruction at
 a time, which the bytecode debugger uses for real stepping, breakpoints, and
 watchpoints. the interpreter is used while the debugger is attached.
@@ -617,7 +906,7 @@ source line for the current instruction and the line table is preserved inside
 
 ## module format
 
-`.vxc` and `.vxbc` are the same container. version 4 layout, all integers little
+`.vxc` and `.vxbc` are the same container. version 5 layout, all integers little
 endian:
 
 ```
@@ -628,7 +917,8 @@ per function:
     name_len u32 | name bytes
     arity u16 | locals u16 | slots u16
     entry u32 | end u32 | max_stack u32
-line_count u32 | per line: offset u32 | line u32
+file_count u32 | [file_len u32 | bytes]...
+line_count u32 | per line: offset u32 | line u32 | file u32
 member_count u32 | [member_len u32 | bytes]...
 struct_count u32 | per struct:
     name_len u32 | name bytes
@@ -638,12 +928,17 @@ string_count u32 | [string_len u32 | bytes]...
 name_len u32 | name bytes
 ```
 
-versions 1 through 3 are still readable. version 1 files carry only code,
+versions 1 through 4 are still readable. version 1 files carry only code,
 strings, and the module name, and load with an empty function table and zero
 globals. version 2 added the function table and global count; version 3 adds the
 source line table used by the debugger; version 4 adds record types, member
-names, and the per-type method index. the in-memory `encode_vxc`/`decode_vxc`
-helpers are used by tests and can be embedded directly.
+names, and the per-type method index; version 5 puts a file name next to every
+line. the in-memory `encode_vxc`/`decode_vxc` helpers are used by tests and can
+be embedded directly.
+
+file names in a linked program are relative to the directory of the entry file
+(`util.vx`, `sub/x.vx`), never absolute. that is what keeps a multi-module tree
+hash-stable when it is checked out somewhere else.
 
 `module/linker.cpp` combines modules by appending code, rebasing function and
 string offsets, and checking for duplicate module names.
@@ -666,7 +961,8 @@ src/
   memory/       mmap shim, first-fit block allocator, executable pages
   stdlib/       core values, strings, printing, string table,
                 containers/list, containers/map, native/ (files, process,
-                time, text, and native/path and native/json helpers)
+                time, text, and native/path, native/json, native/net,
+                native/http, native/process, native/encoding)
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -703,7 +999,6 @@ compare by identity. numbers compare by value across int and real.
 `int("...")` accepts an optional sign and checks the 63-bit range before
 tagging.
 
-<!-- was it me -->
 ## assembly
 
 a program is a list of functions. the first function is the entry point and must
@@ -741,11 +1036,159 @@ directives:
 | --- | --- |
 | `.name "text"` | program name used by the disassembler |
 | `.globals n` | number of global slots, default zero |
+| `.file "path"` | source file that later `.line` directives belong to |
 | `.function name arity locals` | start a function; `arity + locals` stack slots |
 | `.end` | optional explicit end of the current function |
 
 labels end with `:` and resolve to bytecode offsets. comments start with `;` or
 `#`. strings support `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\xNN` escapes.
+
+`--emit-asm` writes the plain form back as assembly. branch targets become
+labels, symbol operands stay quoted, source location changes become `.file` and
+`.line` directives, and non-finite reals are written with `push_real_bits`, so
+the file can be assembled and run again.
+
+## canonical artifacts
+
+an emitted `.vxc` is a canonical image: the same program encodes to the same
+bytes twice, and from any working directory. `--hash` reports exactly the bytes
+`--emit` would write, so the digest names the artifact rather than the build
+that produced it.
+
+```sh
+./build/virex examples/lists.vx --hash
+# sha256:412395a312866cf6cafce8566d93623cf3f02bfa74aed82feb7dc5975801cdeb  examples/lists.vx
+
+./build/virex examples/lists.vx --emit /tmp/lists.vxc
+sha256sum /tmp/lists.vxc   # same digest, no checkout path involved
+```
+
+the program name stored in the image is a basename for the same reason: a
+directory is not part of the program. the annotated `--disasm` dump still
+prints the full path, because there it is context for a human, not content
+that gets hashed.
+
+## comparing programs
+
+`--diff` takes two inputs in any form the runner accepts, compiles them the
+same way, and compares them instruction by instruction. functions match by
+name, line markers are part of the comparison, and branch targets become
+per-function labels so a block that merely moved does not light up every jump.
+
+```sh
+./build/virex --diff old.vxc new.vxc
+# --- old.vxc
+# +++ new.vxc
+#   code: 147 -> 157 bytes
+#   functions: 3
+#
+# ~ m0__fib
+#     ...
+#     jz L0
+#     load_local 0
+#   + push 1
+#   + add
+#     ret
+```
+
+the exit status is `0` when the programs match and `1` when they differ,
+which is the part that matters in a script. counts in the header still move
+when only metadata or the line table changed, so "no instruction diff" and
+"no difference" stay distinct claims.
+
+## bounded execution
+
+`--fuel n` gives a program `n` bytecode instructions and stops it when they are
+gone. one opcode costs one unit, and a bounded run always stays interpreted:
+native blocks would spend instructions the budget cannot see.
+
+```sh
+./build/virex --fuel 500 examples/fib.vx
+# 0
+# 1
+# 1
+# 2
+# 3
+# 5
+# vm error at 59: fuel exhausted after 500 instructions
+#   at fib.vx:7 (fib)
+#   at fib.vx:13 (main)
+```
+
+`0` means unlimited, which is the default. `--stats` prints the used budget.
+the bound covers bytecode, not native work: a single `sort` call still runs to
+completion inside the native function, so this is a loop and recursion budget,
+not a wall clock timer. the same goes for a blocking `net_read`, which can wait
+past the budget until data arrives or `net_set_timeout` fires.
+
+## patching a program
+
+`--patch file` assembles another program's worth of functions and drops them
+into the target before it runs. a function with a name the target already has
+replaces it, a new name is appended, and neither the target's code nor its
+tables move. the replacement keeps the old function's index, so calls already
+encoded elsewhere find the new body without a fixup pass.
+
+```sh
+printf '.function m0__fib 1 0\n    load_local 0\n    ret\n' > flat.vxasm
+./build/virex --patch flat.vxasm examples/fib.vx
+# 0
+# 1
+# 2
+# 3
+# 4
+# 5
+# 6
+# 7
+# 8
+# 9
+# 10
+```
+
+the patch syntax is the assembler's, minus the parts that describe a whole
+program. a patch may use `.globals`, `.file`, `.struct`, `.method`, `.function`
+and labels; it can grow the global table and add members, but it cannot shrink a
+table, redefine a struct, or rebind a method that already has a body. those are
+build steps, not patches. `.file "util.vx"` names an existing table entry or
+appends a new one, so patched lines keep pointing at the file they came from.
+
+the old body stays in the image as unreachable bytes. that is the price of
+keeping every offset in the target meaningful, and `--analyze` counts the dead
+bytes instead of hiding them. `--patch` composes with `--emit`, `--hash`,
+`--fuel`, `--stats` and `--analyze`, which makes the full round possible: patch
+a program, freeze it into a canonical `.vxc`, hash it, and distribute that.
+
+patches name functions exactly as the target stores them. `.vxasm` targets use
+plain names, while compiled `.vx` programs carry module prefixes (`m0__fib`),
+so `--emit-asm` is the place to look before writing a patch. `--patch` cannot
+be combined with `--diff`; compare the emitted module against the original
+instead.
+
+## checking artifacts
+
+`--hash` writes a digest; `--verify` takes a list of them back. the format is
+two columns, so the output of one feeds the input of the other:
+
+```sh
+./build/virex --hash examples/fib.vx > sums.txt
+./build/virex --verify sums.txt
+# ok: 1 file
+```
+
+the list accepts blank lines and `#` comments, and `-` reads stdin. each path
+goes through the same load, verify, and encode path as `--hash`, so a `.vx`
+source and its emitted `.vxc` produce the same line. every disagreement is
+reported and the exit status is non-zero if any line failed.
+
+`tests/golden.txt` freezes the digest of every shipped example, and the `golden`
+test compiles each one and compares. regenerating that file is a deliberate
+act: when a compiler change moves a byte, the test fails first and someone has
+to read the diff before the new number is accepted.
+
+the `ci` workflow builds three ways and runs the full suite in each: release,
+release with `-Werror`, and debug with `address,undefined`. the release job then
+runs `--verify tests/golden.txt`, which is the same command a user would run on
+a downloaded artifact.
 
 ## instruction set
 
@@ -756,6 +1199,7 @@ stack effects are written as `before -> after`.
 | `nop` | 0 -> 0 | 1 |
 | `push imm` | 0 -> 1 | 9 |
 | `push_real imm` | 0 -> 1 | 9 |
+| `push_real_bits bits` | 0 -> 1 | 9 |
 | `push_null` | 0 -> 1 | 1 |
 | `push_string "s"` | 0 -> 1 | 5 + len |
 | `pop` | 1 -> 0 | 1 |
@@ -822,7 +1266,9 @@ list on the stack so calls can chain; `list_insert` likewise drops the value and
 the index but leaves the list. `str_slice` also accepts a list and copies the
 selected run into a new list; its name is kept for bytecode compatibility.
 
-`push_real` stores the raw IEEE-754 bits as its immediate. `add`, `sub`, `mul`,
+`push_real` stores the raw IEEE-754 bits as its immediate. `push_real_bits`
+takes those bits directly as a hex or decimal integer, which is how the
+disassembler preserves nan, infinity, and sign bits. `add`, `sub`, `mul`,
 `div`, `mod`, and `neg` promote to double when either operand is a real.
 `to_real` converts any int or numeric string, and the math instructions mirror
 the builtins of the same name.
@@ -879,6 +1325,7 @@ still live. see [exceptions](#exceptions).
 
 ## jit
 
+<!-- these bytes are written by hand; when a prefix is wrong there is no library to blame -->
 `src/jit/x64_emitter.*` is a small hand-written x86-64 encoder. it emits rex
 prefixes, modrm/sib bytes, immediates, branches, and the handful of instructions
 the compiler needs. `src/jit/jit.cpp` turns one verified basic block into machine
@@ -910,9 +1357,20 @@ the `-2^62 / -1` overflow case, because that quotient does not fit the tagged
 range and would trap the cpu. division keeps its operands on the vm stack until
 every check passes, so a bail never leaves the stack half consumed.
 
-blocks that allocate, call, return, index strings or lists, print, run `gc`, or
-use the dynamic string/list opcodes are left to the interpreter. hot blocks made
-only of supported operations run entirely as machine code.
+blocks that allocate, index strings or lists, print, run `gc`, or use the
+dynamic string/list opcodes stop at that instruction. the arithmetic before it
+is still compiled, and the interpreter executes just the unsupported
+instruction before carrying on.
+
+a direct `call` and a `ret` sit at the end of a block, so the native code cannot
+finish the job alone. those blocks record the callee index, argument count,
+return pc, or the fact that a value is ready to return in `jit_state`, then exit
+to the vm loop, which creates or destroys the frame. argument slots and the
+frame base stay exactly where the interpreter expects them, so a hot recursive
+function can execute its arithmetic, call, and return blocks as machine code
+while the interpreter still owns the frame stack.
+
+hot blocks made only of supported operations run entirely as machine code.
 
 executable pages come from `mmap` as read-write. the compiler writes the bytes,
 flushes the instruction cache, then `mprotect`s the page to read-execute, so a
@@ -1002,6 +1460,9 @@ slot and every pair.
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
+| `examples/net.vx` | name resolution, udp bind, local address, timeouts |
+| `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
+| `examples/toolkit.vx` | crypto, bits, math, text, csv, and ini in one pass |
 | `examples/modules/main.vx` | importing `util.vx`, exported functions, private globals |
 | `examples/hot_loop.vxasm` | hot loop compiled by the jit |
 | `examples/fib.vxasm` | recursion and calls in raw assembly |
@@ -1063,6 +1524,19 @@ joining, basename, dirname, extension, stem, normalization, cwd, mkdir, rename,
 and directory removal. the json suite covers scalars, escapes and unicode,
 arrays, objects, records, decode/encode roundtrips, malformed input, surrogate
 errors, depth limits, cycles, non string keys, gc stress, and argument errors.
+the crypto suite checks standard sha and hmac vectors, crc32, random lengths,
+uuid shape, and argument errors. bits covers 62 bit words, rotations, byte swaps,
+single bit access, and pack/unpack round trips. math covers common factors,
+factorials, primes, statistics, interpolation, angle conversions, and empty list
+rejection. fs builds a temp tree, copies it, reports links, and cleans it up. sys
+checks identity, the environment map, memory and load numbers, and which
+lookups. text and encoding cover trimming, padding, utf8 validation and code
+point round trips, base32, base64url, and hexdump output. data covers csv
+quoting and multi character fields, ini merging and fallbacks, and both
+builders. the extra net suite covers lifecycle options, tcp knobs, unix domain
+sockets, interfaces, and service names. the http extra suite parses and rebuilds
+urls, queries, requests, and responses, then runs a real accept/respond exchange
+against a socket client.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1074,14 +1548,38 @@ to see the jit doing useful work.
 
 ## limitations
 
+<!-- the honest list: every item here is a design tradeoff, not a bug that sneaked in -->
 - x86-64 linux (or another posix system with `mmap` and `mprotect`) only
 - a function that contains a function literal boxes all of its locals, even
   ones no closure touches. this keeps capture semantics simple; plain functions
   do not pay the cost
 - records have no inheritance, visibility, or per-instance method tables
 - the native set is fixed at build time; there is no dynamic library loading yet
-- jit support is limited to integer blocks and branches; allocation, reals,
-  records, native calls, and calls stay in the interpreter
+- `net` speaks plain tcp and udp over posix sockets. tls is not included: it
+  needs a reviewed crypto library, and pulling one in would break the
+  stdlib-atop-posix rule this project holds to. `http` is plain http for the
+  same reason and rejects `https` urls instead of pretending otherwise
+- blocking socket calls and `process_run`/`process_shell` are native work, so
+  `--fuel` cannot cut them short. use `net_set_timeout` and non-blocking
+  sockets when a program must stay responsive
+- child processes take a program name and argument list, or a shell command.
+  there is no streaming api yet: the whole input is buffered and the whole
+  output comes back in one list
+- a http response is capped at 64 mb and redirects stop at five hops, which
+  keeps a hostile server from turning one call into an unbounded allocation
+- `crypto` is a hash and randomness toolkit, not a tls stack. it deliberately
+  ships only sha-1, sha-256, hmac-sha256, crc32, and os randomness
+- `bits` works on 62 bit words because the language int is signed 63 bit, so
+  there is no way to represent the top two bits of a native 64 bit word
+- `fs_read_bytes` refuses files over 256 mb, and csv/ini parsing holds the
+  whole input in memory; there is no streaming reader yet
+- `sys_memory` and `sys_uptime` read `/proc` and raise on other platforms.
+  `net_interfaces` can only report a mac address on linux
+- `http_accept` handles one request per connection and rejects chunked request
+  bodies; it is a test server helper, not a keep-alive server
+- jit support covers integer blocks, branches, and direct calls and returns;
+  allocation, reals, records, native calls, method calls, closures, and
+  indirect calls stay in the interpreter
 - the collector is stop-the-world and non-moving
 - the heap grows up to `--heap-max`, but a single allocation must still fit in
   the reserved address space
@@ -1089,6 +1587,4 @@ to see the jit doing useful work.
   structural list, record, and map comparison
 - imports are whole module and by file path; there are no aliases, selective
   imports, or nested namespaces yet
-- line tables use source line numbers only, so the debugger does not name the
-  file an instruction came from in a multi-module build
 - bytecode offsets, list lengths, and function slots are 32-bit or 16-bit fields
