@@ -1,0 +1,19 @@
+// the codecs work on bytes, not on characters, so zero and 0xff survive the
+// round trip. this example stays offline and deterministic.
+fn main() {
+    let text = "virex text codecs";
+
+    let b64 = base64_encode(text);
+    println(b64);
+    println(base64_decode(b64) == text);
+
+    let raw = "\x00\x01\xff";
+    let hex = hex_encode(raw);
+    println(hex);
+    println(hex_decode(hex) == raw);
+
+    println(url_encode("a b&c/d"));
+    println(url_decode("a+b%26c%2F"));
+
+    return 0;
+}

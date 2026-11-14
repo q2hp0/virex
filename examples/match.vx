@@ -1,6 +1,6 @@
 # match compares a value against case expressions in order. bodies never fall
 # through, and default runs only when nothing matched.
-// it compiled once
+// the first matching case wins, so moving 10 below default would change the answer
 fn name_of(n) {
     match (n) {
         case 0: { return "zero"; }
@@ -10,7 +10,6 @@ fn name_of(n) {
     }
     return "unreachable";
 }
-// ur guess is as good as mine
 
 fn main() {
     println(name_of(0));
@@ -19,6 +18,7 @@ fn main() {
     println(name_of(99));
 
     let total = 0;
+    // break inside a case leaves the loop, not just the match
     for (i, v in [1, 2, 3, 4, 5]) {
         match (v) {
             case 2: { continue; }
@@ -29,6 +29,3 @@ fn main() {
     println(total);
     return total;
 }
-// this comment does nothing
-
-// close

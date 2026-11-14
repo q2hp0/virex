@@ -1,12 +1,11 @@
 # recursive fib, the usual hello world of vms
-// fr idk
+// no memo and no tail call; the call stack is doing all the work here
 fn fib(n) {
     if (n < 2) {
         return n;
     }
     return fib(n - 1) + fib(n - 2);
 }
-// ub everywhere
 
 fn main() {
     let i = 0;
@@ -16,4 +15,3 @@ fn main() {
     }
     return fib(10);
 }
-// dont look here

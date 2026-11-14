@@ -1,8 +1,8 @@
 # string builtins, concat is structural so == compares bytes
-// works on my machine
 fn main() {
     let a = "virex";
     let b = " " + "jit";
+    // concat is structural, so this allocates a new string instead of appending to a
     let s = a + b;
 
     print(s);
@@ -11,8 +11,8 @@ fn main() {
     print(slice(s, 0, 5));
     print(int("42") + 1);
     print(format("{} has {} bytes", s, len(s)));
+    // format indexes start at zero, so {1} is the second argument
     print(format("{1} {0}", "world", "hello"));
 
     return len(s);
 }
-// smh

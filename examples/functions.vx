@@ -8,7 +8,7 @@ fn make_adder(by) {
     };
 }
 
-// if it breaks blame past me
+// the returned closure keeps both arguments alive in shared cells
 fn compose(f, g) {
     return fn (x) {
         return f(g(x));
@@ -18,7 +18,6 @@ fn compose(f, g) {
 fn twice(f, x) {
     return f(f(x));
 }
-// in theory yes
 
 type handler { name, run }
 
@@ -26,6 +25,7 @@ fn make_handler(name, by) {
     return handler(name, fn (x) { return x + by; });
 }
 
+// builds the list on the way back up because there is no prepend
 fn countdown(n) {
     if (n <= 0) {
         return [];
@@ -34,7 +34,6 @@ fn countdown(n) {
     push(rest, n);
     return rest;
 }
-// logic left the chat
 
 fn main() {
     let add2 = make_adder(2);
@@ -91,4 +90,3 @@ fn main() {
     print(size([1, 2, 3, 4]));
     print(inc);
 }
-// bytecode vibes

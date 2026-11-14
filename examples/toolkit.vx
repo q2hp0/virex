@@ -1,0 +1,31 @@
+# a short pass over the modules that sit outside the networking layer.
+fn main() {
+    # crypto returns lowercase hex; the _bytes form returns the raw digest.
+    print(crypto.sha256("virex"));
+
+    # bits treats the value as a 62 bit word so every result still fits an int.
+    let flags = bits_set(bits_set(0, 1), 4);
+    print(flags);
+    print(bits_popcount(flags));
+    print(bits_rotl(1, 10));
+
+    # math keeps integer results exact and returns reals for statistics.
+    print(math_gcd(84, 30));
+    print(math_lcm(4, 6));
+    print(math_median([5, 1, 9, 3]));
+
+    # text pads by byte width, encoding switches alphabets.
+    print(text_pad_left("7", 3, "0"));
+    print(base32_encode("hello"));
+
+    # csv and ini both round trip through their builders.
+    let rows = csv_parse("name,score\nada,41\nbob,37\n");
+    let records = csv_records(rows);
+    print(get(records[0], "name") + " scored " + get(records[0], "score"));
+
+    let cfg = ini_parse("[server]\nhost = localhost\nport = 8080\n");
+    print(ini_get(cfg, "server", "host"));
+    print(ini_get(cfg, "server", "port"));
+
+    return 0;
+}

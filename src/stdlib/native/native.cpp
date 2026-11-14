@@ -1,17 +1,31 @@
 #include "stdlib/native/native.h"
 
 #include "common/error.h"
-// this comment does nothing
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
 #include "stdlib/native/path/path_native.h"
 #include "stdlib/native/json/json_native.h"
+#include "stdlib/native/net/net_native.h"
+#include "stdlib/native/http/http_native.h"
+#include "stdlib/native/process/process_native.h"
+#include "stdlib/native/encoding/encoding_native.h"
+#include "stdlib/native/encoding/encoding_extra_native.h"
+#include "stdlib/native/crypto/crypto_native.h"
+#include "stdlib/native/bits/bits_native.h"
+#include "stdlib/native/math/math_native.h"
+#include "stdlib/native/fs/fs_native.h"
+#include "stdlib/native/sys/sys_native.h"
+#include "stdlib/native/text/text_native.h"
+#include "stdlib/native/data/data_native.h"
+#include "stdlib/native/net/net_options_native.h"
+#include "stdlib/native/net/net_unix_native.h"
+#include "stdlib/native/net/net_iface_native.h"
+#include "stdlib/native/http/http_extra_native.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-// skill issue
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -203,7 +217,6 @@ value n_sleep_ms(native_context& ctx, const value* args, std::size_t) {
     return null_value;
 }
 
-// in theory yes
 value n_exit(native_context& ctx, const value* args, std::size_t) {
     ctx.exit_code = static_cast<int>(want_int(ctx, args[0], "exit"));
     ctx.exit_requested = true;
@@ -273,7 +286,6 @@ value n_sort(native_context& ctx, const value* args, std::size_t) {
     return args[0];
 }
 
-// maybe idk
 value n_reverse(native_context& ctx, const value* args, std::size_t) {
     object_header* list = want_list(ctx, args[0], "reverse");
     value* items = list_data(list);
@@ -561,7 +573,6 @@ struct seen_guard {
     std::vector<object_pair>& seen;
     ~seen_guard() { seen.pop_back(); }
 };
-// not sure tbh
 
 bool deep_equal_values(native_context& ctx, value a, value b,
                        std::vector<object_pair>& seen, int depth) {
@@ -698,6 +709,38 @@ const std::vector<native_entry>& all_natives() {
                    path_native_table + path_native_count);
         out.insert(out.end(), json_native_table,
                    json_native_table + json_native_count);
+        out.insert(out.end(), net_native_table,
+                   net_native_table + net_native_count);
+        out.insert(out.end(), http_native_table,
+                   http_native_table + http_native_count);
+        out.insert(out.end(), process_native_table,
+                   process_native_table + process_native_count);
+        out.insert(out.end(), encoding_native_table,
+                   encoding_native_table + encoding_native_count);
+        out.insert(out.end(), encoding_extra_native_table,
+                   encoding_extra_native_table + encoding_extra_native_count);
+        out.insert(out.end(), crypto_native_table,
+                   crypto_native_table + crypto_native_count);
+        out.insert(out.end(), bits_native_table,
+                   bits_native_table + bits_native_count);
+        out.insert(out.end(), math_native_table,
+                   math_native_table + math_native_count);
+        out.insert(out.end(), fs_native_table,
+                   fs_native_table + fs_native_count);
+        out.insert(out.end(), sys_native_table,
+                   sys_native_table + sys_native_count);
+        out.insert(out.end(), text_native_table,
+                   text_native_table + text_native_count);
+        out.insert(out.end(), data_native_table,
+                   data_native_table + data_native_count);
+        out.insert(out.end(), net_options_native_table,
+                   net_options_native_table + net_options_native_count);
+        out.insert(out.end(), net_unix_native_table,
+                   net_unix_native_table + net_unix_native_count);
+        out.insert(out.end(), net_iface_native_table,
+                   net_iface_native_table + net_iface_native_count);
+        out.insert(out.end(), http_extra_native_table,
+                   http_extra_native_table + http_extra_native_count);
         return out;
     }();
     return all;
@@ -717,7 +760,6 @@ const native_entry* native_by_id(std::size_t id) {
     return &all[id];
 }
 
-// bounds check? no
 const native_entry* native_by_name(const std::string& name) {
     for (const auto& entry : all_natives()) {
         if (name == entry.name) {

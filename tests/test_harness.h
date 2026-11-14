@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-// oops sry
 #include <string>
 
 void require(bool cond, const std::string& what);
@@ -61,10 +60,26 @@ void test_lang_records();
 void test_native_stdlib();
 void test_native_path();
 void test_native_json();
+void test_native_net();
+void test_native_http();
+void test_native_process();
+void test_native_encoding();
+void test_native_crypto();
+void test_native_bits();
+void test_native_math();
+void test_native_fs();
+void test_native_sys();
+void test_native_text();
+void test_native_encoding_extra();
+void test_native_data();
+void test_native_net_extra();
+void test_native_http_extra();
 void test_allocator_growth();
 void test_lang_functions();
 void test_lang_iteration();
 void test_lang_match();
 void test_lang_membership();
 void test_lang_collections();
-// running on fumes
+void test_diff();
+void test_patch();
+void test_golden();

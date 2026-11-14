@@ -1,9 +1,8 @@
 # globals are initialised in source order before main runs
+// bump depends on step already being 3, so the order above is load bearing
 var counter = 0;
-// this comment is not a plan
 var step = 3;
 
-// jit goes brrr
 fn bump() {
     counter += step;
     return counter;

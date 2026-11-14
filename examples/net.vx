@@ -1,0 +1,18 @@
+// sockets are plain ints and net.* is sugar for net_* names. this example
+// stays offline: it resolves a local name and binds throwaway udp ports.
+fn main() {
+    let addresses = net.resolve("localhost");
+    println(len(addresses) > 0);
+    println(addresses[0]);
+
+    let u = net.udp("127.0.0.1", 0);
+    let where = net.local(u);
+    println(where[0]);
+    println(where[1] > 0);
+    net.set_timeout(u, 250);
+    net.close(u);
+
+    // a client only needs connect, write, read_line, and close. see the readme
+    // for a full request snippet against a real server.
+    return 0;
+}

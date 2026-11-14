@@ -1,5 +1,4 @@
 # portable path pieces, without touching the filesystem
-// pls no
 fn main() {
     let report = path_join("build", "output", "report.txt");
     println(report);
@@ -8,9 +7,10 @@ fn main() {
     println(extension(report));
     println(stem(report));
 
+    // normalization resolves the dots lexically; it never checks whether the path exists
     println(normalize_path(path_join("src", ".", "..", "tests")));
+    // an absolute child drops everything before it, which is the unix rule
     println(path_join("root", "child", "/absolute"));
     println(len(cwd()) > 0);
     return 0;
 }
-// practically no

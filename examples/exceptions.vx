@@ -9,14 +9,13 @@ fn parse_positive(n) {
     }
     return n;
 }
-// same energy
 
 fn safe_parse(n) {
     // a throw inside a called function unwinds back to this handler
+    // the handler lives in main; nothing in this function knows it is about to unwind
     return parse_positive(n);
 }
 
-// docs? lol
 fn main() {
     let total = 0;
     let i = -2;
@@ -30,6 +29,7 @@ fn main() {
     }
 
     // a throw inside a catch is caught by the enclosing try
+    // the inner handler rethrows 20, so the outer one never sees the original 10
     try {
         try {
             throw 10;
@@ -56,4 +56,3 @@ fn main() {
 
     print("total " + str(total));
 }
-// it be like that

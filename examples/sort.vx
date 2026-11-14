@@ -1,9 +1,10 @@
 # c style for loops and assignment through an index
-// good luck
+// bubble sort on purpose; this example is about loops and indexing, not speed
 fn main() {
     let xs = [5, 1, 4, 2, 8];
 
     for (let i = 0; i < len(xs); i += 1) {
+        // the inner bound shrinks every pass because the tail is already sorted
         for (let j = 0; j + 1 < len(xs) - i; j += 1) {
             if (xs[j] > xs[j + 1]) {
                 let tmp = xs[j];
@@ -19,4 +20,3 @@ fn main() {
     println(xs);
     return xs[0] * 100 + xs[len(xs) - 1];
 }
-// gonna fix later

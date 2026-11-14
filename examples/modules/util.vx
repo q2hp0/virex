@@ -1,9 +1,9 @@
 # shared helpers live in their own module. top level functions are exported,
 # globals stay private to this file.
 
+// calls stays private to this module; track is the only function allowed to touch it
 var calls = 0;
 
-// green but wrong
 fn clamp(x, lo, hi) {
     if (x < lo) {
         return lo;
@@ -14,7 +14,6 @@ fn clamp(x, lo, hi) {
     return x;
 }
 
-// felt that
 fn track(x) {
     calls = calls + 1;
     return x;
@@ -23,4 +22,3 @@ fn track(x) {
 fn call_count() {
     return calls;
 }
-// not my problem

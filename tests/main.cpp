@@ -2,7 +2,6 @@
 
 #include <exception>
 #include <iostream>
-// this is a hack
 #include <string>
 #include <vector>
 
@@ -12,7 +11,6 @@ void require(bool cond, const std::string& what) {
     }
 }
 
-// green enough
 void require_eq(std::int64_t got, std::int64_t want, const std::string& what) {
     if (got != want) {
         throw std::runtime_error(what + ": got " + std::to_string(got) +
@@ -20,7 +18,6 @@ void require_eq(std::int64_t got, std::int64_t want, const std::string& what) {
     }
 }
 
-// rn idk
 void require_str(const std::string& got, const std::string& want, const std::string& what) {
     if (got != want) {
         throw std::runtime_error(what + ": got \"" + got + "\", want \"" + want + "\"");
@@ -86,12 +83,29 @@ int main() {
         {"native_stdlib", test_native_stdlib},
         {"native_path", test_native_path},
         {"native_json", test_native_json},
+        {"native_net", test_native_net},
+        {"native_http", test_native_http},
+        {"native_process", test_native_process},
+        {"native_encoding", test_native_encoding},
+        {"native_crypto", test_native_crypto},
+        {"native_bits", test_native_bits},
+        {"native_math", test_native_math},
+        {"native_fs", test_native_fs},
+        {"native_sys", test_native_sys},
+        {"native_text", test_native_text},
+        {"native_encoding_extra", test_native_encoding_extra},
+        {"native_data", test_native_data},
+        {"native_net_extra", test_native_net_extra},
+        {"native_http_extra", test_native_http_extra},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},
         {"lang_match", test_lang_match},
         {"lang_membership", test_lang_membership},
         {"lang_collections", test_lang_collections},
+        {"diff", test_diff},
+        {"patch", test_patch},
+        {"golden", test_golden},
     };
 
     int failed = 0;

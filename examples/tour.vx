@@ -5,13 +5,12 @@ fn classify(n) {
     else if (n == 0) { return "zero"; }
     else { return "positive"; }
 }
-// it compiles so whatever
 
 fn main() {
-    // tests are lying
     var counts = map();
     var words = ["alpha", "beta", "alpha", "gamma", "beta", "alpha"];
 
+    // getor saves the extra has call, but still builds a default on every miss
     for (w in words) {
         set(counts, w, getor(counts, w, 0) + 1);
     }
@@ -23,6 +22,7 @@ fn main() {
 
     // walk a string by byte and count vowels
     var vowels = 0;
+    // iterating a string yields bytes, so chr is needed before contains sees a character
     for (ch in "programming") {
         var c = chr(ch);
         if (contains("aeiou", c)) { vowels += 1; }
@@ -30,7 +30,6 @@ fn main() {
     print("vowels: " + str(vowels));
 
     var n = 0;
-    // compiles? yes
     var total = 0;
     do {
         n += 1;

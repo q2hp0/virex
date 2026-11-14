@@ -1,10 +1,8 @@
 # word frequency counter, shows off the map builtins
-// held together by hope
+// the miss path is written twice: once through has, once through set
 fn main() {
-    // big same
     var counts = map();
     var words = ["fox", "dog", "fox", "fox", "dog", "cat"];
-    // this is fine trust me
     var i = 0;
     while (i < len(words)) {
         var w = words[i];
@@ -17,10 +15,8 @@ fn main() {
     }
     print(counts);
     print(maplen(counts));
+    // del rebuilds the whole table, so this is fine here and would be painful in a hot loop
     del(counts, "cat");
     print(has(counts, "cat"));
     return get(counts, "fox");
 }
-// trust the gc
-
-// this is embarrassing

@@ -1,4 +1,5 @@
 # churn some lists so the collector has work to do
+# every list is dropped immediately, so the heap fills with garbage and nothing else
 .function main 0 3
     push 0
     store_local 0

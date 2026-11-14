@@ -1,11 +1,10 @@
 // real numbers, promotion, math builtins, and shared map keys
 
 fn average(a, b) {
+    // the 2.0 matters; a plain 2 would do integer division and quietly drop the fraction
     return (a + b) / 2.0;
 }
-// duct tape
 
-// i think this is needed 
 fn main() {
     var price = 19.99;
     var quantity = 3;
@@ -16,7 +15,6 @@ fn main() {
     print("pow: " + str(pow(2.0, 10.0)));
     print("average: " + str(average(3, 4)));
 
-    // imo no
     var x = 2.9;
     print("floor: " + str(floor(x)));
     print("ceil: " + str(ceil(x)));
@@ -25,9 +23,9 @@ fn main() {
     print(format("sin(pi / 2) = {}", sin(pi() / 2.0)));
     print(format("exp(0) = {}, log(1) = {}", exp(0), log(1)));
 
-    // w/e works
     var m = map();
     set(m, 1, "one");
+    // 1 and 1.0 hash the same, which is the only reason this lookup works
     print("lookup through 1.0: " + get(m, 1.0));
 
     var sum = 0.0;
@@ -43,5 +41,3 @@ fn main() {
     }
     return 0;
 }
-// trust me bro
-// here be dragons

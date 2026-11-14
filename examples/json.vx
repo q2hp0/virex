@@ -2,7 +2,6 @@
 // come back as ints 1 and 0. json_encode turns the same shapes back into text.
 type person { name, age, tags }
 
-// idk man
 fn main() {
     let text = "{\"name\": \"ada\", \"age\": 36, \"tags\": [\"math\", \"code\"]}";
     let who = json_decode(text);
@@ -13,9 +12,9 @@ fn main() {
     let p = person(get(who, "name"), get(who, "age"), get(who, "tags"));
     println(json_encode(p));
 
+    // true and false become 1 and 0, so json booleans and ints are the same value here
     let cfg = json_decode("[1, 2.5, true, false, null, \"x\"]");
     println(json_encode(cfg));
     println(json_encode(json_decode("{\"nested\": {\"ok\": true}}")));
     return 0;
 }
-// held by hope

@@ -1,8 +1,8 @@
 # native helpers cover files, directories, process arguments, time, and text
 # splitting. they are plain calls, not opcodes, so the parser maps them by name.
 
-// jit vibes
 fn main() {
+    // a fixed path in /tmp means two runs at once will fight over the same file
     let path = "/tmp/virex_example_files.txt";
 
     write_file(path, "delta\nalpha\ncharlie\nbravo\n");
@@ -11,6 +11,7 @@ fn main() {
 
     append_file(path, "echo\n");
     let lines = split(trim(read_file(path)), "\n");
+    // sort rewrites the list in place, then join flattens it back into one string
     sort(lines);
     print(join(lines, ", "));
     print(index_of(lines, "charlie"));
@@ -25,4 +26,3 @@ fn main() {
     remove_file(path);
     print(file_exists(path));
 }
-// move along

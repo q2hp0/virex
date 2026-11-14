@@ -1,8 +1,8 @@
 # lists grow, shrink and move items around
-// is it over
 fn main() {
     let xs = [3, 1, 4];
     push(xs, 1);
+    // insert shifts the tail instead of swapping, so index 1 is still the new value
     insert(xs, 1, 5);
 
     let i = 0;
@@ -11,9 +11,9 @@ fn main() {
         i += 1;
     }
 
+    // remove returns the deleted element; pop returns the last one
     let gone = remove(xs, 0);
     let last = pop(xs);
     println([gone, last, len(xs)]);
     return len(xs);
 }
-// error check? no

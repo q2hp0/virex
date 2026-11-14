@@ -1,24 +1,27 @@
 # list combinators beyond push and slice
-// maintenance mode
 fn main() {
     let a = [1, 2, 3];
     let b = [3, 4];
 
+    // concat returns a new list; extend mutates the first one and leaves the second alone
     let joined = concat(a, b);
     println(joined);
 
     extend(a, b);
     println(a);
 
+    // unique keeps the first occurrence, so the order below is not an accident
     println(unique(concat(a, [2, 1])));
+    // flatten only walks one level, which is why the bare 4 survives
     println(flatten([[1, 2], [], [3], 4]));
+    // zip stops at the shorter list instead of padding the missing side
     println(zip(["a", "b", "c"], [1, 2]));
     println(sum(range(1, 11)));
     println(sum([1, 2.5, 3]));
 
+    // container equality is identity, so nested lists need this hand-written walk
     println(deep_equal(a, [1, 2, 3, 3, 4]));
     println(deep_equal([[1], [2]], [[1], [2]]));
 
     return sum(a);
 }
-// not my code

@@ -6,12 +6,11 @@ type Point {
     y,
 }
 
-// green enough
 fn Point.length(self) {
     return sqrt(float(self.x * self.x + self.y * self.y));
 }
 
-// docs left the chat
+// mutates the point and returns self, which is the only reason the chain below works
 fn Point.shift(self, dx, dy) {
     self.x += dx;
     self.y += dy;
@@ -23,7 +22,6 @@ type Box {
     point,
 }
 
-// opcode vibes
 fn main() {
     let p = Point(3, 4);
     print(p);
@@ -33,6 +31,7 @@ fn main() {
     print(p.shift(1, 1).shift(2, 2));
 
     let box = Box("corner", p);
+    // box.point and p are the same record, so this edit is visible from both names
     box.point.x = 0;
     box.label = box.label + "!";
     print(box);
@@ -45,5 +44,3 @@ fn main() {
     }
     print(total);
 }
-// not my best work 
-

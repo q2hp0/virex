@@ -1,5 +1,4 @@
 # destructuring and the two name for in form
-// do not touch
 type Point { x, y }
 
 fn main() {
@@ -19,6 +18,7 @@ fn main() {
     println(xs);
 
     # maps are visited as key and value in insertion order
+    // insertion order is kept by a separate order list, not by the hash table itself
     let m = map();
     set(m, "a", 1);
     set(m, "b", 2);
@@ -35,4 +35,3 @@ fn main() {
     println(fs[0]() + fs[1]());
     return first + second;
 }
-// this is a cry for help

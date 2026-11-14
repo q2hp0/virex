@@ -1,5 +1,4 @@
 # while with break and continue, plus compound assignment and loop labels
-// possibly
 fn main() {
     let total = 0;
     let i = 0;
@@ -17,6 +16,7 @@ fn main() {
     print(total);
 
     let hits = [];
+    // continue outer skips both loops; without the label it would only skip the inner one
     outer: for (row in range(4)) {
         for (col in range(4)) {
             if (col == 2) {
@@ -44,4 +44,3 @@ fn main() {
 
     return total;
 }
-// wanna rewrite this
