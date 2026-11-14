@@ -1,0 +1,23 @@
+# deterministic colours and version ordering
+fn main() {
+    random_seed(2024);
+    let palette = [
+        color_hex(color_from_hsl(random_int(0, 359), 70, 55)),
+        color_hex(color_from_hsl(random_int(0, 359), 70, 55)),
+        color_hex(color_from_hsl(random_int(0, 359), 70, 55))
+    ];
+    println(join(palette, " "));
+
+    let base = color_parse("#00ff00");
+    let hsl = color_hsl(base);
+    println(get(hsl, "h"));
+    println(get(hsl, "s"));
+    println(get(hsl, "l"));
+    println(color_hex(color_lighten(base, 0.25)));
+    println(color_hex(color_darken(base, 0.25)));
+    println(color_contrast("#ffffff", "#000000"));
+
+    let versions = semver_sort(["2.0.0", "1.10.0", "1.2.0-rc.1", "1.2.0"]);
+    println(join(versions, " "));
+    println(semver_bump("1.2.3", "minor"));
+}

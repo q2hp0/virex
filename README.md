@@ -655,6 +655,52 @@ groups, and `$$` is a literal dollar sign. an unmatched group expands to
 nothing. empty matches advance by one byte, so `regex_find_all` and
 `regex_replace` always terminate.
 
+## randomness, colors and versions
+
+`random` is a deterministic generator for simulations, games, and sampling. it
+is separate from the operating system entropy behind `crypto`; the state is
+thread local, and a fresh state is seeded from `crypto` unless `random_seed`
+runs first. seeding the same value twice reproduces the same sequence.
+
+| call | result |
+| --- | --- |
+| `random_seed(seed)` | reset the generator from an int |
+| `random_int(low, high)` | uniform int, both ends inclusive |
+| `random_real()` / `random_bool()` | uniform real in `[0, 1)`, or `0`/`1` |
+| `random_shuffle(list)` | a shuffled copy, leaving the input alone |
+| `random_choice(list)` | one item, or `null` for an empty list |
+| `random_sample(list, count)` | `count` distinct items, in random order |
+| `random_normal(mean?, deviation?)` | box-muller normal draw, default 0 and 1 |
+
+`color` parses css style hex and a small set of names, then converts and
+combines the result. every call accepts `#rgb`, `#rgba`, `#rrggbb`,
+`#rrggbbaa`, a named colour, or a map with `r`, `g`, `b` and an optional `a`.
+
+| call | result |
+| --- | --- |
+| `color_parse(value)` | map with `r`, `g`, `b`, `a`, each `0` to `255` |
+| `color_hex(value, with_alpha?)` | `#rrggbb`, or `#rrggbbaa` when asked |
+| `color_rgb(r, g, b)` | map from three channels |
+| `color_hsl(value)` / `color_from_hsl(h, s, l, a?)` | hue `0..360`, saturation and lightness `0..100` |
+| `color_blend(first, second, amount)` | linear mix, amount `0..1` |
+| `color_lighten(value, amount)` / `color_darken(value, amount)` | mix towards white or black |
+| `color_invert(value)` | channels flipped, alpha kept |
+| `color_luminance(value)` / `color_contrast(a, b)` | wcag relative luminance and contrast ratio |
+
+`semver` parses semantic versions, compares them by precedence, and bumps one
+field at a time. a version is accepted as text, with an optional leading `v`,
+or as the map `semver_parse` returns. build metadata is carried through parsing
+and formatting but ignored when ordering.
+
+| call | result |
+| --- | --- |
+| `semver_parse(text)` | map with `major`, `minor`, `patch`, `prerelease`, `build`, or `null` |
+| `semver_is_valid(text)` | `1` or `0` |
+| `semver_format(version)` | canonical text |
+| `semver_compare(a, b)` | `-1`, `0` or `1` by semantic version precedence |
+| `semver_bump(version, part)` | text with `major`, `minor` or `patch` raised, dropping pre-release and build |
+| `semver_sort(list)` | versions in ascending precedence, stable for equal builds |
+
 ## socket and http extras
 
 the networking layer gained lifecycle, option, unix domain, and inventory calls:
@@ -1544,6 +1590,7 @@ slot and every pair.
 | `examples/files.vx` | native file io, directories, split/join, sort, remove |
 | `examples/paths.vx` | join, basename, dirname, extension, stem, normalize |
 | `examples/schedule.vx` | calendar fields, iso time, glob matching and filtering |
+| `examples/palette.vx` | seeded random colours, hsl conversion, contrast, version sorting |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1628,7 +1675,11 @@ tree. term covers escape stripping, visible length, named styles, cursor and
 clear sequences, hyperlinks, and invalid arguments. encoding also carries the
 ascii85 and z85 standard vectors. regex covers anchors, classes, case flags,
 capture groups, find all, substitution expansion, split, escaping, empty
-matches, and invalid patterns.
+matches, and invalid patterns. random checks repeatable seeding, inclusive
+ranges, shuffle and sample contents, empty choice, and normal draws. color
+covers hex and named parsing, channel maps, hsl conversion, blending, invert,
+luminance, contrast, and channel bounds. semver covers parsing, precedence,
+build metadata, bumps, sorting, and malformed versions.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1677,6 +1728,12 @@ to see the jit doing useful work.
 - `regex` implements posix extended syntax, not perl: there are no
   backreferences, lookaround, non greedy quantifiers, or named groups, and
   patterns and captures are byte oriented rather than unicode aware
+- `random` is a seeded xoshiro generator meant for simulation and sampling,
+  not for secrets; keys, tokens, and ids belong to `crypto`
+- `color` works in 8 bit srgb only. there are no other colour spaces, and
+  luminance and contrast follow the wcag formula instead of display calibration
+- `semver` accepts a leading `v` for convenience even though strict semantic
+  versions do not, and ordering ignores build metadata by definition
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
