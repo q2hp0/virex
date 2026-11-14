@@ -25,6 +25,7 @@
 #include "stdlib/native/glob/glob_native.h"
 #include "stdlib/native/term/term_native.h"
 #include "stdlib/native/encoding/base85_native.h"
+#include "stdlib/native/regex/regex_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -753,6 +754,8 @@ const std::vector<native_entry>& all_natives() {
                    term_native_table + term_native_count);
         out.insert(out.end(), base85_native_table,
                    base85_native_table + base85_native_count);
+        out.insert(out.end(), regex_native_table,
+                   regex_native_table + regex_native_count);
         return out;
     }();
     return all;

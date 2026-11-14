@@ -100,6 +100,7 @@ int main() {
         {"native_time", test_native_time},
         {"native_glob", test_native_glob},
         {"native_term", test_native_term},
+        {"native_regex", test_native_regex},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},

@@ -77,6 +77,7 @@ void test_native_http_extra();
 void test_native_time();
 void test_native_glob();
 void test_native_term();
+void test_native_regex();
 void test_allocator_growth();
 void test_lang_functions();
 void test_lang_iteration();
