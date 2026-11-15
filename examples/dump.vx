@@ -1,0 +1,44 @@
+# writing a map as toml and reading it back
+fn main() {
+    let config = map();
+    set(config, "name", "virex");
+    set(config, "version", 0.9);
+    set(config, "ports", [8080, 8443]);
+
+    let server = map();
+    set(server, "host", "localhost");
+    set(server, "debug", 0);
+    let limits = map();
+    set(limits, "max_connections", 128);
+    set(server, "limits", limits);
+    set(config, "server", server);
+
+    let first = map();
+    set(first, "name", "alpha");
+    set(first, "weight", 1.5);
+    let second = map();
+    set(second, "name", "beta");
+    set(second, "weight", 0.25);
+    set(config, "routes", [first, second]);
+
+    let mixed = map();
+    let point = map();
+    set(point, "x", 1);
+    set(point, "y", 2);
+    set(mixed, "items", [point, 7]);
+    set(mixed, "weird key", "quoted");
+    set(config, "extra", mixed);
+
+    let text = toml_build(config);
+    println(text);
+
+    let parsed = toml_parse(text);
+    println(toml_get(parsed, "name"));
+    println(toml_get(parsed, "version"));
+    println(toml_get(parsed, "ports.1"));
+    println(toml_get(parsed, "server.limits.max_connections"));
+    println(toml_get(parsed, "routes.1.name"));
+    println(toml_get(parsed, "routes.1.weight"));
+    println(toml_get(parsed, "extra.items.0.y"));
+    println(toml_get(parsed, ["extra", "weird key"]));
+}

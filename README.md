@@ -582,18 +582,18 @@ single or double quotes are stripped from values.
 
 ## toml configuration
 
-`toml` reads the subset of toml that configuration files use: scalar keys,
-dotted keys, tables, arrays, arrays of tables, and inline tables. the parser is
-read only, so a program edits the map and writes it in whatever format it
-needs. booleans are returned as `1` and `0` because the language has no bool
-type, dates and times are returned as the text they were written as, and an
-integer above the signed 63 bit range raises.
+`toml` reads and writes the subset of toml that configuration files use:
+scalar keys, dotted keys, tables, arrays, arrays of tables, and inline tables.
+booleans are returned as `1` and `0` because the language has no bool type,
+dates and times are returned as the text they were written as, and an integer
+above the signed 63 bit range raises.
 
 | call | result |
 | --- | --- |
 | `toml_parse(text)` | map holding the whole document |
 | `toml_get(document, path, fallback?)` | the value at a dotted path, or the fallback, or `null` |
 | `toml_has(document, path)` | `1` or `0` |
+| `toml_build(document)` | text for a map, ready to write to a file |
 
 a path is either dotted text such as `"server.tls.enabled"` or a list of keys
 such as `["quoted.key", "value"]`, which is the way to reach a key that itself
@@ -602,6 +602,24 @@ the first route. a name after an array of tables selects the last row, matching
 how `[users.extra]` attaches to the final `[[users]]` entry. base strings
 support the usual escapes plus `\u` and `\U`, literal strings keep backslashes,
 and both forms accept the triple quoted multi line variant.
+
+`toml_build` keeps the insertion order of the map. inside each table it writes
+scalar keys and ordinary arrays first, then a header for every nested map and
+one `[[name]]` block for each record of a list whose entries are all maps. a
+map inside an ordinary array becomes an inline table, so a mixed list such as
+`[ {a = 1}, 5 ]` stays on one line. a key is bare only when it matches
+`[A-Za-z0-9_-]+`; anything else, including an empty key or one with a dot, is
+quoted. text escapes quotes, backslashes and control characters, with bytes
+below space written as `\u00XX`. an integer prints as an integer, a real keeps
+a `.0` when it would otherwise look integral, and `inf` and `nan` are written
+as those words.
+
+an empty map produces empty text, and a map whose only entry is an empty map
+produces that map's header. `null` values, record values, and keys that are not
+strings raise instead of being dropped. a map or list that contains itself, and
+a document deeper than a hundred and twenty eight levels, raise as well. the
+writer does not emit comments, and it does not preserve dates as dates: a date
+that was parsed becomes quoted text, because the language has no calendar type.
 
 ## geography
 
@@ -1845,6 +1863,7 @@ slot and every pair.
 | `examples/palette.vx` | seeded random colours, hsl conversion, contrast, version sorting |
 | `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
+| `examples/dump.vx` | building a map, writing toml, and parsing it back |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
@@ -1945,7 +1964,11 @@ sizes, and short or long input. uuid covers canonical text, braces, missing
 hyphens, versions, all four variant bit patterns, the nil id, and raw bytes.
 toml covers scalars, radix integers, floats, multiline strings, literal
 strings, comments, dotted keys, nested tables, arrays, arrays of tables,
-inline tables, paths, fallbacks, and malformed documents. geo covers known
+inline tables, paths, fallbacks, and malformed documents. the writer is checked
+for table ordering, arrays of tables, inline tables inside mixed lists, quoted
+keys, escaped text and control bytes, empty maps and empty tables, round trips
+back through the parser, and null, record, non string key, cycle and depth
+errors. geo covers known
 city distances and bearings, destination round trips, midpoints, bounding
 boxes across the antimeridian and over a pole, the standard geohash vector,
 decoded centers and errors, cell boxes, neighbors in all eight directions, and
@@ -2025,8 +2048,10 @@ to see the jit doing useful work.
   limited to the signed 63 bit int range the language can hold
 - `uuid` validates shape and version bits but does not check that a version 1
   timestamp or version 4 random field is trustworthy
-- `toml` is a reader only, returns dates as text, and reports booleans as
-  integers; it does not serialize a map back to toml yet
+- `toml` returns dates as text and reports booleans as integers. the writer
+  emits no comments, keeps map insertion order rather than sorting keys, and
+  turns a parsed date into quoted text because the language has no calendar
+  type
 - `geo` uses a sphere with the mean earth radius, so distances are close to but
   not identical with an ellipsoidal model, and there is no datum, projection,
   or polygon containment helper; a wrapped bounding box reports its crossing
