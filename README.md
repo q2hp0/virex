@@ -621,6 +621,44 @@ a document deeper than a hundred and twenty eight levels, raise as well. the
 writer does not emit comments, and it does not preserve dates as dates: a date
 that was parsed becomes quoted text, because the language has no calendar type.
 
+## xml documents
+
+`xml` reads a document into a tree of plain maps and writes a tree back. a node
+map holds `name`, an `attrs` map of text to text, and a `content` list. content
+keeps document order and contains text strings and child node maps, so mixed
+text and elements survive a round trip.
+
+| call | result |
+| --- | --- |
+| `xml_parse(text)` | root node map |
+| `xml_element(name, attrs?, content?)` | a new node; omit an argument or pass `null` for empty attrs or content |
+| `xml_name(node)` | tag name |
+| `xml_attr(node, name, fallback?)` | attribute text, or the fallback, or `null` |
+| `xml_text(node)` | direct text children joined together |
+| `xml_children(node)` | direct element children in order |
+| `xml_find(node, name)` | every descendant with that exact tag, in document order |
+| `xml_build(node)` | compact markup text |
+
+the parser accepts an xml declaration, comments, processing instructions, and a
+doctype, all of which are skipped. elements may be written as `<a/>` or
+`<a></a>`, attributes may use single or double quotes, and the five named
+entities plus decimal and hexadecimal character references are expanded. CDATA
+sections become text without entity expansion. carriage returns and carriage
+return line feeds are folded to a newline, and attribute whitespace becomes a
+space. a document must have one root element, names must start with a letter,
+an underscore or a colon, attributes cannot repeat, and an unknown entity, a
+mismatched closing tag, or trailing text raises. nesting is limited to one
+hundred and twenty eight levels.
+
+`xml_build` writes no indentation and no declaration, because added whitespace
+would change the text content. an element with empty content becomes
+`<name/>`; otherwise it writes `<name>` then each item of content in order and
+`</name>`. text escapes `&`, `<` and `>`, and attribute values also escape both
+quote characters plus tabs and line breaks. a node with missing fields, a
+non-text attribute key or value, content that is not text or a node, a cycle,
+or excessive depth raises. the tree is only structural: no namespace
+resolution, doctype validation, or schema is performed.
+
 ## geography
 
 `geo` works on latitude and longitude in degrees and returns distances in
@@ -1864,6 +1902,7 @@ slot and every pair.
 | `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
 | `examples/dump.vx` | building a map, writing toml, and parsing it back |
+| `examples/markup.vx` | parsing xml, finding nodes, and writing markup |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
@@ -1968,7 +2007,10 @@ inline tables, paths, fallbacks, and malformed documents. the writer is checked
 for table ordering, arrays of tables, inline tables inside mixed lists, quoted
 keys, escaped text and control bytes, empty maps and empty tables, round trips
 back through the parser, and null, record, non string key, cycle and depth
-errors. geo covers known
+errors. xml covers declarations, comments, doctypes, cdata, the named and
+numeric entities, attribute quoting and normalization, mixed content order,
+direct text and children, descendant searches, exact builds, round trips,
+and malformed, duplicate, cyclic and overly deep input. geo covers known
 city distances and bearings, destination round trips, midpoints, bounding
 boxes across the antimeridian and over a pole, the standard geohash vector,
 decoded centers and errors, cell boxes, neighbors in all eight directions, and
@@ -2052,6 +2094,10 @@ to see the jit doing useful work.
   emits no comments, keeps map insertion order rather than sorting keys, and
   turns a parsed date into quoted text because the language has no calendar
   type
+- `xml` keeps namespaces as literal names, does not resolve prefixes or read
+  namespace declarations, and ignores the internal subset beyond skipping it,
+  so custom entities and dtd validation are not available. `xml_build` emits
+  compact markup with no indentation rather than guessing a pretty layout
 - `geo` uses a sphere with the mean earth radius, so distances are close to but
   not identical with an ellipsoidal model, and there is no datum, projection,
   or polygon containment helper; a wrapped bounding box reports its crossing

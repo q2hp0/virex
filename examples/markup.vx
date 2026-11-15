@@ -1,0 +1,30 @@
+# parsing xml, reading nodes and writing markup back
+fn main() {
+    let source = "<?xml version=\"1.0\"?><catalog owner=\"sam\"><book id=\"1\"><title>Tom &amp; Jerry</title><price>9.99</price></book><book id=\"2\"><title><![CDATA[Raw <tag>]]></title><price>7.50</price></book><empty/></catalog>";
+    let catalog = xml_parse(source);
+    println(xml_name(catalog));
+    println(xml_attr(catalog, "owner"));
+    println(len(xml_children(catalog)));
+
+    let books = xml_find(catalog, "book");
+    println(len(books));
+    println(xml_attr(books[0], "id"));
+    println(xml_text(xml_find(books[0], "title")[0]));
+    println(xml_text(xml_find(books[1], "title")[0]));
+    println(xml_text(xml_find(books[1], "price")[0]));
+    println(len(xml_find(catalog, "missing")));
+    println(xml_name(xml_find(catalog, "empty")[0]));
+
+    let attrs = map();
+    set(attrs, "id", "3");
+    set(attrs, "lang", "en");
+    let title = xml_element("title", null, ["A & B"]);
+    let row = xml_element("book", attrs, [title]);
+    let built = xml_build(row);
+    println(built);
+    let again = xml_parse(built);
+    println(xml_name(again));
+    println(xml_attr(again, "lang"));
+    println(xml_text(xml_find(again, "title")[0]));
+    println(xml_build(xml_element("note", null, ["line\nbreak"])));
+}
