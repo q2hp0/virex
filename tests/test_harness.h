@@ -86,6 +86,7 @@ void test_native_binary();
 void test_native_uuid();
 void test_native_toml();
 void test_native_geo();
+void test_native_units();
 void test_allocator_growth();
 void test_lang_functions();
 void test_lang_iteration();
