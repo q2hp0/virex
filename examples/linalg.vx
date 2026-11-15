@@ -1,0 +1,57 @@
+# dense matrices and small linear systems
+fn main() {
+    let a = [[1, 2], [3, 4]];
+    let b = [[5, 6], [7, 8]];
+
+    let product = matrix_mul(a, b);
+    println(matrix_get(product, 0, 0));
+    println(matrix_get(product, 0, 1));
+    println(matrix_get(product, 1, 1));
+
+    let shape = matrix_shape(a);
+    println(get(shape, "rows"));
+    println(get(shape, "cols"));
+    println(matrix_trace(a));
+    println(matrix_determinant(a));
+
+    let norm = matrix_norm(a);
+    println(norm > 5.47);
+    println(norm < 5.48);
+
+    let inverse = matrix_inverse(a);
+    println(matrix_get(inverse, 0, 0));
+    println(matrix_get(inverse, 0, 1));
+    let identity = matrix_mul(a, inverse);
+    println(matrix_get(identity, 0, 0) > 0.999);
+    println(matrix_get(identity, 1, 1) > 0.999);
+    println(matrix_get(identity, 0, 1) < 0.001);
+
+    let system = [[2, 1], [1, 3]];
+    let answer = matrix_solve(system, [5, 10]);
+    println(answer[0] > 0.999);
+    println(answer[0] < 1.001);
+    println(answer[1] > 2.999);
+    println(answer[1] < 3.001);
+
+    let cube = matrix_pow(a, 3);
+    println(matrix_get(cube, 0, 0));
+    println(matrix_get(cube, 1, 1));
+
+    let transposed = matrix_transpose(a);
+    println(matrix_get(transposed, 0, 1));
+    println(matrix_get(transposed, 1, 0));
+
+    let zero = matrix_new(2, 3);
+    matrix_set(zero, 1, 2, 4);
+    println(matrix_rows(zero));
+    println(matrix_cols(zero));
+    println(matrix_get(zero, 1, 2));
+
+    println(matrix_dot([1, 2, 3], [4, 5, 6]));
+    let cross = matrix_cross([1, 0, 0], [0, 1, 0]);
+    println(cross[2]);
+
+    let det3 = matrix_determinant([[6, 1, 1], [4, -2, 5], [2, 8, 7]]);
+    println(det3 > -306.1);
+    println(det3 < -305.9);
+}

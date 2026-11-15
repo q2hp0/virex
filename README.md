@@ -710,6 +710,39 @@ address only as the final group. the iban check folds case and ignores spaces
 and hyphens before the checksum, and receives only the generic length range
 because per country lengths are not built in.
 
+## matrix
+
+`matrix` stores a dense real matrix as a list of row lists. every call checks
+that the input is rectangular and that each cell is a number, so a ragged list
+raises instead of producing a partial answer. dimensions are limited to `1000`
+per side and one million cells in total.
+
+| call | result |
+| --- | --- |
+| `matrix_new(rows, cols, fill?)` | a `rows` by `cols` matrix, zero filled by default |
+| `matrix_identity(n)` | the `n` by `n` identity |
+| `matrix_shape(m)` | map with `rows` and `cols` |
+| `matrix_rows(m)` / `matrix_cols(m)` | one dimension |
+| `matrix_get(m, row, col)` | the stored cell |
+| `matrix_set(m, row, col, value)` | stores a number and returns the matrix |
+| `matrix_add(a, b)` / `matrix_sub(a, b)` | elementwise result, shapes must match |
+| `matrix_scale(m, factor)` | every cell multiplied by a number |
+| `matrix_mul(a, b)` | matrix product, inner dimensions must match |
+| `matrix_transpose(m)` | rows and columns exchanged |
+| `matrix_dot(a, b)` / `matrix_cross(a, b)` | vector dot product, and the three component cross product |
+| `matrix_norm(m)` | frobenius norm of every cell |
+| `matrix_trace(m)` / `matrix_determinant(m)` | square matrix invariants |
+| `matrix_inverse(m)` | inverse through gauss-jordan elimination |
+| `matrix_solve(a, b)` | solves `a * x = b` for a vector or a matrix right hand side |
+| `matrix_pow(m, exponent)` | integer power, with `0` returning the identity |
+
+determinant, inverse and solve use gaussian elimination with partial pivoting.
+a pivot at or below `1e-12` is treated as singular: the determinant becomes
+zero and inverse and solve raise. that tolerance is a deliberate choice for
+small dense problems, not a claim about the conditioning of every matrix. the
+determinant is computed from the product of the pivots, with one sign flip per
+row swap.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1783,6 +1816,7 @@ slot and every pair.
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
+| `examples/linalg.vx` | matrix products, determinants, inverses and a solved system |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1888,7 +1922,12 @@ and separator folding, whole-category conversions, compatibility checks and
 descriptions, plus unknown names and cross-category errors. validate covers
 email and domain shapes, dotted quad and compressed ipv6 forms, mac separators,
 url schemes, ports and hosts, luhn, iban and isbn checksums with and without
-separators, and valid, overlong, surrogate and truncated utf-8.
+separators, and valid, overlong, surrogate and truncated utf-8. matrix covers
+shape checks, elementwise sums and differences, products, scaling, transposes,
+dot and cross products, norms, traces, two and three dimensional determinants,
+inverses checked against the identity, vector and matrix right hand sides,
+integer powers, mutation through `matrix_set`, and ragged, singular and
+out of range errors.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1962,6 +2001,10 @@ to see the jit doing useful work.
   it does not look up domains, addresses, or card ranges, so a passing email
   or iban may still be unusable; the iban length is checked as a range rather
   than per country, and the url check accepts only the common web schemes
+- `matrix` is dense and real valued, with an absolute pivot tolerance rather
+  than a scaled condition estimate. it has no sparse layout, eigenvalues,
+  decompositions, or iterative solvers, and the one million cell cap keeps a
+  careless product from exhausting the heap
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
