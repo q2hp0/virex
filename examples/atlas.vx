@@ -1,0 +1,33 @@
+# distances and geohash cells
+fn main() {
+    let lat = 51.5074;
+    let lon = -0.1276;
+    let km = geo_distance(lat, lon, 48.8566, 2.3522) / 1000.0;
+    println(km > 343.0);
+    println(km < 344.0);
+    println(geo_bearing(lat, lon, 48.8566, 2.3522) > 140.0);
+
+    let here = geo_geohash_encode(lat, lon, 7);
+    println(here);
+    let cell = geo_geohash_decode(here);
+    println(get(cell, "precision"));
+    println(geo_distance(lat, lon, get(cell, "lat"), get(cell, "lon")) < 200.0);
+
+    let area = geo_geohash_bbox(here);
+    println(get(area, "min_lat") < get(cell, "lat"));
+    println(get(area, "max_lon") > get(cell, "lon"));
+
+    let around = geo_geohash_neighbors(here);
+    println(get(around, "center"));
+    println(get(around, "n"));
+    println(get(around, "e"));
+    println(get(around, "sw"));
+
+    let target = geo_destination(lat, lon, 90, 10000);
+    println(geo_geohash_encode(get(target, "lat"), get(target, "lon"), 7));
+
+    let box = geo_bounding_box(lat, lon, 25000);
+    println(get(box, "min_lat") < lat);
+    println(get(box, "max_lat") > lat);
+    println(get(box, "wrap"));
+}

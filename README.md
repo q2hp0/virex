@@ -603,6 +603,43 @@ how `[users.extra]` attaches to the final `[[users]]` entry. base strings
 support the usual escapes plus `\u` and `\U`, literal strings keep backslashes,
 and both forms accept the triple quoted multi line variant.
 
+## geography
+
+`geo` works on latitude and longitude in degrees and returns distances in
+meters. the model is a sphere with the mean earth radius of `6371008.8`
+meters; the distance, destination and box calls accept an optional final radius
+when a different sphere is wanted.
+
+| call | result |
+| --- | --- |
+| `geo_distance(lat1, lon1, lat2, lon2, radius?)` | haversine distance in meters |
+| `geo_bearing(lat1, lon1, lat2, lon2)` | initial heading in degrees, `0` to `360` |
+| `geo_destination(lat, lon, bearing, meters, radius?)` | map with `lat` and `lon` after travelling |
+| `geo_midpoint(lat1, lon1, lat2, lon2)` | great circle midpoint |
+| `geo_bounding_box(lat, lon, meters, radius?)` | `min_lat`, `max_lat`, `min_lon`, `max_lon`, `wrap` |
+| `geo_valid(lat, lon)` | `1` or `0` |
+
+a box that crosses the antimeridian wraps its longitude back into range and
+sets `wrap` to `1`, so `min_lon` can be greater than `max_lon`. a box that
+reaches a pole spans every longitude. coordinates outside the degree ranges
+raise instead of being silently clamped.
+
+geohash text is a compact cell address. the encoder starts at the longitude
+bit, uses the standard base 32 alphabet, and accepts a precision from `1` to
+`12`; the default is `12`.
+
+| call | result |
+| --- | --- |
+| `geo_geohash_encode(lat, lon, precision?)` | geohash text |
+| `geo_geohash_decode(text)` | `lat`, `lon`, `error_lat`, `error_lon`, `precision` of the cell center |
+| `geo_geohash_bbox(text)` | `min_lat`, `max_lat`, `min_lon`, `max_lon`, `precision` |
+| `geo_geohash_neighbors(text)` | `center` plus `n`, `s`, `e`, `w`, `ne`, `nw`, `se`, `sw` at the same precision |
+
+decoding accepts upper and lower case characters. the error fields are half
+the cell width and height, so the true point lies within them of the returned
+center. neighbors are found by moving one cell in each direction, which keeps
+the latitude inside the poles and wraps the longitude.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1673,6 +1710,7 @@ slot and every pair.
 | `examples/palette.vx` | seeded random colours, hsl conversion, contrast, version sorting |
 | `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
+| `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1768,7 +1806,11 @@ sizes, and short or long input. uuid covers canonical text, braces, missing
 hyphens, versions, all four variant bit patterns, the nil id, and raw bytes.
 toml covers scalars, radix integers, floats, multiline strings, literal
 strings, comments, dotted keys, nested tables, arrays, arrays of tables,
-inline tables, paths, fallbacks, and malformed documents.
+inline tables, paths, fallbacks, and malformed documents. geo covers known
+city distances and bearings, destination round trips, midpoints, bounding
+boxes across the antimeridian and over a pole, the standard geohash vector,
+decoded centers and errors, cell boxes, neighbors in all eight directions, and
+invalid coordinates and hashes.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1831,6 +1873,10 @@ to see the jit doing useful work.
   timestamp or version 4 random field is trustworthy
 - `toml` is a reader only, returns dates as text, and reports booleans as
   integers; it does not serialize a map back to toml yet
+- `geo` uses a sphere with the mean earth radius, so distances are close to but
+  not identical with an ellipsoidal model, and there is no datum, projection,
+  or polygon containment helper; a wrapped bounding box reports its crossing
+  through the `wrap` flag instead of splitting into two boxes
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;
