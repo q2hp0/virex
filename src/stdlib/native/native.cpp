@@ -33,6 +33,7 @@
 #include "stdlib/native/binary/binary_native.h"
 #include "stdlib/native/uuid/uuid_native.h"
 #include "stdlib/native/toml/toml_native.h"
+#include "stdlib/native/xml/xml_native.h"
 #include "stdlib/native/geo/geo_native.h"
 #include "stdlib/native/units/units_native.h"
 #include "stdlib/native/validate/validate_native.h"
@@ -794,6 +795,8 @@ const std::vector<native_entry>& all_natives() {
                    stats_native_table + stats_native_count);
         out.insert(out.end(), toml_writer_native_table,
                    toml_writer_native_table + toml_writer_native_count);
+        out.insert(out.end(), xml_native_table,
+                   xml_native_table + xml_native_count);
         return out;
     }();
     return all;
