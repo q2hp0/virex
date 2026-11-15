@@ -24,6 +24,14 @@ void test_checksum() {
 
     // published answers, not values this code produced. a stable wrong hash is
     // worse than no hash because it looks trustworthy
+    require_eq(static_cast<std::int64_t>(adler32_of("", 0)), 1,
+               "adler32 of nothing");
+    require_eq(static_cast<std::int64_t>(adler32_of("abc", 3)),
+               static_cast<std::int64_t>(0x024d0127u),
+               "adler32 of abc");
+    require_eq(static_cast<std::int64_t>(adler32_of("Wikipedia", 9)),
+               static_cast<std::int64_t>(0x11e60398u),
+               "adler32 of Wikipedia");
     require_str(sha256_hex("", 0),
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                 "sha256 of nothing");

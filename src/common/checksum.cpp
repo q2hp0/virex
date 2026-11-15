@@ -44,6 +44,26 @@ std::uint32_t crc32_of(const void* data, std::size_t size) {
     return c ^ 0xffffffffu;
 }
 
+// adler32 is the checksum zlib wraps around a deflate stream. the modulo is
+// deferred in blocks of 5552 bytes, the largest run that cannot overflow a
+// 32 bit accumulator.
+std::uint32_t adler32_of(const void* data, std::size_t size) {
+    const std::uint8_t* p = static_cast<const std::uint8_t*>(data);
+    std::uint32_t a = 1;
+    std::uint32_t b = 0;
+    while (size > 0) {
+        std::size_t chunk = size < 5552 ? size : 5552;
+        size -= chunk;
+        while (chunk-- > 0) {
+            a += *p++;
+            b += a;
+        }
+        a %= 65521u;
+        b %= 65521u;
+    }
+    return (b << 16) | a;
+}
+
 namespace {
 
 const std::uint32_t sha256_k[64] = {

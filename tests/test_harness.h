@@ -85,6 +85,7 @@ void test_native_duration();
 void test_native_binary();
 void test_native_uuid();
 void test_native_toml();
+void test_native_compress();
 void test_native_tar();
 void test_native_xml();
 void test_native_geo();
