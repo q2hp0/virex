@@ -659,6 +659,56 @@ non-text attribute key or value, content that is not text or a node, a cycle,
 or excessive depth raises. the tree is only structural: no namespace
 resolution, doctype validation, or schema is performed.
 
+## tar archives
+
+`tar` reads and writes uncompressed ustar archives. reading returns plain maps,
+so a program can inspect an archive without unpacking it, and extraction writes
+regular files and directories under one destination.
+
+| call | result |
+| --- | --- |
+| `tar_list(archive)` | one map per entry with `name`, `size`, `mode`, `mtime`, `type` and `link` |
+| `tar_read(archive, name)` | bytes of a regular file entry |
+| `tar_extract(archive, directory)` | list of the relative paths written |
+| `tar_create(entries)` | archive bytes built from a list of entry maps |
+
+an entry map for `tar_create` takes `name` and an optional `type`, `data`,
+`mode`, `mtime` and `link`. the type is `file` by default; `dir`, `symlink` and
+`hardlink` are also accepted. `data` is the file body, `mode` defaults to `0644`
+for a file and `0755` for a directory, `mtime` defaults to the epoch, and a link
+entry needs a target in `link`. names are made relative while writing: a leading
+`./`, repeated slashes and `.` components disappear, while an absolute name or a
+`..` component raises.
+
+the reader accepts ustar and the older v7 header, joins the prefix and name
+fields, and decodes both zero padded octal numbers and the big endian base 256
+form that gnu tar uses for large values. the checksum is verified against both
+the unsigned and the signed sum. listing names an entry as `file`, `dir`,
+`symlink`, `link`, `chr`, `blk`, `fifo` or `other`, and keeps a trailing slash
+that the archive stored on a directory name. `tar_read` returns the last entry
+with that name, matching extraction, and raises when the name is missing or is
+not a regular file.
+
+extraction checks every name and type before the first write. it refuses
+absolute names, `..` components, and entries that are not regular files or
+directories, so symlinks, hard links, device nodes and fifos never land on
+disk. normal entries are created relative to the destination, parent
+directories are made as needed, and the returned list uses the normalized
+names in archive order. file permissions keep only the `0777` bits, never
+setuid or setgid, and the stored modification time is applied; a stored mode of
+zero falls back to `0644` for a file and `0755` for a directory. directory
+permissions are applied after all files are written, deepest first, so a
+restrictive directory cannot block its own children.
+
+the writer emits a fresh ustar header for each entry. a name up to a hundred
+bytes fits the name field; a longer name is split at a slash into the prefix and
+name fields, and a name that still does not fit raises. file data is padded to a
+block boundary and the archive ends with two zero blocks. writing a link stores
+its target but extraction will refuse it on the way back. pax and gnu long name
+headers are not read, so archives that need them raise instead of being
+silently misread. there is no compression, no sparse file support, and no
+device number handling.
+
 ## geography
 
 `geo` works on latitude and longitude in degrees and returns distances in
@@ -1903,6 +1953,7 @@ slot and every pair.
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
 | `examples/dump.vx` | building a map, writing toml, and parsing it back |
 | `examples/markup.vx` | parsing xml, finding nodes, and writing markup |
+| `examples/archive.vx` | building a tar archive, listing it and unpacking it |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
@@ -2010,7 +2061,11 @@ back through the parser, and null, record, non string key, cycle and depth
 errors. xml covers declarations, comments, doctypes, cdata, the named and
 numeric entities, attribute quoting and normalization, mixed content order,
 direct text and children, descendant searches, exact builds, round trips,
-and malformed, duplicate, cyclic and overly deep input. geo covers known
+and malformed, duplicate, cyclic and overly deep input. tar covers writing and
+reading back files, directories, empty files and long split names, exact entry
+maps, permissions and times, extraction order and normalization, duplicate
+names, ustar and v7 headers, prefix joining, base 256 sizes, signed checksums,
+and malformed, hostile, linked and unsupported archives. geo covers known
 city distances and bearings, destination round trips, midpoints, bounding
 boxes across the antimeridian and over a pole, the standard geohash vector,
 decoded centers and errors, cell boxes, neighbors in all eight directions, and
@@ -2098,6 +2153,11 @@ to see the jit doing useful work.
   namespace declarations, and ignores the internal subset beyond skipping it,
   so custom entities and dtd validation are not available. `xml_build` emits
   compact markup with no indentation rather than guessing a pretty layout
+- `tar` handles uncompressed ustar only, with no pax or gnu long name headers,
+  no compression, no sparse files and no device numbers. extraction trusts the
+  destination itself: it refuses archive links and will not write over a
+  symlink at the final target, but it does not walk parent components, so an
+  empty or trusted destination is assumed
 - `geo` uses a sphere with the mean earth radius, so distances are close to but
   not identical with an ellipsoidal model, and there is no datum, projection,
   or polygon containment helper; a wrapped bounding box reports its crossing

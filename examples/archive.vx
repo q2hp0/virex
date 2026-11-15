@@ -1,0 +1,45 @@
+# building a tar archive, listing it and unpacking it
+fn entry(name) {
+    let m = map();
+    set(m, "name", name);
+    return m;
+}
+
+fn main() {
+    let readme = entry("readme.txt");
+    set(readme, "data", "virex archive");
+    set(readme, "mode", 420);
+    set(readme, "mtime", 1700000000);
+
+    let docs = entry("docs");
+    set(docs, "type", "dir");
+    set(docs, "mode", 493);
+
+    let guide = entry("docs/guide.txt");
+    set(guide, "data", "one\ntwo");
+
+    let empty = entry("docs/empty");
+
+    let archive = tar_create([readme, docs, guide, empty]);
+    println("archive bytes: " + str(len(archive)));
+    println("entries: " + str(len(tar_list(archive))));
+    for row in tar_list(archive) {
+        println(get(row, "type") + " " + get(row, "name") + " " +
+                str(get(row, "size")));
+    }
+    println(tar_read(archive, "docs/guide.txt"));
+
+    let dir = fs_temp_dir() + "/unpack";
+    let names = tar_extract(archive, dir);
+    println("extracted: " + str(len(names)));
+    println(fs_read_bytes(dir + "/readme.txt"));
+    println(fs_read_bytes(dir + "/docs/guide.txt"));
+    fs_remove_all(dir);
+
+    let old = entry("report.txt");
+    set(old, "data", "old");
+    let fresh = entry("report.txt");
+    set(fresh, "data", "newer");
+    let overwrite = tar_create([old, fresh]);
+    println(tar_read(overwrite, "report.txt"));
+}
