@@ -112,6 +112,7 @@ int main() {
         {"native_units", test_native_units},
         {"native_validate", test_native_validate},
         {"native_matrix", test_native_matrix},
+        {"native_stats", test_native_stats},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},

@@ -37,6 +37,7 @@
 #include "stdlib/native/units/units_native.h"
 #include "stdlib/native/validate/validate_native.h"
 #include "stdlib/native/matrix/matrix_native.h"
+#include "stdlib/native/stats/stats_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -789,6 +790,8 @@ const std::vector<native_entry>& all_natives() {
                    validate_native_table + validate_native_count);
         out.insert(out.end(), matrix_native_table,
                    matrix_native_table + matrix_native_count);
+        out.insert(out.end(), stats_native_table,
+                   stats_native_table + stats_native_count);
         return out;
     }();
     return all;
