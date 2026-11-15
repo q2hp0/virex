@@ -640,6 +640,47 @@ the cell width and height, so the true point lies within them of the returned
 center. neighbors are found by moving one cell in each direction, which keeps
 the latitude inside the poles and wraps the longitude.
 
+## units
+
+`units` converts a value between named units in the same category. names are
+case insensitive, and spaces, underscores and hyphens are ignored, so `"fl oz"`,
+`"fl_oz"` and `"fluid ounce"` all work. common long forms are accepted as
+aliases, and every result is a real even when both sides are the same unit.
+
+| category | units |
+| --- | --- |
+| `length` | `mm cm m km in ft yd mi nmi au ly` |
+| `mass` | `mg g kg t oz lb st` |
+| `temperature` | `c f k` |
+| `area` | `mm2 cm2 m2 km2 ha acre in2 ft2 mi2` |
+| `volume` | `ml l m3 cm3 gal qt pt cup floz tbsp tsp` |
+| `speed` | `mps kmh mph knot fps` |
+| `time` | `ms s min h d week` |
+| `data` | `bit byte kb mb gb tb kib mib gib tib` |
+| `pressure` | `pa kpa mpa bar atm psi torr mmhg` |
+| `energy` | `j kj cal kcal wh kwh btu ev` |
+| `power` | `w kw hp ps` |
+| `angle` | `deg rad grad turn` |
+| `frequency` | `hz khz mhz ghz rpm` |
+
+| call | result |
+| --- | --- |
+| `units_convert(value, from, to)` | converted real, raising across categories |
+| `units_convert_all(value, from)` | map of every unit in the category to its value |
+| `units_categories()` | list of category names |
+| `units_names(category)` | list of canonical unit names |
+| `units_category(unit)` | category name, or `null` for an unknown unit |
+| `units_compatible(a, b)` | `1` when both resolve to the same category, else `0` |
+| `units_describe(unit)` | `name`, `category`, `factor`, `offset` towards the base unit |
+
+each category has one base unit: meter, kilogram, celsius, square meter, liter,
+meter per second, second, byte, pascal, joule, watt, radian and hertz. a unit
+is a scale factor towards that base, plus an offset for temperature, which is
+why celsius, fahrenheit and kelvin convert correctly instead of only scaling.
+`data` uses `kb` for one thousand bytes and `kib` for one thousand and twenty
+four, following the decimal and binary prefixes. the customary volume units are
+the us definitions.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1711,6 +1752,7 @@ slot and every pair.
 | `examples/wire.vx` | binary frames, duration conversion, uuid parsing |
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
+| `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1810,7 +1852,10 @@ inline tables, paths, fallbacks, and malformed documents. geo covers known
 city distances and bearings, destination round trips, midpoints, bounding
 boxes across the antimeridian and over a pole, the standard geohash vector,
 decoded centers and errors, cell boxes, neighbors in all eight directions, and
-invalid coordinates and hashes.
+invalid coordinates and hashes. units covers every category, both decimal
+and binary data prefixes, affine temperature round trips, long aliases, case
+and separator folding, whole-category conversions, compatibility checks and
+descriptions, plus unknown names and cross-category errors.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1877,6 +1922,9 @@ to see the jit doing useful work.
   not identical with an ellipsoidal model, and there is no datum, projection,
   or polygon containment helper; a wrapped bounding box reports its crossing
   through the `wrap` flag instead of splitting into two boxes
+- `units` has no currency, because rates change and would need a network
+  source, and no compound or derived dimensions such as square feet per
+  second; each conversion stays inside one of the listed categories
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;

@@ -1,0 +1,49 @@
+# converting measurements between units
+fn main() {
+    let mile = units_convert(1, "mi", "km");
+    println(mile > 1.609);
+    println(mile < 1.610);
+    println(int(units_convert(2, "h", "min")));
+    println(int(units_convert(1, "gib", "mib")));
+    println(int(units_convert(1, "week", "s")));
+
+    let speed = units_convert(100, "kmh", "mph");
+    println(speed > 62.13);
+    println(speed < 62.14);
+    let flight = units_convert(35000, "ft", "km");
+    println(flight > 10.66);
+    println(flight < 10.68);
+
+    let hot = units_convert_all(100, "c");
+    println(get(hot, "f") > 211.9);
+    println(get(hot, "f") < 212.1);
+    println(get(hot, "k") > 373.14);
+    println(get(hot, "k") < 373.16);
+
+    let recipe = units_convert_all(1, "cup");
+    println(get(recipe, "ml") > 236.5);
+    println(get(recipe, "ml") < 236.6);
+    println(get(recipe, "floz") > 8.11);
+    println(get(recipe, "floz") < 8.12);
+
+    let disk = units_convert(1, "tib", "gb");
+    println(disk > 1099.5);
+    println(disk < 1099.6);
+    let energy = units_convert(1, "kcal", "kj");
+    println(energy > 4.18);
+    println(energy < 4.19);
+    let pressure = units_convert(1, "bar", "psi");
+    println(pressure > 14.50);
+    println(pressure < 14.51);
+    let power = units_convert(1, "hp", "kw");
+    println(power > 0.745);
+    println(power < 0.746);
+    let angle = units_convert(45, "deg", "rad");
+    println(angle > 0.7853);
+    println(angle < 0.7854);
+
+    println(units_category("psi"));
+    println(join(units_names("data"), " "));
+    println(units_compatible("pounds", "kg"));
+    println(units_compatible("pounds", "liters"));
+}
