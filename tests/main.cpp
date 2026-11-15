@@ -108,6 +108,7 @@ int main() {
         {"native_binary", test_native_binary},
         {"native_uuid", test_native_uuid},
         {"native_toml", test_native_toml},
+        {"native_tar", test_native_tar},
         {"native_xml", test_native_xml},
         {"native_geo", test_native_geo},
         {"native_units", test_native_units},
