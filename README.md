@@ -681,6 +681,35 @@ why celsius, fahrenheit and kelvin convert correctly instead of only scaling.
 four, following the decimal and binary prefixes. the customary volume units are
 the us definitions.
 
+## validate
+
+`validate` answers a format question with `1` or `0` and never raises for a
+malformed string. it checks the shape of a value, and for the numbered
+identifiers it also checks the check digit, but it does not prove that an
+address exists, a domain is registered, or a card is usable.
+
+| call | accepts |
+| --- | --- |
+| `validate_email(text)` | one `@`, a local part up to 64 bytes, a valid domain |
+| `validate_domain(text)` | dot separated labels, optional trailing dot, total up to 253 bytes |
+| `validate_ipv4(text)` | four decimal octets `0` to `255`, no leading zeros |
+| `validate_ipv6(text)` | eight hex groups, one `::` compression, optional trailing ipv4 |
+| `validate_mac(text)` | six or eight colon or hyphen separated hex pairs |
+| `validate_url(text)` | `http`, `https`, `ftp`, `ftps`, `ws`, `wss`, optional host and port |
+| `validate_luhn(text)` | two to nineteen digits with a valid luhn checksum |
+| `validate_iban(text)` | country code, two check digits, and a mod 97 checksum |
+| `validate_isbn10(text)` | ten characters, last may be `x`, weighted mod 11 checksum |
+| `validate_isbn13(text)` | thirteen digits with the alternating weight checksum |
+| `validate_utf8(text)` | well formed utf-8 with no overlong or surrogate forms |
+
+domain labels are limited to 63 bytes and cannot start or end with a hyphen.
+the email local part allows the usual unquoted specials but not two dots in a
+row. the url check rejects whitespace, userinfo, and a bare colon with no port
+digits, and bounds a port to `1` through `65535`. ipv6 accepts an embedded ipv4
+address only as the final group. the iban check folds case and ignores spaces
+and hyphens before the checksum, and receives only the generic length range
+because per country lengths are not built in.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1753,6 +1782,7 @@ slot and every pair.
 | `examples/config.vx` | toml parsing, dotted and indexed paths, fallbacks |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
+| `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1855,7 +1885,10 @@ decoded centers and errors, cell boxes, neighbors in all eight directions, and
 invalid coordinates and hashes. units covers every category, both decimal
 and binary data prefixes, affine temperature round trips, long aliases, case
 and separator folding, whole-category conversions, compatibility checks and
-descriptions, plus unknown names and cross-category errors.
+descriptions, plus unknown names and cross-category errors. validate covers
+email and domain shapes, dotted quad and compressed ipv6 forms, mac separators,
+url schemes, ports and hosts, luhn, iban and isbn checksums with and without
+separators, and valid, overlong, surrogate and truncated utf-8.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -1925,6 +1958,10 @@ to see the jit doing useful work.
 - `units` has no currency, because rates change and would need a network
   source, and no compound or derived dimensions such as square feet per
   second; each conversion stays inside one of the listed categories
+- `validate` checks shape and, for the numbered identifiers, the check digit.
+  it does not look up domains, addresses, or card ranges, so a passing email
+  or iban may still be unusable; the iban length is checked as a range rather
+  than per country, and the url check accepts only the common web schemes
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;

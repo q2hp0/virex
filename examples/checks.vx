@@ -1,0 +1,46 @@
+# format and checksum checks
+fn main() {
+    println(validate_email("dev@example.com"));
+    println(validate_email("first.last+tag@sub.example.co.uk"));
+    println(validate_email("a..b@example.com"));
+    println(validate_email("no-at"));
+
+    println(validate_domain("example.com"));
+    println(validate_domain("xn--bcher-kva.example"));
+    println(validate_domain("-bad.com"));
+
+    println(validate_ipv4("10.0.0.1"));
+    println(validate_ipv4("256.0.0.1"));
+    println(validate_ipv4("010.0.0.1"));
+
+    println(validate_ipv6("2001:db8::1"));
+    println(validate_ipv6("::ffff:192.168.0.1"));
+    println(validate_ipv6("1::2::3"));
+
+    println(validate_mac("00:1a:2b:3c:4d:5e"));
+    println(validate_mac("00-1a-2b-3c-4d-5e"));
+    println(validate_mac("00:1a:2b:3c:4d:5g"));
+
+    println(validate_url("https://example.com/a?b=1"));
+    println(validate_url("https://[::1]:8443/"));
+    println(validate_url("http://example.com:70000"));
+    println(validate_url("gopher://example.com"));
+
+    println(validate_luhn("4532015112830366"));
+    println(validate_luhn("4532 0151 1283 0366"));
+    println(validate_luhn("4532015112830367"));
+
+    println(validate_iban("GB82WEST12345698765432"));
+    println(validate_iban("GB82 WEST 1234 5698 7654 32"));
+    println(validate_iban("GB82WEST12345698765431"));
+
+    println(validate_isbn10("0-306-40615-2"));
+    println(validate_isbn10("097522980X"));
+    println(validate_isbn13("978-0-306-40615-7"));
+
+    println(validate_utf8("plain ascii"));
+    println(validate_utf8("caf\xc3\xa9"));
+    println(validate_utf8("\xf0\x9f\x98\x80"));
+    println(validate_utf8("\xc0\xaf"));
+    println(validate_utf8("\xed\xa0\x80"));
+}
