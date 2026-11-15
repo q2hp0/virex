@@ -743,6 +743,38 @@ small dense problems, not a claim about the conditioning of every matrix. the
 determinant is computed from the product of the pivots, with one sign flip per
 row swap.
 
+## stats
+
+`stats` describes a numeric list. every call rejects an empty list, a non list,
+or a non numeric cell, and the paired calls also require equal lengths. variance
+and standard deviation are population measures, matching `math_variance`.
+
+| call | result |
+| --- | --- |
+| `stats_summary(values)` | map with `count`, `sum`, `mean`, `min`, `max`, `range`, `median`, `variance`, `stddev`, `q1`, `q3` |
+| `stats_percentile(values, p)` | value at percentile `p` from `0` to `100` |
+| `stats_quartiles(values)` | map with `q1`, `q2`, `q3`, `iqr` |
+| `stats_mode(values)` | most frequent value, smallest on a tie |
+| `stats_range(values)` | largest minus smallest |
+| `stats_zscore(value, mean, stddev)` | `(value - mean) / stddev`, deviation must be positive |
+| `stats_normalize(values)` | list of z scores, all zero when the spread is zero |
+| `stats_covariance(xs, ys)` | population covariance |
+| `stats_correlation(xs, ys)` | pearson correlation, raising when a series is flat |
+| `stats_linear_fit(xs, ys)` | map with least squares `slope`, `intercept`, `r2` |
+| `stats_histogram(values, bins, low?, high?)` | list of counts |
+| `stats_moving_average(values, window)` | trailing means, length is `n - window + 1` |
+| `stats_rank(values)` | one based ascending ranks, ties share their average rank |
+
+percentiles place the rank at `(n - 1) * p / 100` and blend the two neighbouring
+sorted samples, the r-7 rule used by spreadsheet `percentile.inc`, so the median
+is `q2` and the quartiles are consistent with it. `stats_histogram` uses the
+sample minimum and maximum when bounds are omitted, needs `low < high`, and
+counts the top bound in the last bucket. values outside the bounds are ignored
+rather than clamped. passing only one bound is an error instead of guessing the
+other side. `stats_linear_fit` raises when the x values are flat, because a
+slope would be undefined, but a flat y series is accepted and returns slope
+zero with `r2` zero.
+
 ## time, glob and terminal
 
 `time` turns unix seconds into calendar fields and back. formatting and
@@ -1817,6 +1849,7 @@ slot and every pair.
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
 | `examples/linalg.vx` | matrix products, determinants, inverses and a solved system |
+| `examples/stats.vx` | summaries, quartiles, fits, histograms and ranks |
 | `examples/json.vx` | decode, maps, records, encode, roundtrips |
 | `examples/net.vx` | name resolution, udp bind, local address, timeouts |
 | `examples/encoding.vx` | base64, hex, and url codecs over raw bytes |
@@ -1927,7 +1960,11 @@ shape checks, elementwise sums and differences, products, scaling, transposes,
 dot and cross products, norms, traces, two and three dimensional determinants,
 inverses checked against the identity, vector and matrix right hand sides,
 integer powers, mutation through `matrix_set`, and ragged, singular and
-out of range errors.
+out of range errors. stats covers summaries and quartiles, interpolated
+percentiles, modes with ties, z scores and normalization including a flat
+series, covariance and correlation, least squares fits, automatic and explicit
+histogram bounds, moving averages, average ranks, and empty, short, flat and
+bad bucket errors.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
@@ -2005,6 +2042,10 @@ to see the jit doing useful work.
   than a scaled condition estimate. it has no sparse layout, eigenvalues,
   decompositions, or iterative solvers, and the one million cell cap keeps a
   careless product from exhausting the heap
+- `stats` reports population variance and does not offer sample variance or a
+  degrees of freedom argument; percentiles follow one fixed interpolation rule,
+  and the histogram ignores out of range values instead of counting an overflow
+  bucket
 - `http_accept` handles one request per connection and rejects chunked request
   bodies; it is a test server helper, not a keep-alive server
 - jit support covers integer blocks, branches, and direct calls and returns;

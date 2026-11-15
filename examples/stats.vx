@@ -1,0 +1,63 @@
+# descriptive statistics over a small sample
+fn main() {
+    let sample = [2, 4, 4, 4, 5, 5, 7, 9];
+    let summary = stats_summary(sample);
+    println(get(summary, "count"));
+    println(get(summary, "mean"));
+    println(get(summary, "median"));
+    println(get(summary, "variance"));
+    println(get(summary, "stddev"));
+    println(get(summary, "min"));
+    println(get(summary, "max"));
+
+    let spread = stats_quartiles(sample);
+    println(get(spread, "q1"));
+    println(get(spread, "q2"));
+    println(get(spread, "q3"));
+    println(get(spread, "iqr"));
+    println(stats_percentile(sample, 90) > 7.59);
+    println(stats_percentile(sample, 90) < 7.61);
+
+    println(stats_mode(sample));
+    println(stats_mode([1, 1, 2, 2, 3]));
+    println(stats_range(sample));
+    println(stats_zscore(7, 5, 2));
+
+    let z = stats_normalize(sample);
+    println(z[0]);
+    println(z[4]);
+    println(z[7]);
+    let flat = stats_normalize([3, 3, 3]);
+    println(flat[2]);
+
+    let cov = stats_covariance([1, 2, 3], [2, 4, 6]);
+    println(cov > 1.33);
+    println(cov < 1.34);
+    let corr = stats_correlation([1, 2, 3], [2, 4, 6]);
+    println(corr > 0.999);
+    println(corr < 1.001);
+    let inverse = stats_correlation([1, 2, 3], [6, 4, 2]);
+    println(inverse < -0.999);
+
+    let fit = stats_linear_fit([1, 2, 3], [3, 5, 7]);
+    println(get(fit, "slope"));
+    println(get(fit, "intercept"));
+    println(get(fit, "r2"));
+
+    let buckets = stats_histogram(sample, 4);
+    println(len(buckets));
+    println(buckets[0]);
+    println(buckets[1]);
+    println(buckets[2]);
+    println(buckets[3]);
+
+    let trend = stats_moving_average(sample, 3);
+    println(len(trend));
+    println(trend[0]);
+    println(trend[5]);
+
+    let places = stats_rank([10, 20, 20, 30]);
+    println(places[0]);
+    println(places[1]);
+    println(places[3]);
+}
