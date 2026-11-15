@@ -709,6 +709,38 @@ headers are not read, so archives that need them raise instead of being
 silently misread. there is no compression, no sparse file support, and no
 device number handling.
 
+## compression
+
+`compress` writes and reads raw deflate streams, plus the zlib and gzip
+containers that wrap deflate with a checksum.
+
+| call | result |
+| --- | --- |
+| `compress_deflate(text, level?)` | raw deflate bytes |
+| `compress_inflate(data)` | text from a raw deflate stream |
+| `zlib_compress(text, level?)` | zlib stream with an adler32 trailer |
+| `zlib_decompress(data)` | text from a zlib stream |
+| `gzip_compress(text, level?)` | one gzip member |
+| `gzip_decompress(data)` | text from one or more gzip members |
+
+level runs from `0` to `9` and defaults to `6`. zero stores the input in
+uncompressed blocks; higher levels search a longer hash chain for matches. the
+writer uses fixed huffman codes with greedy lz77 matches, so its output is valid
+deflate that other zlib and gzip tools read, but it is usually larger than a
+full encoder that builds dynamic trees.
+
+the reader accepts stored, fixed and dynamic blocks. decompressed output stops
+at 256 MiB, so a stream that expands without a declared size cannot exhaust
+memory. gzip reading skips the optional extra field, stored name and comment,
+verifies the header crc when present, and joins multiple members in order. zlib
+preset dictionaries are refused because the dictionary is not carried here. the
+trailer checksum is always verified, and bytes after the end of the stream
+raise instead of being ignored.
+
+gzip output uses the minimum header: no name, no comment, a zero modification
+time, os byte `255`, and the xfl hint at levels `1` and `9`. writing emits one
+member even though reading accepts several.
+
 ## geography
 
 `geo` works on latitude and longitude in degrees and returns distances in
@@ -1450,7 +1482,8 @@ src/
   stdlib/       core values, strings, printing, string table,
                 containers/list, containers/map, native/ (files, process,
                 time, text, and native/path, native/json, native/net,
-                native/http, native/process, native/encoding)
+                native/http, native/process, native/encoding,
+                native/tar, native/compress)
   lang/         .vx lexer, parser, bytecode compiler, module loader
   module/       vxc container, encoder bridge, linker, manifest
   diagnostics/  call trace and stack rendering
@@ -1954,6 +1987,7 @@ slot and every pair.
 | `examples/dump.vx` | building a map, writing toml, and parsing it back |
 | `examples/markup.vx` | parsing xml, finding nodes, and writing markup |
 | `examples/archive.vx` | building a tar archive, listing it and unpacking it |
+| `examples/squeeze.vx` | deflate, zlib and gzip sizes, round trips and headers |
 | `examples/atlas.vx` | haversine distance, bearing, geohash cells and neighbors |
 | `examples/convert.vx` | length, speed, temperature, volume and data conversions |
 | `examples/checks.vx` | accepting and rejecting addresses, identifiers and utf-8 |
@@ -2065,7 +2099,11 @@ and malformed, duplicate, cyclic and overly deep input. tar covers writing and
 reading back files, directories, empty files and long split names, exact entry
 maps, permissions and times, extraction order and normalization, duplicate
 names, ustar and v7 headers, prefix joining, base 256 sizes, signed checksums,
-and malformed, hostile, linked and unsupported archives. geo covers known
+and malformed, hostile, linked and unsupported archives. compression covers
+the exact empty and stored streams, fixed and dynamic vectors from another
+encoder, round trips for every level and container, binary payloads, long runs
+and far matches, every gzip optional header field, multi-member input, and
+truncated, corrupt or trailing data. geo covers known
 city distances and bearings, destination round trips, midpoints, bounding
 boxes across the antimeridian and over a pole, the standard geohash vector,
 decoded centers and errors, cell boxes, neighbors in all eight directions, and
@@ -2158,6 +2196,10 @@ to see the jit doing useful work.
   destination itself: it refuses archive links and will not write over a
   symlink at the final target, but it does not walk parent components, so an
   empty or trusted destination is assumed
+- `compress` writes fixed huffman deflate only, so ratios trail a dynamic tree
+  encoder at every level, and the gzip writer emits one member with no stored
+  name, comment or modification time. zip archives are not read; that container
+  combines its own directory with deflate and would need a separate parser
 - `geo` uses a sphere with the mean earth radius, so distances are close to but
   not identical with an ellipsoidal model, and there is no datum, projection,
   or polygon containment helper; a wrapped bounding box reports its crossing

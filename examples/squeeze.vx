@@ -1,0 +1,37 @@
+// shrinking text with deflate, zlib and gzip
+fn main() {
+    let line = "virex keeps the standard library close to the language.\n";
+    let doc = "";
+    for i in range(0, 60) {
+        doc += line;
+    }
+
+    println("raw: " + str(len(doc)));
+    for level in [0, 1, 6, 9] {
+        println(str(level) + " deflate " + str(len(compress_deflate(doc, level))) +
+                " zlib " + str(len(zlib_compress(doc, level))) +
+                " gzip " + str(len(gzip_compress(doc, level))));
+    }
+
+    let packed = gzip_compress(doc, 9);
+    println("gzip header " + hex_encode(slice(packed, 0, 10)));
+    println("gzip round trip " + str(gzip_decompress(packed) == doc));
+
+    // a zlib stream that another zlib implementation produced for "hello"
+    let known = hex_decode("789ccb48cdc9c90700062c0215");
+    println("known zlib " + zlib_decompress(known));
+
+    let blob = "";
+    for b in range(0, 256) {
+        blob += chr(b);
+    }
+    println("binary round trip " +
+            str(compress_inflate(compress_deflate(blob, 9)) == blob));
+
+    let run = "";
+    for i in range(0, 2000) {
+        run += "ab";
+    }
+    println("run " + str(len(run)) + " -> " +
+            str(len(compress_deflate(run, 9))));
+}
