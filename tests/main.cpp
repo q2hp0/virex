@@ -110,6 +110,7 @@ int main() {
         {"native_toml", test_native_toml},
         {"native_geo", test_native_geo},
         {"native_units", test_native_units},
+        {"native_validate", test_native_validate},
         {"allocator_growth", test_allocator_growth},
         {"lang_functions", test_lang_functions},
         {"lang_iteration", test_lang_iteration},
