@@ -33,6 +33,7 @@
 #include "stdlib/native/binary/binary_native.h"
 #include "stdlib/native/uuid/uuid_native.h"
 #include "stdlib/native/toml/toml_native.h"
+#include "stdlib/native/geo/geo_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -777,6 +778,8 @@ const std::vector<native_entry>& all_natives() {
                    uuid_native_table + uuid_native_count);
         out.insert(out.end(), toml_native_table,
                    toml_native_table + toml_native_count);
+        out.insert(out.end(), geo_native_table,
+                   geo_native_table + geo_native_count);
         return out;
     }();
     return all;
