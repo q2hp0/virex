@@ -210,4 +210,176 @@ g = true
     require(native_test::run_fails(
                 "fn main() { let c = toml_parse(\"\"); toml_get(c, \"\"); }\n"),
             "an empty path segment raises");
+
+    const std::string writer_script = R"VX(fn main() {
+    let doc = map();
+    set(doc, "title", "virex");
+    set(doc, "count", 42);
+    set(doc, "ratio", 0.25);
+    set(doc, "whole", 2.0);
+    set(doc, "on", 1);
+    set(doc, "tags", ["a", "b"]);
+    set(doc, "grid", [[1, 2], [3, 4]]);
+
+    let server = map();
+    set(server, "host", "localhost");
+    set(server, "port", 8080);
+    let limits = map();
+    set(limits, "max", 10);
+    set(server, "limits", limits);
+    set(doc, "server", server);
+
+    let first = map();
+    set(first, "name", "one");
+    let second = map();
+    set(second, "name", "two");
+    set(second, "port", 443);
+    set(doc, "rows", [first, second]);
+
+    let holder = map();
+    let deep = map();
+    set(deep, "value", 9);
+    set(holder, "deep", deep);
+    set(doc, "holder", holder);
+
+    println(toml_build(doc));
+}
+)VX";
+    require_str(native_test::eval_output(writer_script),
+                R"OUT(title = "virex"
+count = 42
+ratio = 0.25
+whole = 2.0
+on = 1
+tags = ["a", "b"]
+grid = [[1, 2], [3, 4]]
+
+[server]
+host = "localhost"
+port = 8080
+
+[server.limits]
+max = 10
+
+[[rows]]
+name = "one"
+
+[[rows]]
+name = "two"
+port = 443
+
+[holder]
+
+[holder.deep]
+value = 9
+
+)OUT",
+                "toml_build writes scalars before table headers");
+
+    const std::string quoting_script = R"VX(fn main() {
+    let simple = map();
+    set(simple, "name", "line\nquote\"back\\tab\t");
+    set(simple, "path", "/tmp/a b");
+    set(simple, "ctrl", "a\x01b");
+    set(simple, "weird key", "x");
+    set(simple, "a.b", 7);
+    set(simple, "numbers", [1, 2, 3]);
+    set(simple, "nested", [[1, 2], [3, 4]]);
+    set(simple, "empty", []);
+    println(toml_build(simple));
+
+    let one = map();
+    set(one, "a", 1);
+    let two = map();
+    set(two, "b", 2);
+    let mixed = map();
+    set(mixed, "items", [one, 5, two]);
+    println(toml_build(mixed));
+
+    let blank = map();
+    println("[" + toml_build(blank) + "]");
+    let only_table = map();
+    set(only_table, "empty", map());
+    println(toml_build(only_table));
+}
+)VX";
+    require_str(native_test::eval_output(quoting_script),
+                R"OUT(name = "line\nquote\"back\\tab\t"
+path = "/tmp/a b"
+ctrl = "a\u0001b"
+"weird key" = "x"
+"a.b" = 7
+numbers = [1, 2, 3]
+nested = [[1, 2], [3, 4]]
+empty = []
+
+items = [{a = 1}, 5, {b = 2}]
+
+[]
+[empty]
+
+)OUT",
+                "toml_build quotes keys, escapes text and inlines mixed values");
+
+    const std::string roundtrip_script = R"VX(fn main() {
+    let doc = map();
+    set(doc, "title", "round");
+    set(doc, "a.b", 7);
+    let server = map();
+    set(server, "host", "localhost");
+    let limits = map();
+    set(limits, "max", 10);
+    set(server, "limits", limits);
+    set(doc, "server", server);
+    let row = map();
+    set(row, "name", "only");
+    set(doc, "rows", [row]);
+    let one = map();
+    set(one, "a", 1);
+    let two = map();
+    set(two, "b", 2);
+    set(doc, "items", [one, 5, two]);
+    let again = toml_parse(toml_build(doc));
+    println(toml_get(again, "title"));
+    println(toml_get(again, ["a.b"]));
+    println(toml_get(again, "server.host"));
+    println(toml_get(again, "server.limits.max"));
+    println(toml_get(again, "rows.0.name"));
+    println(toml_get(again, "items.0.a"));
+    println(toml_get(again, "items.2.b"));
+}
+)VX";
+    require_str(native_test::eval_output(roundtrip_script),
+                "round\n7\nlocalhost\n10\nonly\n1\n2\n",
+                "a built document parses back into the same values");
+
+    require(native_test::run_fails(
+                "fn main() { toml_build([1, 2]); }\n"),
+            "toml_build expects a map");
+    require(native_test::run_fails(
+                "fn main() { let m = map(); set(m, \"x\", null); "
+                "toml_build(m); }\n"),
+            "a null value raises");
+    require(native_test::run_fails(
+                "type Point { x, y }\n"
+                "fn main() { let m = map(); set(m, \"p\", Point(1, 2)); "
+                "toml_build(m); }\n"),
+            "a record value raises");
+    require(native_test::run_fails(
+                "fn main() { let m = map(); set(m, 1, \"x\"); "
+                "toml_build(m); }\n"),
+            "a non string key raises");
+    require(native_test::run_fails(
+                "fn main() { let m = map(); set(m, \"self\", m); "
+                "toml_build(m); }\n"),
+            "a map cycle raises");
+    require(native_test::run_fails(
+                "fn main() { let l = [1]; push(l, l); let m = map(); "
+                "set(m, \"l\", l); toml_build(m); }\n"),
+            "a list cycle raises");
+    require(native_test::run_fails(
+                "fn main() { let root = map(); let cur = root; "
+                "for i in range(0, 140) { let next = map(); "
+                "set(cur, \"n\", next); cur = next; } toml_build(root); }\n"),
+            "a document deeper than the limit raises");
 }

@@ -792,6 +792,8 @@ const std::vector<native_entry>& all_natives() {
                    matrix_native_table + matrix_native_count);
         out.insert(out.end(), stats_native_table,
                    stats_native_table + stats_native_count);
+        out.insert(out.end(), toml_writer_native_table,
+                   toml_writer_native_table + toml_writer_native_count);
         return out;
     }();
     return all;

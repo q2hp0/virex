@@ -2,7 +2,9 @@
 
 #include "stdlib/native/native_util.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1028,6 +1030,272 @@ value n_has(native_context& ctx, const value* args, std::size_t) {
     return make_int(0);
 }
 
+std::string map_key(native_context& ctx, object_header* map, std::size_t pair,
+                    const char* what) {
+    object_header* key = ctx.h.object_of(map_data(map)[2 * pair]);
+    if (key == nullptr || key->kind != obj_kind::string) {
+        throw vm_error(std::string(what) + ": keys must be strings", ctx.pc);
+    }
+    return std::string(string_data(key), key->length);
+}
+
+bool bare_key(const std::string& key) {
+    if (key.empty()) {
+        return false;
+    }
+    for (char c : key) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string quote_string(const std::string& source) {
+    static const char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(source.size() + 2);
+    out.push_back('"');
+    for (char raw : source) {
+        const unsigned char c = static_cast<unsigned char>(raw);
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        default:
+            if (c <= 0x08 || (c >= 0x0a && c <= 0x1f) || c == 0x7f) {
+                out += "\\u00";
+                out.push_back(hex[c >> 4]);
+                out.push_back(hex[c & 0x0f]);
+            } else {
+                out.push_back(raw);
+            }
+            break;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+std::string format_key(const std::string& key) {
+    return bare_key(key) ? key : quote_string(key);
+}
+
+std::string format_path(const std::vector<std::string>& path) {
+    std::string out;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i != 0) {
+            out.push_back('.');
+        }
+        out += format_key(path[i]);
+    }
+    return out;
+}
+
+std::string format_real(double value) {
+    if (std::isnan(value)) {
+        return "nan";
+    }
+    if (std::isinf(value)) {
+        return value < 0.0 ? "-inf" : "inf";
+    }
+    char buffer[64];
+    const std::to_chars_result result =
+        std::to_chars(buffer, buffer + sizeof(buffer), value);
+    std::string out(buffer, result.ptr);
+    if (out.find_first_of(".eE") == std::string::npos) {
+        out += ".0";
+    }
+    return out;
+}
+
+void enter_container(native_context& ctx, object_header* object,
+                     std::vector<object_header*>& active, int depth,
+                     const char* what) {
+    if (depth > toml_max_depth) {
+        throw vm_error(std::string(what) + ": nesting is too deep", ctx.pc);
+    }
+    if (std::find(active.begin(), active.end(), object) != active.end()) {
+        throw vm_error(std::string(what) + ": value contains a cycle", ctx.pc);
+    }
+    active.push_back(object);
+}
+
+bool array_of_tables(native_context& ctx, value input) {
+    object_header* object = ctx.h.object_of(input);
+    if (object == nullptr || object->kind != obj_kind::list ||
+        object->length == 0) {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < object->length; ++i) {
+        object_header* row = ctx.h.object_of(list_data(object)[i]);
+        if (row == nullptr || row->kind != obj_kind::map) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string inline_value(native_context& ctx, value input,
+                         std::vector<object_header*>& active, int depth);
+
+std::string inline_table(native_context& ctx, object_header* map,
+                         std::vector<object_header*>& active, int depth) {
+    std::string out = "{";
+    const std::size_t pairs = map->length / 2;
+    for (std::size_t i = 0; i < pairs; ++i) {
+        if (i != 0) {
+            out += ", ";
+        }
+        out += format_key(map_key(ctx, map, i, "toml_build"));
+        out += " = ";
+        out += inline_value(ctx, map_data(map)[2 * i + 1], active, depth + 1);
+    }
+    out.push_back('}');
+    return out;
+}
+
+std::string inline_value(native_context& ctx, value input,
+                         std::vector<object_header*>& active, int depth) {
+    if (is_int(input)) {
+        return std::to_string(int_of(input));
+    }
+    object_header* object = ctx.h.object_of(input);
+    if (object == nullptr) {
+        throw vm_error("toml_build: null and record values are not supported",
+                       ctx.pc);
+    }
+    switch (object->kind) {
+    case obj_kind::real:
+        return format_real(*real_data(object));
+    case obj_kind::string:
+        return quote_string(std::string(string_data(object), object->length));
+    case obj_kind::list: {
+        enter_container(ctx, object, active, depth, "toml_build");
+        std::string out = "[";
+        for (std::uint32_t i = 0; i < object->length; ++i) {
+            if (i != 0) {
+                out += ", ";
+            }
+            out += inline_value(ctx, list_data(object)[i], active, depth + 1);
+        }
+        out.push_back(']');
+        active.pop_back();
+        return out;
+    }
+    case obj_kind::map: {
+        enter_container(ctx, object, active, depth, "toml_build");
+        std::string out = inline_table(ctx, object, active, depth);
+        active.pop_back();
+        return out;
+    }
+    default:
+        break;
+    }
+    throw vm_error("toml_build: null and record values are not supported",
+                   ctx.pc);
+}
+
+void separate_section(std::string& out) {
+    if (out.empty()) {
+        return;
+    }
+    if (out.back() != '\n') {
+        out.push_back('\n');
+    }
+    if (out.size() < 2 || out[out.size() - 2] != '\n') {
+        out.push_back('\n');
+    }
+}
+
+void write_table(native_context& ctx, object_header* map,
+                 const std::vector<std::string>& path, std::string& out,
+                 std::vector<object_header*>& active, int depth) {
+    const std::size_t pairs = map->length / 2;
+
+    // scalars and inline arrays stay above the table headers, which is the
+    // order toml expects inside one table.
+    for (std::size_t i = 0; i < pairs; ++i) {
+        const value item = map_data(map)[2 * i + 1];
+        if (array_of_tables(ctx, item)) {
+            continue;
+        }
+        object_header* child = ctx.h.object_of(item);
+        if (child != nullptr && child->kind == obj_kind::map) {
+            continue;
+        }
+        out += format_key(map_key(ctx, map, i, "toml_build"));
+        out += " = ";
+        out += inline_value(ctx, item, active, depth + 1);
+        out.push_back('\n');
+    }
+
+    for (std::size_t i = 0; i < pairs; ++i) {
+        const std::string key = map_key(ctx, map, i, "toml_build");
+        const value item = map_data(map)[2 * i + 1];
+        object_header* child = ctx.h.object_of(item);
+
+        if (array_of_tables(ctx, item)) {
+            object_header* rows = child;
+            std::vector<std::string> child_path = path;
+            child_path.push_back(key);
+            for (std::uint32_t r = 0; r < rows->length; ++r) {
+                object_header* row =
+                    ctx.h.object_of(list_data(rows)[r]);
+                separate_section(out);
+                out += "[[";
+                out += format_path(child_path);
+                out += "]]\n";
+                enter_container(ctx, row, active, depth + 1, "toml_build");
+                write_table(ctx, row, child_path, out, active, depth + 1);
+                active.pop_back();
+            }
+            continue;
+        }
+
+        if (child != nullptr && child->kind == obj_kind::map) {
+            std::vector<std::string> child_path = path;
+            child_path.push_back(key);
+            separate_section(out);
+            out.push_back('[');
+            out += format_path(child_path);
+            out += "]\n";
+            enter_container(ctx, child, active, depth + 1, "toml_build");
+            write_table(ctx, child, child_path, out, active, depth + 1);
+            active.pop_back();
+        }
+    }
+}
+
+value n_build(native_context& ctx, const value* args, std::size_t) {
+    object_header* root = want_map(ctx, args[0], "toml_build");
+    std::string out;
+    std::vector<object_header*> active;
+    enter_container(ctx, root, active, 0, "toml_build");
+    write_table(ctx, root, std::vector<std::string>(), out, active, 0);
+    return text(ctx, out);
+}
+
 } // namespace
 
 const native_entry toml_native_table[] = {
@@ -1038,5 +1306,12 @@ const native_entry toml_native_table[] = {
 
 const std::size_t toml_native_count =
     sizeof(toml_native_table) / sizeof(toml_native_table[0]);
+
+const native_entry toml_writer_native_table[] = {
+    {"toml_build", 1, n_build},
+};
+
+const std::size_t toml_writer_native_count =
+    sizeof(toml_writer_native_table) / sizeof(toml_writer_native_table[0]);
 
 } // namespace virex
