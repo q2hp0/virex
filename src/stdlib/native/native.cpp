@@ -36,6 +36,7 @@
 #include "stdlib/native/geo/geo_native.h"
 #include "stdlib/native/units/units_native.h"
 #include "stdlib/native/validate/validate_native.h"
+#include "stdlib/native/matrix/matrix_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -786,6 +787,8 @@ const std::vector<native_entry>& all_natives() {
                    units_native_table + units_native_count);
         out.insert(out.end(), validate_native_table,
                    validate_native_table + validate_native_count);
+        out.insert(out.end(), matrix_native_table,
+                   matrix_native_table + matrix_native_count);
         return out;
     }();
     return all;
