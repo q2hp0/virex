@@ -127,6 +127,14 @@ int main() {
         {"lang_collections", test_lang_collections},
         {"diff", test_diff},
         {"patch", test_patch},
+        {"lsp_json", test_lsp_json},
+        {"lsp_transport", test_lsp_transport},
+        {"lsp_uri", test_lsp_uri},
+        {"lsp_document", test_lsp_document},
+        {"lsp_symbols", test_lsp_symbols},
+        {"lsp_diagnostics", test_lsp_diagnostics},
+        {"lsp_completion", test_lsp_completion},
+        {"lsp_server", test_lsp_server},
         {"golden", test_golden},
     };
 

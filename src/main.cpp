@@ -14,6 +14,7 @@
 #include "jit/jit.h"
 #include "lang/lang.h"
 #include "lang/module.h"
+#include "lsp/server.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
 #include "stdlib/builtins.h"
@@ -32,6 +33,7 @@ namespace {
 void usage() {
     std::cout
         << "virex [options] file.vx|file.vxasm|file.vxc\n"
+        << "  lsp              run the language server on stdin and stdout\n"
         << "  --disasm         dump bytecode and exit\n"
         << "  --check          verify only and exit\n"
         << "  --analyze        print cfg, opcode and peephole report and exit\n"
@@ -233,6 +235,11 @@ void report_vm_error(virex::vm& machine, const virex::vm_error& e) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "lsp") {
+        virex::lsp::server server;
+        return server.run(std::cin, std::cout);
+    }
+
     bool dump = false;
     bool stats = false;
     bool check_only = false;
