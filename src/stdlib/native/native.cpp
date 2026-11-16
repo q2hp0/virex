@@ -42,6 +42,7 @@
 #include "stdlib/native/validate/validate_native.h"
 #include "stdlib/native/matrix/matrix_native.h"
 #include "stdlib/native/stats/stats_native.h"
+#include "stdlib/native/task/task_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -806,6 +807,10 @@ const std::vector<native_entry>& all_natives() {
                    compress_native_table + compress_native_count);
         out.insert(out.end(), error_native_table,
                    error_native_table + error_native_count);
+        out.insert(out.end(), task_native_table,
+                   task_native_table + task_native_count);
+        out.insert(out.end(), channel_native_table,
+                   channel_native_table + channel_native_count);
         return out;
     }();
     return all;
