@@ -1,0 +1,102 @@
+# differential harness for the go to c++ compiler.
+#
+# every case is a single file package main. the harness builds it twice, once
+# with the go toolchain and once through the virex compiler, then compares
+# stdout and the exit status byte for byte. stderr is intentionally ignored:
+# panic text and stack traces cannot match the go runtime.
+
+fn capture(argv) {
+    try {
+        return process_run(argv, "");
+    } catch (e) {
+        return [127, "", str(e)];
+    }
+}
+
+fn report_build_failure(name, result) {
+    eprintln("FAIL " + name + ": build failed with status " + str(result[0]));
+    if (result[1] != "") {
+        eprint(result[1]);
+    }
+    if (result[2] != "") {
+        eprint(result[2]);
+    }
+    return null;
+}
+
+fn report_mismatch(name, what, expected, actual) {
+    eprintln("FAIL " + name + ": " + what + " mismatch");
+    eprintln("--- expected ---");
+    eprint(expected);
+    eprintln("--- actual ---");
+    eprint(actual);
+    return null;
+}
+
+fn main() {
+    let case_dir = "tests/gocpp/cases";
+    let work_dir = "/tmp/opencode/gocpp";
+    if (!dir_exists(work_dir)) {
+        mkdir(work_dir);
+    }
+    if (!dir_exists(case_dir)) {
+        eprintln("no case directory: " + case_dir);
+        exit(1);
+    }
+
+    let cases = [];
+    for (name in list_dir(case_dir)) {
+        if (ends(name, ".go")) {
+            push(cases, name);
+        }
+    }
+    if (len(cases) == 0) {
+        eprintln("no cases in " + case_dir);
+        exit(1);
+    }
+
+    var failed = 0;
+    for (name in cases) {
+        let source = path_join(case_dir, name);
+        let base = stem(name);
+        let go_bin = path_join(work_dir, base + "_go");
+        let cpp_bin = path_join(work_dir, base + "_cpp");
+
+        let go_build = capture(["go", "build", "-o", go_bin, source]);
+        if (go_build[0] != 0) {
+            report_build_failure(name, go_build);
+            failed += 1;
+            continue;
+        }
+
+        let cpp_build = capture(["./build/virex", "compiler/main.vx", "--",
+            source, "--build", cpp_bin]);
+        if (cpp_build[0] != 0) {
+            report_build_failure(name, cpp_build);
+            failed += 1;
+            continue;
+        }
+
+        let go_run = capture([go_bin]);
+        let cpp_run = capture([cpp_bin]);
+        if (go_run[0] != cpp_run[0]) {
+            report_mismatch(name, "status", str(go_run[0]) + "\n",
+                str(cpp_run[0]) + "\n");
+            failed += 1;
+            continue;
+        }
+        if (go_run[1] != cpp_run[1]) {
+            report_mismatch(name, "stdout", go_run[1], cpp_run[1]);
+            failed += 1;
+            continue;
+        }
+        println("ok " + name);
+    }
+
+    if (failed > 0) {
+        eprintln(str(failed) + " of " + str(len(cases)) + " case(s) failed");
+        exit(1);
+    }
+    println(str(len(cases)) + " case(s) passed");
+    exit(0);
+}
