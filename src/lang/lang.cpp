@@ -4,6 +4,7 @@
 #include "common/error.h"
 #include "lang/module.h"
 #include "stdlib/native/native.h"
+#include "types/type_descriptor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -334,6 +335,11 @@ struct fn_out {
     std::uint16_t arity = 0;
     std::uint16_t locals = 0;
     std::string body;
+    // encoded descriptors, parallel to the parameter slots. the receiver of a
+    // method is slot zero and usually has no annotation.
+    std::vector<std::string> param_types;
+    // empty when the function declares no return annotation.
+    std::string return_type;
 };
 
 // one record type declared in this module. fields are in declaration order and
@@ -341,7 +347,28 @@ struct fn_out {
 struct type_out {
     std::string name;
     std::vector<std::string> fields;
+    // encoded descriptor per field, parallel to fields. empty means any.
+    std::vector<std::string> field_types;
     std::vector<std::pair<std::string, std::string>> methods;
+    // interface names from an implements clause
+    std::vector<std::string> implements;
+    std::size_t line = 1;
+    std::size_t column = 1;
+    bool declared = false;
+};
+
+// one method promised by an interface declaration. the implicit receiver is
+// the first parameter, so arity matches the compiled record method directly.
+struct iface_method_out {
+    std::string name;
+    std::uint16_t arity = 0;
+    std::vector<std::string> param_types;
+    std::string return_type;
+};
+
+struct iface_out {
+    std::string name;
+    std::vector<iface_method_out> methods;
     bool declared = false;
 };
 
@@ -437,6 +464,7 @@ public:
           module_name_(context.module_name),
           function_prefix_(context.prefix),
           global_base_(context.global_base),
+          lenient_types_(context.lenient_types),
           require_main_(context.require_main) {
         for (const auto& entry : context.visible_functions) {
             visible_functions_[entry.first] = entry.second;
@@ -444,6 +472,18 @@ public:
         for (const auto& entry : context.visible_types) {
             visible_types_[entry.first] = entry.second;
         }
+        for (const auto& iface : context.visible_interfaces) {
+            interfaces_[iface.name] = iface_out{};
+            interfaces_[iface.name].name = iface.name;
+            for (const auto& m : iface.methods) {
+                interfaces_[iface.name].methods.push_back(
+                    iface_method_out{m.name, m.arity, m.param_types,
+                                     m.return_type});
+            }
+            visible_interfaces_[iface.name] = true;
+        }
+        scan_type_names();
+        scan_interfaces();
         scan_types();
         scan_declarations();
         scan_globals();
@@ -458,14 +498,18 @@ public:
                 parse_function();
             } else if (is_ident("type")) {
                 parse_type();
+            } else if (is_ident("interface")) {
+                parse_interface();
             } else if (is_ident("var")) {
                 parse_global();
             } else if (is_ident("import")) {
                 skip_import();
             } else {
-                fail("expected fn, type, var, or import", peek());
+                fail("expected fn, type, interface, var, or import", peek());
             }
         }
+
+        validate_interfaces();
 
         auto main_it = local_functions_.find("main");
         if (main_it != local_functions_.end()) {
@@ -499,8 +543,34 @@ public:
                   });
         unit_.types.clear();
         for (const type_out* t : ordered) {
-            unit_.types.push_back(
-                module_unit::type_decl{t->name, t->fields, t->methods});
+            unit_.types.push_back(module_unit::type_decl{
+                t->name, t->fields, t->field_types, t->methods,
+                t->implements});
+        }
+
+        std::vector<const iface_out*> iface_ordered;
+        for (const auto& entry : interfaces_) {
+            if (interface_declared_[entry.first] && entry.second.declared) {
+                iface_ordered.push_back(&entry.second);
+            }
+        }
+        std::sort(iface_ordered.begin(), iface_ordered.end(),
+                  [](const iface_out* a, const iface_out* b) {
+                      return a->name < b->name;
+                  });
+        unit_.interfaces.clear();
+        for (const iface_out* iface : iface_ordered) {
+            interface_decl decl;
+            decl.name = iface->name;
+            for (const auto& m : iface->methods) {
+                interface_method_decl out;
+                out.name = m.name;
+                out.arity = m.arity;
+                out.param_types = m.param_types;
+                out.return_type = m.return_type;
+                decl.methods.push_back(std::move(out));
+            }
+            unit_.interfaces.push_back(std::move(decl));
         }
     }
 
@@ -605,9 +675,103 @@ private:
         }
     }
 
-    // record type names and their field lists before parsing bodies so a
-    // constructor may appear above the type declaration and so methods can be
-    // attached after they are compiled.
+    // translate a source type name into its wire descriptor. builtins resolve
+    // directly, a local record gets this module's mangling, an imported record
+    // keeps its qualified name, and an interface carries its method promises.
+    bool type_descriptor_for(const std::string& name, bool optional,
+                             std::string& out) const {
+        types::descriptor d;
+        if (types::builtin_type(name, d)) {
+            d.optional = optional;
+            out = d.encode();
+            return true;
+        }
+        auto local = local_types_.find(name);
+        if (local != local_types_.end()) {
+            out = types::record_descriptor(local->second.name);
+            if (optional) out.push_back('?');
+            return true;
+        }
+        auto imported = visible_types_.find(name);
+        if (imported != visible_types_.end()) {
+            out = types::record_descriptor(imported->second);
+            if (optional) out.push_back('?');
+            return true;
+        }
+        auto iface = interfaces_.find(name);
+        if (iface != interfaces_.end()) {
+            std::vector<types::method_requirement> methods;
+            for (const auto& m : iface->second.methods) {
+                methods.push_back({m.name, m.arity});
+            }
+            types::descriptor encoded;
+            encoded.kind = types::category::interface;
+            encoded.name = iface->second.name;
+            encoded.methods = std::move(methods);
+            encoded.optional = optional;
+            out = encoded.encode();
+            return true;
+        }
+        return false;
+    }
+
+    // a field or parameter annotation is a name plus an optional '?' suffix.
+    // the placeholder for "no annotation" stays empty so the runtime can skip
+    // the check entirely instead of comparing against any.
+    std::string annotation() {
+        if (peek().kind != tk::ident) {
+            fail("expected a type name", peek());
+        }
+        const token& name = peek();
+        take();
+        bool optional = false;
+        if (peek().kind == tk::punct && peek().text == "?") {
+            optional = true;
+            take();
+        }
+        std::string out;
+        if (!type_descriptor_for(name.text, optional, out)) {
+            if (lenient_types_) {
+                // an editor buffer can reference a type provided by an import
+                // the server has not resolved. leave the boundary unchecked.
+                return std::string();
+            }
+            fail("unknown type: " + name.text, name);
+        }
+        return out;
+    }
+
+    // reserve every record name first, then fill field lists. a record may
+    // therefore mention a type declared later in the same module.
+    // reserve every record name first, then fill field lists. a record may
+    // therefore mention a type declared later in the same module.
+    void scan_type_names() {
+        int reserve_depth = 0;
+        for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
+                ++reserve_depth;
+                continue;
+            }
+            if (t.kind == tk::punct && t.text == "}") {
+                if (reserve_depth > 0) {
+                    --reserve_depth;
+                }
+                continue;
+            }
+            if (reserve_depth != 0) {
+                continue;
+            }
+            if (t.kind == tk::ident && t.text == "type" &&
+                toks_[i + 1].kind == tk::ident &&
+                local_types_.count(toks_[i + 1].text) == 0) {
+                type_out info;
+                info.name = mangle(toks_[i + 1].text);
+                local_types_[toks_[i + 1].text] = std::move(info);
+            }
+        }
+    }
+
     void scan_types() {
         int depth = 0;
         for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
@@ -626,26 +790,236 @@ private:
                 toks_[i + 1].kind != tk::ident) {
                 continue;
             }
+            auto found = local_types_.find(toks_[i + 1].text);
+            if (found == local_types_.end()) {
+                continue;
+            }
+            type_out& info = found->second;
+            info.fields.clear();
+            info.field_types.clear();
+            info.implements.clear();
+            std::size_t at = i + 2;
+            if (at < toks_.size() && toks_[at].kind == tk::ident &&
+                toks_[at].text == "implements") {
+                ++at;
+                while (at < toks_.size()) {
+                    if (toks_[at].kind != tk::ident) {
+                        break;
+                    }
+                    info.implements.push_back(toks_[at].text);
+                    ++at;
+                    if (at < toks_.size() && toks_[at].kind == tk::punct &&
+                        toks_[at].text == ",") {
+                        ++at;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if (at >= toks_.size() || toks_[at].kind != tk::punct ||
+                toks_[at].text != "{") {
+                continue;
+            }
+            int nesting = 0;
+            for (++at; at < toks_.size(); ++at) {
+                const token& f = toks_[at];
+                if (f.kind == tk::punct && f.text == "{") {
+                    ++nesting;
+                    continue;
+                }
+                if (f.kind == tk::punct && f.text == "}") {
+                    if (nesting == 0) {
+                        break;
+                    }
+                    --nesting;
+                    continue;
+                }
+                if (nesting != 0 || f.kind != tk::ident) {
+                    continue;
+                }
+                if (at + 1 < toks_.size() && toks_[at + 1].kind == tk::punct &&
+                    toks_[at + 1].text == ":") {
+                    info.fields.push_back(f.text);
+                    ++at; // consume ':'
+                    if (at + 1 >= toks_.size() || toks_[at + 1].kind != tk::ident) {
+                        continue;
+                    }
+                    std::string descriptor;
+                    if (type_descriptor_for(toks_[at + 1].text, false,
+                                            descriptor)) {
+                        ++at; // consume type name
+                        if (at + 1 < toks_.size() &&
+                            toks_[at + 1].kind == tk::punct &&
+                            toks_[at + 1].text == "?") {
+                            descriptor.push_back('?');
+                            ++at;
+                        }
+                        info.field_types.push_back(std::move(descriptor));
+                    } else {
+                        info.field_types.push_back(std::string());
+                    }
+                } else {
+                    info.fields.push_back(f.text);
+                    info.field_types.push_back(std::string());
+                }
+            }
+        }
+    }
+
+    // interface declarations are compile time metadata. scanning them before
+    // bodies lets an annotation name an interface declared further down.
+    void scan_interfaces() {
+        int depth = 0;
+        for (std::size_t i = 0; i + 1 < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::punct && t.text == "{") {
+                ++depth;
+                continue;
+            }
+            if (t.kind == tk::punct && t.text == "}") {
+                if (depth > 0) {
+                    --depth;
+                }
+                continue;
+            }
+            if (depth != 0 || t.kind != tk::ident || t.text != "interface" ||
+                toks_[i + 1].kind != tk::ident) {
+                continue;
+            }
+            const std::string name = toks_[i + 1].text;
+            if (interface_declared_[name]) {
+                continue;
+            }
             std::size_t at = i + 2;
             if (at >= toks_.size() || toks_[at].kind != tk::punct ||
                 toks_[at].text != "{") {
                 continue;
             }
-            const std::string local = toks_[i + 1].text;
-            if (local_types_.count(local) != 0) {
-                continue;
-            }
-            type_out info;
-            info.name = mangle(local);
+            iface_out info;
+            info.name = name;
+            int nesting = 0;
+            bool fail_scan = false;
             for (++at; at < toks_.size(); ++at) {
-                if (toks_[at].kind == tk::punct && toks_[at].text == "}") {
+                const token& f = toks_[at];
+                if (f.kind == tk::punct && f.text == "{") {
+                    ++nesting;
+                    continue;
+                }
+                if (f.kind == tk::punct && f.text == "}") {
+                    if (nesting == 0) {
+                        break;
+                    }
+                    --nesting;
+                    continue;
+                }
+                if (nesting != 0 || f.kind != tk::ident || f.text != "fn") {
+                    continue;
+                }
+                if (at + 2 >= toks_.size() ||
+                    toks_[at + 1].kind != tk::ident ||
+                    toks_[at + 2].kind != tk::punct ||
+                    toks_[at + 2].text != "(") {
+                    fail_scan = true;
                     break;
                 }
-                if (toks_[at].kind == tk::ident) {
-                    info.fields.push_back(toks_[at].text);
+                iface_method_out method;
+                method.name = toks_[at + 1].text;
+                std::size_t p = at + 3;
+                bool closed = false;
+                while (p < toks_.size()) {
+                    if (toks_[p].kind == tk::punct && toks_[p].text == ")") {
+                        closed = true;
+                        break;
+                    }
+                    // a parameter is name or name : type, separated by commas
+                    if (toks_[p].kind == tk::ident) {
+                        ++method.arity;
+                        std::string descriptor;
+                        if (p + 2 < toks_.size() &&
+                            toks_[p + 1].kind == tk::punct &&
+                            toks_[p + 1].text == ":" &&
+                            toks_[p + 2].kind == tk::ident) {
+                            bool optional = false;
+                            std::size_t after = p + 3;
+                            if (after < toks_.size() &&
+                                toks_[after].kind == tk::punct &&
+                                toks_[after].text == "?") {
+                                optional = true;
+                                ++after;
+                            }
+                            if (type_descriptor_for(toks_[p + 2].text,
+                                                    optional, descriptor)) {
+                                method.param_types.push_back(descriptor);
+                            } else {
+                                method.param_types.push_back(std::string());
+                            }
+                            p = after;
+                        } else {
+                            method.param_types.push_back(std::string());
+                            ++p;
+                        }
+                        if (p < toks_.size() && toks_[p].kind == tk::punct &&
+                            toks_[p].text == ",") {
+                            ++p;
+                        }
+                    } else {
+                        fail_scan = true;
+                        break;
+                    }
+                }
+                if (!closed) {
+                    fail_scan = true;
+                    break;
+                }
+                ++p; // ')'
+                if (p < toks_.size() && toks_[p].kind == tk::punct &&
+                    toks_[p].text == ":") {
+                    ++p;
+                    bool optional = false;
+                    if (p < toks_.size() && toks_[p].kind == tk::ident) {
+                        std::size_t after = p + 1;
+                        if (after < toks_.size() &&
+                            toks_[after].kind == tk::punct &&
+                            toks_[after].text == "?") {
+                            optional = true;
+                            ++after;
+                        }
+                        if (!type_descriptor_for(toks_[p].text, optional,
+                                                 method.return_type)) {
+                            method.return_type.clear();
+                        }
+                        p = after;
+                    }
+                }
+                info.methods.push_back(std::move(method));
+                at = p;
+                // skip to the next ';' so stray tokens cannot be mistaken for
+                // another method declaration
+                while (at < toks_.size() &&
+                       !(toks_[at].kind == tk::punct &&
+                         toks_[at].text == ";") &&
+                       !(toks_[at].kind == tk::punct &&
+                         toks_[at].text == "}")) {
+                    ++at;
+                }
+                if (at < toks_.size() && toks_[at].kind == tk::punct &&
+                    toks_[at].text == "}") {
+                    break;
                 }
             }
-            local_types_[local] = std::move(info);
+            if (fail_scan) {
+                continue;
+            }
+            if (interfaces_.count(name) != 0) {
+                // a duplicate local declaration or a clash with an import is
+                // reported when the declaration itself is parsed
+                if (!interface_declared_[name]) {
+                    visible_interfaces_[name] = true;
+                }
+                continue;
+            }
+            interfaces_[name] = std::move(info);
+            interface_declared_[name] = true;
         }
     }
 
@@ -758,6 +1132,10 @@ private:
         if (it == globals_.end()) {
             fail("global was not declared at top level", name);
         }
+        std::string declared_type;
+        if (accept(":")) {
+            declared_type = annotation();
+        }
         expect("=");
         // a global initialiser borrows the function body stream, so the whole
         // parser state is put aside and restored by hand
@@ -780,6 +1158,10 @@ private:
         boxed_slots_.clear();
         predeclared_slots_.clear();
         expr();
+        if (!declared_type.empty()) {
+            emit("check_type " + escape_string(declared_type));
+            global_types_[it->second] = declared_type;
+        }
         emit("store_global " + std::to_string(it->second));
         expect(";");
         body_ = saved_body;
@@ -845,11 +1227,13 @@ private:
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = boxed_slots_;
         auto saved_predeclared = predeclared_slots_;
+        auto saved_slot_types = slot_types_;
 
         auto body = std::make_unique<std::ostringstream>();
         body_ = body.get();
         locals_.clear();
         scopes_.clear();
+        slot_types_.clear();
         push_scope();
         slot_count_ = 0;
         arity_ = 0;
@@ -858,6 +1242,7 @@ private:
         try_depth_ = 0;
 
         expect("(");
+        std::vector<std::string> param_types;
         if (!accept(")")) {
             while (true) {
                 const token& p = peek();
@@ -868,14 +1253,32 @@ private:
                 declare_local(p.text, slot, p);
                 ++arity_;
                 take();
+                std::string annotation_text;
+                if (accept(":")) {
+                    annotation_text = annotation();
+                }
+                param_types.push_back(std::move(annotation_text));
                 if (accept(")")) {
                     break;
                 }
                 expect(",");
             }
         }
+        std::string return_type;
+        if (accept(":")) {
+            return_type = annotation();
+        }
 
         expect("{");
+        std::string saved_return_type = current_return_type_;
+        current_return_type_ = return_type;
+        for (std::size_t i = 0; i < param_types.size(); ++i) {
+            if (param_types[i].empty()) {
+                continue;
+            }
+            emit("load_local " + std::to_string(i));
+            emit("check_type " + escape_string(param_types[i]));
+        }
         box_locals_ = body_contains_lambda();
         boxed_slots_.clear();
         predeclared_slots_.clear();
@@ -892,6 +1295,9 @@ private:
             statement();
         }
         emit("push_null");
+        if (!current_return_type_.empty()) {
+            emit("check_type " + escape_string(current_return_type_));
+        }
         emit("ret");
 
         fn_out f;
@@ -899,6 +1305,8 @@ private:
         f.arity = arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
         f.body = body->str();
+        f.param_types = std::move(param_types);
+        f.return_type = return_type;
         funcs_.push_back(std::move(f));
 
         if (is_method) {
@@ -920,6 +1328,8 @@ private:
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
         predeclared_slots_ = std::move(saved_predeclared);
+        current_return_type_ = saved_return_type;
+        slot_types_ = std::move(saved_slot_types);
         body_ = saved_body;
         scopes_.clear();
     }
@@ -938,8 +1348,32 @@ private:
             fail("duplicate type: " + name.text, name);
         }
         take();
+        std::vector<std::string> implements_names;
+        if (accept("implements")) {
+            while (true) {
+                const token& iface = peek();
+                if (iface.kind != tk::ident) {
+                    fail("expected interface name", iface);
+                }
+                if (interfaces_.count(iface.text) == 0) {
+                    if (!lenient_types_) {
+                        fail("unknown interface: " + iface.text, iface);
+                    }
+                }
+                if (std::find(implements_names.begin(), implements_names.end(),
+                              iface.text) != implements_names.end()) {
+                    fail("duplicate interface: " + iface.text, iface);
+                }
+                implements_names.push_back(iface.text);
+                take();
+                if (!accept(",")) {
+                    break;
+                }
+            }
+        }
         expect("{");
         std::vector<std::string> fields;
+        std::vector<std::string> field_types;
         if (!accept("}")) {
             while (true) {
                 const token& f = peek();
@@ -953,6 +1387,11 @@ private:
                 }
                 fields.push_back(f.text);
                 take();
+                if (accept(":")) {
+                    field_types.push_back(annotation());
+                } else {
+                    field_types.push_back(std::string());
+                }
                 if (accept("}")) {
                     break;
                 }
@@ -968,8 +1407,251 @@ private:
         if (fields != found->second.fields) {
             fail("field list does not match the scanned type", name);
         }
+        if (field_types != found->second.field_types) {
+            fail("field types do not match the scanned type", name);
+        }
+        if (implements_names != found->second.implements) {
+            fail("implements list does not match the scanned type", name);
+        }
+        found->second.line = name.line;
+        found->second.column = name.column;
         found->second.declared = true;
     }
+
+    // consume one interface declaration. the scanned definition already holds
+    // the method table, so this pass validates names and marks it declared.
+    void parse_interface() {
+        expect("interface");
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected interface name", name);
+        }
+        auto found = interfaces_.find(name.text);
+        if (found == interfaces_.end()) {
+            fail("interface was not scanned", name);
+        }
+        if (interface_declared_[name.text] && found->second.declared) {
+            fail("duplicate interface: " + name.text, name);
+        }
+        take();
+        if (visible_interfaces_.count(name.text) != 0) {
+            fail("interface conflicts with an import: " + name.text, name);
+        }
+        expect("{");
+        std::size_t method_at = 0;
+        while (!accept("}")) {
+            const token& f = peek();
+            if (f.kind == tk::end) {
+                fail("unterminated interface body", f);
+            }
+            if (!is_ident("fn")) {
+                fail("expected fn in interface", f);
+            }
+            take();
+            const token& mname = peek();
+            if (mname.kind != tk::ident) {
+                fail("expected interface method name", mname);
+            }
+            if (method_at >= found->second.methods.size() ||
+                found->second.methods[method_at].name != mname.text) {
+                fail("interface method does not match its scan", mname);
+            }
+            take();
+            expect("(");
+            std::uint16_t arity = 0;
+            if (!accept(")")) {
+                while (true) {
+                    const token& p = peek();
+                    if (p.kind != tk::ident) {
+                        fail("expected parameter name", p);
+                    }
+                    take();
+                    if (accept(":")) {
+                        annotation();
+                    }
+                    ++arity;
+                    if (accept(")")) {
+                        break;
+                    }
+                    expect(",");
+                }
+            }
+            if (arity != found->second.methods[method_at].arity) {
+                fail("interface method arity does not match its scan", mname);
+            }
+            if (accept(":")) {
+                annotation();
+            }
+            if (!accept(";")) {
+                fail("expected ';' after interface method", peek());
+            }
+            ++method_at;
+        }
+        if (method_at != found->second.methods.size()) {
+            fail("interface method count does not match its scan", name);
+        }
+        found->second.declared = true;
+    }
+
+    static bool descriptor_assignable(const types::descriptor& from,
+                                      const types::descriptor& to) {
+        // gradual typing: an unannotated or explicitly any side never blocks a
+        // conformance check. the runtime still enforces concrete annotations.
+        if (from.kind == types::category::any ||
+            to.kind == types::category::any) {
+            return true;
+        }
+        if (from.kind == types::category::null_value) {
+            return to.kind == types::category::null_value || to.optional;
+        }
+        if (from.optional && !to.optional) {
+            return false;
+        }
+        switch (to.kind) {
+        case types::category::any:
+            return true;
+        case types::category::null_value:
+            return from.kind == types::category::null_value;
+        case types::category::integer:
+            return from.kind == types::category::integer;
+        case types::category::real:
+            return from.kind == types::category::integer ||
+                   from.kind == types::category::real;
+        case types::category::number:
+            return from.kind == types::category::integer ||
+                   from.kind == types::category::real ||
+                   from.kind == types::category::number;
+        case types::category::string:
+            return from.kind == types::category::string;
+        case types::category::list:
+            return from.kind == types::category::list;
+        case types::category::map:
+            return from.kind == types::category::map;
+        case types::category::function:
+            return from.kind == types::category::function;
+        case types::category::record:
+            return from.kind == types::category::record &&
+                   from.name == to.name;
+        case types::category::interface: {
+            if (from.kind != types::category::interface) {
+                return false;
+            }
+            for (const auto& required : to.methods) {
+                bool found = false;
+                for (const auto& have : from.methods) {
+                    if (have.name == required.name &&
+                        have.arity == required.arity) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        }
+        return false;
+    }
+
+    static bool type_assignable(const std::string& from_text,
+                                const std::string& to_text) {
+        if (to_text.empty()) {
+            return true;
+        }
+        types::descriptor from;
+        types::descriptor to;
+        std::string error;
+        if (from_text.empty()) {
+            from = types::descriptor{};
+        } else if (!types::parse(from_text, from, error)) {
+            return false;
+        }
+        if (!types::parse(to_text, to, error)) {
+            return false;
+        }
+        return descriptor_assignable(from, to);
+    }
+
+    const fn_out* function_by_name(const std::string& name) const {
+        for (const auto& f : funcs_) {
+            if (f.name == name) {
+                return &f;
+            }
+        }
+        return nullptr;
+    }
+
+    // called once every body is compiled: every record that named an
+    // interface must carry a method with a compatible signature. variance is
+    // the usual one, parameters accept what the promise promised and returns
+    // deliver no more than the promise allows.
+    void validate_interfaces() {
+        for (const auto& entry : local_types_) {
+            const type_out& type = entry.second;
+            for (const std::string& iface_name : type.implements) {
+                auto iface = interfaces_.find(iface_name);
+                if (iface == interfaces_.end()) {
+                    if (lenient_types_) {
+                        continue;
+                    }
+                    throw lang_error("unknown interface: " + iface_name,
+                                     type.line, type.column);
+                }
+                for (const auto& required : iface->second.methods) {
+                    auto method = std::find_if(
+                        type.methods.begin(), type.methods.end(),
+                        [&](const std::pair<std::string, std::string>& m) {
+                            return m.first == required.name;
+                        });
+                    if (method == type.methods.end()) {
+                        throw lang_error(
+                            types::short_name(type.name) + " does not implement " +
+                                required.name + " from " + iface_name,
+                            type.line, type.column);
+                    }
+                    const fn_out* fn = function_by_name(method->second);
+                    if (fn == nullptr) {
+                        throw lang_error("missing method body for " +
+                                             required.name,
+                                         type.line, type.column);
+                    }
+                    if (fn->arity != required.arity) {
+                        throw lang_error(
+                            types::short_name(type.name) + "." + required.name +
+                                " has the wrong arity for " + iface_name,
+                            type.line, type.column);
+                    }
+                    for (std::size_t i = 1; i < required.arity; ++i) {
+                        const std::string have =
+                            i < fn->param_types.size() ? fn->param_types[i]
+                                                       : std::string();
+                        const std::string want =
+                            i < required.param_types.size()
+                                ? required.param_types[i]
+                                : std::string();
+                        if (!type_assignable(want, have)) {
+                            throw lang_error(
+                                types::short_name(type.name) + "." +
+                                    required.name + " parameter " +
+                                    std::to_string(i) +
+                                    " is not compatible with " + iface_name,
+                                type.line, type.column);
+                        }
+                    }
+                    if (!type_assignable(fn->return_type, required.return_type)) {
+                        throw lang_error(
+                            types::short_name(type.name) + "." + required.name +
+                                " return type is not compatible with " +
+                                iface_name,
+                            type.line, type.column);
+                    }
+                }
+            }
+        }
+    }
+
 
     static std::string sanitize(const std::string& s) {
         std::string out;
@@ -1094,6 +1776,9 @@ private:
                 expr();
                 expect(";");
             }
+            if (!current_return_type_.empty()) {
+                emit("check_type " + escape_string(current_return_type_));
+            }
             emit_try_exits(0);
             emit("ret");
             return;
@@ -1153,6 +1838,27 @@ private:
         emit("pop");
     }
 
+    // a variable declared with an annotation keeps that promise across
+    // reassignment. the value is already on top of the stack, so the check
+    // leaves it in place for the store that follows.
+    void emit_store_check(const var_ref& ref) {
+        std::string type;
+        if (ref.at == var_ref::where::local) {
+            auto it = slot_types_.find(ref.index);
+            if (it != slot_types_.end()) {
+                type = it->second;
+            }
+        } else if (ref.at == var_ref::where::global) {
+            auto it = global_types_.find(ref.index);
+            if (it != global_types_.end()) {
+                type = it->second;
+            }
+        }
+        if (!type.empty()) {
+            emit("check_type " + escape_string(type));
+        }
+    }
+
     bool simple_assignment(bool semicolon) {
         if (peek().kind != tk::ident || peek(1).kind != tk::punct) {
             return false;
@@ -1178,6 +1884,7 @@ private:
         if (semicolon) {
             expect(";");
         }
+        emit_store_check(ref);
         emit_store_var(ref);
         return true;
     }
@@ -1528,6 +2235,10 @@ private:
             fail("expected local name", name);
         }
         take();
+        std::string declared_type;
+        if (accept(":")) {
+            declared_type = annotation();
+        }
         // let f = fn (...) { ... f(...) ... };  the name has to exist before
         // the literal body is compiled, so bind an empty cell first and store
         // the finished closure into that same cell. only a function that
@@ -1541,12 +2252,18 @@ private:
         if (recursive) {
             ++slot_count_;
             declare_user_local(name.text, slot, name);
+            if (!declared_type.empty()) {
+                slot_types_[slot] = declared_type;
+            }
             emit("push_null");
             emit("new_cell");
             emit("store_local " + std::to_string(slot));
             accept("=");
             expr();
             expect(";");
+            if (!declared_type.empty()) {
+                emit("check_type " + escape_string(declared_type));
+            }
             emit("load_local " + std::to_string(slot));
             emit("store_cell");
             return;
@@ -1559,8 +2276,14 @@ private:
             emit("push_null");
         }
         expect(";");
+        if (!declared_type.empty()) {
+            emit("check_type " + escape_string(declared_type));
+        }
         ++slot_count_;
         declare_user_local(name.text, slot, name);
+        if (!declared_type.empty()) {
+            slot_types_[slot] = declared_type;
+        }
         store_local_value(slot);
     }
 
@@ -1776,6 +2499,7 @@ private:
             emit("load_local " + std::to_string(source));
             emit("push " + std::to_string(i));
             emit("load_index");
+            emit_store_check(ref);
             emit_store_var(ref);
         }
     }
@@ -2546,6 +3270,8 @@ private:
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = std::move(boxed_slots_);
         auto saved_predeclared = std::move(predeclared_slots_);
+        auto saved_slot_types = std::move(slot_types_);
+        std::string saved_return_type = current_return_type_;
 
         outer_.push_back(
             outer_frame{&saved_locals, &saved_captures, &saved_capture_index});
@@ -2553,6 +3279,7 @@ private:
         scopes_.clear();
         captures_.clear();
         capture_index_.clear();
+        slot_types_.clear();
         body_ = body.get();
         // slot zero is the closure itself, user parameters follow it
         slot_count_ = 1;
@@ -2563,6 +3290,7 @@ private:
         push_scope();
 
         expect("(");
+        std::vector<std::string> param_types;
         if (!accept(")")) {
             while (true) {
                 const token& p = peek();
@@ -2573,14 +3301,31 @@ private:
                 declare_local(p.text, slot, p);
                 ++arity_;
                 take();
+                std::string annotation_text;
+                if (accept(":")) {
+                    annotation_text = annotation();
+                }
+                param_types.push_back(std::move(annotation_text));
                 if (accept(")")) {
                     break;
                 }
                 expect(",");
             }
         }
+        std::string return_type;
+        if (accept(":")) {
+            return_type = annotation();
+        }
 
         expect("{");
+        current_return_type_ = return_type;
+        for (std::size_t i = 0; i < param_types.size(); ++i) {
+            if (param_types[i].empty()) {
+                continue;
+            }
+            emit("load_local " + std::to_string(i + 1));
+            emit("check_type " + escape_string(param_types[i]));
+        }
         box_locals_ = body_contains_lambda();
         boxed_slots_.clear();
         predeclared_slots_.clear();
@@ -2597,6 +3342,9 @@ private:
             statement();
         }
         emit("push_null");
+        if (!current_return_type_.empty()) {
+            emit("check_type " + escape_string(current_return_type_));
+        }
         emit("ret");
 
         fn_out f;
@@ -2604,6 +3352,11 @@ private:
         f.arity = arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
         f.body = body->str();
+        f.param_types.push_back(std::string());
+        for (const auto& type : param_types) {
+            f.param_types.push_back(type);
+        }
+        f.return_type = return_type;
         funcs_.push_back(std::move(f));
 
         std::vector<std::string> captured = captures_;
@@ -2621,6 +3374,8 @@ private:
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
         predeclared_slots_ = std::move(saved_predeclared);
+        slot_types_ = std::move(saved_slot_types);
+        current_return_type_ = saved_return_type;
         body_ = saved_body;
 
         for (const auto& name : captured) {
@@ -2739,11 +3494,18 @@ private:
     std::string module_name_;
     std::string function_prefix_;
     std::uint32_t global_base_ = 0;
+    bool lenient_types_ = false;
     bool require_main_ = false;
     std::unordered_map<std::string, std::string> local_functions_;
     std::unordered_map<std::string, std::string> visible_functions_;
     std::unordered_map<std::string, std::string> visible_types_;
     std::unordered_map<std::string, type_out> local_types_;
+    std::unordered_map<std::string, iface_out> interfaces_;
+    std::unordered_map<std::string, bool> interface_declared_;
+    std::unordered_map<std::string, bool> visible_interfaces_;
+    std::unordered_map<std::uint16_t, std::string> slot_types_;
+    std::unordered_map<std::uint16_t, std::string> global_types_;
+    std::string current_return_type_;
     std::size_t pos_ = 0;
     std::size_t label_id_ = 0;
     std::size_t current_line_ = 0;
@@ -2836,6 +3598,8 @@ module_decls scan_module(const std::string& source) {
             out.imports.push_back(toks[i + 1].text);
         } else if (t.text == "type" && toks[i + 1].kind == tk::ident) {
             out.types.push_back(toks[i + 1].text);
+        } else if (t.text == "interface" && toks[i + 1].kind == tk::ident) {
+            out.interfaces.push_back(toks[i + 1].text);
         } else if (t.text == "fn" && toks[i + 1].kind == tk::ident) {
             // methods are not module level callable symbols
             if (i + 2 < toks.size() && toks[i + 2].kind == tk::punct &&
@@ -2880,6 +3644,17 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
 
     // record metadata goes before any code so every new_struct, load_field and
     // call_method name resolves while the assembler encodes instructions
+    //
+    // interface methods are member names too. a module that only consumes an
+    // interface still has to resolve call_member for it, even when no local
+    // record implements the method, so the names are interned up front.
+    for (const auto& unit : units) {
+        for (const auto& iface : unit.interfaces) {
+            for (const auto& method : iface.methods) {
+                out << ".member " << escape_string(method.name) << "\n";
+            }
+        }
+    }
     for (const auto& unit : units) {
         for (const auto& type : unit.types) {
             out << ".struct " << escape_string(type.name) << " "
@@ -2888,6 +3663,14 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
                 out << " " << escape_string(field);
             }
             out << "\n";
+            for (std::size_t i = 0; i < type.fields.size(); ++i) {
+                if (i >= type.field_types.size() ||
+                    type.field_types[i].empty()) {
+                    continue;
+                }
+                out << ".fieldtype " << escape_string(type.name) << " " << i
+                    << " " << escape_string(type.field_types[i]) << "\n";
+            }
         }
     }
     for (const auto& unit : units) {

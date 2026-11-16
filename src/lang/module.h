@@ -20,6 +20,22 @@ struct module_decls {
     std::vector<std::string> functions;
     std::vector<std::string> globals;
     std::vector<std::string> types;
+    std::vector<std::string> interfaces;
+};
+
+// one method promised by an interface. the receiver is the first parameter,
+// so arity counts it and matches a record method's function arity directly.
+struct interface_method_decl {
+    std::string name;
+    std::uint16_t arity = 0;
+    // encoded descriptors parallel to the parameter list, including self.
+    std::vector<std::string> param_types;
+    std::string return_type;
+};
+
+struct interface_decl {
+    std::string name;
+    std::vector<interface_method_decl> methods;
 };
 
 // one module being compiled. prefix is the mangle namespace ("m0", "m1", ...)
@@ -33,6 +49,12 @@ struct module_compile_context {
     std::vector<std::pair<std::string, std::string>> visible_functions;
     // local type name -> mangled type name, from direct imports
     std::vector<std::pair<std::string, std::string>> visible_types;
+    // interfaces exported by direct imports. declarations are compile time
+    // only, so the definitions travel with the context instead of the artifact.
+    std::vector<interface_decl> visible_interfaces;
+    // an editor buffer may name a type the server has not loaded yet. lenient
+    // analysis keeps that name unresolved instead of reporting a false error.
+    bool lenient_types = false;
     bool require_main = false;
 };
 
@@ -56,10 +78,15 @@ struct module_unit {
     struct type_decl {
         std::string name;
         std::vector<std::string> fields;
+        // encoded descriptor per field, parallel to fields. empty means any.
+        std::vector<std::string> field_types;
         std::vector<std::pair<std::string, std::string>> methods;
+        // interface names this type promises to satisfy
+        std::vector<std::string> implements;
     };
     std::vector<function> functions;
     std::vector<type_decl> types;
+    std::vector<interface_decl> interfaces;
     std::string init_body;
 };
 

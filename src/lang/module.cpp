@@ -176,6 +176,7 @@ struct loader {
 
             std::unordered_map<std::string, std::string> visible;
             std::unordered_map<std::string, std::string> visible_types;
+            std::unordered_map<std::string, interface_decl> visible_interfaces;
             for (const auto& spec : decls.imports) {
                 fs::path resolved = resolve(spec, module_path);
                 std::size_t dep = intern(resolved);
@@ -206,6 +207,14 @@ struct loader {
                     }
                     visible_types[name] = target;
                 }
+                for (const auto& iface : dep_unit.interfaces) {
+                    auto seen = visible_interfaces.find(iface.name);
+                    if (seen != visible_interfaces.end()) {
+                        throw std::runtime_error(
+                            "ambiguous imported interface: " + iface.name);
+                    }
+                    visible_interfaces[iface.name] = iface;
+                }
             }
             context.visible_functions.assign(visible.begin(), visible.end());
             std::sort(context.visible_functions.begin(),
@@ -214,6 +223,16 @@ struct loader {
                                          visible_types.end());
             std::sort(context.visible_types.begin(),
                       context.visible_types.end());
+            context.visible_interfaces.clear();
+            context.visible_interfaces.reserve(visible_interfaces.size());
+            for (auto& entry : visible_interfaces) {
+                context.visible_interfaces.push_back(std::move(entry.second));
+            }
+            std::sort(context.visible_interfaces.begin(),
+                      context.visible_interfaces.end(),
+                      [](const interface_decl& a, const interface_decl& b) {
+                          return a.name < b.name;
+                      });
 
             module_unit unit = compile_module(source, context);
             global_base += unit.global_count;

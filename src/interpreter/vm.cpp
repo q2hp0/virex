@@ -11,6 +11,7 @@
 #include "stdlib/builtins.h"
 #include "stdlib/native/native.h"
 #include "stdlib/numeric/numeric.h"
+#include "types/type_checker.h"
 
 #include <algorithm>
 #include <cstring>
@@ -772,6 +773,23 @@ void vm::step() {
         if (info.fields.size() != in.count) {
             throw fatal_error("new_struct field count mismatch", here);
         }
+        for (std::uint16_t i = 0; i < in.count; ++i) {
+            if (i >= info.field_types.size() || info.field_types[i].empty()) {
+                continue;
+            }
+            value item = state.stack[state.sp - in.count + i];
+            types::check_result result =
+                types::check_value(item, info.field_types[i], program_, heap_);
+            if (!result.ok) {
+                const std::string field =
+                    i < info.fields.size() ? info.fields[i]
+                                           : std::to_string(i);
+                throw vm_error("field " + field + " of " +
+                                   display_symbol_name(info.name) + ": " +
+                                   result.message,
+                               here, "type", "new_struct");
+            }
+        }
         value rec = with_gc([&] {
             object_header* o = heap_.alloc_record(in.slot, in.count);
             value* dst = record_data(o);
@@ -828,6 +846,19 @@ void vm::step() {
                                    ? program_.members[in.slot]
                                    : std::to_string(in.slot);
             throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here, "field");
+        }
+        if (at < info.field_types.size() && !info.field_types[at].empty()) {
+            types::check_result result =
+                types::check_value(item, info.field_types[at], program_, heap_);
+            if (!result.ok) {
+                const std::string field =
+                    at < info.fields.size() ? info.fields[at]
+                                            : std::to_string(at);
+                throw vm_error("field " + field + " of " +
+                                   display_symbol_name(info.name) + ": " +
+                                   result.message,
+                               here, "type", "store_field");
+            }
         }
         record_data(o)[at] = item;
         break;
@@ -1063,6 +1094,20 @@ void vm::step() {
         value container = pop();
         value needle = pop();
         push(builtin_contains(container, needle, heap_, here));
+        break;
+    }
+    case op::check_type: {
+        if (state.sp == 0) {
+            throw fatal_error("check_type is missing a value", here);
+        }
+        value v = state.stack[state.sp - 1];
+        const std::string encoded(reinterpret_cast<const char*>(in.data),
+                                  in.data_len);
+        types::check_result result =
+            types::check_value(v, encoded, program_, heap_);
+        if (!result.ok) {
+            throw vm_error(result.message, here, "type", "check_type");
+        }
         break;
     }
     case op::str_upper: {
