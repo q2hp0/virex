@@ -1433,6 +1433,62 @@ raise a `type` error for any other value. `throw error_make(...)` enters the
 same handler path as a native failure, while its uncaught message keeps the
 language wording.
 
+## language server
+
+`virex lsp` runs a language server over stdin and stdout. it speaks json-rpc 2.0
+with `Content-Length` framing and no dependencies beyond the standard library,
+so an editor can start the same binary it already uses to run programs.
+
+```sh
+./build/virex lsp
+```
+
+the server keeps the full text of every open buffer and recomputes its state on
+each change. it answers:
+
+- `initialize` with full document sync, hover, definition, references,
+  document highlight, completion, document symbol, and workspace symbol
+  capabilities
+- `textDocument/publishDiagnostics` after open and change. analysis compiles
+  without requiring a `main`, so library files are valid on their own, and
+  direct imports are resolved relative to the importing file so calls into a
+  sibling module are not reported as unknown
+- `textDocument/hover` with the declaration text, kind, and word range
+- `textDocument/definition` for functions, methods, types, globals, locals,
+  parameters, and fields. builtins and natives have no source location and
+  return null
+- `textDocument/completion` from document symbols, language keywords, builtins,
+  and every registered native, filtered by the word prefix at the cursor
+- `textDocument/references` and `textDocument/documentHighlight` over identifier
+  tokens. comments and string literals are skipped, and both are capped so a
+  pathological buffer cannot flood a client
+- `textDocument/documentSymbol` for module level functions, methods, types, and
+  globals, and `workspace/symbol` across every open buffer
+- `shutdown` and `exit` with the state transitions the specification requires
+
+positions are utf-16 code units, and lines are zero based. the compiler counts
+columns in bytes, so diagnostics convert through the buffer before they are
+published; a source line with an emoji therefore points at the same visual
+column an editor shows. completion, hover, and definition use the same mapping
+in reverse.
+
+a minimal neovim setup, assuming the binary is built in the checkout:
+
+```lua
+vim.lsp.start({
+  name = "virex",
+  cmd = { "./build/virex", "lsp" },
+  root_dir = vim.fn.getcwd(),
+})
+```
+
+the server uses the file part of `file://` uris. import resolution during
+analysis uses the importing file's directory and an added `.vx` suffix; the
+include directories passed to a real run with `-I` belong to the project build
+and are not read from an editor session yet. the compiler reports the first
+error it finds rather than recovering and listing several, so a single
+diagnostic is expected until parsing can continue after a failure.
+
 ## debugging
 
 a runtime error names the failing source line and walks the call stack, using
@@ -1530,6 +1586,9 @@ src/
   diagnostics/  call trace and stack rendering
   debugger/     bytecode debugger, breakpoints, watchpoints, hexdump,
                 repl helpers, trace walker
+  lsp/          json-rpc transport, file uris, utf-16 documents, symbol scan,
+                diagnostics, completion, hover, definition, references,
+                document symbols, workspace symbols, server dispatch
   concurrency/  spinlock, channel, thread pool, scheduler
   vm/           value formatting facade
   main.cpp      cli
@@ -1990,7 +2049,8 @@ slot and every pair.
 - `collections/map/map_index.*`: open-addressing index with tombstones
 - `common/checksum.*`: fnv1a and a thread-safe crc32 table
 - `common/ringbuffer.h`, `common/small_vector.h`, `common/bitset.h`
-- `common/json_writer.*`: small json emitter for tooling output
+- `common/json_writer.*`: small json emitter and parser for tooling output
+- `lsp/*`: language server transport, document index, analysis, and handlers
 - `diagnostics/stacktrace.*`: manual call trace frames
 - `debugger/hexdump.*`: xxd style dump; `breakpoints.h`, `watchpoints.h`,
   `repl_commands.*`, `trace_walker.*`
