@@ -379,6 +379,60 @@ symbol_index scan_symbols(const std::string& source) {
             continue;
         }
 
+        if (is_ident(token, "interface") && i + 1 < tokens.size() &&
+            tokens[i + 1].kind == token_kind::ident) {
+            const scan_token& name = tokens[i + 1];
+            symbol entry;
+            entry.name = name.text;
+            entry.kind = symbol_kind::interface;
+            entry.offset = name.offset;
+            entry.length = name.length;
+            entry.depth = depth;
+            entry.detail = "interface " + name.text;
+            index.add(std::move(entry));
+            // interface methods are promises, not record methods, but they are
+            // useful in completion and hover all the same
+            std::size_t open = i + 2;
+            while (open < tokens.size() && !is_punct(tokens[open], "{")) {
+                if (is_punct(tokens[open], ";") ||
+                    is_punct(tokens[open], "}")) {
+                    break;
+                }
+                ++open;
+            }
+            int nesting = 0;
+            for (std::size_t m = open + 1; m + 1 < tokens.size(); ++m) {
+                if (is_punct(tokens[m], "{")) {
+                    ++nesting;
+                    continue;
+                }
+                if (is_punct(tokens[m], "}")) {
+                    if (nesting == 0) {
+                        break;
+                    }
+                    --nesting;
+                    continue;
+                }
+                if (nesting != 0 || !is_ident(tokens[m], "fn") ||
+                    tokens[m + 1].kind != token_kind::ident) {
+                    continue;
+                }
+                symbol method;
+                method.name = tokens[m + 1].text;
+                method.kind = symbol_kind::method;
+                method.offset = tokens[m + 1].offset;
+                method.length = tokens[m + 1].length;
+                method.depth = depth + 1;
+                method.detail = "interface method " + name.text + "." +
+                                tokens[m + 1].text;
+                index.add(std::move(method));
+                collect_parameters(tokens, m + 2,
+                                   name.text + "." + tokens[m + 1].text,
+                                   depth + 1, index);
+            }
+            continue;
+        }
+
         if ((is_ident(token, "var") || is_ident(token, "let")) &&
             i + 1 < tokens.size() &&
             tokens[i + 1].kind == token_kind::ident) {
@@ -428,6 +482,8 @@ int lsp_symbol_kind(symbol_kind kind) {
         return 12;
     case symbol_kind::type:
         return 23;
+    case symbol_kind::interface:
+        return 11;
     case symbol_kind::field:
         return 8;
     case symbol_kind::global:
@@ -446,6 +502,8 @@ const char* symbol_kind_name(symbol_kind kind) {
         return "method";
     case symbol_kind::type:
         return "type";
+    case symbol_kind::interface:
+        return "interface";
     case symbol_kind::global:
         return "global";
     case symbol_kind::local:

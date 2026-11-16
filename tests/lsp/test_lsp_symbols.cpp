@@ -28,6 +28,10 @@ void test_lsp_symbols() {
         "    x,\n"
         "    y,\n"
         "}\n"
+        "interface Shape {\n"
+        "    fn area(self): real;\n"
+        "    fn scale(self, by: num): Shape;\n"
+        "}\n"
         "fn Point.sum(self) {\n"
         "    let local = self.x + self.y;\n"
         "    return local;\n"
@@ -60,6 +64,17 @@ void test_lsp_symbols() {
             "second local is found");
     require(find_symbol(index, "e", symbol_kind::parameter) != nullptr,
             "catch binding is a parameter");
+
+    const symbol* shape = find_symbol(index, "Shape", symbol_kind::interface);
+    require(shape != nullptr, "interface is found");
+    require(shape->detail.find("interface Shape") == 0,
+            "interface detail names the declaration");
+    require(find_symbol(index, "area", symbol_kind::method) != nullptr,
+            "interface method is found");
+    require(find_symbol(index, "scale", symbol_kind::method) != nullptr,
+            "second interface method is found");
+    require(find_symbol(index, "by", symbol_kind::parameter) != nullptr,
+            "interface method parameter is found");
 
     const symbol* method = find_symbol(index, "sum", symbol_kind::method);
     require(method->detail.find("fn Point.sum(self)") == 0,
@@ -106,4 +121,7 @@ void test_lsp_symbols() {
     require_eq(
         static_cast<std::int64_t>(lsp_symbol_kind(symbol_kind::parameter)), 13,
         "parameter kind maps to variable");
+    require_eq(
+        static_cast<std::int64_t>(lsp_symbol_kind(symbol_kind::interface)), 11,
+        "interface kind maps to interface");
 }

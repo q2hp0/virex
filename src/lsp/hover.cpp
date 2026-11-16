@@ -17,6 +17,8 @@ std::string code_line(const symbol& entry) {
         return entry.detail.empty() ? "fn " + entry.name : entry.detail;
     case symbol_kind::type:
         return entry.detail.empty() ? "type " + entry.name : entry.detail;
+    case symbol_kind::interface:
+        return entry.detail.empty() ? "interface " + entry.name : entry.detail;
     case symbol_kind::global:
         return "var " + entry.name;
     case symbol_kind::local:

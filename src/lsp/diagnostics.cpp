@@ -16,6 +16,7 @@ std::vector<diagnostic> compile_diagnostics(
     module_compile_context context;
     context.source_name = source_name;
     context.require_main = false;
+    context.lenient_types = true;
     context.visible_functions = visible_functions;
     context.visible_types = visible_types;
     try {

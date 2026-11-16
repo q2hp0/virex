@@ -11,6 +11,7 @@ enum class symbol_kind {
     function,
     method,
     type,
+    interface,
     global,
     local,
     parameter,

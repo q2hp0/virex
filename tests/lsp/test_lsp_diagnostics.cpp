@@ -28,6 +28,35 @@ void test_lsp_diagnostics() {
                 "fn main() { return 1; }", "a.vx").empty(),
             "a complete program is valid");
 
+    // an editor buffer may name a type or interface the server has not
+    // resolved yet, so annotations that cannot be decoded are left unchecked
+    require(compile_diagnostics(
+                "fn later(a: Pending): Pending { return a; }", "a.vx").empty(),
+            "an unresolved annotation is not a diagnostic");
+    require(compile_diagnostics(
+                "interface Shape { fn area(self): real; }\n"
+                "fn use(s: Shape): real { return s.area(); }\n",
+                "a.vx").empty(),
+            "an interface only fragment analyzes cleanly");
+    require(compile_diagnostics(
+                "interface Shape { fn area(self): real; }\n"
+                "type Circle implements Shape { r: real, }\n"
+                "fn Circle.area(self): real { return 3.0 * self.r * self.r; }\n"
+                "fn use(s: Shape): real { return s.area(); }\n",
+                "a.vx").empty(),
+            "layered typed fields and interfaces analyze cleanly");
+    require(compile_diagnostics(
+                "type Box { size: int, }\n"
+                "fn main() { let b = Box(1); b.size = \"no\"; return b.size; }\n",
+                "a.vx").empty(),
+            "a field annotation is not checked while editing");
+
+    // a real syntax error still wins over leniency
+    const std::vector<diagnostic> later_broken =
+        compile_diagnostics("fn main() { let x: int = ; }", "a.vx");
+    require_eq(static_cast<std::int64_t>(later_broken.size()), 1,
+               "a malformed annotated declaration is reported");
+
     const std::vector<diagnostic> broken =
         compile_diagnostics("fn main( {", "a.vx");
     require_eq(static_cast<std::int64_t>(broken.size()), 1,

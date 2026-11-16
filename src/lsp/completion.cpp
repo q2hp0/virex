@@ -42,6 +42,8 @@ int completion_kind(symbol_kind kind) {
         return 3;
     case symbol_kind::type:
         return 22;
+    case symbol_kind::interface:
+        return 11;
     case symbol_kind::field:
         return 5;
     case symbol_kind::global:
@@ -66,6 +68,8 @@ int source_priority(symbol_kind kind) {
     case symbol_kind::method:
         return 3;
     case symbol_kind::type:
+        return 4;
+    case symbol_kind::interface:
         return 4;
     }
     return 5;
@@ -123,8 +127,9 @@ std::vector<completion_item> build_completions(const document& doc,
     // completion kind instead of looking like a keyword
     static const char* keywords[] = {
         "break", "case", "catch", "continue", "default", "do", "else",
-        "false", "fn", "for", "if", "import", "in", "let", "match",
-        "null", "return", "throw", "true", "try", "type", "var", "while",
+        "false", "fn", "for", "if", "implements", "import", "in",
+        "interface", "let", "match", "null", "return", "throw", "true",
+        "try", "type", "var", "while",
     };
     for (const char* keyword : keywords) {
         if (!starts_with(keyword, prefix)) {
