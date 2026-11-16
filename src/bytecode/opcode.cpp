@@ -146,6 +146,7 @@ const char* op_name(op code) {
     case op::store_cell: return "store_cell";
     case op::iter_pairs: return "iter_pairs";
     case op::contains: return "contains";
+    case op::check_type: return "check_type";
     }
     return "?";
 }
@@ -347,6 +348,13 @@ instruction decode(const std::uint8_t* code, std::size_t size, std::size_t offse
     case op::call_value:
         in.argc = u16();
         break;
+    case op::check_type: {
+        in.data_len = u32();
+        need(at, in.data_len, size);
+        in.data = code + at;
+        at += in.data_len;
+        break;
+    }
     default:
         throw verify_error("unknown opcode", offset);
     }

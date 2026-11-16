@@ -13,7 +13,7 @@ namespace virex {
 namespace {
 
 const char magic[4] = {'v', 'x', 'c', '0'};
-constexpr std::uint8_t current_version = 5;
+constexpr std::uint8_t current_version = 6;
 
 void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
@@ -119,6 +119,14 @@ std::vector<std::uint8_t> encode_vxc(const vxc_module& mod) {
         put_u32(buf, static_cast<std::uint32_t>(s.fields.size()));
         for (const auto& field : s.fields) {
             put_bytes(buf, field);
+        }
+        // one descriptor per field, in the same order. an empty string keeps
+        // the field unconstrained, which is what an unannotated source
+        // declaration produces.
+        put_u32(buf, static_cast<std::uint32_t>(s.fields.size()));
+        for (std::size_t i = 0; i < s.fields.size(); ++i) {
+            put_bytes(buf, i < s.field_types.size() ? s.field_types[i]
+                                                    : std::string());
         }
         std::uint32_t methods = 0;
         for (std::uint16_t fn : s.method_index) {
@@ -238,6 +246,16 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
                 std::string field;
                 if (!r.str(field)) return false;
                 s.fields.push_back(std::move(field));
+            }
+            s.field_types.assign(field_count, std::string());
+            if (version >= 6) {
+                std::uint32_t type_count = 0;
+                if (!r.u32(type_count) || type_count != field_count) {
+                    return false;
+                }
+                for (std::uint32_t f = 0; f < type_count; ++f) {
+                    if (!r.str(s.field_types[f])) return false;
+                }
             }
             s.field_index.assign(member_count,
                                  std::numeric_limits<std::uint16_t>::max());

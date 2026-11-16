@@ -259,6 +259,10 @@ instruction_text parse_instruction(const std::string& text, std::size_t line) {
         strict(2);
         in.code = op::push_string;
         in.str = parse_string(w[1], line);
+    } else if (m == "check_type") {
+        strict(2);
+        in.code = op::check_type;
+        in.str = parse_string(w[1], line);
     } else if (m == "push_real") {
         strict(2);
         in.code = op::push_real;
@@ -461,6 +465,7 @@ std::uint32_t encoded_size(const instruction_text& in, std::size_t line) {
     case op::push_int: return 9;
     case op::push_real: return 9;
     case op::push_string:
+    case op::check_type:
         if (in.str.size() > std::numeric_limits<std::uint32_t>::max()) {
             throw asm_error("string too long", line);
         }
@@ -533,7 +538,8 @@ void encode_instruction(std::vector<std::uint8_t>& code,
     case op::push_real:
         put_u64(code, at + 1, in.num);
         break;
-    case op::push_string: {
+    case op::push_string:
+    case op::check_type: {
         put_u32(code, at + 1, static_cast<std::uint32_t>(in.str.size()));
         std::copy(in.str.begin(), in.str.end(), code.begin() + at + 5);
         break;
@@ -789,7 +795,36 @@ program assemble_impl(const std::string& source, const std::string& source_name,
                     add_member(field, line);
                 }
                 struct_ids[name] = static_cast<std::uint16_t>(structs.size());
+                info.field_types.assign(count, std::string());
                 structs.push_back(std::move(info));
+            } else if (w[0] == ".fieldtype") {
+                if (w.size() != 4) {
+                    throw asm_error(".fieldtype struct index descriptor", line);
+                }
+                std::string type = parse_string(w[1], line);
+                auto type_it = struct_ids.find(type);
+                if (type_it == struct_ids.end()) {
+                    throw asm_error("field type on unknown struct: " + type,
+                                    line);
+                }
+                std::uint32_t index = parse_u32(w[2], line);
+                struct_info& info = structs[type_it->second];
+                if (index >= info.fields.size()) {
+                    throw asm_error(".fieldtype index is out of range", line);
+                }
+                std::string descriptor = parse_string(w[3], line);
+                if (descriptor.empty()) {
+                    throw asm_error(".fieldtype needs a descriptor", line);
+                }
+                if (info.field_types.size() < info.fields.size()) {
+                    info.field_types.resize(info.fields.size());
+                }
+                info.field_types[index] = descriptor;
+            } else if (w[0] == ".member") {
+                if (w.size() != 2) {
+                    throw asm_error(".member takes one name", line);
+                }
+                add_member(parse_string(w[1], line), line);
             } else if (w[0] == ".method") {
                 if (w.size() != 4) {
                     throw asm_error(".method struct name function", line);

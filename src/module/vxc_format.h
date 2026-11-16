@@ -18,6 +18,7 @@ namespace virex {
 //   member_count(4) | [member_len(4) bytes]...           (version 4+)
 //   struct_count(4) | per struct:
 //       name_len(4) name | field_count(4) [field_len(4) bytes]...
+//       type_count(4) [type_len(4) descriptor]...        (version 6+)
 //       method_count(4) | [member_id(2) function_id(2)]...
 //   string_count(4) | [string_len(4) bytes]...
 //   name_len(4) | name bytes
@@ -26,7 +27,9 @@ namespace virex {
 // accepts them so old artifacts keep loading. version 2 added the function
 // table, version 3 added the source line table used by the debugger, version 4
 // added record types and their member name tables, version 5 put a file name
-// next to every line so a multi-module build can name the source it came from.
+// next to every line so a multi-module build can name the source it came from,
+// version 6 added one type descriptor per record field.
+
 struct vxc_function {
     std::string name;
     std::uint16_t arity = 0;
@@ -38,7 +41,7 @@ struct vxc_function {
 };
 
 struct vxc_module {
-    std::uint8_t version = 5;
+    std::uint8_t version = 6;
     std::vector<std::uint8_t> code;
     std::vector<vxc_function> functions;
     std::vector<std::string> files;

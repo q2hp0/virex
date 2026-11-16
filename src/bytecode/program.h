@@ -56,6 +56,9 @@ struct struct_info {
     std::vector<std::string> fields;
     std::vector<std::uint16_t> field_index;
     std::vector<std::uint16_t> method_index;
+    // encoded type descriptor per field, parallel to fields. an empty entry
+    // means the field was declared without a type and accepts any value.
+    std::vector<std::string> field_types;
 };
 
 struct program {

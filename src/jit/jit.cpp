@@ -440,6 +440,7 @@ bool build_block(const program& p, std::uint32_t start, std::uint32_t end,
         case op::new_cell:
         case op::load_cell:
         case op::store_cell:
+        case op::check_type:
             stop = true;
             break;
         }

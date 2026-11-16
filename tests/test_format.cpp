@@ -43,6 +43,7 @@ void test_format() {
     struct_info point;
     point.name = "Point";
     point.fields = {"x", "y"};
+    point.field_types = {"int", "record:Point"};
     point.field_index = {0, 1, 0xffff};
     point.method_index = {0xffff, 0xffff, 0};
     m.structs.push_back(point);
@@ -52,7 +53,7 @@ void test_format() {
 
     vxc_module back;
     require(decode_vxc(bytes.data(), bytes.size(), back), "decode in memory");
-    require_eq(back.version, 5, "version is 5");
+    require_eq(back.version, 6, "version is 6");
     require_str(back.name, "format_mod", "name round trip");
     require_eq(static_cast<std::int64_t>(back.code.size()), 5, "code size");
     require_eq(back.code[3], 0x40, "code byte");
@@ -80,6 +81,11 @@ void test_format() {
     require_eq(static_cast<std::int64_t>(back.structs[0].fields.size()), 2,
                "field count");
     require_str(back.structs[0].fields[1], "y", "field name");
+    require_eq(static_cast<std::int64_t>(back.structs[0].field_types.size()), 2,
+               "field type count");
+    require_str(back.structs[0].field_types[0], "int", "field type round trip");
+    require_str(back.structs[0].field_types[1], "record:Point",
+                "record field type round trip");
     require_eq(back.structs[0].field_index[1], 1, "field index rebuilt");
     require_eq(back.structs[0].method_index[2], 0, "method index rebuilt");
     require_eq(static_cast<std::int64_t>(back.strings.size()), 3, "string count");

@@ -124,6 +124,10 @@ enum class op : std::uint8_t {
     // map. lists compare elements, strings search a substring or byte, and
     // maps test keys.
     contains,
+    // validate the top of the stack against a declared type and leave the
+    // value in place. the operand is the text form produced by the compiler's
+    // type descriptor, and the operand layout matches push_string.
+    check_type,
 };
 
 struct instruction {

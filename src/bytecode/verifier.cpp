@@ -51,6 +51,8 @@ std::size_t pop_count(op code) {
     case op::new_cell:
     case op::load_cell:
         return 1;
+    case op::check_type:
+        return 1;
     case op::math_pow:
     case op::math_min:
     case op::math_max:
@@ -107,6 +109,7 @@ std::size_t push_count(op code) {
     case op::push_int:
     case op::push_null:
     case op::push_string:
+    case op::check_type:
     case op::load_local:
     case op::load_global:
     case op::dup:

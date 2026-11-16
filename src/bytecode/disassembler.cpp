@@ -124,6 +124,7 @@ void append_instruction(std::ostringstream& out, const program& p,
         out << " " << (raw_real ? hex_bits(in.imm) : real_text(real_value));
         break;
     case op::push_string:
+    case op::check_type:
         out << " \"" << escape_bytes(in.data, in.data_len) << "\"";
         break;
     case op::load_local:
@@ -221,7 +222,14 @@ std::string disassemble(const program& p, disasm_style style) {
         }
     }
 
-    if (!p.structs.empty()) {
+    // member ids are positional and the code section embeds them, so the whole
+    // table is printed first and later struct or method lines only fill slots
+    if (!p.members.empty()) {
+        out << "\n";
+        for (const auto& member : p.members) {
+            out << ".member " << quote_text(member) << "\n";
+        }
+    } else if (!p.structs.empty()) {
         out << "\n";
     }
     for (const auto& s : p.structs) {
@@ -230,6 +238,13 @@ std::string disassemble(const program& p, disasm_style style) {
             out << " " << quote_text(field);
         }
         out << "\n";
+        for (std::size_t i = 0; i < s.fields.size(); ++i) {
+            if (i >= s.field_types.size() || s.field_types[i].empty()) {
+                continue;
+            }
+            out << ".fieldtype " << quote_text(s.name) << " " << i << " "
+                << quote_text(s.field_types[i]) << "\n";
+        }
     }
     // methods are printed by walking member ids, so the output order follows
     // the table instead of insertion order
