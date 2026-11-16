@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -16,6 +17,21 @@
 namespace {
 
 namespace fs = std::filesystem;
+
+// redirects standard error for the duration of one script so the stderr
+// natives can be checked without disturbing the test runner output.
+struct cerr_capture {
+    std::ostringstream stream;
+    std::streambuf* saved;
+
+    cerr_capture() {
+        saved = std::cerr.rdbuf(stream.rdbuf());
+    }
+
+    ~cerr_capture() {
+        std::cerr.rdbuf(saved);
+    }
+};
 
 struct temp_dir {
     fs::path path;
@@ -121,6 +137,28 @@ void test_native_stdlib() {
     r = run_source(text_src);
     require_str(r.out, "d-c-b-a\n3\n-1\n", "split, join, sort, reverse, index_of");
     require_eq(r.result, 2, "index_of works on strings");
+
+    std::string raw_write_src =
+        "fn main() {\n"
+        "  write(\"a\");\n"
+        "  write(1);\n"
+        "  write(\"\\n\");\n"
+        "  write(2.5);\n"
+        "  return 0;\n"
+        "}";
+    r = run_source(raw_write_src);
+    require_str(r.out, "a1\n2.5", "write adds no separators or newline");
+
+    {
+        cerr_capture err;
+        r = run_source(
+            "fn main() {\n"
+            "  eprint(\"x\");\n"
+            "  eprintln(\"y\");\n"
+            "  return 0;\n"
+            "}");
+        require_str(err.stream.str(), "xy\n", "eprint and eprintln use stderr");
+    }
 
     std::string env_src =
         "fn main() {\n"

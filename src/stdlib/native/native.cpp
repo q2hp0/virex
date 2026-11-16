@@ -680,6 +680,37 @@ value n_deep_equal(native_context& ctx, const value* args, std::size_t) {
     return make_bool(deep_equal_values(ctx, args[0], args[1], seen, 0));
 }
 
+// plain writes keep the diagnostic and code generation paths out of temporary
+// files. print and println always terminate the line, which is awkward for a
+// compiler that wants to stream a large c++ unit.
+void write_raw(std::ostream& out, native_context& ctx, value v) {
+    object_header* obj = ctx.h.object_of(v);
+    if (obj != nullptr && obj->kind == obj_kind::string) {
+        out.write(string_data(obj), obj->length);
+    } else {
+        out << format_value(v, ctx.h, ctx.pc, 0);
+    }
+    out.flush();
+}
+
+value n_write(native_context& ctx, const value* args, std::size_t) {
+    std::ostream& out = ctx.out != nullptr ? *ctx.out : std::cout;
+    write_raw(out, ctx, args[0]);
+    return null_value;
+}
+
+value n_eprint(native_context& ctx, const value* args, std::size_t) {
+    write_raw(std::cerr, ctx, args[0]);
+    return null_value;
+}
+
+value n_eprintln(native_context& ctx, const value* args, std::size_t) {
+    write_raw(std::cerr, ctx, args[0]);
+    std::cerr << '\n';
+    std::cerr.flush();
+    return null_value;
+}
+
 const native_entry core_table[] = {
     {"read_file", 1, n_read_file},
     {"write_file", 2, n_write_file},
@@ -811,6 +842,10 @@ const std::vector<native_entry>& all_natives() {
                    task_native_table + task_native_count);
         out.insert(out.end(), channel_native_table,
                    channel_native_table + channel_native_count);
+        // host output helpers. appended last so existing native ids stay put.
+        out.push_back({"write", 1, n_write});
+        out.push_back({"eprint", 1, n_eprint});
+        out.push_back({"eprintln", 1, n_eprintln});
         return out;
     }();
     return all;
