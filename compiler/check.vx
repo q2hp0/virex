@@ -1,0 +1,1495 @@
+# name resolution and expression checking for the scalar go subset.
+#
+# the checker runs after parsing and before emission. it fills the typ slot on
+# every expression and rejects programs that the emitter cannot represent
+# honestly. diagnostics accumulate so one run reports more than the first
+# mistake.
+
+import "ast.vx";
+import "diag.vx";
+import "gtype.vx";
+import "text.vx";
+
+type Sym {
+    kind,
+    name,
+    typ,
+    decl,
+}
+
+type Checker {
+    file,
+    path,
+    errors,
+    scopes,
+    funcs,
+    imports,
+    result_types,
+    func_name,
+    loop_depth,
+    type_decls,
+    type_values,
+    resolving,
+}
+
+type CheckResult {
+    file,
+    errors,
+}
+
+fn chk_sym(kind, name, typ, decl) {
+    return Sym(kind, name, typ, decl);
+}
+
+fn chk_push(c) {
+    push(c.scopes, map());
+    return null;
+}
+
+fn chk_pop(c) {
+    if (len(c.scopes) > 0) {
+        remove(c.scopes, len(c.scopes) - 1);
+    }
+    return null;
+}
+
+fn chk_error(c, line, col, message) {
+    diag_add(c.errors, c.path, line, col, message);
+    return null;
+}
+
+fn chk_define(c, sym, line, col) {
+    if (sym.name == "_") {
+        return null;
+    }
+    let layer = c.scopes[len(c.scopes) - 1];
+    if (has(layer, sym.name)) {
+        chk_error(c, line, col, sym.name + " is already declared in this scope");
+        return null;
+    }
+    set(layer, sym.name, sym);
+    return null;
+}
+
+fn chk_defined_here(c, name) {
+    if (len(c.scopes) == 0) {
+        return false;
+    }
+    return has(c.scopes[len(c.scopes) - 1], name);
+}
+
+fn chk_lookup(c, name) {
+    var i = len(c.scopes) - 1;
+    while (i >= 0) {
+        let layer = c.scopes[i];
+        if (has(layer, name)) {
+            return get(layer, name);
+        }
+        i -= 1;
+    }
+    return null;
+}
+
+fn chk_import_base(path) {
+    var last = 0;
+    var i = 0;
+    while (i < len(path)) {
+        if (path[i] == 47) {
+            last = i + 1;
+        }
+        i += 1;
+    }
+    return slice(path, last, len(path));
+}
+
+fn chk_predeclare(c) {
+    let types = ["int", "int8", "int16", "int32", "int64", "uint",
+        "uint8", "uint16", "uint32", "uint64", "uintptr", "byte", "rune",
+        "float32", "float64", "string", "bool", "any", "error"];
+    var i = 0;
+    while (i < len(types)) {
+        let name = types[i];
+        chk_define(c, chk_sym("type", name, gt_basic(name), null), 1, 1);
+        i += 1;
+    }
+    let builtins = ["len", "cap", "append", "copy", "make", "new",
+        "panic", "recover", "print", "println", "delete", "close", "min",
+        "max", "clear", "complex", "real", "imag"];
+    i = 0;
+    while (i < len(builtins)) {
+        let name = builtins[i];
+        chk_define(c, chk_sym("builtin", name, gt_void(), null), 1, 1);
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_imports(c) {
+    let imports = c.file.imports;
+    var i = 0;
+    while (i < len(imports)) {
+        let imp = imports[i];
+        var name = imp.alias;
+        if (name == "") {
+            name = chk_import_base(imp.path);
+        }
+        if (name == ".") {
+            chk_error(c, imp.line, imp.col, "dot imports are not supported");
+        } else if (name == "_") {
+            chk_error(c, imp.line, imp.col, "blank imports are not supported");
+        } else if (has(c.imports, name)) {
+            chk_error(c, imp.line, imp.col, "package " + name + " is imported twice");
+        } else {
+            set(c.imports, name, imp.path);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_register_types(c) {
+    let decls = c.file.decls;
+    var i = 0;
+    while (i < len(decls)) {
+        let decl = decls[i];
+        if (decl.kind == "type") {
+            if (has(c.type_decls, decl.name)) {
+                chk_error(c, decl.line, decl.col,
+                    "type " + decl.name + " is already declared");
+            } else {
+                set(c.type_decls, decl.name, decl);
+                chk_define(c, chk_sym("type", decl.name,
+                    gt_named(decl.name), decl), decl.line, decl.col);
+            }
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_lookup_type(c, name, line, col) {
+    let sym = chk_lookup(c, name);
+    if (sym == null) {
+        chk_error(c, line, col, "undefined type: " + name);
+        return gt_basic("int");
+    }
+    if (sym.kind != "type") {
+        chk_error(c, line, col, name + " is not a type");
+        return gt_basic("int");
+    }
+    if (sym.typ.kind != "named" || sym.typ.name != name) {
+        return sym.typ;
+    }
+    if (!has(c.type_decls, name)) {
+        return sym.typ;
+    }
+    if (has(c.resolving, name)) {
+        chk_error(c, line, col, "invalid recursive type: " + name);
+        return gt_basic("int");
+    }
+    set(c.resolving, name, 1);
+    let decl = get(c.type_decls, name);
+    let resolved = chk_type(c, decl.typ);
+    del(c.resolving, name);
+    set(c.type_values, name, resolved);
+    sym.typ = resolved;
+    return resolved;
+}
+
+fn chk_type(c, node) {
+    if (node == null) {
+        return gt_basic("int");
+    }
+    if (node.kind == "named") {
+        return chk_lookup_type(c, node.name, node.line, node.col);
+    }
+    if (node.kind == "slice") {
+        return gt_slice(chk_type(c, node.elem));
+    }
+    if (node.kind == "array") {
+        chk_error(c, node.line, node.col, "array types are not supported yet");
+        return gt_slice(chk_type(c, node.elem));
+    }
+    if (node.kind == "pointer") {
+        chk_error(c, node.line, node.col, "pointer types are not supported yet");
+        return gt_pointer(chk_type(c, node.elem));
+    }
+    if (node.kind == "map") {
+        chk_error(c, node.line, node.col, "map types are not supported yet");
+        return gt_map(chk_type(c, node.key), chk_type(c, node.elem));
+    }
+    if (node.kind == "func") {
+        let params = [];
+        var i = 0;
+        while (i < len(node.params)) {
+            push(params, chk_type(c, node.params[i].typ));
+            i += 1;
+        }
+        let results = [];
+        i = 0;
+        while (i < len(node.results)) {
+            push(results, chk_type(c, node.results[i]));
+            i += 1;
+        }
+        return gt_func(params, results, node.variadic);
+    }
+    if (node.kind == "struct") {
+        chk_error(c, node.line, node.col, "struct types are not supported yet");
+        return gt_basic("int");
+    }
+    chk_error(c, node.line, node.col, "unsupported type form");
+    return gt_basic("int");
+}
+
+fn chk_func_signature(c, decl) {
+    let params = [];
+    var i = 0;
+    while (i < len(decl.params)) {
+        push(params, chk_type(c, decl.params[i].typ));
+        i += 1;
+    }
+    let results = [];
+    i = 0;
+    while (i < len(decl.results)) {
+        let t = chk_type(c, decl.results[i]);
+        push(results, t);
+        if (len(results) > 1) {
+            chk_error(c, decl.results[i].line, decl.results[i].col,
+                "multiple results are not supported yet");
+        }
+        i += 1;
+    }
+    return gt_func(params, results, 0);
+}
+
+fn chk_register_funcs(c) {
+    let decls = c.file.decls;
+    var i = 0;
+    while (i < len(decls)) {
+        let decl = decls[i];
+        if (decl.kind == "func") {
+            let sig = chk_func_signature(c, decl);
+            chk_define(c, chk_sym("func", decl.name, sig, decl),
+                decl.line, decl.col);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_int_literal(c, node) {
+    let raw = replace(node.text, "_", "");
+    if (len(raw) > 0 && raw[0] == 48) {
+        # prefixed or legacy octal. the scanner already validated the digits.
+        return null;
+    }
+    if (len(raw) > 19) {
+        chk_error(c, node.line, node.col, "integer constant overflows int");
+        return null;
+    }
+    if (len(raw) == 19) {
+        let max = "9223372036854775807";
+        var i = 0;
+        while (i < 19) {
+            if (raw[i] > max[i]) {
+                chk_error(c, node.line, node.col, "integer constant overflows int");
+                return null;
+            }
+            if (raw[i] < max[i]) {
+                return null;
+            }
+            i += 1;
+        }
+    }
+    return null;
+}
+
+fn chk_expr_ident(c, node) {    if (node.name == "_") {
+        chk_error(c, node.line, node.col, "cannot use _ as a value");
+        return gt_untyped("int");
+    }
+    let sym = chk_lookup(c, node.name);
+    if (sym == null) {
+        chk_error(c, node.line, node.col, "undefined: " + node.name);
+        return gt_untyped("int");
+    }
+    if (sym.kind == "type") {
+        chk_error(c, node.line, node.col,
+            "type " + node.name + " is not an expression");
+        return gt_untyped("int");
+    }
+    if (sym.kind == "func") {
+        chk_error(c, node.line, node.col,
+            "function " + node.name + " can only be called");
+        return gt_untyped("int");
+    }
+    if (sym.kind == "builtin") {
+        chk_error(c, node.line, node.col,
+            "builtin " + node.name + " can only be called");
+        return gt_untyped("int");
+    }
+    return sym.typ;
+}
+
+fn chk_require_bool(c, t, line, col, what) {
+    if (!gt_is_bool(t) && !(t.kind == "untyped" && t.name == "bool")) {
+        chk_error(c, line, col, what + " must be bool, not " + gt_display(t));
+    }
+    return null;
+}
+
+fn chk_unify(c, line, col, a, b) {
+    if (a.kind == "untyped" && b.kind == "untyped") {
+        if (a.name == "nil" || b.name == "nil") {
+            return a.name == "nil" ? b : a;
+        }
+        return gt_numeric_result(a, b);
+    }
+    if (a.kind == "untyped") {
+        if (!gt_assignable(b, a)) {
+            chk_error(c, line, col, "cannot use " + gt_display(a)
+                + " as " + gt_display(b));
+        }
+        return b;
+    }
+    if (b.kind == "untyped") {
+        if (!gt_assignable(a, b)) {
+            chk_error(c, line, col, "cannot use " + gt_display(b)
+                + " as " + gt_display(a));
+        }
+        return a;
+    }
+    if (!gt_same(a, b)) {
+        chk_error(c, line, col, "mismatched types " + gt_display(a)
+            + " and " + gt_display(b));
+    }
+    return a;
+}
+
+fn chk_is_stringish(t) {
+    return gt_is_string(t) || (t.kind == "untyped" && t.name == "string");
+}
+
+fn chk_is_boolish(t) {
+    return gt_is_bool(t) || (t.kind == "untyped" && t.name == "bool");
+}
+
+fn chk_is_intish(t) {
+    return gt_is_integer(t) || (t.kind == "untyped"
+        && (t.name == "int" || t.name == "rune"));
+}
+
+fn chk_is_numericish(t) {
+    return gt_is_numeric(t) || (t.kind == "untyped"
+        && (t.name == "int" || t.name == "rune" || t.name == "float"));
+}
+
+fn chk_binary_op(c, op, lt, rt, line, col) {
+    if (op == "==" || op == "!=" || op == "<" || op == "<="
+        || op == ">" || op == ">=") {
+        if ((lt.kind == "untyped" && lt.name == "nil")
+            || (rt.kind == "untyped" && rt.name == "nil")) {
+            let other = lt.kind == "untyped" && lt.name == "nil" ? rt : lt;
+            if (!gt_is_nilable(other)) {
+                chk_error(c, line, col,
+                    "cannot compare " + gt_display(other) + " with nil");
+            }
+            return gt_basic("bool");
+        }
+        if (chk_is_stringish(lt) && chk_is_stringish(rt)) {
+            return gt_basic("bool");
+        }
+        if (chk_is_boolish(lt) && chk_is_boolish(rt)) {
+            if (op != "==" && op != "!=") {
+                chk_error(c, line, col,
+                    "bool values only support == and !=");
+            }
+            return gt_basic("bool");
+        }
+        if (chk_is_numericish(lt) && chk_is_numericish(rt)) {
+            chk_unify(c, line, col, lt, rt);
+            return gt_basic("bool");
+        }
+        chk_error(c, line, col, "cannot compare " + gt_display(lt)
+            + " and " + gt_display(rt));
+        return gt_basic("bool");
+    }
+
+    if (op == "&&" || op == "||") {
+        chk_require_bool(c, lt, line, col, "left operand");
+        chk_require_bool(c, rt, line, col, "right operand");
+        return gt_basic("bool");
+    }
+
+    if (op == "+" && chk_is_stringish(lt) && chk_is_stringish(rt)) {
+        if (lt.kind == "untyped" && rt.kind == "untyped") {
+            return gt_untyped("string");
+        }
+        return gt_basic("string");
+    }
+
+    if (op == "%" || op == "&" || op == "|" || op == "^" || op == "&^"
+        || op == "<<" || op == ">>") {
+        if (!chk_is_intish(lt) || !chk_is_intish(rt)) {
+            chk_error(c, line, col,
+                "operator " + op + " needs integer operands");
+            return gt_basic("int");
+        }
+        if (op == "<<" || op == ">>") {
+            if (lt.kind == "untyped") {
+                return gt_untyped("int");
+            }
+            return lt;
+        }
+        return chk_unify(c, line, col, lt, rt);
+    }
+
+    if (op == "+" || op == "-" || op == "*" || op == "/") {
+        if (!chk_is_numericish(lt) || !chk_is_numericish(rt)) {
+            chk_error(c, line, col,
+                "operator " + op + " needs numeric operands");
+            return gt_untyped("int");
+        }
+        return chk_unify(c, line, col, lt, rt);
+    }
+
+    chk_error(c, line, col, "unknown operator " + op);
+    return gt_untyped("int");
+}
+
+# folds the integer constant expressions that matter for diagnostics. the
+# result is [known, value]; anything involving a name or an unrepresentable
+# literal is unknown, so callers never guess.
+fn chk_const_int(node) {
+    if (node == null) {
+        return [0, 0];
+    }
+    if (node.kind == "intlit") {
+        let parsed = text_parse_int(node.text);
+        if (parsed[0] == 1) {
+            return [1, parsed[1]];
+        }
+        return [0, 0];
+    }
+    if (node.kind == "paren") {
+        return chk_const_int(node.expr);
+    }
+    if (node.kind == "unary") {
+        let inner = chk_const_int(node.expr);
+        if (inner[0] == 0) {
+            return [0, 0];
+        }
+        if (node.op == "-") {
+            return [1, 0 - inner[1]];
+        }
+        if (node.op == "+") {
+            return inner;
+        }
+        return [0, 0];
+    }
+    if (node.kind == "binary") {
+        let a = chk_const_int(node.left);
+        let b = chk_const_int(node.right);
+        if (a[0] == 0 || b[0] == 0) {
+            return [0, 0];
+        }
+        if (node.op == "+") {
+            return [1, a[1] + b[1]];
+        }
+        if (node.op == "-") {
+            return [1, a[1] - b[1]];
+        }
+        if (node.op == "*") {
+            return [1, a[1] * b[1]];
+        }
+        if (node.op == "/" && b[1] != 0) {
+            return [1, a[1] / b[1]];
+        }
+        if (node.op == "%" && b[1] != 0) {
+            return [1, a[1] % b[1]];
+        }
+        return [0, 0];
+    }
+    return [0, 0];
+}
+
+fn chk_binary(c, node) {
+    let lt = chk_expr(c, node.left);
+    let rt = chk_expr(c, node.right);
+    if ((node.op == "/" || node.op == "%") && chk_is_intish(lt)
+        && chk_is_intish(rt)) {
+        let divisor = chk_const_int(node.right);
+        if (divisor[0] == 1 && divisor[1] == 0) {
+            chk_error(c, node.right.line, node.right.col,
+                "integer division by zero");
+        }
+    }
+    return chk_binary_op(c, node.op, lt, rt, node.line, node.col);
+}
+
+fn chk_unary(c, node) {
+    let t = chk_expr(c, node.expr);
+    let op = node.op;
+    if (op == "+" || op == "-") {
+        if (!(gt_is_numeric(t) || t.kind == "untyped")) {
+            chk_error(c, node.line, node.col,
+                "operator " + op + " needs a numeric operand");
+            return gt_untyped("int");
+        }
+        return t;
+    }
+    if (op == "^") {
+        if (!chk_is_intish(t)) {
+            chk_error(c, node.line, node.col,
+                "operator ^ needs an integer operand");
+            return gt_untyped("int");
+        }
+        return t;
+    }
+    if (op == "!") {
+        chk_require_bool(c, t, node.line, node.col, "operand of !");
+        return gt_basic("bool");
+    }
+    if (op == "*" || op == "&" || op == "<-") {
+        chk_error(c, node.line, node.col,
+            "operator " + op + " is not supported yet");
+        return gt_basic("int");
+    }
+    return t;
+}
+
+fn chk_package_name(c, sel) {
+    if (sel.expr.kind != "ident") {
+        return "";
+    }
+    let name = sel.expr.name;
+    if (!has(c.imports, name)) {
+        return "";
+    }
+    return get(c.imports, name);
+}
+
+fn chk_package_constant(c, sel) {
+    let path = chk_package_name(c, sel);
+    if (path == "math" && (sel.name == "Pi" || sel.name == "E")) {
+        return gt_untyped("float");
+    }
+    chk_error(c, sel.line, sel.col,
+        "unsupported package value " + sel.name);
+    return gt_untyped("int");
+}
+
+fn chk_any_args(c, args) {
+    var i = 0;
+    while (i < len(args)) {
+        chk_expr(c, args[i]);
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_first_string_arg(c, args, line, col, what) {
+    if (len(args) < 1) {
+        chk_error(c, line, col, what + " needs a format string");
+        return null;
+    }
+    let t = chk_expr(c, args[0]);
+    if (!chk_is_stringish(t)) {
+        chk_error(c, args[0].line, args[0].col,
+            what + " format must be a string");
+    }
+    return null;
+}
+
+fn chk_fixed_call(c, args, params, line, col, what) {
+    if (len(args) != len(params)) {
+        chk_error(c, line, col, what + " expects " + str(len(params))
+            + " arguments, got " + str(len(args)));
+        return null;
+    }
+    var i = 0;
+    while (i < len(args)) {
+        let t = chk_expr(c, args[i]);
+        if (!gt_assignable(params[i], t)) {
+            chk_error(c, args[i].line, args[i].col, "argument " + str(i + 1)
+                + " of " + what + " is " + gt_display(t) + ", want "
+                + gt_display(params[i]));
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_package_call(c, sel, args, line, col) {
+    let path = chk_package_name(c, sel);
+    let name = sel.name;
+    if (path == "") {
+        chk_error(c, line, col, "undefined package " + sel.expr.name);
+        return gt_untyped("int");
+    }
+    if (path == "fmt") {
+        if (name == "Println" || name == "Print") {
+            chk_any_args(c, args);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Printf") {
+            chk_first_string_arg(c, args, line, col, "fmt.Printf");
+            chk_any_args(c, slice(args, 1, len(args)));
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Sprint" || name == "Sprintln") {
+            chk_any_args(c, args);
+            return gt_basic("string");
+        }
+        if (name == "Sprintf") {
+            chk_first_string_arg(c, args, line, col, "fmt.Sprintf");
+            chk_any_args(c, slice(args, 1, len(args)));
+            return gt_basic("string");
+        }
+        chk_error(c, line, col, "fmt." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "strconv") {
+        if (name == "Itoa") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col, "strconv.Itoa");
+            return gt_basic("string");
+        }
+        if (name == "Atoi") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col, "strconv.Atoi");
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Quote") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col, "strconv.Quote");
+            return gt_basic("string");
+        }
+        chk_error(c, line, col, "strconv." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "math") {
+        if (name == "Sqrt" || name == "Abs" || name == "Floor"
+            || name == "Ceil" || name == "Trunc" || name == "Log"
+            || name == "Exp" || name == "Sin" || name == "Cos") {
+            chk_fixed_call(c, args, [gt_basic("float64")], line, col,
+                "math." + name);
+            return gt_basic("float64");
+        }
+        if (name == "Pow" || name == "Mod" || name == "Hypot"
+            || name == "Min" || name == "Max") {
+            chk_fixed_call(c, args, [gt_basic("float64"), gt_basic("float64")],
+                line, col, "math." + name);
+            return gt_basic("float64");
+        }
+        if (name == "Inf" || name == "NaN") {
+            chk_error(c, line, col, "math." + name + " is not supported yet");
+            return gt_basic("float64");
+        }
+        chk_error(c, line, col, "math." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "os") {
+        if (name == "Exit") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col, "os.Exit");
+            return gt_void();
+        }
+        if (name == "Getenv") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col, "os.Getenv");
+            return gt_basic("string");
+        }
+        chk_error(c, line, col, "os." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    chk_error(c, line, col, "package " + path + " is not supported yet");
+    return gt_untyped("int");
+}
+
+fn chk_type_conversion(c, name, args, line, col) {
+    let target = chk_lookup_type(c, name, line, col);
+    if (len(args) != 1) {
+        chk_error(c, line, col, "conversion to " + name + " needs one argument");
+        return target;
+    }
+    let t = chk_expr(c, args[0]);
+    if (gt_is_numeric(target)) {
+        if (!(gt_is_numeric(t) || t.kind == "untyped")) {
+            chk_error(c, args[0].line, args[0].col,
+                "cannot convert " + gt_display(t) + " to " + name);
+        }
+        return target;
+    }
+    if (gt_is_string(target)) {
+        if (chk_is_stringish(t)) {
+            return target;
+        }
+        if (chk_is_intish(t)) {
+            return target;
+        }
+        chk_error(c, args[0].line, args[0].col,
+            "cannot convert " + gt_display(t) + " to string");
+        return target;
+    }
+    if (gt_is_bool(target)) {
+        if (!chk_is_boolish(t)) {
+            chk_error(c, args[0].line, args[0].col,
+                "cannot convert " + gt_display(t) + " to bool");
+        }
+        return target;
+    }
+    chk_error(c, line, col, "conversion to " + name + " is not supported yet");
+    return target;
+}
+
+fn chk_builtin_call(c, name, args, line, col) {
+    if (name == "len") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "len expects one argument");
+            return gt_basic("int");
+        }
+        let t = chk_expr(c, args[0]);
+        if (!chk_is_stringish(t) && t.kind != "slice" && t.kind != "array"
+            && t.kind != "map") {
+            chk_error(c, args[0].line, args[0].col,
+                "len does not accept " + gt_display(t));
+        }
+        return gt_basic("int");
+    }
+    if (name == "cap") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "cap expects one argument");
+            return gt_basic("int");
+        }
+        let t = chk_expr(c, args[0]);
+        if (t.kind != "slice" && t.kind != "array") {
+            chk_error(c, args[0].line, args[0].col,
+                "cap does not accept " + gt_display(t));
+        }
+        return gt_basic("int");
+    }
+    if (name == "panic") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "panic expects one argument");
+        }
+        chk_any_args(c, args);
+        return gt_void();
+    }
+    if (name == "print" || name == "println") {
+        chk_any_args(c, args);
+        return gt_void();
+    }
+    if (name == "min" || name == "max") {
+        if (len(args) < 1) {
+            chk_error(c, line, col, name + " needs at least one argument");
+            return gt_untyped("int");
+        }
+        var result = chk_expr(c, args[0]);
+        var i = 1;
+        while (i < len(args)) {
+            let t = chk_expr(c, args[i]);
+            result = chk_unify(c, line, col, result, t);
+            i += 1;
+        }
+        return result;
+    }
+    chk_error(c, line, col, "builtin " + name + " is not supported yet");
+    return gt_untyped("int");
+}
+
+fn chk_call(c, node) {
+    let fun = node.fun;
+    if (fun.kind == "selector") {
+        return chk_package_call(c, fun, node.args, node.line, node.col);
+    }
+    if (fun.kind != "ident") {
+        chk_error(c, node.line, node.col,
+            "only named functions and conversions can be called");
+        return gt_untyped("int");
+    }
+    let name = fun.name;
+    let sym = chk_lookup(c, name);
+    if (sym != null && sym.kind == "type") {
+        return chk_type_conversion(c, name, node.args, node.line, node.col);
+    }
+    if (sym != null && sym.kind == "builtin") {
+        return chk_builtin_call(c, name, node.args, node.line, node.col);
+    }
+    if (sym == null) {
+        chk_error(c, node.line, node.col, "undefined function: " + name);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (sym.kind != "func") {
+        chk_error(c, node.line, node.col, name + " is not a function");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    let sig = sym.typ;
+    if (node.ellipsis == 1) {
+        chk_error(c, node.line, node.col, "variadic calls are not supported yet");
+    }
+    if (len(node.args) != len(sig.params)) {
+        chk_error(c, node.line, node.col, name + " expects "
+            + str(len(sig.params)) + " arguments, got " + str(len(node.args)));
+    }
+    var i = 0;
+    while (i < len(node.args)) {
+        let t = chk_expr(c, node.args[i]);
+        if (gt_is_tuple(t)) {
+            chk_error(c, node.args[i].line, node.args[i].col,
+                "multiple-result expression cannot be used as an argument");
+        } else if (i < len(sig.params) && !gt_assignable(sig.params[i], t)) {
+            chk_error(c, node.args[i].line, node.args[i].col, "argument "
+                + str(i + 1) + " of " + name + " is " + gt_display(t)
+                + ", want " + gt_display(sig.params[i]));
+        }
+        i += 1;
+    }
+    if (len(sig.results) == 0) {
+        return gt_void();
+    }
+    if (len(sig.results) == 1) {
+        return sig.results[0];
+    }
+    return gt_tuple(sig.results);
+}
+
+fn chk_expr(c, node) {
+    if (node == null) {
+        return gt_untyped("int");
+    }
+    if (node.kind == "ident") {
+        let t = chk_expr_ident(c, node);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "intlit") {
+        chk_int_literal(c, node);
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    if (node.kind == "floatlit") {
+        node.typ = gt_untyped("float");
+        return node.typ;
+    }
+    if (node.kind == "stringlit") {
+        node.typ = gt_untyped("string");
+        return node.typ;
+    }
+    if (node.kind == "charlit") {
+        node.typ = gt_untyped("rune");
+        return node.typ;
+    }
+    if (node.kind == "boollit") {
+        node.typ = gt_untyped("bool");
+        return node.typ;
+    }
+    if (node.kind == "nillit") {
+        node.typ = gt_untyped("nil");
+        return node.typ;
+    }
+    if (node.kind == "paren") {
+        let t = chk_expr(c, node.expr);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "unary") {
+        let t = chk_unary(c, node);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "binary") {
+        let t = chk_binary(c, node);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "call") {
+        let t = chk_call(c, node);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "selector") {
+        let t = chk_package_constant(c, node);
+        node.typ = t;
+        return t;
+    }
+    if (node.kind == "index") {
+        let base = chk_expr(c, node.expr);
+        let idx = chk_expr(c, node.index);
+        if (!chk_is_intish(idx)) {
+            chk_error(c, node.index.line, node.index.col,
+                "index must be an integer");
+        }
+        if (chk_is_stringish(base)) {
+            node.typ = gt_basic("byte");
+            return node.typ;
+        }
+        if (base.kind == "array" || base.kind == "slice") {
+            node.typ = base.elem;
+            return node.typ;
+        }
+        chk_error(c, node.line, node.col,
+            "cannot index " + gt_display(base));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    if (node.kind == "composite") {
+        chk_error(c, node.line, node.col,
+            "composite literals are not supported yet");
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    if (node.kind == "sliceexpr") {
+        chk_error(c, node.line, node.col,
+            "slice expressions are not supported yet");
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    chk_error(c, node.line, node.col, "unsupported expression");
+    node.typ = gt_untyped("int");
+    return node.typ;
+}
+
+fn chk_lvalue(c, node) {
+    if (node.kind == "paren") {
+        return chk_lvalue(c, node.expr);
+    }
+    if (node.kind == "ident") {
+        if (node.name == "_") {
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        let sym = chk_lookup(c, node.name);
+        if (sym == null) {
+            chk_error(c, node.line, node.col, "undefined: " + node.name);
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        if (sym.kind != "var" && sym.kind != "const") {
+            chk_error(c, node.line, node.col,
+                "cannot assign to " + node.name);
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        if (sym.kind == "const") {
+            chk_error(c, node.line, node.col,
+                "cannot assign to constant " + node.name);
+        }
+        node.typ = sym.typ;
+        return node.typ;
+    }
+    if (node.kind == "index") {
+        let base = chk_expr(c, node.expr);
+        let idx = chk_expr(c, node.index);
+        if (!chk_is_intish(idx)) {
+            chk_error(c, node.index.line, node.index.col,
+                "index must be an integer");
+        }
+        if (chk_is_stringish(base)) {
+            chk_error(c, node.line, node.col,
+                "cannot assign to a string index");
+            node.typ = gt_basic("byte");
+            return node.typ;
+        }
+        if (base.kind == "array" || base.kind == "slice") {
+            node.typ = base.elem;
+            return node.typ;
+        }
+        chk_error(c, node.line, node.col,
+            "cannot index " + gt_display(base));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    chk_error(c, node.line, node.col, "expression is not assignable");
+    node.typ = gt_untyped("int");
+    return node.typ;
+}
+
+fn chk_short_decl(c, node) {
+    let rhs_types = [];
+    var i = 0;
+    while (i < len(node.rhs)) {
+        push(rhs_types, chk_expr(c, node.rhs[i]));
+        i += 1;
+    }
+    i = 0;
+    while (i < len(rhs_types)) {
+        if (gt_is_tuple(rhs_types[i])) {
+            chk_error(c, node.line, node.col,
+                "multiple-result assignment is not supported yet");
+            return null;
+        }
+        i += 1;
+    }
+    if (len(node.rhs) != len(node.lhs)) {
+        chk_error(c, node.line, node.col,
+            "assignment count mismatch: " + str(len(node.lhs)) + " and "
+            + str(len(node.rhs)));
+        return null;
+    }
+    var new_count = 0;
+    i = 0;
+    while (i < len(node.lhs)) {
+        let lhs = node.lhs[i];
+        if (lhs.kind != "ident") {
+            chk_error(c, lhs.line, lhs.col,
+                "left side of := must be an identifier");
+            i += 1;
+            continue;
+        }
+        let rt = rhs_types[i];
+        if (lhs.name == "_") {
+            lhs.typ = gt_default(rt);
+            i += 1;
+            continue;
+        }
+        if (chk_defined_here(c, lhs.name)) {
+            let sym = chk_lookup(c, lhs.name);
+            if (sym.kind != "var") {
+                chk_error(c, lhs.line, lhs.col,
+                    "cannot assign to " + lhs.name);
+            } else if (!gt_assignable(sym.typ, rt)) {
+                chk_error(c, lhs.line, lhs.col, "cannot use "
+                    + gt_display(rt) + " as " + gt_display(sym.typ));
+            }
+            lhs.typ = sym.typ;
+        } else {
+            let t = gt_default(rt);
+            chk_define(c, chk_sym("var", lhs.name, t, null),
+                lhs.line, lhs.col);
+            lhs.typ = t;
+            new_count += 1;
+        }
+        i += 1;
+    }
+    if (new_count == 0) {
+        chk_error(c, node.line, node.col,
+            "no new variables on left side of :=");
+    }
+    return null;
+}
+
+fn chk_assign(c, node) {
+    if (node.op == ":=") {
+        return chk_short_decl(c, node);
+    }
+    let rhs_types = [];
+    var i = 0;
+    while (i < len(node.rhs)) {
+        push(rhs_types, chk_expr(c, node.rhs[i]));
+        i += 1;
+    }
+    i = 0;
+    while (i < len(rhs_types)) {
+        if (gt_is_tuple(rhs_types[i])) {
+            chk_error(c, node.line, node.col,
+                "multiple-result assignment is not supported yet");
+            return null;
+        }
+        i += 1;
+    }
+    if (len(node.lhs) != len(node.rhs)) {
+        chk_error(c, node.line, node.col,
+            "assignment count mismatch: " + str(len(node.lhs)) + " and "
+            + str(len(node.rhs)));
+        return null;
+    }
+    if (node.op != "=" && len(node.lhs) != 1) {
+        chk_error(c, node.line, node.col,
+            "compound assignment needs one left side");
+        return null;
+    }
+    i = 0;
+    while (i < len(node.lhs)) {
+        let lhs = node.lhs[i];
+        let rt = rhs_types[i];
+        if (lhs.kind == "ident" && lhs.name == "_") {
+            lhs.typ = gt_default(rt);
+            i += 1;
+            continue;
+        }
+        let lt = chk_lvalue(c, lhs);
+        if (node.op == "=") {
+            if (!gt_assignable(lt, rt)) {
+                chk_error(c, lhs.line, lhs.col, "cannot use " + gt_display(rt)
+                    + " as " + gt_display(lt));
+            }
+        } else {
+            # the left side keeps its declared type, so a compound assignment
+            # is only valid when the operation's result fits it again.
+            let op = slice(node.op, 0, len(node.op) - 1);
+            let result = chk_binary_op(c, op, lt, rt, node.line, node.col);
+            if (!gt_assignable(lt, result)) {
+                chk_error(c, lhs.line, lhs.col, "cannot use "
+                    + gt_display(result) + " as " + gt_display(lt));
+            }
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_incdec(c, node) {
+    let t = chk_lvalue(c, node.expr);
+    if (!gt_is_numeric(t) && !(t.kind == "untyped")) {
+        chk_error(c, node.line, node.col,
+            "increment needs a numeric variable");
+    }
+    return null;
+}
+
+fn chk_decl_local(c, decl) {
+    if (decl.kind == "type") {
+        let t = chk_type(c, decl.typ);
+        chk_define(c, chk_sym("type", decl.name, t, decl),
+            decl.line, decl.col);
+        return null;
+    }
+    if (decl.kind != "var" && decl.kind != "const") {
+        chk_error(c, decl.line, decl.col, "unsupported declaration");
+        return null;
+    }
+    let names = decl.names;
+    var declared = null;
+    if (decl.typ != null) {
+        declared = chk_type(c, decl.typ);
+    }
+    let value_types = [];
+    var i = 0;
+    while (i < len(decl.values)) {
+        push(value_types, chk_expr(c, decl.values[i]));
+        i += 1;
+    }
+    i = 0;
+    while (i < len(value_types)) {
+        if (gt_is_tuple(value_types[i])) {
+            chk_error(c, decl.line, decl.col,
+                "multiple-result declaration is not supported yet");
+            return null;
+        }
+        i += 1;
+    }
+    if (declared != null) {
+        if (len(decl.values) > 0 && len(decl.values) != len(names)) {
+            chk_error(c, decl.line, decl.col,
+                "declaration count mismatch");
+        }
+        i = 0;
+        while (i < len(names)) {
+            if (i < len(value_types) && !gt_assignable(declared, value_types[i])) {
+                chk_error(c, decl.values[i].line, decl.values[i].col,
+                    "cannot use " + gt_display(value_types[i]) + " as "
+                    + gt_display(declared));
+            }
+            let kind = decl.kind == "const" ? "const" : "var";
+            chk_define(c, chk_sym(kind, names[i], declared, decl),
+                decl.line, decl.col);
+            i += 1;
+        }
+        return null;
+    }
+    if (len(decl.values) == 0) {
+        chk_error(c, decl.line, decl.col,
+            "declaration needs a type or an initializer");
+        i = 0;
+        while (i < len(names)) {
+            let kind = decl.kind == "const" ? "const" : "var";
+            chk_define(c, chk_sym(kind, names[i], gt_basic("int"), decl),
+                decl.line, decl.col);
+            i += 1;
+        }
+        return null;
+    }
+    if (len(decl.values) != len(names)) {
+        chk_error(c, decl.line, decl.col,
+            "declaration count mismatch: " + str(len(names)) + " names and "
+            + str(len(decl.values)) + " values");
+        return null;
+    }
+    i = 0;
+    while (i < len(names)) {
+        var t = value_types[i];
+        if (decl.kind != "const") {
+            t = gt_default(t);
+        }
+        let kind = decl.kind == "const" ? "const" : "var";
+        chk_define(c, chk_sym(kind, names[i], t, decl), decl.line, decl.col);
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_block(c, block) {
+    chk_push(c);
+    var i = 0;
+    while (i < len(block.stmts)) {
+        chk_stmt(c, block.stmts[i]);
+        i += 1;
+    }
+    chk_pop(c);
+    return null;
+}
+
+fn chk_terminates(stmt) {
+    if (stmt == null) {
+        return false;
+    }
+    if (stmt.kind == "return") {
+        return true;
+    }
+    if (stmt.kind == "block") {
+        if (len(stmt.stmts) == 0) {
+            return false;
+        }
+        return chk_terminates(stmt.stmts[len(stmt.stmts) - 1]);
+    }
+    if (stmt.kind == "if") {
+        return stmt.els != null && chk_terminates(stmt.then)
+            && chk_terminates(stmt.els);
+    }
+    if (stmt.kind == "for") {
+        return stmt.cond == null;
+    }
+    if (stmt.kind == "exprstmt" && stmt.expr.kind == "call"
+        && stmt.expr.fun.kind == "ident" && stmt.expr.fun.name == "panic") {
+        return true;
+    }
+    return false;
+}
+
+fn chk_stmt(c, stmt) {
+    if (stmt.kind == "empty") {
+        return null;
+    }
+    if (stmt.kind == "block") {
+        return chk_block(c, stmt);
+    }
+    if (stmt.kind == "exprstmt") {
+        let t = chk_expr(c, stmt.expr);
+        if (stmt.expr.kind != "call" && stmt.expr.kind != "paren") {
+            chk_error(c, stmt.line, stmt.col,
+                "expression is not a statement");
+        }
+        return null;
+    }
+    if (stmt.kind == "assign") {
+        return chk_assign(c, stmt);
+    }
+    if (stmt.kind == "incdec") {
+        return chk_incdec(c, stmt);
+    }
+    if (stmt.kind == "declstmt") {
+        var i = 0;
+        while (i < len(stmt.decls)) {
+            chk_decl_local(c, stmt.decls[i]);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "if") {
+        chk_push(c);
+        if (stmt.init != null) {
+            chk_stmt(c, stmt.init);
+        }
+        let t = chk_expr(c, stmt.cond);
+        chk_require_bool(c, t, stmt.cond.line, stmt.cond.col,
+            "if condition");
+        chk_block(c, stmt.then);
+        if (stmt.els != null) {
+            if (stmt.els.kind == "if") {
+                chk_stmt(c, stmt.els);
+            } else {
+                chk_block(c, stmt.els);
+            }
+        }
+        chk_pop(c);
+        return null;
+    }
+    if (stmt.kind == "for") {
+        chk_push(c);
+        c.loop_depth += 1;
+        if (stmt.init != null) {
+            chk_stmt(c, stmt.init);
+        }
+        if (stmt.cond != null) {
+            let t = chk_expr(c, stmt.cond);
+            chk_require_bool(c, t, stmt.cond.line, stmt.cond.col,
+                "for condition");
+        }
+        if (stmt.post != null) {
+            chk_stmt(c, stmt.post);
+        }
+        chk_block(c, stmt.body);
+        c.loop_depth -= 1;
+        chk_pop(c);
+        return null;
+    }
+    if (stmt.kind == "return") {
+        if (len(c.result_types) == 0) {
+            if (len(stmt.results) > 0) {
+                chk_error(c, stmt.line, stmt.col,
+                    "function has no results");
+            }
+            return null;
+        }
+        if (len(c.result_types) > 1) {
+            chk_error(c, stmt.line, stmt.col,
+                "multiple results are not supported yet");
+            return null;
+        }
+        if (len(stmt.results) == 0) {
+            chk_error(c, stmt.line, stmt.col,
+                "return needs a value");
+            return null;
+        }
+        if (len(stmt.results) > 1) {
+            chk_error(c, stmt.line, stmt.col,
+                "return count does not match function results");
+            return null;
+        }
+        let t = chk_expr(c, stmt.results[0]);
+        if (gt_is_tuple(t)) {
+            chk_error(c, stmt.results[0].line, stmt.results[0].col,
+                "multiple-result expression cannot be returned here");
+        } else if (!gt_assignable(c.result_types[0], t)) {
+            chk_error(c, stmt.results[0].line, stmt.results[0].col,
+                "cannot use " + gt_display(t) + " as "
+                + gt_display(c.result_types[0]));
+        }
+        return null;
+    }
+    if (stmt.kind == "break" || stmt.kind == "continue") {
+        if (c.loop_depth == 0) {
+            chk_error(c, stmt.line, stmt.col,
+                stmt.kind + " is not inside a loop");
+        }
+        if (stmt.label != "") {
+            chk_error(c, stmt.line, stmt.col,
+                "labeled " + stmt.kind + " is not supported yet");
+        }
+        return null;
+    }
+    if (stmt.kind == "fallthrough" || stmt.kind == "goto") {
+        chk_error(c, stmt.line, stmt.col,
+            stmt.kind + " is not supported yet");
+        return null;
+    }
+    chk_error(c, stmt.line, stmt.col, "unsupported statement");
+    return null;
+}
+
+fn chk_globals(c) {
+    let decls = c.file.decls;
+    var i = 0;
+    while (i < len(decls)) {
+        let decl = decls[i];
+        if (decl.kind == "var" || decl.kind == "const") {
+            chk_decl_local(c, decl);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_body(c, decl) {
+    let sig = chk_func_signature(c, decl);
+    chk_push(c);
+    var i = 0;
+    while (i < len(decl.params)) {
+        let p = decl.params[i];
+        if (p.name != "" && p.name != "_") {
+            chk_define(c, chk_sym("var", p.name, sig.params[i], decl),
+                p.line, p.col);
+        }
+        i += 1;
+    }
+    let old_results = c.result_types;
+    let old_name = c.func_name;
+    let old_depth = c.loop_depth;
+    c.result_types = sig.results;
+    c.func_name = decl.name;
+    c.loop_depth = 0;
+    i = 0;
+    while (i < len(decl.body.stmts)) {
+        chk_stmt(c, decl.body.stmts[i]);
+        i += 1;
+    }
+    if (len(sig.results) > 0) {
+        let last = null;
+        if (len(decl.body.stmts) > 0) {
+            last = decl.body.stmts[len(decl.body.stmts) - 1];
+        }
+        if (!chk_terminates(last)) {
+            chk_error(c, decl.line, decl.col,
+                "missing return at end of " + decl.name);
+        }
+    }
+    c.result_types = old_results;
+    c.func_name = old_name;
+    c.loop_depth = old_depth;
+    chk_pop(c);
+    return null;
+}
+
+fn chk_bodies(c) {
+    let decls = c.file.decls;
+    var i = 0;
+    while (i < len(decls)) {
+        let decl = decls[i];
+        if (decl.kind == "func" && decl.body != null) {
+            chk_body(c, decl);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+# program level rules that do not depend on name resolution. they run first so
+# a broken entry point is reported even when the body also has mistakes.
+fn chk_program_shape(c) {
+    if (c.file.package_name != "main") {
+        chk_error(c, 1, 1, "package main is required");
+    }
+    var seen_main = 0;
+    var i = 0;
+    while (i < len(c.file.decls)) {
+        let decl = c.file.decls[i];
+        if (decl.kind == "func") {
+            if (decl.name == "init") {
+                chk_error(c, decl.line, decl.col,
+                    "func init is not supported yet");
+            }
+            if (len(decl.results) > 1) {
+                chk_error(c, decl.line, decl.col,
+                    "multiple results are not supported yet");
+            }
+            if (decl.name == "main") {
+                seen_main += 1;
+                if (len(decl.params) != 0) {
+                    chk_error(c, decl.line, decl.col,
+                        "function main must not take parameters");
+                }
+                if (len(decl.results) != 0) {
+                    chk_error(c, decl.line, decl.col,
+                        "function main must not return values");
+                }
+            }
+        }
+        i += 1;
+    }
+    if (seen_main == 0) {
+        chk_error(c, 1, 1, "function main is missing");
+    }
+    return null;
+}
+
+fn check_program(file, path) {
+    let c = Checker(file, path, [], [], [], map(), [], "", 0, map(), map(), map());
+    chk_program_shape(c);
+    chk_push(c);
+    chk_predeclare(c);
+    chk_imports(c);
+    chk_register_types(c);
+    chk_register_funcs(c);
+    chk_globals(c);
+    chk_bodies(c);
+    chk_pop(c);
+    return CheckResult(file, c.errors);
+}

@@ -1,0 +1,539 @@
+# go scanner.
+#
+# the scanner owns newline based semicolon insertion, because the parser is a
+# direct recursive descent parser and should not repeat the rule at every
+# statement boundary. positions are one based line and column, with columns
+# counted in bytes, which matches the offsets the rest of the compiler uses.
+
+import "diag.vx";
+import "token.vx";
+import "text.vx";
+import "utf8.vx";
+
+type LexResult {
+    tokens,
+    errors,
+}
+
+type Lexer {
+    src,
+    file,
+    n,
+    i,
+    line,
+    col,
+    toks,
+    errors,
+    last_kind,
+    last_text,
+    last_line,
+    last_col,
+}
+
+type Escape {
+    ok,
+    text,
+    cp,
+}
+
+fn lex_peek(lx, ahead) {
+    let at = lx.i + ahead;
+    if (at < 0 || at >= lx.n) {
+        return -1;
+    }
+    return lx.src[at];
+}
+
+fn lex_take(lx) {
+    let c = lx.src[lx.i];
+    lx.i += 1;
+    if (c == 10) {
+        lx.line += 1;
+        lx.col = 1;
+    } else {
+        lx.col += 1;
+    }
+    return c;
+}
+
+fn lex_add(lx, kind, text, num, line, col, pos) {
+    let token = token_make(kind, text, num, line, col, pos);
+    push(lx.toks, token);
+    lx.last_kind = kind;
+    lx.last_text = text;
+    lx.last_line = line;
+    lx.last_col = col;
+    return token;
+}
+
+fn lex_error(lx, line, col, message) {
+    diag_add(lx.errors, lx.file, line, col, message);
+    return null;
+}
+
+fn lex_needs_semi(lx) {
+    if (lx.last_kind == "ident" || lx.last_kind == "int"
+        || lx.last_kind == "float" || lx.last_kind == "char"
+        || lx.last_kind == "string") {
+        return true;
+    }
+    if (lx.last_kind == "kw") {
+        let text = lx.last_text;
+        return text == "break" || text == "continue"
+            || text == "fallthrough" || text == "return";
+    }
+    if (lx.last_kind == "op") {
+        let text = lx.last_text;
+        return text == "++" || text == "--" || text == ")"
+            || text == "]" || text == "}";
+    }
+    return false;
+}
+
+fn lex_insert_semi(lx, line, col, pos) {
+    if (lx.last_kind == "semi") {
+        return null;
+    }
+    if (!lex_needs_semi(lx)) {
+        return null;
+    }
+    lex_add(lx, "semi", ";", 0, line, col, pos);
+    return null;
+}
+
+fn lex_read_hex(lx, count) {
+    var value = 0;
+    var i = 0;
+    while (i < count) {
+        let c = lex_peek(lx, 0);
+        let digit = text_digit_value(c);
+        if (c < 0 || digit < 0) {
+            return [0, 0];
+        }
+        value = value * 16 + digit;
+        lex_take(lx);
+        i += 1;
+    }
+    return [1, value];
+}
+
+fn lex_escape(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    lex_take(lx);
+    let c = lex_peek(lx, 0);
+    if (c < 0) {
+        lex_error(lx, line, col, "escape sequence is not terminated");
+        return Escape(0, "", 0);
+    }
+    if (c == 97) {
+        lex_take(lx);
+        return Escape(1, chr(7), 7);
+    }
+    if (c == 98) {
+        lex_take(lx);
+        return Escape(1, chr(8), 8);
+    }
+    if (c == 102) {
+        lex_take(lx);
+        return Escape(1, chr(12), 12);
+    }
+    if (c == 110) {
+        lex_take(lx);
+        return Escape(1, chr(10), 10);
+    }
+    if (c == 114) {
+        lex_take(lx);
+        return Escape(1, chr(13), 13);
+    }
+    if (c == 116) {
+        lex_take(lx);
+        return Escape(1, chr(9), 9);
+    }
+    if (c == 118) {
+        lex_take(lx);
+        return Escape(1, chr(11), 11);
+    }
+    if (c == 92) {
+        lex_take(lx);
+        return Escape(1, chr(92), 92);
+    }
+    if (c == 39) {
+        lex_take(lx);
+        return Escape(1, chr(39), 39);
+    }
+    if (c == 34) {
+        lex_take(lx);
+        return Escape(1, chr(34), 34);
+    }
+    if (c == 120) {
+        lex_take(lx);
+        let hex = lex_read_hex(lx, 2);
+        if (hex[0] == 0) {
+            lex_error(lx, line, col, "invalid hexadecimal escape");
+            return Escape(0, "", 0);
+        }
+        return Escape(1, chr(hex[1]), hex[1]);
+    }
+    if (c == 117) {
+        lex_take(lx);
+        let hex = lex_read_hex(lx, 4);
+        if (hex[0] == 0 || hex[1] > 1114111) {
+            lex_error(lx, line, col, "invalid unicode escape");
+            return Escape(0, "", 0);
+        }
+        return Escape(1, utf8_encode(hex[1]), hex[1]);
+    }
+    if (c == 85) {
+        lex_take(lx);
+        let hex = lex_read_hex(lx, 8);
+        if (hex[0] == 0 || hex[1] > 1114111) {
+            lex_error(lx, line, col, "invalid unicode escape");
+            return Escape(0, "", 0);
+        }
+        return Escape(1, utf8_encode(hex[1]), hex[1]);
+    }
+    if (c >= 48 && c <= 55) {
+        var value = 0;
+        var i = 0;
+        while (i < 3) {
+            let digit = lex_peek(lx, 0);
+            if (digit < 48 || digit > 55) {
+                lex_error(lx, line, col, "invalid octal escape");
+                return Escape(0, "", 0);
+            }
+            value = value * 8 + (digit - 48);
+            lex_take(lx);
+            i += 1;
+        }
+        if (value > 255) {
+            lex_error(lx, line, col, "octal escape is out of range");
+            return Escape(0, "", 0);
+        }
+        return Escape(1, chr(value), value);
+    }
+    lex_error(lx, line, col, "unknown escape sequence");
+    lex_take(lx);
+    return Escape(0, "", 0);
+}
+
+fn lex_scan_interpreted_string(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+    lex_take(lx);
+    var out = "";
+    while (true) {
+        let c = lex_peek(lx, 0);
+        if (c < 0 || c == 10) {
+            lex_error(lx, line, col, "string literal is not terminated");
+            break;
+        }
+        if (c == 34) {
+            lex_take(lx);
+            break;
+        }
+        if (c == 92) {
+            let escape = lex_escape(lx);
+            if (escape.ok == 1) {
+                out += escape.text;
+            }
+            continue;
+        }
+        lex_take(lx);
+        out += chr(c);
+    }
+    lex_add(lx, "string", out, 0, line, col, pos);
+    return null;
+}
+
+fn lex_scan_raw_string(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+    lex_take(lx);
+    var out = "";
+    while (true) {
+        let c = lex_peek(lx, 0);
+        if (c < 0) {
+            lex_error(lx, line, col, "raw string literal is not terminated");
+            break;
+        }
+        lex_take(lx);
+        if (c == 96) {
+            break;
+        }
+        if (c != 13) {
+            out += chr(c);
+        }
+    }
+    lex_add(lx, "string", out, 0, line, col, pos);
+    return null;
+}
+
+fn lex_scan_rune(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+    lex_take(lx);
+    var cp = 0;
+    var text = "";
+    let c = lex_peek(lx, 0);
+    if (c < 0 || c == 10) {
+        lex_error(lx, line, col, "rune literal is not terminated");
+    } else if (c == 92) {
+        let escape = lex_escape(lx);
+        if (escape.ok == 1) {
+            cp = escape.cp;
+            text = escape.text;
+        }
+    } else if (c == 39) {
+        lex_error(lx, line, col, "empty rune literal");
+    } else {
+        let start = lx.i;
+        let decoded = utf8_decode(lx.src, start);
+        cp = decoded[0];
+        let target = decoded[1];
+        while (lx.i < target) {
+            lex_take(lx);
+        }
+        text = slice(lx.src, start, target);
+    }
+    if (lex_peek(lx, 0) == 39) {
+        lex_take(lx);
+    } else if (c >= 0 && c != 10) {
+        lex_error(lx, line, col, "rune literal is not terminated");
+    }
+    lex_add(lx, "char", text, cp, line, col, pos);
+    return null;
+}
+
+fn lex_scan_number(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+    var is_float = 0;
+    let first = lex_peek(lx, 0);
+
+    if (first == 46) {
+        is_float = 1;
+        lex_take(lx);
+        while (utf8_byte_is_digit(lex_peek(lx, 0)) || lex_peek(lx, 0) == 95) {
+            lex_take(lx);
+        }
+    } else if (first == 48 && (lex_peek(lx, 1) == 120
+               || lex_peek(lx, 1) == 88)) {
+        lex_take(lx);
+        lex_take(lx);
+        while (text_digit_value(lex_peek(lx, 0)) >= 0
+               || lex_peek(lx, 0) == 95) {
+            lex_take(lx);
+        }
+        if (lex_peek(lx, 0) == 46 || lex_peek(lx, 0) == 112
+            || lex_peek(lx, 0) == 80) {
+            lex_error(lx, line, col, "hexadecimal floating point is not supported");
+        }
+    } else if (first == 48 && (lex_peek(lx, 1) == 98
+               || lex_peek(lx, 1) == 66 || lex_peek(lx, 1) == 111
+               || lex_peek(lx, 1) == 79)) {
+        lex_take(lx);
+        lex_take(lx);
+        while (utf8_byte_is_digit(lex_peek(lx, 0)) || lex_peek(lx, 0) == 95) {
+            lex_take(lx);
+        }
+    } else {
+        while (utf8_byte_is_digit(lex_peek(lx, 0)) || lex_peek(lx, 0) == 95) {
+            lex_take(lx);
+        }
+        if (lex_peek(lx, 0) == 46 && lex_peek(lx, 1) != 46) {
+            is_float = 1;
+            lex_take(lx);
+            while (utf8_byte_is_digit(lex_peek(lx, 0)) || lex_peek(lx, 0) == 95) {
+                lex_take(lx);
+            }
+        }
+        if (lex_peek(lx, 0) == 101 || lex_peek(lx, 0) == 69) {
+            is_float = 1;
+            lex_take(lx);
+            if (lex_peek(lx, 0) == 43 || lex_peek(lx, 0) == 45) {
+                lex_take(lx);
+            }
+            while (utf8_byte_is_digit(lex_peek(lx, 0)) || lex_peek(lx, 0) == 95) {
+                lex_take(lx);
+            }
+        }
+    }
+
+    if (lex_peek(lx, 0) == 105) {
+        lex_error(lx, line, col, "imaginary literals are not supported");
+        lex_take(lx);
+    }
+
+    let raw = slice(lx.src, pos, lx.i);
+    if (is_float == 1) {
+        lex_add(lx, "float", raw, 0, line, col, pos);
+    } else {
+        lex_add(lx, "int", raw, 0, line, col, pos);
+        if (!text_valid_int(raw)) {
+            lex_error(lx, line, col, "integer literal is malformed");
+        }
+    }
+    return null;
+}
+
+fn lex_scan_ident(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+    while (utf8_ident_continue(lex_peek(lx, 0))) {
+        lex_take(lx);
+    }
+    let word = slice(lx.src, pos, lx.i);
+    if (token_keyword(word)) {
+        lex_add(lx, "kw", word, 0, line, col, pos);
+    } else {
+        lex_add(lx, "ident", word, 0, line, col, pos);
+    }
+    return null;
+}
+
+fn lex_op_at(lx, op) {
+    let width = len(op);
+    if (lx.i + width > lx.n) {
+        return false;
+    }
+    return slice(lx.src, lx.i, lx.i + width) == op;
+}
+
+fn lex_scan_op(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    let pos = lx.i;
+
+    # longest match first so <<= wins over << and <.
+    if (lex_op_at(lx, "<<=") || lex_op_at(lx, ">>=") || lex_op_at(lx, "&^=")) {
+        let op = slice(lx.src, lx.i, lx.i + 3);
+        lex_take(lx);
+        lex_take(lx);
+        lex_take(lx);
+        lex_add(lx, "op", op, 0, line, col, pos);
+        return null;
+    }
+    let two = ["...", "==", "!=", "<=", ">=", ":=", "++", "--", "&&",
+        "||", "<-", "<<", ">>", "&^", "+=", "-=", "*=", "/=", "%=", "&=",
+        "|=", "^="];
+    var i = 0;
+    while (i < len(two)) {
+        let op = two[i];
+        if (lex_op_at(lx, op)) {
+            var k = 0;
+            while (k < len(op)) {
+                lex_take(lx);
+                k += 1;
+            }
+            lex_add(lx, "op", op, 0, line, col, pos);
+            return null;
+        }
+        i += 1;
+    }
+
+    let c = lex_peek(lx, 0);
+    let singles = "+-*/%&|^<>=!()[]{},;.:~";
+    if (c >= 0 && index_of(singles, chr(c)) >= 0) {
+        lex_take(lx);
+        if (c == 59) {
+            lex_add(lx, "semi", ";", 0, line, col, pos);
+        } else {
+            lex_add(lx, "op", chr(c), 0, line, col, pos);
+        }
+        return null;
+    }
+    lex_error(lx, line, col, "unexpected character " + chr(c));
+    lex_take(lx);
+    return null;
+}
+
+fn lex_block_comment(lx) {
+    let line = lx.line;
+    let col = lx.col;
+    var first_line = 0;
+    var first_col = 0;
+    var first_pos = 0;
+    lex_take(lx);
+    lex_take(lx);
+    while (true) {
+        let c = lex_peek(lx, 0);
+        if (c < 0) {
+            lex_error(lx, line, col, "block comment is not terminated");
+            return null;
+        }
+        if (c == 42 && lex_peek(lx, 1) == 47) {
+            lex_take(lx);
+            lex_take(lx);
+            break;
+        }
+        if (c == 10 && first_line == 0) {
+            first_line = lx.line;
+            first_col = lx.col;
+            first_pos = lx.i;
+        }
+        lex_take(lx);
+    }
+    if (first_line != 0) {
+        lex_insert_semi(lx, first_line, first_col, first_pos);
+    }
+    return null;
+}
+
+fn lex_run(src, file) {
+    let lx = Lexer(src, file, len(src), 0, 1, 1, [], [], "", "", 0, 0);
+    while (lx.i < lx.n) {
+        let c = lex_peek(lx, 0);
+        if (c == 32 || c == 9 || c == 13) {
+            lex_take(lx);
+            continue;
+        }
+        if (c == 10) {
+            let line = lx.line;
+            let col = lx.col;
+            let pos = lx.i;
+            lex_take(lx);
+            lex_insert_semi(lx, line, col, pos);
+            continue;
+        }
+        if (c == 47 && lex_peek(lx, 1) == 47) {
+            while (lex_peek(lx, 0) >= 0 && lex_peek(lx, 0) != 10) {
+                lex_take(lx);
+            }
+            continue;
+        }
+        if (c == 47 && lex_peek(lx, 1) == 42) {
+            lex_block_comment(lx);
+            continue;
+        }
+        if (utf8_ident_start(c)) {
+            lex_scan_ident(lx);
+            continue;
+        }
+        if (utf8_byte_is_digit(c) || (c == 46 && utf8_byte_is_digit(lex_peek(lx, 1)))) {
+            lex_scan_number(lx);
+            continue;
+        }
+        if (c == 34) {
+            lex_scan_interpreted_string(lx);
+            continue;
+        }
+        if (c == 96) {
+            lex_scan_raw_string(lx);
+            continue;
+        }
+        if (c == 39) {
+            lex_scan_rune(lx);
+            continue;
+        }
+        lex_scan_op(lx);
+    }
+    lex_insert_semi(lx, lx.line, lx.col, lx.i);
+    lex_add(lx, "eof", "", 0, lx.line, lx.col, lx.i);
+    return LexResult(lx.toks, lx.errors);
+}

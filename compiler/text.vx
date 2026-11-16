@@ -1,0 +1,161 @@
+# text helpers used by several compiler stages.
+#
+# every helper is a function because virex modules keep globals private.
+# the prefix keeps imported names from colliding with parser helpers.
+
+import "utf8.vx";
+
+fn text_indent(width) {
+    if (width <= 0) {
+        return "";
+    }
+    return repeat("    ", width);
+}
+
+fn text_digit_value(c) {
+    if (c >= 48 && c <= 57) {
+        return c - 48;
+    }
+    if (c >= 97 && c <= 102) {
+        return c - 97 + 10;
+    }
+    if (c >= 65 && c <= 70) {
+        return c - 65 + 10;
+    }
+    return -1;
+}
+
+fn text_octal3(c) {
+    return chr(48 + c / 64) + chr(48 + (c / 8) % 8) + chr(48 + c % 8);
+}
+
+# parses one go integer literal, including base prefixes and underscores.
+# returns [ok, value]; the value is limited to the range the virex host can
+# hold exactly (two to the sixty second minus one). callers that only need
+# syntax validation use text_valid_int instead.
+fn text_parse_int(raw) {
+    let s = replace(raw, "_", "");
+    let n = len(s);
+    if (n == 0) {
+        return [0, 0];
+    }
+    if (n == 1 && s[0] == 48) {
+        return [1, 0];
+    }
+    var base = 10;
+    var i = 0;
+    if (n >= 2 && s[0] == 48) {
+        if (s[1] == 120 || s[1] == 88) {
+            base = 16;
+            i = 2;
+        } else if (s[1] == 98 || s[1] == 66) {
+            base = 2;
+            i = 2;
+        } else if (s[1] == 111 || s[1] == 79) {
+            base = 8;
+            i = 2;
+        } else {
+            base = 8;
+            i = 1;
+        }
+    }
+    if (i >= n) {
+        return [0, 0];
+    }
+    let limit = 4611686018427387903;
+    var value = 0;
+    while (i < n) {
+        let digit = text_digit_value(s[i]);
+        if (digit < 0 || digit >= base) {
+            return [0, 0];
+        }
+        if (value > (limit - digit) / base) {
+            return [0, 0];
+        }
+        value = value * base + digit;
+        i += 1;
+    }
+    return [1, value];
+}
+
+# validates the shape of an integer literal without building its value. the
+# compiler must accept literals near the int64 ceiling even though the virex
+# host itself uses 63 bit integers, so the value is emitted as c++ text.
+fn text_valid_int(raw) {
+    let s = replace(raw, "_", "");
+    let n = len(s);
+    if (n == 0) {
+        return false;
+    }
+    var base = 10;
+    var i = 0;
+    if (n >= 2 && s[0] == 48) {
+        if (s[1] == 120 || s[1] == 88) {
+            base = 16;
+            i = 2;
+        } else if (s[1] == 98 || s[1] == 66) {
+            base = 2;
+            i = 2;
+        } else if (s[1] == 111 || s[1] == 79) {
+            base = 8;
+            i = 2;
+        } else {
+            base = 8;
+            i = 1;
+        }
+    }
+    if (i >= n) {
+        return false;
+    }
+    while (i < n) {
+        let digit = text_digit_value(s[i]);
+        if (digit < 0 || digit >= base) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+# c++ string literal with octal escapes for every byte outside printable
+# ascii. three octal digits always follow a backslash, so a following digit
+# cannot be absorbed into the escape.
+fn text_cpp_quote(s) {
+    var out = "\"";
+    let n = len(s);
+    var i = 0;
+    while (i < n) {
+        let c = s[i];
+        if (c == 92) {
+            out += "\\\\";
+        } else if (c == 34) {
+            out += "\\\"";
+        } else if (c == 9) {
+            out += "\\t";
+        } else if (c == 10) {
+            out += "\\n";
+        } else if (c == 13) {
+            out += "\\r";
+        } else if (c >= 32 && c < 127) {
+            out += chr(c);
+        } else {
+            out += "\\" + text_octal3(c);
+        }
+        i += 1;
+    }
+    return out + "\"";
+}
+
+fn text_is_all_digits(s) {
+    if (len(s) == 0) {
+        return false;
+    }
+    var i = 0;
+    while (i < len(s)) {
+        if (!utf8_byte_is_digit(s[i])) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}

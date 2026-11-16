@@ -1,0 +1,830 @@
+# recursive descent parser for the documented go subset.
+#
+# syntax errors throw ParseError and are caught once at the top. that keeps the
+# productions readable: there is no error value to thread through every helper.
+# speculative parsing is used only where go's parameter grammar is genuinely
+# ambiguous, and the token index is restored when a guess fails.
+
+import "ast.vx";
+import "diag.vx";
+import "lexer.vx";
+import "token.vx";
+
+type Parser {
+    toks,
+    i,
+    file,
+}
+
+type ParseResult {
+    file,
+    errors,
+}
+
+fn p_cur(p) {
+    return p_peek_at(p, 0);
+}
+
+fn p_peek_at(p, ahead) {
+    let at = p.i + ahead;
+    if (at >= len(p.toks)) {
+        return p.toks[len(p.toks) - 1];
+    }
+    return p.toks[at];
+}
+
+fn p_advance(p) {
+    let t = p_cur(p);
+    if (t.kind != "eof") {
+        p.i += 1;
+    }
+    return t;
+}
+
+fn p_check_kind(p, kind) {
+    return p_cur(p).kind == kind;
+}
+
+fn p_check_kw(p, word) {
+    return token_is_kw(p_cur(p), word);
+}
+
+fn p_check_op(p, op) {
+    return token_is_op(p_cur(p), op);
+}
+
+fn p_match_kw(p, word) {
+    if (p_check_kw(p, word)) {
+        p_advance(p);
+        return true;
+    }
+    return false;
+}
+
+fn p_match_op(p, op) {
+    if (p_check_op(p, op)) {
+        p_advance(p);
+        return true;
+    }
+    return false;
+}
+
+fn p_error(p, token, message) {
+    throw ParseError("parseerror", token.line, token.col, message);
+}
+
+fn p_expect_kw(p, word) {
+    if (!p_check_kw(p, word)) {
+        p_error(p, p_cur(p), "expected '" + word + "', found "
+            + token_describe(p_cur(p)));
+    }
+    return p_advance(p);
+}
+
+fn p_expect_op(p, op) {
+    if (!p_check_op(p, op)) {
+        p_error(p, p_cur(p), "expected '" + op + "', found "
+            + token_describe(p_cur(p)));
+    }
+    return p_advance(p);
+}
+
+fn p_expect_ident(p) {
+    let t = p_cur(p);
+    if (t.kind != "ident") {
+        p_error(p, t, "expected identifier, found " + token_describe(t));
+    }
+    return p_advance(p);
+}
+
+fn p_expect_semi(p) {
+    let t = p_cur(p);
+    if (t.kind == "semi") {
+        p_advance(p);
+        return null;
+    }
+    p_error(p, t, "expected newline or semicolon, found " + token_describe(t));
+    return null;
+}
+
+fn p_skip_semis(p) {
+    while (p_cur(p).kind == "semi") {
+        p_advance(p);
+    }
+    return null;
+}
+
+fn p_is_assign_op(text) {
+    return text == "=" || text == ":=" || text == "+=" || text == "-="
+        || text == "*=" || text == "/=" || text == "%=" || text == "&="
+        || text == "|=" || text == "^=" || text == "<<=" || text == ">>="
+        || text == "&^=";
+}
+
+fn p_binary_prec(op) {
+    if (op == "*" || op == "/" || op == "%" || op == "<<" || op == ">>"
+        || op == "&" || op == "&^") {
+        return 5;
+    }
+    if (op == "+" || op == "-" || op == "|" || op == "^") {
+        return 4;
+    }
+    if (op == "==" || op == "!=" || op == "<" || op == "<="
+        || op == ">" || op == ">=") {
+        return 3;
+    }
+    if (op == "&&") {
+        return 2;
+    }
+    if (op == "||") {
+        return 1;
+    }
+    return 0;
+}
+
+fn p_starts_type(p) {
+    let t = p_cur(p);
+    if (t.kind == "ident") {
+        return true;
+    }
+    if (token_is_kw(t, "map") || token_is_kw(t, "func")
+        || token_is_kw(t, "struct") || token_is_kw(t, "interface")
+        || token_is_kw(t, "chan")) {
+        return true;
+    }
+    return token_is_op(t, "*") || token_is_op(t, "[") || token_is_op(t, "(");
+}
+
+fn p_parse_type(p) {
+    let t = p_cur(p);
+    if (token_is_kw(t, "map")) {
+        p_advance(p);
+        p_expect_op(p, "[");
+        let key = p_parse_type(p);
+        p_expect_op(p, "]");
+        let elem = p_parse_type(p);
+        return ast_type_map(key, elem, t.line, t.col);
+    }
+    if (token_is_kw(t, "func")) {
+        p_advance(p);
+        let params = p_parse_params(p);
+        let results = p_parse_results(p);
+        return ast_type_func(params, results, 0, t.line, t.col);
+    }
+    if (token_is_kw(t, "struct") || token_is_kw(t, "interface")
+        || token_is_kw(t, "chan")) {
+        p_error(p, t, "type " + token_describe(t) + " is not supported yet");
+    }
+    if (token_is_op(t, "*")) {
+        p_advance(p);
+        let elem = p_parse_type(p);
+        return ast_type_pointer(elem, t.line, t.col);
+    }
+    if (token_is_op(t, "[")) {
+        p_advance(p);
+        if (p_match_op(p, "]")) {
+            let elem = p_parse_type(p);
+            return ast_type_slice(elem, t.line, t.col);
+        }
+        let length = p_parse_expr(p);
+        p_expect_op(p, "]");
+        let elem = p_parse_type(p);
+        return ast_type_array(length, elem, t.line, t.col);
+    }
+    if (token_is_op(t, "(")) {
+        p_advance(p);
+        let inner = p_parse_type(p);
+        p_expect_op(p, ")");
+        return inner;
+    }
+    if (t.kind == "ident") {
+        p_advance(p);
+        return ast_type_named(t.text, t.line, t.col);
+    }
+    p_error(p, t, "expected type, found " + token_describe(t));
+    return null;
+}
+
+# tries "a, b T" and restores the token index when the shape does not fit.
+fn p_try_named_param(p) {
+    let save = p.i;
+    var names = null;
+    var typ = null;
+    try {
+        names = [];
+        while (true) {
+            let id = p_expect_ident(p);
+            push(names, id.text);
+            if (p_match_op(p, ",")) {
+                continue;
+            }
+            break;
+        }
+        typ = p_parse_type(p);
+    } catch (e) {
+        p.i = save;
+        return null;
+    }
+    return [names, typ];
+}
+
+fn p_parse_params(p) {
+    let out = [];
+    p_expect_op(p, "(");
+    if (p_match_op(p, ")")) {
+        return out;
+    }
+    while (true) {
+        if (p_check_op(p, "...")) {
+            p_error(p, p_cur(p), "variadic parameters are not supported yet");
+        }
+        let named = p_try_named_param(p);
+        if (named != null) {
+            let names = named[0];
+            let typ = named[1];
+            var i = 0;
+            while (i < len(names)) {
+                push(out, ast_param(names[i], typ, typ.line, typ.col));
+                i += 1;
+            }
+        } else {
+            let typ = p_parse_type(p);
+            push(out, ast_param("", typ, typ.line, typ.col));
+        }
+        if (p_match_op(p, ",")) {
+            if (p_check_op(p, ")")) {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    p_expect_op(p, ")");
+    return out;
+}
+
+fn p_parse_results(p) {
+    let out = [];
+    if (p_match_op(p, "(")) {
+        if (p_match_op(p, ")")) {
+            return out;
+        }
+        while (true) {
+            let named = p_try_named_param(p);
+            if (named != null) {
+                var i = 0;
+                while (i < len(named[0])) {
+                    push(out, named[1]);
+                    i += 1;
+                }
+            } else {
+                push(out, p_parse_type(p));
+            }
+            if (p_match_op(p, ",")) {
+                if (p_check_op(p, ")")) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        p_expect_op(p, ")");
+        return out;
+    }
+    if (p_starts_type(p)) {
+        push(out, p_parse_type(p));
+    }
+    return out;
+}
+
+fn p_parse_import_spec(p) {
+    let t = p_cur(p);
+    var alias = "";
+    if (t.kind == "ident") {
+        alias = t.text;
+        p_advance(p);
+    } else if (token_is_op(t, ".")) {
+        alias = ".";
+        p_advance(p);
+    }
+    let path_tok = p_cur(p);
+    if (path_tok.kind != "string") {
+        p_error(p, path_tok, "expected import path string");
+    }
+    p_advance(p);
+    return ast_import(path_tok.text, alias, t.line, t.col);
+}
+
+fn p_parse_import(p) {
+    let start = p_expect_kw(p, "import");
+    let out = [];
+    if (p_match_op(p, "(")) {
+        p_skip_semis(p);
+        while (!p_check_op(p, ")")) {
+            if (p_check_kind(p, "eof")) {
+                p_error(p, p_cur(p), "import block is not closed");
+            }
+            push(out, p_parse_import_spec(p));
+            p_skip_semis(p);
+        }
+        p_expect_op(p, ")");
+    } else {
+        push(out, p_parse_import_spec(p));
+    }
+    return out;
+}
+
+fn p_parse_var_spec(p, kind) {
+    let start = p_cur(p);
+    let names = [];
+    while (true) {
+        let id = p_expect_ident(p);
+        push(names, id.text);
+        if (p_match_op(p, ",")) {
+            continue;
+        }
+        break;
+    }
+    var typ = null;
+    if (!p_check_op(p, "=") && !p_check_kind(p, "semi")
+        && !p_check_op(p, ")")) {
+        typ = p_parse_type(p);
+    }
+    let values = [];
+    if (p_match_op(p, "=")) {
+        values = p_parse_expr_list(p);
+    }
+    if (kind == "var") {
+        return ast_var(names, typ, values, start.line, start.col);
+    }
+    return ast_const(names, typ, values, start.line, start.col);
+}
+
+fn p_parse_decl_group(p, kind) {
+    let start = p_expect_kw(p, kind);
+    let out = [];
+    if (p_match_op(p, "(")) {
+        p_skip_semis(p);
+        while (!p_check_op(p, ")")) {
+            if (p_check_kind(p, "eof")) {
+                p_error(p, p_cur(p), kind + " block is not closed");
+            }
+            push(out, p_parse_var_spec(p, kind));
+            p_skip_semis(p);
+        }
+        p_expect_op(p, ")");
+    } else {
+        push(out, p_parse_var_spec(p, kind));
+    }
+    return out;
+}
+
+fn p_parse_type_decl(p) {
+    let start = p_expect_kw(p, "type");
+    let out = [];
+    if (p_match_op(p, "(")) {
+        p_skip_semis(p);
+        while (!p_check_op(p, ")")) {
+            let name = p_expect_ident(p);
+            if (p_check_op(p, "[")) {
+                p_error(p, p_cur(p), "generic type parameters are not supported yet");
+            }
+            p_match_op(p, "=");
+            let typ = p_parse_type(p);
+            push(out, ast_type_decl(name.text, typ, name.line, name.col));
+            p_skip_semis(p);
+        }
+        p_expect_op(p, ")");
+        return out;
+    }
+    let name = p_expect_ident(p);
+    if (p_check_op(p, "[")) {
+        p_error(p, p_cur(p), "generic type parameters are not supported yet");
+    }
+    p_match_op(p, "=");
+    let typ = p_parse_type(p);
+    push(out, ast_type_decl(name.text, typ, name.line, name.col));
+    return out;
+}
+
+fn p_parse_func_decl(p) {
+    let start = p_expect_kw(p, "func");
+    if (p_check_op(p, "(")) {
+        p_error(p, p_cur(p), "methods are not supported yet");
+    }
+    let name = p_expect_ident(p);
+    if (p_check_op(p, "[")) {
+        p_error(p, p_cur(p), "generic functions are not supported yet");
+    }
+    let params = p_parse_params(p);
+    let results = p_parse_results(p);
+    var body = null;
+    if (p_check_op(p, "{")) {
+        body = p_parse_block(p);
+    }
+    return ast_func(name.text, params, results, body, start.line, start.col);
+}
+
+fn p_parse_decl(p) {
+    if (p_check_kw(p, "func")) {
+        return [p_parse_func_decl(p)];
+    }
+    if (p_check_kw(p, "var")) {
+        return p_parse_decl_group(p, "var");
+    }
+    if (p_check_kw(p, "const")) {
+        return p_parse_decl_group(p, "const");
+    }
+    if (p_check_kw(p, "type")) {
+        return p_parse_type_decl(p);
+    }
+    p_error(p, p_cur(p), "expected declaration, found " + token_describe(p_cur(p)));
+    return [];
+}
+
+fn p_parse_block(p) {
+    let start = p_expect_op(p, "{");
+    let stmts = [];
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "block is not closed");
+        }
+        let stmt = p_parse_stmt(p);
+        if (stmt != null) {
+            push(stmts, stmt);
+        }
+        p_skip_semis(p);
+    }
+    p_expect_op(p, "}");
+    return ast_block(stmts, start.line, start.col);
+}
+
+fn p_parse_stmt(p) {
+    let t = p_cur(p);
+    if (token_is_op(t, "{")) {
+        return p_parse_block(p);
+    }
+    if (token_is_kw(t, "if")) {
+        return p_parse_if(p);
+    }
+    if (token_is_kw(t, "for")) {
+        return p_parse_for(p);
+    }
+    if (token_is_kw(t, "return")) {
+        return p_parse_return(p);
+    }
+    if (token_is_kw(t, "break") || token_is_kw(t, "continue")
+        || token_is_kw(t, "fallthrough") || token_is_kw(t, "goto")) {
+        return p_parse_branch(p);
+    }
+    if (token_is_kw(t, "var") || token_is_kw(t, "const")
+        || token_is_kw(t, "type")) {
+        let decls = p_parse_decl(p);
+        return ast_decl_stmt(decls, t.line, t.col);
+    }
+    if (token_is_kw(t, "switch") || token_is_kw(t, "select")
+        || token_is_kw(t, "go") || token_is_kw(t, "defer")
+        || token_is_kw(t, "chan")) {
+        p_error(p, t, token_describe(t) + " statements are not supported yet");
+    }
+    if (t.kind == "semi") {
+        p_advance(p);
+        return ast_empty(t.line, t.col);
+    }
+    return p_parse_simple_stmt(p);
+}
+
+fn p_parse_if(p) {
+    let start = p_expect_kw(p, "if");
+    if (p_check_op(p, "{")) {
+        p_error(p, p_cur(p), "if needs a condition");
+    }
+    let head = p_parse_simple_stmt(p);
+    var init = null;
+    var cond = null;
+    if (p_check_kind(p, "semi")) {
+        p_advance(p);
+        init = head;
+        cond = p_parse_expr(p);
+    } else {
+        if (head.kind != "exprstmt") {
+            p_error(p, p_cur(p), "if condition is not an expression");
+        }
+        cond = head.expr;
+    }
+    let then = p_parse_block(p);
+    p_skip_semis(p);
+    var els = null;
+    if (p_match_kw(p, "else")) {
+        if (p_check_kw(p, "if")) {
+            els = p_parse_if(p);
+        } else {
+            els = p_parse_block(p);
+        }
+    }
+    return ast_if(init, cond, then, els, start.line, start.col);
+}
+
+fn p_parse_for(p) {
+    let start = p_expect_kw(p, "for");
+    if (p_check_op(p, "{")) {
+        let body = p_parse_block(p);
+        return ast_for(null, null, null, body, start.line, start.col);
+    }
+    if (p_check_kw(p, "range")) {
+        p_error(p, p_cur(p), "range loops are not supported yet");
+    }
+    var head = null;
+    if (p_check_kind(p, "semi")) {
+        head = ast_empty(p_cur(p).line, p_cur(p).col);
+    } else {
+        head = p_parse_simple_stmt(p);
+    }
+    if (p_check_kind(p, "semi")) {
+        p_advance(p);
+        var init = head;
+        if (head.kind == "empty") {
+            init = null;
+        }
+        var cond = null;
+        if (!p_check_kind(p, "semi")) {
+            cond = p_parse_expr(p);
+        }
+        p_expect_semi(p);
+        var post = null;
+        if (!p_check_op(p, "{")) {
+            post = p_parse_simple_stmt(p);
+        }
+        let body = p_parse_block(p);
+        return ast_for(init, cond, post, body, start.line, start.col);
+    }
+    if (head.kind != "exprstmt") {
+        p_error(p, p_cur(p), "for condition is not an expression");
+    }
+    let body = p_parse_block(p);
+    return ast_for(null, head.expr, null, body, start.line, start.col);
+}
+
+fn p_parse_return(p) {
+    let start = p_expect_kw(p, "return");
+    if (p_check_kind(p, "semi") || p_check_op(p, "}")) {
+        return ast_return([], start.line, start.col);
+    }
+    let results = p_parse_expr_list(p);
+    return ast_return(results, start.line, start.col);
+}
+
+fn p_parse_branch(p) {
+    let start = p_advance(p);
+    var label = "";
+    if (p_cur(p).kind == "ident") {
+        label = p_advance(p).text;
+    }
+    return ast_branch(start.text, label, start.line, start.col);
+}
+
+fn p_parse_simple_stmt(p) {
+    let start = p_cur(p);
+    let lhs = p_parse_expr_list(p);
+    let t = p_cur(p);
+    if (t.kind == "op" && p_is_assign_op(t.text)) {
+        p_advance(p);
+        let rhs = p_parse_expr_list(p);
+        return ast_assign(lhs, t.text, rhs, start.line, start.col);
+    }
+    if (token_is_op(t, "++") || token_is_op(t, "--")) {
+        p_advance(p);
+        if (len(lhs) != 1) {
+            p_error(p, t, "increment needs one operand");
+        }
+        return ast_incdec(lhs[0], t.text, start.line, start.col);
+    }
+    if (len(lhs) != 1) {
+        p_error(p, t, "expected assignment after expression list");
+    }
+    return ast_expr_stmt(lhs[0], start.line, start.col);
+}
+
+fn p_parse_expr_list(p) {
+    let out = [];
+    push(out, p_parse_expr(p));
+    while (p_match_op(p, ",")) {
+        push(out, p_parse_expr(p));
+    }
+    return out;
+}
+
+fn p_parse_expr(p) {
+    return p_parse_binary(p, 1);
+}
+
+fn p_parse_binary(p, min_prec) {
+    var left = p_parse_unary(p);
+    while (true) {
+        let t = p_cur(p);
+        if (t.kind != "op") {
+            break;
+        }
+        let prec = p_binary_prec(t.text);
+        if (prec < min_prec) {
+            break;
+        }
+        p_advance(p);
+        let right = p_parse_binary(p, prec + 1);
+        left = ast_binary(t.text, left, right, t.line, t.col);
+    }
+    return left;
+}
+
+fn p_parse_unary(p) {
+    let t = p_cur(p);
+    if (token_is_op(t, "+") || token_is_op(t, "-") || token_is_op(t, "!")
+        || token_is_op(t, "^") || token_is_op(t, "*") || token_is_op(t, "&")
+        || token_is_op(t, "<-")) {
+        p_advance(p);
+        let inner = p_parse_unary(p);
+        return ast_unary(t.text, inner, t.line, t.col);
+    }
+    return p_parse_primary(p);
+}
+
+fn p_parse_operand(p) {
+    let t = p_cur(p);
+    if (t.kind == "int") {
+        p_advance(p);
+        return ast_int_lit(t.text, t.line, t.col);
+    }
+    if (t.kind == "float") {
+        p_advance(p);
+        return ast_float_lit(t.text, t.line, t.col);
+    }
+    if (t.kind == "string") {
+        p_advance(p);
+        return ast_string_lit(t.text, t.line, t.col);
+    }
+    if (t.kind == "char") {
+        p_advance(p);
+        return ast_char_lit(t.text, t.num, t.line, t.col);
+    }
+    if (t.kind == "ident") {
+        p_advance(p);
+        if (t.text == "true") {
+            return ast_bool_lit(1, t.line, t.col);
+        }
+        if (t.text == "false") {
+            return ast_bool_lit(0, t.line, t.col);
+        }
+        if (t.text == "nil") {
+            return ast_nil_lit(t.line, t.col);
+        }
+        return ast_ident(t.text, t.line, t.col);
+    }
+    if (token_is_op(t, "(")) {
+        p_advance(p);
+        let inner = p_parse_expr(p);
+        p_expect_op(p, ")");
+        return ast_paren(inner, t.line, t.col);
+    }
+    if (token_is_op(t, "[")) {
+        p_error(p, t, "composite literals are not supported yet");
+    }
+    if (token_is_op(t, "{")) {
+        p_error(p, t, "unexpected block in expression");
+    }
+    p_error(p, t, "expected expression, found " + token_describe(t));
+    return null;
+}
+
+fn p_parse_call_args(p) {
+    let args = [];
+    var ellipsis = 0;
+    p_expect_op(p, "(");
+    if (p_match_op(p, ")")) {
+        return [args, ellipsis];
+    }
+    while (true) {
+        push(args, p_parse_expr(p));
+        if (p_match_op(p, "...")) {
+            ellipsis = 1;
+        }
+        if (p_match_op(p, ",")) {
+            if (p_check_op(p, ")")) {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    p_expect_op(p, ")");
+    return [args, ellipsis];
+}
+
+fn p_parse_index_or_slice(p, base, t) {
+    p_expect_op(p, "[");
+    var low = null;
+    var high = null;
+    var max = null;
+    if (!p_check_op(p, ":")) {
+        low = p_parse_expr(p);
+    }
+    if (p_match_op(p, ":")) {
+        if (!p_check_op(p, "]") && !p_check_op(p, ":")) {
+            high = p_parse_expr(p);
+        }
+        if (p_match_op(p, ":")) {
+            if (!p_check_op(p, "]")) {
+                max = p_parse_expr(p);
+            }
+        }
+        p_expect_op(p, "]");
+        return ast_slice_expr(base, low, high, max, t.line, t.col);
+    }
+    p_expect_op(p, "]");
+    return ast_index(base, low, t.line, t.col);
+}
+
+fn p_parse_primary(p) {
+    var expr = p_parse_operand(p);
+    while (true) {
+        let t = p_cur(p);
+        if (token_is_op(t, ".")) {
+            p_advance(p);
+            let name = p_expect_ident(p);
+            expr = ast_selector(expr, name.text, t.line, t.col);
+            continue;
+        }
+        if (token_is_op(t, "(")) {
+            let call = p_parse_call_args(p);
+            expr = ast_call(expr, call[0], call[1], t.line, t.col);
+            continue;
+        }
+        if (token_is_op(t, "[")) {
+            expr = p_parse_index_or_slice(p, expr, t);
+            continue;
+        }
+        break;
+    }
+    return expr;
+}
+
+fn p_parse_file(p) {
+    p_skip_semis(p);
+    p_expect_kw(p, "package");
+    let name = p_expect_ident(p);
+    p_expect_semi(p);
+    p_skip_semis(p);
+
+    let imports = [];
+    while (p_check_kw(p, "import")) {
+        let group = p_parse_import(p);
+        var i = 0;
+        while (i < len(group)) {
+            push(imports, group[i]);
+            i += 1;
+        }
+        p_skip_semis(p);
+    }
+
+    let decls = [];
+    while (!p_check_kind(p, "eof")) {
+        if (p_check_kind(p, "semi")) {
+            p_advance(p);
+            continue;
+        }
+        let group = p_parse_decl(p);
+        var i = 0;
+        while (i < len(group)) {
+            push(decls, group[i]);
+            i += 1;
+        }
+        p_skip_semis(p);
+    }
+    return ast_file(name.text, imports, decls);
+}
+
+fn parse_source(src, file) {
+    let lexed = lex_run(src, file);
+    let errors = lexed.errors;
+    if (len(errors) > 0) {
+        return ParseResult(null, errors);
+    }
+    let p = Parser(lexed.tokens, 0, file);
+    var tree = null;
+    var failed = 0;
+    try {
+        tree = p_parse_file(p);
+    } catch (e) {
+        if (e.kind == "parseerror") {
+            diag_add(errors, file, e.line, e.col, e.message);
+        } else {
+            diag_add(errors, file, p_cur(p).line, p_cur(p).col,
+                "parser failed: " + str(e));
+        }
+        failed = 1;
+    }
+    if (failed == 1) {
+        return ParseResult(null, errors);
+    }
+    return ParseResult(tree, errors);
+}

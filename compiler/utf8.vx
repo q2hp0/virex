@@ -1,0 +1,79 @@
+# utf-8 helpers shared by the scanner and the emitter.
+#
+# virex strings are byte strings and chr(n) builds one byte, so encoding a
+# rune is a small function rather than a language feature. invalid code
+# points become u+fffd so a broken literal cannot produce invalid go source
+# offsets later.
+
+fn utf8_replacement() {
+    return chr(239) + chr(191) + chr(189);
+}
+
+fn utf8_encode(cp) {
+    if (cp < 0 || cp > 1114111) {
+        return utf8_replacement();
+    }
+    if (cp < 128) {
+        return chr(cp);
+    }
+    if (cp < 2048) {
+        return chr(192 + cp / 64) + chr(128 + cp % 64);
+    }
+    if (cp < 65536) {
+        return chr(224 + cp / 4096)
+            + chr(128 + (cp / 64) % 64)
+            + chr(128 + cp % 64);
+    }
+    return chr(240 + cp / 262144)
+        + chr(128 + (cp / 4096) % 64)
+        + chr(128 + (cp / 64) % 64)
+        + chr(128 + cp % 64);
+}
+
+# returns [code point, next byte index] or [65533, i + 1] for a bad byte.
+fn utf8_decode(s, i) {
+    let n = len(s);
+    if (i < 0 || i >= n) {
+        return [65533, i + 1];
+    }
+    let b0 = s[i];
+    if (b0 < 128) {
+        return [b0, i + 1];
+    }
+    if (b0 >= 192 && b0 < 224 && i + 1 < n) {
+        let b1 = s[i + 1];
+        return [(b0 - 192) * 64 + (b1 - 128), i + 2];
+    }
+    if (b0 >= 224 && b0 < 240 && i + 2 < n) {
+        let b1 = s[i + 1];
+        let b2 = s[i + 2];
+        return [(b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128), i + 3];
+    }
+    if (b0 >= 240 && b0 < 248 && i + 3 < n) {
+        let b1 = s[i + 1];
+        let b2 = s[i + 2];
+        let b3 = s[i + 3];
+        return [(b0 - 240) * 262144 + (b1 - 128) * 4096
+            + (b2 - 128) * 64 + (b3 - 128), i + 4];
+    }
+    return [65533, i + 1];
+}
+
+fn utf8_byte_is_ascii_letter(c) {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn utf8_byte_is_digit(c) {
+    return c >= 48 && c <= 57;
+}
+
+# a permissive identifier rule: any non ascii byte is treated as a letter.
+# the scanner therefore accepts unicode identifiers without a full unicode
+# table, which is the right trade for a compiler that only echoes them back.
+fn utf8_ident_start(c) {
+    return c == 95 || utf8_byte_is_ascii_letter(c) || c >= 128;
+}
+
+fn utf8_ident_continue(c) {
+    return utf8_ident_start(c) || utf8_byte_is_digit(c);
+}

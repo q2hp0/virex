@@ -1,0 +1,250 @@
+# go to c++ compiler entry point.
+#
+# the pipeline is intentionally linear: read, scan, parse, check, emit. each
+# stage returns a result record with its own diagnostics so a failure never
+# falls through to the next stage.
+
+import "ast.vx";
+import "check.vx";
+import "diag.vx";
+import "emit.vx";
+import "lexer.vx";
+import "parser.vx";
+import "token.vx";
+
+fn usage() {
+    eprintln("usage: virex compiler/main.vx -- file.go [options]");
+    eprintln("  -o PATH         write c++ to PATH instead of stdout");
+    eprintln("  --build PATH    compile the emitted c++ to PATH with g++");
+    eprintln("  --run           run the built program (requires --build)");
+    eprintln("  --keep          keep the intermediate .cpp from --build");
+    eprintln("  --runtime DIR   directory holding gocpp.hpp");
+    eprintln("  --dump-tokens   print the token stream and stop");
+    eprintln("  --dump-ast      print the top level declarations and stop");
+    return null;
+}
+
+fn goc_has_slash(path) {
+    return index_of(path, "/") >= 0;
+}
+
+fn goc_build(cpp_path, exe_path, runtime_dir) {
+    let argv = ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-fwrapv",
+        "-I", runtime_dir, cpp_path, "-o", exe_path];
+    var result = null;
+    try {
+        result = process_run(argv, "");
+    } catch (e) {
+        eprintln("goc: cannot run g++: " + str(e));
+        exit(1);
+    }
+    if (result[0] != 0) {
+        eprint(result[2]);
+        exit(1);
+    }
+    return null;
+}
+
+fn goc_run(exe_path) {
+    var target = exe_path;
+    if (!goc_has_slash(target)) {
+        target = "./" + target;
+    }
+    var result = null;
+    try {
+        result = process_run([target], "");
+    } catch (e) {
+        eprintln("goc: cannot run " + target + ": " + str(e));
+        exit(1);
+    }
+    write(result[1]);
+    eprint(result[2]);
+    if (result[0] != 0) {
+        exit(result[0]);
+    }
+    return null;
+}
+
+fn dump_decls(file) {
+    println("package " + file.package_name);
+    for (imp in file.imports) {
+        println("import " + imp.path);
+    }
+    for (decl in file.decls) {
+        if (decl.kind == "func") {
+            println("func " + decl.name);
+        } else if (decl.kind == "var" || decl.kind == "const") {
+            var names = "";
+            for (name in decl.names) {
+                if (names != "") {
+                    names += ", ";
+                }
+                names += name;
+            }
+            println(decl.kind + " " + names);
+        } else if (decl.kind == "type") {
+            println("type " + decl.name);
+        } else {
+            println(decl.kind);
+        }
+    }
+}
+
+fn main() {
+    let argv = args();
+    if (len(argv) < 1) {
+        usage();
+        exit(2);
+    }
+    var path = "";
+    var emit_path = "";
+    var build_path = "";
+    var runtime_dir = "";
+    var run_after = 0;
+    var keep = 0;
+    var dump_tokens = 0;
+    var dump_ast = 0;
+    var i = 0;
+    while (i < len(argv)) {
+        let arg = argv[i];
+        if (arg == "-o") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: -o needs a path");
+                exit(2);
+            }
+            emit_path = argv[i + 1];
+            i += 2;
+            continue;
+        }
+        if (arg == "--build") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --build needs a path");
+                exit(2);
+            }
+            build_path = argv[i + 1];
+            i += 2;
+            continue;
+        }
+        if (arg == "--runtime") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --runtime needs a directory");
+                exit(2);
+            }
+            runtime_dir = argv[i + 1];
+            i += 2;
+            continue;
+        }
+        if (arg == "--run") {
+            run_after = 1;
+            i += 1;
+            continue;
+        }
+        if (arg == "--keep") {
+            keep = 1;
+            i += 1;
+            continue;
+        }
+        if (arg == "--dump-tokens") {
+            dump_tokens = 1;
+            i += 1;
+            continue;
+        }
+        if (arg == "--dump-ast") {
+            dump_ast = 1;
+            i += 1;
+            continue;
+        }
+        if (arg == "--version") {
+            println("goc 0.1 (virex)");
+            exit(0);
+        }
+        if (path == "") {
+            path = arg;
+        } else {
+            eprintln("goc: unexpected argument " + arg);
+            exit(2);
+        }
+        i += 1;
+    }
+    if (path == "") {
+        usage();
+        exit(2);
+    }
+    if (run_after == 1 && build_path == "") {
+        eprintln("goc: --run needs --build PATH");
+        exit(2);
+    }
+    if (runtime_dir == "") {
+        runtime_dir = "compiler/runtime";
+    }
+    var temporary_cpp = 0;
+    if (build_path != "" && emit_path == "") {
+        emit_path = build_path + ".cpp";
+        temporary_cpp = 1;
+    }
+
+    var src = "";
+    try {
+        src = read_file(path);
+    } catch (e) {
+        eprintln("goc: cannot read " + path + ": " + str(e));
+        exit(1);
+    }
+
+    let lexed = lex_run(src, path);
+    if (len(lexed.errors) > 0) {
+        diag_print(lexed.errors);
+        exit(1);
+    }
+
+    if (dump_tokens == 1) {
+        for (t in lexed.tokens) {
+            println(token_dump(t));
+        }
+        exit(0);
+    }
+
+    let parsed = parse_source(src, path);
+    if (len(parsed.errors) > 0) {
+        diag_print(parsed.errors);
+        exit(1);
+    }
+
+    if (dump_ast == 1) {
+        dump_decls(parsed.file);
+        exit(0);
+    }
+
+    let checked = check_program(parsed.file, path);
+    if (len(checked.errors) > 0) {
+        diag_print(checked.errors);
+        exit(1);
+    }
+
+    let cpp = emit_program(checked.file, path);
+    if (emit_path == "") {
+        write(cpp);
+        exit(0);
+    }
+    try {
+        write_file(emit_path, cpp);
+    } catch (e) {
+        eprintln("goc: cannot write " + emit_path + ": " + str(e));
+        exit(1);
+    }
+    if (build_path == "") {
+        exit(0);
+    }
+    goc_build(emit_path, build_path, runtime_dir);
+    if (temporary_cpp == 1 && keep == 0) {
+        try {
+            remove_file(emit_path);
+        } catch (e) {
+            eprintln("goc: cannot remove " + emit_path + ": " + str(e));
+        }
+    }
+    if (run_after == 1) {
+        goc_run(build_path);
+    }
+    exit(0);
+}

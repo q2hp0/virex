@@ -1737,6 +1737,36 @@ commands: `step [n]`, `continue`, `break <pc>`, `delete <pc>`,
 source line for the current instruction and the line table is preserved inside
 `.vxc` modules.
 
+## go to c++ compiler
+
+`compiler/` holds `goc`, a go to c++17 compiler written in virex. it is a real
+large virex program that exercises modules, records, maps, exceptions, and text
+handling. it reads a strict subset of go, checks it, and emits readable c++
+that g++ builds against the header-only runtime in `compiler/runtime/gocpp.hpp`.
+
+```sh
+./build/virex compiler/main.vx -- hello.go -o hello.cpp
+./build/virex compiler/main.vx -- hello.go --build hello --run
+```
+
+flags are `-o PATH`, `--build PATH`, `--run`, `--keep`, `--runtime DIR`,
+`--dump-tokens`, and `--dump-ast`. emitted code lives in `namespace gopkg`,
+uses `std::int64_t` for `int`, builds with `-fwrapv`, and prints through a
+runtime that follows go's `fmt` spacing and float formatting closely enough for
+byte for byte tests.
+
+m1 covers one `package main` file, scalar types, functions with zero or one
+result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
+of `fmt`, `strconv`, `math`, and `os`. slices, structs, maps, interfaces,
+defer, packages, concurrency, and generics follow in later milestones. the
+design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+
+differential tests compare stdout and exit status against the go toolchain:
+
+```sh
+./build/virex tests/gocpp/run.vx
+```
+
 ## module format
 
 `.vxc` and `.vxbc` are the same container. version 6 layout, all integers little
@@ -1811,8 +1841,11 @@ src/
   concurrency/  spinlock, channel, thread pool, scheduler
   vm/           value formatting facade
   main.cpp      cli
+compiler/       go to c++17 compiler written in virex, plus the header-only
+                runtime that emitted code includes
 tests/          unit and differential tests, grouped under tests/lang,
-                tests/bytecode, tests/stdlib, tests/memory, and friends
+                tests/bytecode, tests/stdlib, tests/memory, tests/gocpp,
+                and friends
 examples/       .vx and .vxasm programs
 ```
 

@@ -1,0 +1,35 @@
+# diagnostics are plain records so they can be sorted, counted, and printed by
+# any stage. the parser throws one of these wrapped in a ParseError and the
+# driver turns it into a normal entry in this list.
+
+type Diagnostic {
+    file,
+    line,
+    col,
+    message,
+}
+
+type ParseError {
+    kind,
+    line,
+    col,
+    message,
+}
+
+fn diag_add(errors, file, line, col, message) {
+    push(errors, Diagnostic(file, line, col, message));
+    return null;
+}
+
+fn diag_render(d) {
+    return d.file + ":" + str(d.line) + ":" + str(d.col) + ": " + d.message;
+}
+
+fn diag_print(errors) {
+    var i = 0;
+    while (i < len(errors)) {
+        eprintln(diag_render(errors[i]));
+        i += 1;
+    }
+    return null;
+}

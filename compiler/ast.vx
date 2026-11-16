@@ -1,0 +1,421 @@
+# syntax tree records.
+#
+# virex has no sum types, so every node carries a kind string and the parser
+# and checker dispatch on it. constructors centralise field order: adding a
+# field later means editing one constructor per node rather than every call
+# site. expressions have a typ slot that the checker fills in; the emitter
+# reads it to choose zero values and conversions.
+
+type File {
+    kind,
+    package_name,
+    imports,
+    decls,
+}
+
+type Import {
+    kind,
+    path,
+    alias,
+    line,
+    col,
+}
+
+type FuncDecl {
+    kind,
+    name,
+    params,
+    results,
+    body,
+    line,
+    col,
+}
+
+type Param {
+    kind,
+    name,
+    typ,
+    line,
+    col,
+}
+
+type VarDecl {
+    kind,
+    names,
+    typ,
+    values,
+    line,
+    col,
+}
+
+type ConstDecl {
+    kind,
+    names,
+    typ,
+    values,
+    line,
+    col,
+}
+
+type TypeDecl {
+    kind,
+    name,
+    typ,
+    line,
+    col,
+}
+
+type Block {
+    kind,
+    stmts,
+    line,
+    col,
+}
+
+type ExprStmt {
+    kind,
+    expr,
+    line,
+    col,
+}
+
+type AssignStmt {
+    kind,
+    lhs,
+    op,
+    rhs,
+    line,
+    col,
+}
+
+type IncDecStmt {
+    kind,
+    expr,
+    op,
+    line,
+    col,
+}
+
+type DeclStmt {
+    kind,
+    decls,
+    line,
+    col,
+}
+
+type IfStmt {
+    kind,
+    init,
+    cond,
+    then,
+    els,
+    line,
+    col,
+}
+
+type ForStmt {
+    kind,
+    init,
+    cond,
+    post,
+    body,
+    line,
+    col,
+}
+
+type ReturnStmt {
+    kind,
+    results,
+    line,
+    col,
+}
+
+type BranchStmt {
+    kind,
+    label,
+    line,
+    col,
+}
+
+type EmptyStmt {
+    kind,
+    line,
+    col,
+}
+
+type GoType {
+    kind,
+    name,
+    elem,
+    key,
+    length,
+    params,
+    results,
+    variadic,
+    fields,
+    line,
+    col,
+}
+
+type Ident {
+    kind,
+    name,
+    typ,
+    line,
+    col,
+}
+
+type BasicLit {
+    kind,
+    text,
+    value,
+    typ,
+    line,
+    col,
+}
+
+type BoolLit {
+    kind,
+    value,
+    typ,
+    line,
+    col,
+}
+
+type NilLit {
+    kind,
+    typ,
+    line,
+    col,
+}
+
+type Binary {
+    kind,
+    op,
+    left,
+    right,
+    typ,
+    line,
+    col,
+}
+
+type Unary {
+    kind,
+    op,
+    expr,
+    typ,
+    line,
+    col,
+}
+
+type Call {
+    kind,
+    fun,
+    args,
+    ellipsis,
+    typ,
+    line,
+    col,
+}
+
+type Selector {
+    kind,
+    expr,
+    name,
+    typ,
+    line,
+    col,
+}
+
+type Index {
+    kind,
+    expr,
+    index,
+    typ,
+    line,
+    col,
+}
+
+type Paren {
+    kind,
+    expr,
+    typ,
+    line,
+    col,
+}
+
+type CompositeLit {
+    kind,
+    typenode,
+    elems,
+    typ,
+    line,
+    col,
+}
+
+type SliceExpr {
+    kind,
+    expr,
+    low,
+    high,
+    max,
+    typ,
+    line,
+    col,
+}
+
+fn ast_file(package_name, imports, decls) {
+    return File("file", package_name, imports, decls);
+}
+
+fn ast_import(path, alias, line, col) {
+    return Import("import", path, alias, line, col);
+}
+
+fn ast_func(name, params, results, body, line, col) {
+    return FuncDecl("func", name, params, results, body, line, col);
+}
+
+fn ast_param(name, typ, line, col) {
+    return Param("param", name, typ, line, col);
+}
+
+fn ast_var(names, typ, values, line, col) {
+    return VarDecl("var", names, typ, values, line, col);
+}
+
+fn ast_const(names, typ, values, line, col) {
+    return ConstDecl("const", names, typ, values, line, col);
+}
+
+fn ast_type_decl(name, typ, line, col) {
+    return TypeDecl("type", name, typ, line, col);
+}
+
+fn ast_block(stmts, line, col) {
+    return Block("block", stmts, line, col);
+}
+
+fn ast_expr_stmt(expr, line, col) {
+    return ExprStmt("exprstmt", expr, line, col);
+}
+
+fn ast_assign(lhs, op, rhs, line, col) {
+    return AssignStmt("assign", lhs, op, rhs, line, col);
+}
+
+fn ast_incdec(expr, op, line, col) {
+    return IncDecStmt("incdec", expr, op, line, col);
+}
+
+fn ast_decl_stmt(decls, line, col) {
+    return DeclStmt("declstmt", decls, line, col);
+}
+
+fn ast_if(init, cond, then, els, line, col) {
+    return IfStmt("if", init, cond, then, els, line, col);
+}
+
+fn ast_for(init, cond, post, body, line, col) {
+    return ForStmt("for", init, cond, post, body, line, col);
+}
+
+fn ast_return(results, line, col) {
+    return ReturnStmt("return", results, line, col);
+}
+
+fn ast_branch(kind, label, line, col) {
+    return BranchStmt(kind, label, line, col);
+}
+
+fn ast_empty(line, col) {
+    return EmptyStmt("empty", line, col);
+}
+
+fn ast_type_named(name, line, col) {
+    return GoType("named", name, null, null, null, null, null, 0, null, line, col);
+}
+
+fn ast_type_slice(elem, line, col) {
+    return GoType("slice", "", elem, null, null, null, null, 0, null, line, col);
+}
+
+fn ast_type_array(length, elem, line, col) {
+    return GoType("array", "", elem, null, length, null, null, 0, null, line, col);
+}
+
+fn ast_type_pointer(elem, line, col) {
+    return GoType("pointer", "", elem, null, null, null, null, 0, null, line, col);
+}
+
+fn ast_type_map(key, elem, line, col) {
+    return GoType("map", "", elem, key, null, null, null, 0, null, line, col);
+}
+
+fn ast_type_func(params, results, variadic, line, col) {
+    return GoType("func", "", null, null, null, params, results, variadic, null, line, col);
+}
+
+fn ast_type_struct(fields, line, col) {
+    return GoType("struct", "", null, null, null, null, null, 0, fields, line, col);
+}
+
+fn ast_ident(name, line, col) {
+    return Ident("ident", name, null, line, col);
+}
+
+fn ast_int_lit(text, line, col) {
+    return BasicLit("intlit", text, 0, null, line, col);
+}
+
+fn ast_float_lit(text, line, col) {
+    return BasicLit("floatlit", text, 0, null, line, col);
+}
+
+fn ast_string_lit(text, line, col) {
+    return BasicLit("stringlit", text, 0, null, line, col);
+}
+
+fn ast_char_lit(text, value, line, col) {
+    return BasicLit("charlit", text, value, null, line, col);
+}
+
+fn ast_bool_lit(value, line, col) {
+    return BoolLit("boollit", value, null, line, col);
+}
+
+fn ast_nil_lit(line, col) {
+    return NilLit("nillit", null, line, col);
+}
+
+fn ast_binary(op, left, right, line, col) {
+    return Binary("binary", op, left, right, null, line, col);
+}
+
+fn ast_unary(op, expr, line, col) {
+    return Unary("unary", op, expr, null, line, col);
+}
+
+fn ast_call(fun, args, ellipsis, line, col) {
+    return Call("call", fun, args, ellipsis, null, line, col);
+}
+
+fn ast_selector(expr, name, line, col) {
+    return Selector("selector", expr, name, null, line, col);
+}
+
+fn ast_index(expr, index, line, col) {
+    return Index("index", expr, index, null, line, col);
+}
+
+fn ast_paren(expr, line, col) {
+    return Paren("paren", expr, null, line, col);
+}
+
+fn ast_composite(typenode, elems, line, col) {
+    return CompositeLit("composite", typenode, elems, null, line, col);
+}
+
+fn ast_slice_expr(expr, low, high, max, line, col) {
+    return SliceExpr("sliceexpr", expr, low, high, max, null, line, col);
+}

@@ -1,0 +1,345 @@
+# semantic types and their c++ spelling.
+#
+# the parser already builds ast.GoType nodes, so the checker reuses that record
+# for resolved types. the extra kinds used here are basic, untyped, void, and
+# tuple. type identity is the canonical key, not the record identity, which
+# keeps equality structural and cheap to reason about.
+
+import "ast.vx";
+
+fn gt_make(kind, name, elem, key, length, params, results, variadic) {
+    return GoType(kind, name, elem, key, length, params, results, variadic, null, 0, 0);
+}
+
+fn gt_basic(name) {
+    return gt_make("basic", name, null, null, -1, null, null, 0);
+}
+
+fn gt_untyped(name) {
+    return gt_make("untyped", name, null, null, -1, null, null, 0);
+}
+
+fn gt_void() {
+    return gt_make("void", "void", null, null, -1, null, null, 0);
+}
+
+fn gt_tuple(types) {
+    return gt_make("tuple", "tuple", null, null, -1, types, null, 0);
+}
+
+fn gt_slice(elem) {
+    return gt_make("slice", "", elem, null, -1, null, null, 0);
+}
+
+fn gt_array(length, elem) {
+    return gt_make("array", "", elem, null, length, null, null, 0);
+}
+
+fn gt_pointer(elem) {
+    return gt_make("pointer", "", elem, null, -1, null, null, 0);
+}
+
+fn gt_map(key, elem) {
+    return gt_make("map", "", elem, key, -1, null, null, 0);
+}
+
+fn gt_func(params, results, variadic) {
+    return gt_make("func", "", null, null, -1, params, results, variadic);
+}
+
+fn gt_named(name) {
+    return gt_make("named", name, null, null, -1, null, null, 0);
+}
+
+fn gt_is_basic(t) {
+    return t.kind == "basic";
+}
+
+fn gt_is_untyped(t) {
+    return t.kind == "untyped";
+}
+
+fn gt_is_void(t) {
+    return t.kind == "void";
+}
+
+fn gt_is_tuple(t) {
+    return t.kind == "tuple";
+}
+
+fn gt_is_named(t) {
+    return t.kind == "named";
+}
+
+fn gt_is_slice(t) {
+    return t.kind == "slice";
+}
+
+fn gt_is_integer(t) {
+    if (t.kind != "basic") {
+        return false;
+    }
+    let n = t.name;
+    return n == "int" || n == "int8" || n == "int16" || n == "int32"
+        || n == "int64" || n == "uint" || n == "uint8" || n == "uint16"
+        || n == "uint32" || n == "uint64" || n == "uintptr"
+        || n == "byte" || n == "rune";
+}
+
+fn gt_is_signed_integer(t) {
+    if (t.kind != "basic") {
+        return false;
+    }
+    let n = t.name;
+    return n == "int" || n == "int8" || n == "int16" || n == "int32"
+        || n == "int64" || n == "rune";
+}
+
+fn gt_is_float(t) {
+    if (t.kind != "basic") {
+        return false;
+    }
+    return t.name == "float32" || t.name == "float64";
+}
+
+fn gt_is_numeric(t) {
+    return gt_is_integer(t) || gt_is_float(t);
+}
+
+fn gt_is_string(t) {
+    return t.kind == "basic" && t.name == "string";
+}
+
+fn gt_is_bool(t) {
+    return t.kind == "basic" && t.name == "bool";
+}
+
+fn gt_is_nilable(t) {
+    if (t.kind == "untyped" && t.name == "nil") {
+        return true;
+    }
+    if (t.kind == "slice" || t.kind == "map" || t.kind == "pointer"
+        || t.kind == "func") {
+        return true;
+    }
+    return false;
+}
+
+fn gt_key_join(types) {
+    var out = "";
+    var i = 0;
+    while (i < len(types)) {
+        if (i > 0) {
+            out += ",";
+        }
+        out += gt_key(types[i]);
+        i += 1;
+    }
+    return out;
+}
+
+fn gt_key(t) {
+    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named") {
+        return t.kind + ":" + t.name;
+    }
+    if (t.kind == "void") {
+        return "void";
+    }
+    if (t.kind == "tuple") {
+        return "tuple(" + gt_key_join(t.params) + ")";
+    }
+    if (t.kind == "slice") {
+        return "[]" + gt_key(t.elem);
+    }
+    if (t.kind == "array") {
+        return "[" + str(t.length) + "]" + gt_key(t.elem);
+    }
+    if (t.kind == "pointer") {
+        return "*" + gt_key(t.elem);
+    }
+    if (t.kind == "map") {
+        return "map[" + gt_key(t.key) + "]" + gt_key(t.elem);
+    }
+    if (t.kind == "func") {
+        return "func(" + gt_key_join(t.params) + ")->("
+            + gt_key_join(t.results) + ")";
+    }
+    return t.kind + ":?";
+}
+
+fn gt_same(a, b) {
+    return gt_key(a) == gt_key(b);
+}
+
+fn gt_display(t) {
+    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named") {
+        return t.name;
+    }
+    if (t.kind == "void") {
+        return "void";
+    }
+    if (t.kind == "tuple") {
+        return "(" + gt_key_join(t.params) + ")";
+    }
+    if (t.kind == "slice") {
+        return "[]" + gt_display(t.elem);
+    }
+    if (t.kind == "array") {
+        return "[" + str(t.length) + "]" + gt_display(t.elem);
+    }
+    if (t.kind == "pointer") {
+        return "*" + gt_display(t.elem);
+    }
+    if (t.kind == "map") {
+        return "map[" + gt_display(t.key) + "]" + gt_display(t.elem);
+    }
+    if (t.kind == "func") {
+        return "func(" + gt_key_join(t.params) + ")";
+    }
+    return t.kind;
+}
+
+fn gt_cpp(t) {
+    if (t.kind == "basic") {
+        let n = t.name;
+        if (n == "int" || n == "int64") {
+            return "std::int64_t";
+        }
+        if (n == "int32" || n == "rune") {
+            return "std::int32_t";
+        }
+        if (n == "int16") {
+            return "std::int16_t";
+        }
+        if (n == "int8") {
+            return "std::int8_t";
+        }
+        if (n == "uint" || n == "uint64") {
+            return "std::uint64_t";
+        }
+        if (n == "uint32") {
+            return "std::uint32_t";
+        }
+        if (n == "uint16") {
+            return "std::uint16_t";
+        }
+        if (n == "byte" || n == "uint8") {
+            return "std::uint8_t";
+        }
+        if (n == "uintptr") {
+            return "std::uintptr_t";
+        }
+        if (n == "string") {
+            return "std::string";
+        }
+        if (n == "bool") {
+            return "bool";
+        }
+        if (n == "float64") {
+            return "double";
+        }
+        if (n == "float32") {
+            return "float";
+        }
+    }
+    if (t.kind == "slice") {
+        return "gocpp::Slice<" + gt_cpp(t.elem) + ">";
+    }
+    if (t.kind == "array") {
+        return "std::array<" + gt_cpp(t.elem) + ", " + str(t.length) + ">";
+    }
+    if (t.kind == "pointer") {
+        return gt_cpp(t.elem) + "*";
+    }
+    if (t.kind == "map") {
+        return "gocpp::Map<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem) + ">";
+    }
+    return "/* unsupported type " + gt_display(t) + " */";
+}
+
+fn gt_default(t) {
+    if (t.kind != "untyped") {
+        return t;
+    }
+    if (t.name == "int") {
+        return gt_basic("int");
+    }
+    if (t.name == "rune") {
+        return gt_basic("rune");
+    }
+    if (t.name == "float") {
+        return gt_basic("float64");
+    }
+    if (t.name == "string") {
+        return gt_basic("string");
+    }
+    if (t.name == "bool") {
+        return gt_basic("bool");
+    }
+    return t;
+}
+
+fn gt_is_untyped_numeric(name) {
+    return name == "int" || name == "rune" || name == "float";
+}
+
+fn gt_untyped_assignable(dst, src) {
+    if (src.kind != "untyped") {
+        return false;
+    }
+    if (src.name == "nil") {
+        return gt_is_nilable(dst);
+    }
+    if (src.name == "string") {
+        return gt_is_string(dst);
+    }
+    if (src.name == "bool") {
+        return gt_is_bool(dst);
+    }
+    if (src.name == "float") {
+        # an untyped float constant does not narrow to an integer type. go
+        # allows whole valued constants here, but accepting that silently
+        # hides precision mistakes, so the subset requires an explicit
+        # conversion.
+        return gt_is_float(dst);
+    }
+    if (src.name == "int" || src.name == "rune") {
+        return gt_is_numeric(dst);
+    }
+    return false;
+}
+
+fn gt_assignable(dst, src) {
+    if (gt_same(dst, src)) {
+        return true;
+    }
+    if (src.kind == "untyped") {
+        return gt_untyped_assignable(dst, src);
+    }
+    if (dst.kind == "untyped") {
+        return gt_untyped_assignable(dst, src);
+    }
+    return false;
+}
+
+# picks the result type of an arithmetic operation between two numeric values.
+# untyped constants adopt the other side; two untyped operands keep the wider
+# kind so that rune arithmetic prints as rune values.
+fn gt_numeric_result(a, b) {
+    if (a.kind == "untyped" && b.kind == "untyped") {
+        if (a.name == "float" || b.name == "float") {
+            return gt_untyped("float");
+        }
+        if (a.name == "rune" || b.name == "rune") {
+            return gt_untyped("rune");
+        }
+        return gt_untyped("int");
+    }
+    if (a.kind == "untyped") {
+        return b;
+    }
+    if (b.kind == "untyped") {
+        return a;
+    }
+    return a;
+}

@@ -1,0 +1,1106 @@
+# c++17 emitter for the checked abstract syntax tree.
+#
+# emission runs only after the checker reports no errors, so this module can
+# assume resolved types on every expression and well formed declarations. it
+# still falls back to a placeholder instead of crashing, because a compiler
+# that dies on its own invariant is harder to debug than one that writes a
+# comment and lets the host compiler complain.
+
+import "ast.vx";
+import "gtype.vx";
+import "text.vx";
+
+type Emitter {
+    file,
+    path,
+    lines,
+    depth,
+    scopes,
+    types,
+    type_seen,
+    imports,
+    counter,
+}
+
+fn em_make(file, path) {
+    let e = Emitter(file, path, [], 0, [], map(), map(), map(), 0);
+    var i = 0;
+    while (i < len(file.decls)) {
+        let decl = file.decls[i];
+        if (decl.kind == "type") {
+            set(e.types, decl.name, decl.typ);
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(file.imports)) {
+        let imp = file.imports[i];
+        var name = imp.alias;
+        if (name == "") {
+            name = em_import_base(imp.path);
+        }
+        set(e.imports, name, imp.path);
+        i += 1;
+    }
+    return e;
+}
+
+fn em_import_base(path) {
+    var last = 0;
+    var i = 0;
+    while (i < len(path)) {
+        if (path[i] == 47) {
+            last = i + 1;
+        }
+        i += 1;
+    }
+    return slice(path, last, len(path));
+}
+
+fn em_line(e, text) {
+    push(e.lines, text_indent(e.depth) + text);
+    return null;
+}
+
+fn em_blank(e) {
+    push(e.lines, "");
+    return null;
+}
+
+fn em_tmp(e) {
+    let name = "goc_tmp_" + str(e.counter);
+    e.counter += 1;
+    return name;
+}
+
+fn em_is_cxx_keyword(word) {
+    let words = ["alignas", "alignof", "and", "and_eq", "asm", "auto",
+        "bitand", "bitor", "bool", "break", "case", "catch", "char",
+        "char16_t", "char32_t", "char8_t", "class", "co_await", "co_return",
+        "co_yield", "compl", "concept", "const", "const_cast", "consteval",
+        "constexpr", "constinit", "continue", "decltype", "default", "delete",
+        "do", "double", "dynamic_cast", "else", "enum", "explicit", "export",
+        "extern", "false", "float", "for", "friend", "goto", "if", "inline",
+        "int", "long", "mutable", "namespace", "new", "noexcept", "not",
+        "not_eq", "nullptr", "operator", "or", "or_eq", "private",
+        "protected", "public", "register", "reinterpret_cast", "requires",
+        "return", "short", "signed", "sizeof", "static", "static_assert",
+        "static_cast", "struct", "switch", "template", "this", "thread_local",
+        "throw", "true", "try", "typedef", "typeid", "typename", "union",
+        "unsigned", "using", "virtual", "void", "volatile", "wchar_t",
+        "while", "xor", "xor_eq"];
+    var i = 0;
+    while (i < len(words)) {
+        if (words[i] == word) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+# c++ rejects a keyword as a name and reserves identifiers holding a double
+# underscore anywhere, so both cases get a stable rewrite.
+fn em_ident(name) {
+    if (name == "_") {
+        return "goc_blank";
+    }
+    var out = name;
+    while (index_of(out, "__") >= 0) {
+        out = replace(out, "__", "_u_");
+    }
+    if (em_is_cxx_keyword(out)) {
+        return out + "_";
+    }
+    return out;
+}
+
+fn em_is_basic_name(name) {
+    let names = ["int", "int8", "int16", "int32", "int64", "uint", "uint8",
+        "uint16", "uint32", "uint64", "uintptr", "byte", "rune", "float32",
+        "float64", "string", "bool", "any", "error", "complex64",
+        "complex128"];
+    var i = 0;
+    while (i < len(names)) {
+        if (names[i] == name) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn em_sem_type(e, node) {
+    if (node == null) {
+        return gt_basic("int");
+    }
+    if (node.kind == "named") {
+        let name = node.name;
+        if (em_is_basic_name(name)) {
+            return gt_basic(name);
+        }
+        if (!has(e.types, name)) {
+            return gt_basic("int");
+        }
+        if (has(e.type_seen, name)) {
+            return gt_basic("int");
+        }
+        set(e.type_seen, name, 1);
+        let inner = em_sem_type(e, get(e.types, name));
+        del(e.type_seen, name);
+        return inner;
+    }
+    if (node.kind == "slice") {
+        return gt_slice(em_sem_type(e, node.elem));
+    }
+    if (node.kind == "array") {
+        return gt_array(node.length, em_sem_type(e, node.elem));
+    }
+    if (node.kind == "pointer") {
+        return gt_pointer(em_sem_type(e, node.elem));
+    }
+    if (node.kind == "map") {
+        return gt_map(em_sem_type(e, node.key), em_sem_type(e, node.elem));
+    }
+    if (node.kind == "func") {
+        let params = [];
+        var i = 0;
+        while (i < len(node.params)) {
+            push(params, em_sem_type(e, node.params[i].typ));
+            i += 1;
+        }
+        let results = [];
+        i = 0;
+        while (i < len(node.results)) {
+            push(results, em_sem_type(e, node.results[i]));
+            i += 1;
+        }
+        return gt_func(params, results, 0);
+    }
+    return gt_basic("int");
+}
+
+fn em_type_text(e, node) {
+    return gt_cpp(em_sem_type(e, node));
+}
+
+fn em_type_of_name(e, name) {
+    if (em_is_basic_name(name)) {
+        return gt_basic(name);
+    }
+    if (has(e.types, name)) {
+        return em_sem_type(e, get(e.types, name));
+    }
+    return gt_basic("int");
+}
+
+fn em_zero(t) {
+    if (gt_is_numeric(t)) {
+        return "0";
+    }
+    if (gt_is_string(t)) {
+        return "std::string()";
+    }
+    if (gt_is_bool(t)) {
+        return "false";
+    }
+    if (t.kind == "slice" || t.kind == "map" || t.kind == "pointer"
+        || t.kind == "func") {
+        return "{}";
+    }
+    return "0";
+}
+
+fn em_push_scope(e) {
+    push(e.scopes, map());
+    return null;
+}
+
+fn em_pop_scope(e) {
+    if (len(e.scopes) > 0) {
+        remove(e.scopes, len(e.scopes) - 1);
+    }
+    return null;
+}
+
+fn em_define(e, name) {
+    if (name == "_" || len(e.scopes) == 0) {
+        return null;
+    }
+    set(e.scopes[len(e.scopes) - 1], name, 1);
+    return null;
+}
+
+fn em_defined_here(e, name) {
+    if (len(e.scopes) == 0) {
+        return false;
+    }
+    return has(e.scopes[len(e.scopes) - 1], name);
+}
+
+fn em_import_path(e, name) {
+    if (has(e.imports, name)) {
+        return get(e.imports, name);
+    }
+    return "";
+}
+
+fn em_is_int_type(t) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "untyped") {
+        return t.name == "int" || t.name == "rune";
+    }
+    return gt_is_integer(t);
+}
+
+fn em_int_result(node) {
+    return em_is_int_type(node.typ);
+}
+
+fn em_cpp_of_expr_type(node) {
+    if (node.typ == null) {
+        return "std::int64_t";
+    }
+    return gt_cpp(gt_default(node.typ));
+}
+
+fn em_number_text(raw) {
+    let s = replace(raw, "_", "");
+    if (len(s) >= 2 && s[0] == 48 && (s[1] == 111 || s[1] == 79)) {
+        return "0" + slice(s, 2, len(s));
+    }
+    return s;
+}
+
+fn em_expr_list(e, nodes) {
+    var out = "";
+    var i = 0;
+    while (i < len(nodes)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += em_expr(e, nodes[i]);
+        i += 1;
+    }
+    return out;
+}
+
+fn em_call_args(e, args) {
+    return em_expr_list(e, args);
+}
+
+fn em_conversion(e, name, node) {
+    let target = em_type_of_name(e, name);
+    if (len(node.args) != 1) {
+        return "0 /* conversion arity */";
+    }
+    let arg = node.args[0];
+    let inner = em_expr(e, arg);
+    if (gt_is_string(target)) {
+        if (em_is_int_type(arg.typ)) {
+            return "gocpp::string_from_rune(" + inner + ")";
+        }
+        return inner;
+    }
+    if (gt_is_bool(target)) {
+        return "static_cast<bool>(" + inner + ")";
+    }
+    return "static_cast<" + gt_cpp(target) + ">(" + inner + ")";
+}
+
+fn em_min_max(e, name, args) {
+    if (len(args) == 0) {
+        return "0";
+    }
+    if (len(args) == 1) {
+        return em_expr(e, args[0]);
+    }
+    var helper = "gocpp::go_max";
+    if (name == "min") {
+        helper = "gocpp::go_min";
+    }
+    var out = em_expr(e, args[0]);
+    var i = 1;
+    while (i < len(args)) {
+        out = helper + "(" + out + ", " + em_expr(e, args[i]) + ")";
+        i += 1;
+    }
+    return out;
+}
+
+fn em_builtin(e, name, args) {
+    if (name == "len") {
+        return "gocpp::len(" + em_call_args(e, args) + ")";
+    }
+    if (name == "panic") {
+        return "gocpp::panic(" + em_call_args(e, args) + ")";
+    }
+    if (name == "print") {
+        return "gocpp::eprint(" + em_call_args(e, args) + ")";
+    }
+    if (name == "println") {
+        return "gocpp::eprintln(" + em_call_args(e, args) + ")";
+    }
+    if (name == "min" || name == "max") {
+        return em_min_max(e, name, args);
+    }
+    return "0 /* unsupported builtin " + name + " */";
+}
+
+fn em_package_call(e, path, name, node) {
+    let args = em_call_args(e, node.args);
+    if (path == "fmt") {
+        if (name == "Print") {
+            return "gocpp::print(" + args + ")";
+        }
+        if (name == "Println") {
+            return "gocpp::println(" + args + ")";
+        }
+        if (name == "Printf") {
+            return "gocpp::printf(" + args + ")";
+        }
+        if (name == "Sprint") {
+            return "gocpp::sprint(" + args + ")";
+        }
+        if (name == "Sprintln") {
+            return "gocpp::sprintln(" + args + ")";
+        }
+        if (name == "Sprintf") {
+            return "gocpp::sprintf(" + args + ")";
+        }
+    }
+    if (path == "strconv") {
+        if (name == "Itoa") {
+            return "gocpp::itoa(" + args + ")";
+        }
+        if (name == "Atoi") {
+            return "gocpp::atoi(" + args + ")";
+        }
+        if (name == "Quote") {
+            return "gocpp::quote_bytes(" + args + ")";
+        }
+    }
+    if (path == "math") {
+        if (name == "Sqrt") {
+            return "gocpp::math_sqrt(" + args + ")";
+        }
+        if (name == "Abs") {
+            return "gocpp::math_abs(" + args + ")";
+        }
+        if (name == "Floor") {
+            return "gocpp::math_floor(" + args + ")";
+        }
+        if (name == "Ceil") {
+            return "gocpp::math_ceil(" + args + ")";
+        }
+        if (name == "Trunc") {
+            return "gocpp::math_trunc(" + args + ")";
+        }
+        if (name == "Log") {
+            return "gocpp::math_log(" + args + ")";
+        }
+        if (name == "Exp") {
+            return "gocpp::math_exp(" + args + ")";
+        }
+        if (name == "Sin") {
+            return "gocpp::math_sin(" + args + ")";
+        }
+        if (name == "Cos") {
+            return "gocpp::math_cos(" + args + ")";
+        }
+        if (name == "Pow") {
+            return "gocpp::math_pow(" + args + ")";
+        }
+        if (name == "Mod") {
+            return "gocpp::math_mod(" + args + ")";
+        }
+        if (name == "Hypot") {
+            return "gocpp::math_hypot(" + args + ")";
+        }
+        if (name == "Min") {
+            return "gocpp::math_min(" + args + ")";
+        }
+        if (name == "Max") {
+            return "gocpp::math_max(" + args + ")";
+        }
+    }
+    if (path == "os") {
+        if (name == "Exit") {
+            return "std::exit(" + args + ")";
+        }
+        if (name == "Getenv") {
+            return "gocpp::getenv(" + args + ")";
+        }
+    }
+    return "0 /* unsupported call " + path + "." + name + " */";
+}
+
+fn em_selector(e, node) {
+    if (node.expr.kind == "ident") {
+        let path = em_import_path(e, node.expr.name);
+        if (path == "math") {
+            if (node.name == "Pi") {
+                return "gocpp::math_pi";
+            }
+            if (node.name == "E") {
+                return "gocpp::math_e";
+            }
+        }
+    }
+    return "0 /* unsupported selector */";
+}
+
+fn em_call(e, node) {
+    let fun = node.fun;
+    if (fun.kind == "ident") {
+        let name = fun.name;
+        if (em_is_basic_name(name) || has(e.types, name)) {
+            return em_conversion(e, name, node);
+        }
+        let builtins = ["len", "cap", "append", "copy", "make", "new",
+            "panic", "recover", "print", "println", "delete", "close", "min",
+            "max", "clear", "complex", "real", "imag"];
+        var i = 0;
+        while (i < len(builtins)) {
+            if (builtins[i] == name) {
+                return em_builtin(e, name, node.args);
+            }
+            i += 1;
+        }
+        return em_ident(name) + "(" + em_call_args(e, node.args) + ")";
+    }
+    if (fun.kind == "selector" && fun.expr.kind == "ident") {
+        let path = em_import_path(e, fun.expr.name);
+        return em_package_call(e, path, fun.name, node);
+    }
+    return "0 /* unsupported call target */";
+}
+
+fn em_binary(e, node) {
+    let op = node.op;
+    let left = em_expr(e, node.left);
+    let right = em_expr(e, node.right);
+    if (op == "&^") {
+        return "(" + left + " & ~(" + right + "))";
+    }
+    if (op == "<<" || op == ">>") {
+        let type = em_cpp_of_expr_type(node.left);
+        var helper = "gocpp::shift_right";
+        if (op == "<<") {
+            helper = "gocpp::shift_left";
+        }
+        return helper + "<" + type + ">(" + left + ", " + right + ")";
+    }
+    if (op == "/" || op == "%") {
+        if (em_int_result(node)) {
+            var helper = "gocpp::irem";
+            if (op == "/") {
+                helper = "gocpp::idiv";
+            }
+            return helper + "(" + left + ", " + right + ")";
+        }
+    }
+    return "(" + left + " " + op + " " + right + ")";
+}
+
+fn em_unary(e, node) {
+    let inner = em_expr(e, node.expr);
+    if (node.op == "^") {
+        return "(~" + inner + ")";
+    }
+    return "(" + node.op + inner + ")";
+}
+
+fn em_index(e, node) {
+    let base = em_expr(e, node.expr);
+    let index = em_expr(e, node.index);
+    if (node.expr.typ != null) {
+        let t = node.expr.typ;
+        if (gt_is_string(t) || (t.kind == "untyped" && t.name == "string")) {
+            return "gocpp::byte_at(" + base + ", " + index + ")";
+        }
+    }
+    return "(" + base + ")[static_cast<std::size_t>(gocpp::check_index("
+        + index + ", static_cast<std::int64_t>(" + base + ".size())))]";
+}
+
+fn em_expr(e, node) {
+    if (node == null) {
+        return "0";
+    }
+    let k = node.kind;
+    if (k == "ident") {
+        return em_ident(node.name);
+    }
+    if (k == "intlit") {
+        return em_number_text(node.text);
+    }
+    if (k == "floatlit") {
+        return em_number_text(node.text);
+    }
+    if (k == "stringlit") {
+        return "std::string(" + text_cpp_quote(node.text) + ")";
+    }
+    if (k == "charlit") {
+        return "static_cast<std::int32_t>(" + str(node.value) + ")";
+    }
+    if (k == "boollit") {
+        if (node.value == 1) {
+            return "true";
+        }
+        return "false";
+    }
+    if (k == "nillit") {
+        return "nullptr";
+    }
+    if (k == "paren") {
+        return "(" + em_expr(e, node.expr) + ")";
+    }
+    if (k == "unary") {
+        return em_unary(e, node);
+    }
+    if (k == "binary") {
+        return em_binary(e, node);
+    }
+    if (k == "call") {
+        return em_call(e, node);
+    }
+    if (k == "selector") {
+        return em_selector(e, node);
+    }
+    if (k == "index") {
+        return em_index(e, node);
+    }
+    return "0 /* unsupported expression " + k + " */";
+}
+
+fn em_assign_one(e, lhs, op, rhs_node) {
+    if (lhs.kind == "ident" && lhs.name == "_") {
+        em_line(e, "(void)(" + em_expr(e, rhs_node) + ");");
+        return null;
+    }
+    let target = em_expr(e, lhs);
+    let rhs = em_expr(e, rhs_node);
+    if (op == "=") {
+        em_line(e, target + " = " + rhs + ";");
+        return null;
+    }
+    let base_op = slice(op, 0, len(op) - 1);
+    if (base_op == "&^") {
+        em_line(e, target + " &= ~(" + rhs + ");");
+        return null;
+    }
+    if (base_op == "<<" || base_op == ">>") {
+        let type = gt_cpp(gt_default(lhs.typ));
+        var helper = "gocpp::shift_right";
+        if (base_op == "<<") {
+            helper = "gocpp::shift_left";
+        }
+        em_line(e, target + " = " + helper + "<" + type + ">(" + target + ", "
+            + rhs + ");");
+        return null;
+    }
+    if ((base_op == "/" || base_op == "%") && em_is_int_type(lhs.typ)) {
+        var helper = "gocpp::irem";
+        if (base_op == "/") {
+            helper = "gocpp::idiv";
+        }
+        em_line(e, target + " = " + helper + "(" + target + ", " + rhs + ");");
+        return null;
+    }
+    em_line(e, target + " " + op + " " + rhs + ";");
+    return null;
+}
+
+fn em_assign(e, node) {
+    if (node.op == ":=") {
+        return em_short_decl(e, node);
+    }
+    if (len(node.lhs) == 1) {
+        em_assign_one(e, node.lhs[0], node.op, node.rhs[0]);
+        return null;
+    }
+    let temps = [];
+    var i = 0;
+    while (i < len(node.rhs)) {
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = " + em_expr(e, node.rhs[i]) + ";");
+        push(temps, tmp);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(node.lhs)) {
+        let lhs = node.lhs[i];
+        if (!(lhs.kind == "ident" && lhs.name == "_")) {
+            em_line(e, em_expr(e, lhs) + " = " + temps[i] + ";");
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_short_decl(e, node) {
+    if (len(node.lhs) == 1 && node.lhs[0].kind == "ident") {
+        let lhs = node.lhs[0];
+        let rhs = em_expr(e, node.rhs[0]);
+        if (lhs.name == "_") {
+            em_line(e, "(void)(" + rhs + ");");
+            return null;
+        }
+        let name = em_ident(lhs.name);
+        if (em_defined_here(e, lhs.name)) {
+            em_line(e, name + " = " + rhs + ";");
+        } else {
+            let type = gt_cpp(gt_default(lhs.typ));
+            em_line(e, "[[maybe_unused]] " + type + " " + name + " = " + rhs
+                + ";");
+            em_define(e, lhs.name);
+        }
+        return null;
+    }
+    let temps = [];
+    var i = 0;
+    while (i < len(node.rhs)) {
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = " + em_expr(e, node.rhs[i]) + ";");
+        push(temps, tmp);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(node.lhs)) {
+        let lhs = node.lhs[i];
+        if (lhs.kind == "ident" && lhs.name != "_") {
+            let name = em_ident(lhs.name);
+            if (em_defined_here(e, lhs.name)) {
+                em_line(e, name + " = " + temps[i] + ";");
+            } else {
+                let type = gt_cpp(gt_default(lhs.typ));
+                em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
+                    + temps[i] + ";");
+                em_define(e, lhs.name);
+            }
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_decl_local(e, decl) {
+    if (decl.kind == "type") {
+        set(e.types, decl.name, decl.typ);
+        return null;
+    }
+    var i = 0;
+    while (i < len(decl.names)) {
+        let name = decl.names[i];
+        if (name == "_") {
+            if (i < len(decl.values)) {
+                em_line(e, "(void)(" + em_expr(e, decl.values[i]) + ");");
+            }
+            i += 1;
+            continue;
+        }
+        var sem = null;
+        if (decl.typ != null) {
+            sem = em_sem_type(e, decl.typ);
+        } else if (i < len(decl.values) && decl.values[i].typ != null) {
+            sem = gt_default(decl.values[i].typ);
+        } else {
+            sem = gt_basic("int");
+        }
+        var value = em_zero(sem);
+        if (i < len(decl.values)) {
+            value = em_expr(e, decl.values[i]);
+        }
+        var prefix = "";
+        if (decl.kind == "const") {
+            prefix = "const ";
+        }
+        em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
+            + em_ident(name) + " = " + value + ";");
+        em_define(e, name);
+        i += 1;
+    }
+    return null;
+}
+
+fn em_block(e, block) {
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    var i = 0;
+    while (i < len(block.stmts)) {
+        em_stmt(e, block.stmts[i]);
+        i += 1;
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_if(e, stmt) {
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    em_line(e, "if (" + em_expr(e, stmt.cond) + ") {");
+    e.depth += 1;
+    em_push_scope(e);
+    var i = 0;
+    while (i < len(stmt.then.stmts)) {
+        em_stmt(e, stmt.then.stmts[i]);
+        i += 1;
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    if (stmt.els != null) {
+        em_line(e, "else {");
+        e.depth += 1;
+        em_push_scope(e);
+        if (stmt.els.kind == "if") {
+            em_if(e, stmt.els);
+        } else {
+            i = 0;
+            while (i < len(stmt.els.stmts)) {
+                em_stmt(e, stmt.els.stmts[i]);
+                i += 1;
+            }
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_simple_inline(e, stmt) {
+    if (stmt == null || stmt.kind == "empty") {
+        return "";
+    }
+    if (stmt.kind == "exprstmt") {
+        return em_expr(e, stmt.expr);
+    }
+    if (stmt.kind == "incdec") {
+        return em_expr(e, stmt.expr) + stmt.op;
+    }
+    if (stmt.kind == "assign") {
+        if (len(stmt.lhs) != 1 || stmt.op == ":=") {
+            return "";
+        }
+        let lhs = stmt.lhs[0];
+        let rhs = em_expr(e, stmt.rhs[0]);
+        if (stmt.op == "=") {
+            return em_expr(e, lhs) + " = " + rhs;
+        }
+        let base = slice(stmt.op, 0, len(stmt.op) - 1);
+        if (base == "<<") {
+            return em_expr(e, lhs) + " = gocpp::shift_left<"
+                + gt_cpp(gt_default(lhs.typ)) + ">(" + em_expr(e, lhs) + ", "
+                + rhs + ")";
+        }
+        if (base == ">>") {
+            return em_expr(e, lhs) + " = gocpp::shift_right<"
+                + gt_cpp(gt_default(lhs.typ)) + ">(" + em_expr(e, lhs) + ", "
+                + rhs + ")";
+        }
+        if (base == "&^") {
+            return em_expr(e, lhs) + " &= ~(" + rhs + ")";
+        }
+        if ((base == "/" || base == "%") && em_is_int_type(lhs.typ)) {
+            var helper = "gocpp::irem";
+            if (base == "/") {
+                helper = "gocpp::idiv";
+            }
+            return em_expr(e, lhs) + " = " + helper + "(" + em_expr(e, lhs)
+                + ", " + rhs + ")";
+        }
+        return em_expr(e, lhs) + " " + stmt.op + " " + rhs;
+    }
+    return "";
+}
+
+fn em_for(e, stmt) {
+    if (stmt.init == null && stmt.cond == null && stmt.post == null) {
+        em_line(e, "while (true) {");
+        e.depth += 1;
+        em_push_scope(e);
+        var i = 0;
+        while (i < len(stmt.body.stmts)) {
+            em_stmt(e, stmt.body.stmts[i]);
+            i += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        return null;
+    }
+    if (stmt.init == null && stmt.post == null) {
+        em_line(e, "while (" + em_expr(e, stmt.cond) + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        var i = 0;
+        while (i < len(stmt.body.stmts)) {
+            em_stmt(e, stmt.body.stmts[i]);
+            i += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        return null;
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    var cond = "true";
+    if (stmt.cond != null) {
+        cond = em_expr(e, stmt.cond);
+    }
+    var post = "";
+    if (stmt.post != null) {
+        post = em_simple_inline(e, stmt.post);
+    }
+    em_line(e, "for (; " + cond + "; " + post + ") {");
+    e.depth += 1;
+    em_push_scope(e);
+    var i = 0;
+    while (i < len(stmt.body.stmts)) {
+        em_stmt(e, stmt.body.stmts[i]);
+        i += 1;
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_stmt(e, stmt) {
+    if (stmt == null || stmt.kind == "empty") {
+        return null;
+    }
+    if (stmt.kind == "block") {
+        em_block(e, stmt);
+        return null;
+    }
+    if (stmt.kind == "exprstmt") {
+        em_line(e, "(void)(" + em_expr(e, stmt.expr) + ");");
+        return null;
+    }
+    if (stmt.kind == "assign") {
+        em_assign(e, stmt);
+        return null;
+    }
+    if (stmt.kind == "incdec") {
+        em_line(e, em_expr(e, stmt.expr) + stmt.op + ";");
+        return null;
+    }
+    if (stmt.kind == "declstmt") {
+        var i = 0;
+        while (i < len(stmt.decls)) {
+            em_decl_local(e, stmt.decls[i]);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "if") {
+        em_if(e, stmt);
+        return null;
+    }
+    if (stmt.kind == "for") {
+        em_for(e, stmt);
+        return null;
+    }
+    if (stmt.kind == "return") {
+        if (len(stmt.results) == 0) {
+            em_line(e, "return;");
+        } else {
+            em_line(e, "return " + em_expr(e, stmt.results[0]) + ";");
+        }
+        return null;
+    }
+    if (stmt.kind == "break") {
+        em_line(e, "break;");
+        return null;
+    }
+    if (stmt.kind == "continue") {
+        em_line(e, "continue;");
+        return null;
+    }
+    em_line(e, "/* unsupported statement " + stmt.kind + " */");
+    return null;
+}
+
+fn em_params(e, decl, with_names) {
+    var out = "";
+    var i = 0;
+    while (i < len(decl.params)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        let p = decl.params[i];
+        let type = em_type_text(e, p.typ);
+        if (!with_names) {
+            out += type;
+        } else {
+            var name = p.name;
+            if (name == "" || name == "_") {
+                name = "goc_arg_" + str(i);
+            }
+            out += "[[maybe_unused]] " + type + " " + em_ident(name);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn em_result_text(e, decl) {
+    if (len(decl.results) == 0) {
+        return "void";
+    }
+    return em_type_text(e, decl.results[0]);
+}
+
+fn em_forward_decls(e) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "func") {
+            em_line(e, em_result_text(e, decl) + " " + em_ident(decl.name) + "("
+                + em_params(e, decl, false) + ");");
+        }
+        i += 1;
+    }
+    if (len(e.file.decls) > 0) {
+        em_blank(e);
+    }
+    return null;
+}
+
+fn em_global_decl(e, decl) {
+    if (decl.kind == "type") {
+        return null;
+    }
+    var i = 0;
+    while (i < len(decl.names)) {
+        let name = decl.names[i];
+        var sem = null;
+        if (decl.typ != null) {
+            sem = em_sem_type(e, decl.typ);
+        } else if (i < len(decl.values) && decl.values[i].typ != null) {
+            sem = gt_default(decl.values[i].typ);
+        } else {
+            sem = gt_basic("int");
+        }
+        var value = em_zero(sem);
+        if (i < len(decl.values)) {
+            value = em_expr(e, decl.values[i]);
+        }
+        var prefix = "";
+        if (decl.kind == "const") {
+            prefix = "const ";
+        }
+        let cname = em_ident(name);
+        if (name == "_") {
+            em_line(e, "[[maybe_unused]] static const auto " + em_tmp(e)
+                + " = " + value + ";");
+        } else {
+            em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
+                + cname + " = " + value + ";");
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_globals(e) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "var" || decl.kind == "const") {
+            em_global_decl(e, decl);
+        }
+        i += 1;
+    }
+    if (len(e.file.decls) > 0) {
+        em_blank(e);
+    }
+    return null;
+}
+
+fn em_function(e, decl) {
+    let result = em_result_text(e, decl);
+    em_line(e, result + " " + em_ident(decl.name) + "("
+        + em_params(e, decl, true) + ") {");
+    e.depth += 1;
+    em_push_scope(e);
+    var i = 0;
+    while (i < len(decl.params)) {
+        let p = decl.params[i];
+        if (p.name != "" && p.name != "_") {
+            em_define(e, p.name);
+        }
+        i += 1;
+    }
+    if (decl.body != null) {
+        i = 0;
+        while (i < len(decl.body.stmts)) {
+            em_stmt(e, decl.body.stmts[i]);
+            i += 1;
+        }
+    }
+    if (result != "void") {
+        em_line(e, "gocpp::unreachable();");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_blank(e);
+    return null;
+}
+
+fn em_functions(e) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "func" && decl.body != null) {
+            em_function(e, decl);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn emit_program(file, path) {
+    let e = em_make(file, path);
+    push(e.lines, "// generated by goc from " + path);
+    push(e.lines, "#include \"gocpp.hpp\"");
+    em_blank(e);
+    push(e.lines, "namespace gopkg {");
+    e.depth = 1;
+    em_blank(e);
+    em_forward_decls(e);
+    em_globals(e);
+    em_functions(e);
+    e.depth = 0;
+    push(e.lines, "} // namespace gopkg");
+    em_blank(e);
+    push(e.lines, "int main() {");
+    push(e.lines, "    gopkg::main();");
+    push(e.lines, "    return 0;");
+    push(e.lines, "}");
+    return join(e.lines, "\n") + "\n";
+}

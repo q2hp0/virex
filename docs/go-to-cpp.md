@@ -1,0 +1,300 @@
+# go to c++
+
+this document describes `goc`, the go to c++ compiler that is written in virex
+and runs on the virex vm. it is a separate program under `compiler/`, not a
+virex backend. the compiler reads go source, checks it, and writes c++17 that
+is built by the host c++ compiler.
+
+the point of the project is twofold: go code gets a small, inspectable path to
+native binaries, and the virex language gets a real large program that stresses
+its modules, records, maps, exceptions, and text handling.
+
+## goals
+
+- a strict, documented subset of go that grows in milestones
+- readable c++ output, not a bytecode dump disguised as c++
+- one virex process per compilation, no generated c++ during parsing
+- semantic checks before emission where the subset allows them
+- differential tests against the real go toolchain for every supported feature
+- clear diagnostics with go file positions
+- no external dependencies outside c++17, the c++ standard library, and posix
+
+## non goals
+
+- full go compatibility, especially cgo, unsafe, reflection, plugins, and
+  build tags
+- matching go compiler error text or runtime stack traces byte for byte
+- a go module proxy or a replacement for the go command
+- optimizing to the level of a production go compiler
+- supporting every operating system go supports
+- a garbage collector that is as sophisticated as go's
+
+the subset is chosen so that a feature is either supported honestly or rejected
+with a diagnostic. silently miscompiling a program is the worst outcome.
+
+## architecture
+
+```
+go source
+   |
+   v
+lexer      compiler/lexer.vx      tokens, semicolon insertion
+   |
+   v
+parser     compiler/parser.vx     syntax tree of records
+   |
+   v
+checker    compiler/check.vx      scopes, types, call and assignment checks
+   |
+   v
+emitter    compiler/emit.vx       c++17 text
+   |
+   v
+g++        host compiler          native binary
+```
+
+the runtime support lives in `compiler/runtime/gocpp.hpp`. it is header only,
+uses c++17, and is included by every emitted file. the runtime owns the pieces
+that are awkward to spell in generated code: go style printing, rune and byte
+conversions, bounds checks, panics, and later slices and maps.
+
+the compiler itself is split into modules under `compiler/`. virex modules
+export every top level function and keep globals private, so helper names carry
+a module prefix to avoid collisions in the importer.
+
+| file | role |
+| --- | --- |
+| `compiler/main.vx` | command line, pipeline, writing output, invoking g++ |
+| `compiler/diag.vx` | diagnostic records and formatting |
+| `compiler/token.vx` | token record and keyword helpers |
+| `compiler/lexer.vx` | scanner with go semicolon insertion |
+| `compiler/utf8.vx` | rune encoding and escape helpers |
+| `compiler/ast.vx` | node records and constructors |
+| `compiler/parser.vx` | recursive descent parser |
+| `compiler/gtype.vx` | type records, keys, and c++ spelling |
+| `compiler/check.vx` | scope and expression checking |
+| `compiler/emit.vx` | c++17 emitter |
+| `compiler/runtime/gocpp.hpp` | header only runtime support |
+
+## command line
+
+```sh
+# write c++ to stdout
+./build/virex compiler/main.vx -- hello.go
+
+# write c++ to a file
+./build/virex compiler/main.vx -- hello.go -o hello.cpp
+
+# write c++, build it with g++, and keep the binary
+./build/virex compiler/main.vx -- hello.go --build hello
+
+# build and run, keeping the intermediate c++
+./build/virex compiler/main.vx -- hello.go --build hello --run --keep
+```
+
+flags:
+
+| flag | meaning |
+| --- | --- |
+| `-o PATH` | write c++ to `PATH` instead of stdout |
+| `--build PATH` | compile the emitted c++ with g++ into `PATH` |
+| `--run` | run the built binary after `--build` |
+| `--keep` | keep the intermediate `.cpp` used by `--build` |
+| `--runtime DIR` | directory holding `gocpp.hpp`, default `compiler/runtime` |
+| `--dump-tokens` | print the token stream and stop |
+| `--dump-ast` | print a short tree summary and stop |
+| `--version` | print the compiler version |
+
+without `-o`, `--build` writes `PATH.cpp` beside the binary and deletes it
+after a successful build unless `--keep` is present. `--run` requires an
+explicit `--build PATH` so the output path stays predictable.
+
+the emitted file includes `"gocpp.hpp"`, so a manual build needs
+`-I compiler/runtime`.
+
+## representation decisions
+
+the first versions are deliberately concrete.
+
+| go | c++ |
+| --- | --- |
+| `int`, `int64` | `std::int64_t` |
+| `int32`, `rune` | `std::int32_t` |
+| `byte`, `uint8` | `std::uint8_t` |
+| `string` | `std::string` |
+| `bool` | `bool` |
+| `float64` | `double` |
+| `float32` | `float` |
+| `nil` | `nullptr` |
+
+- user code is emitted inside `namespace gopkg`; the global `main` is a small
+  wrapper that calls `gopkg::main`. this keeps go names such as `printf` and
+  `exit` away from the c library.
+- go identifiers that collide with c++ keywords get a trailing underscore.
+- the build command uses `-fwrapv`, because go integer overflow wraps and
+  signed overflow in c++ is undefined otherwise.
+- every supported function gets a forward declaration, so declaration order in
+  go does not matter for calls.
+- package globals are emitted before the function bodies in source order. a
+  global initializer may call a function because of the forward declarations.
+  dependency ordered global initialization is a later milestone.
+- the checker annotates expression nodes with their go types. the emitter uses
+  those annotations for zero values, conversions, and printing.
+
+## go subset by milestone
+
+### m1: scalar core
+
+- `package main`, one source file
+- `import "fmt"`, `import "strconv"`, `import "math"`, `import "os"`
+- functions with named or unnamed parameters and zero or one result
+- `var`, `const`, `:=`, assignment, compound assignment, `++`, `--`
+- `int`, `int64`, `int32`, `rune`, `byte`, `uint8`, `string`, `bool`,
+  `float64`, `float32`
+- decimal, hex, octal, binary, and underscore integer literals
+- interpreted and raw string literals, rune literals
+- arithmetic, comparison, logical, and bitwise operators
+- `if`/`else`, three clause `for`, condition `for`, `for {}`, `break`,
+  `continue`, blocks
+- `return`
+- calls, recursion, forward references
+- conversions `int(...)`, `float64(...)`, `string(...)`, `byte(...)`,
+  `rune(...)`, and friends
+- `fmt.Print`, `fmt.Println`, `fmt.Printf`, `fmt.Sprint`, `fmt.Sprintf`
+- `len(string)`, `panic`
+- `strconv.Itoa`
+- `math.Sqrt`, `math.Abs`, `math.Floor`, `math.Ceil`, `math.Pow`, constants
+  `math.Pi`
+- two result calls such as `strconv.Atoi` can only be discarded until m4, where
+  `error` and multiple assignment exist together
+- `os.Args` is not part of m1 because it needs slices
+
+### m2: slices and arrays
+
+- `[]T`, `[N]T`, composite literals, indexing, slicing, `len`, `cap`
+- `append`, `copy`, `make`
+- `for ... range` over slices and arrays
+- `[]byte` and `string` conversions
+- bounds checks with go style panic messages
+
+### m3: structs, methods, interfaces
+
+- struct declarations, literals, field access
+- pointer receivers and value receivers
+- method values and method expressions
+- interfaces, type assertions, type switches
+- embedded fields
+
+### m4: maps, errors, defer
+
+- map literals, indexing, comma ok, delete, range
+- `error`, `errors.New`, `fmt.Errorf`
+- `defer`, `panic`, `recover`
+- named results and `return` with bare values
+
+### m5: packages and multiple files
+
+- several files in one package
+- several packages from directories, import paths, aliases
+- package initialization order
+- exported and unexported names
+
+### m6: concurrency
+
+- goroutines, channels, `select`, `sync` basics
+- generated code maps goroutines to host threads or a small scheduler,
+  whichever the runtime milestone settles on
+
+### m7: generics and a useful standard library
+
+- type parameters on functions and types
+- instantiations emitted as c++ templates where possible
+- `strings`, `sort`, `strconv`, `bytes`, `io` subsets
+- `bufio`, `os` file basics over posix
+
+## printing compatibility
+
+the differential harness compares standard output byte for byte. that makes
+formatting part of the contract, not an afterthought.
+
+- `fmt.Println` puts one space between operands and a newline at the end.
+- `fmt.Print` puts a space between two operands only when neither is a string.
+- `fmt.Printf` implements `%v`, `%d`, `%s`, `%t`, `%q`, `%c`, `%x`, `%X`,
+  `%o`, `%b`, `%f`, `%e`, `%g`, and `%%`, with width and precision where the
+  verb has them.
+- integers print in decimal with a leading `-` when negative.
+- strings print raw with `%v`, `%s`, and `fmt.Print`; `%q` adds quotes and go
+  style escapes.
+- floats use the shortest representation that round trips. the runtime uses
+  `std::to_chars` and normalizes exponents to go's two digit form.
+- booleans print as `true` and `false`; nil prints as `<nil>` where it can
+  reach the formatter.
+- a panic writes `panic: value` to standard error and exits with status 2.
+  stack traces are intentionally not byte compatible, so the harness compares
+  only the status and standard output for panic cases.
+
+## diagnostics
+
+diagnostics use the go file position and a short message:
+
+```
+hello.go:4:9: undefined: count
+hello.go:7:1: missing return at end of function
+```
+
+the parser reports the first syntax error and stops. the checker collects
+errors and continues where it can. emission only starts when both phases are
+clean, so a broken program never produces c++.
+
+## differential testing
+
+`tests/gocpp/run.vx` walks `tests/gocpp/cases/*.go`. for each case it:
+
+1. builds the case with `go build` and runs the resulting binary,
+2. builds the same case through `./build/virex compiler/main.vx --build`,
+3. compares the exit status and standard output exactly,
+4. ignores standard error, because panic text and stack traces cannot match.
+
+the harness reports one line per case and exits non zero on a mismatch. cases
+are grouped by milestone so the supported surface stays visible:
+
+```
+tests/gocpp/cases/m1_hello.go
+tests/gocpp/cases/m1_arith.go
+...
+```
+
+a case must not read stdin, use the network, depend on the current time, or
+print a pointer. those are the usual sources of flaky differential output.
+run the harness from the repository root after building virex:
+
+```sh
+./build/virex tests/gocpp/run.vx
+```
+
+## known gaps in virex
+
+these came up while building goc and are useful feedback for the language:
+
+- `print` and `println` always add a newline; the compiler needs a plain write
+  and a standard error write. `write`, `eprint`, and `eprintln` cover that.
+- `try`/`catch` is a statement, not an expression, so helpers that wrap errors
+  need a local result variable and a block.
+- maps only accept string and integer keys, which is enough for scopes and
+  diagnostics but not for a general symbol table keyed by records.
+- there is no type introspection, so syntax trees are records with a `kind`
+  field rather than a closed sum type.
+- records are positional, so node constructors are the only safe way to build
+  them; adding a field touches every constructor in one module.
+- module globals are private, which is good, but exported constants have to
+  become functions when another module needs them.
+- there is no `match` expression, so small tag dispatches use `if` chains.
+
+## acceptance criteria for m1
+
+- `./build/virex_tests` and `ctest` stay green.
+- the compiler builds itself into a binary that runs on the virex vm.
+- at least fifteen differential cases pass against go 1.24.- emitted c++ builds with `g++ -std=c++17 -O2 -Wall -Wextra` without warnings.
+- diagnostics cover undefined names, wrong arity, wrong argument types, missing
+  returns, and syntax errors.
+- `--no-jit`, `--opt`, and default execution produce identical compiler output.

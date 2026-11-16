@@ -1,0 +1,90 @@
+# tokens are records rather than a single wide struct so a dump is readable.
+# kind is one of ident, kw, int, float, char, string, op, semi, eof.
+
+type Token {
+    kind,
+    text,
+    num,
+    line,
+    col,
+    pos,
+}
+
+fn token_make(kind, text, num, line, col, pos) {
+    return Token(kind, text, num, line, col, pos);
+}
+
+fn token_is(t, kind) {
+    return t.kind == kind;
+}
+
+fn token_is_kw(t, word) {
+    return t.kind == "kw" && t.text == word;
+}
+
+fn token_is_op(t, op) {
+    return t.kind == "op" && t.text == op;
+}
+
+fn token_is_semi(t) {
+    return t.kind == "semi";
+}
+
+fn token_is_eof(t) {
+    return t.kind == "eof";
+}
+
+fn token_describe(t) {
+    if (t.kind == "eof") {
+        return "end of file";
+    }
+    if (t.kind == "semi") {
+        return "newline";
+    }
+    if (t.kind == "string") {
+        return "string literal";
+    }
+    return "'" + t.text + "'";
+}
+
+fn token_keyword(word) {
+    if (word == "break" || word == "case" || word == "chan"
+        || word == "const" || word == "continue" || word == "default"
+        || word == "defer" || word == "else" || word == "fallthrough"
+        || word == "for" || word == "func" || word == "go"
+        || word == "goto" || word == "if" || word == "import"
+        || word == "interface" || word == "map" || word == "package"
+        || word == "range" || word == "return" || word == "select"
+        || word == "struct" || word == "switch" || word == "type"
+        || word == "var") {
+        return true;
+    }
+    return false;
+}
+
+# predeclared names are ordinary identifiers in go, but the parser and checker
+# both need to know them without a symbol table walk.
+fn token_predeclared(word) {
+    if (word == "true" || word == "false" || word == "nil"
+        || word == "iota" || word == "int" || word == "int8"
+        || word == "int16" || word == "int32" || word == "int64"
+        || word == "uint" || word == "uint8" || word == "uint16"
+        || word == "uint32" || word == "uint64" || word == "float32"
+        || word == "float64" || word == "complex64" || word == "complex128"
+        || word == "string" || word == "bool" || word == "byte"
+        || word == "rune" || word == "uintptr" || word == "any"
+        || word == "error" || word == "len" || word == "cap"
+        || word == "append" || word == "copy" || word == "make"
+        || word == "new" || word == "panic" || word == "recover"
+        || word == "print" || word == "println" || word == "delete"
+        || word == "close" || word == "complex" || word == "real"
+        || word == "imag" || word == "min" || word == "max"
+        || word == "clear") {
+        return true;
+    }
+    return false;
+}
+
+fn token_dump(t) {
+    return str(t.line) + ":" + str(t.col) + " " + t.kind + " " + t.text;
+}
