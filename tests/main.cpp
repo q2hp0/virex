@@ -135,6 +135,10 @@ int main() {
         {"lsp_diagnostics", test_lsp_diagnostics},
         {"lsp_completion", test_lsp_completion},
         {"lsp_server", test_lsp_server},
+        {"task_scheduler", test_task_scheduler},
+        {"task_runtime", test_task_runtime},
+        {"task_channels", test_task_channels},
+        {"native_task", test_native_task},
         {"golden", test_golden},
     };
 

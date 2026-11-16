@@ -1433,6 +1433,105 @@ raise a `type` error for any other value. `throw error_make(...)` enters the
 same handler path as a native failure, while its uncaught message keeps the
 language wording.
 
+## tasks and channels
+
+tasks are cooperative green threads. every task runs on the same os thread,
+shares the heap and the global table, and gives up the cpu only when it calls
+`task_yield`, `task_sleep`, or blocks on a channel. channels carry one value
+per send and are the normal way for tasks to meet.
+
+```virex
+fn producer(ch, base) {
+    let i = 0;
+    while (i < 3) {
+        channel.send(ch, base + i);
+        i += 1;
+    }
+}
+
+fn main() {
+    let ch = channel.new(2);
+    let low = task.spawn(producer, [ch, 0], "low");
+    let high = task.spawn(producer, [ch, 10], "high");
+    let total = 0;
+    let i = 0;
+    while (i < 6) {
+        total += channel.recv(ch);
+        i += 1;
+    }
+    task.join(low);
+    task.join(high);
+    println(total);
+}
+```
+
+task functions:
+
+| function | behavior |
+| --- | --- |
+| `task_spawn(fn, args, name)` | start a task and return its id. `args` defaults to `[]` and `name` defaults to `task-<id>` |
+| `task_yield()` | move to the back of the run queue and let a peer run |
+| `task_sleep(ms)` | park for at least `ms` milliseconds without burning cpu |
+| `task_join(id)` | wait for a task, reap its machine and stack, and return its result |
+| `task_self()` | id of the running task; the entry task is `0` |
+| `task_state(id)` | `runnable`, `running`, `blocked`, `sleeping`, or `finished` |
+| `task_result(id)` | result of a finished task, without waiting |
+| `task_failed(id)` | `1` when a finished task ended with an error |
+| `task_finished(id)` | `1` once the task stopped |
+| `task_error(id)` | null, or a map with `message`, `kind`, `name`, `code`, `pc`, `fatal` |
+| `task_cancel(id)` | request cancellation, returning `0` if the task already finished or was already asked |
+| `task_stats()` | counters for spawns, completions, failures, cancellations, yields, switches, channels, sends, and receives, plus `current`, `live`, and `total` |
+
+joining a failed task rethrows the failure as a `task` error named
+`task_join`; `task_result` uses the same rule with the name `task_result`. the
+original classification stays on the task record and is still readable through
+`task_error` after the join. a task that catches cancellation can return a
+value normally. a task that does not catch it fails, so an unguarded join raises
+a `task` error.
+
+channel functions:
+
+| function | behavior |
+| --- | --- |
+| `channel_new(capacity)` | create a channel. capacity `0` is a rendezvous, and the upper bound is 1,000,000 |
+| `channel_send(ch, v)` | hand `v` to a waiting receiver or buffer it, blocking when neither is possible |
+| `channel_recv(ch)` | take the next buffered or waiting value, blocking when the channel is empty |
+| `channel_try_send(ch, v)` | send without blocking, returning `1` on success and `0` when full |
+| `channel_try_recv(ch)` | receive without blocking, returning `[1, value]` or `[0, null]` |
+| `channel_close(ch)` | close once and wake every parked sender and receiver |
+| `channel_closed(ch)` | `1` after close |
+| `channel_len(ch)` | number of buffered values |
+| `channel_capacity(ch)` | capacity passed at creation |
+| `channel_info(ch)` | map with `id`, `capacity`, `length`, `closed`, `senders`, `receivers`, `sent`, `received` |
+
+a send or blocking receive on a closed channel raises a `channel` error.
+values already buffered remain readable through `channel_try_recv` after close,
+and a drained closed channel reports empty instead of blocking. close is
+idempotent. `channel_try_send` on a closed channel raises rather than returning
+`0`, so a silent failure cannot be mistaken for a full buffer.
+
+runtime rules:
+
+- scheduling is round robin. the cursor advances after every run, so `yield`
+  really hands the cpu to a peer instead of walking straight back
+- tasks share the heap. a suspended task's operand stack, locals, captured
+  cells, and a value parked in a channel buffer are all gc roots
+- if no task is runnable and no timer can fire, the runtime raises a `deadlock`
+  error on the entry task. it is a final error: the program cannot make progress
+- a task machine always runs interpreted, even when the entry machine uses the
+  jit, because compiled blocks are not shared between machines
+- the entry task gets a 2 mb fiber stack, while a spawned task defaults to
+  256 kb. a native that recurses deeply is bounded by the stack of the task
+  that called it, and an overflow is not catchable
+- joining reaps the fiber and machine but keeps the record, so the state, error,
+  and result remain queryable. tasks that are still running when the entry task
+  returns are abandoned with the runtime
+- there is no preemption, no task priority, and no work stealing. a compute
+  bound loop must yield, sleep, or use a channel, or it keeps the thread until
+  it returns
+- a channel carries a single value. there is no select over several channels,
+  no receive timeout, and no cross process or cross thread use yet
+
 ## language server
 
 `virex lsp` runs a language server over stdin and stdout. it speaks json-rpc 2.0
@@ -2071,6 +2170,7 @@ slot and every pair.
 | `examples/sort.vx` | nested for loops and indexed assignment |
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
 | `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
+| `examples/tasks.vx` | cooperative tasks, channels, cancellation, error transfer, stats |
 | `examples/errors.vx` | structured runtime errors, native origin, errno, trace, rethrow |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
@@ -2228,6 +2328,16 @@ bad bucket errors.
 the allocator growth suite checks that a reserved arena commits more pages
 on demand, keeps alignment, and coalesces everything back into one free run.
 
+the concurrency suite checks the fiber switcher directly, then spawn, join,
+nested spawn, yield ordering, shared globals, sleep, cancellation, deadlock
+detection, handle validation, error transfer, and statistics through the
+language. channel coverage adds buffered order, rendezvous, full and empty try
+operations, close waking parked senders and receivers, buffered values surviving
+close, shallow buffer refill, several producers on one channel, info counters,
+and channel values held across collection under `gc_stress`. a stressed task
+stack and a parked receiver are collected while suspended, so a missing fiber or
+record root fails the suite instead of lurking until a later run.
+
 the differential fuzz test generates deterministic random loop programs and runs
 each one with and without the jit, which keeps the arithmetic guards honest.
 
@@ -2327,6 +2437,14 @@ to see the jit doing useful work.
   allocation, reals, records, native calls, method calls, closures, and
   indirect calls stay in the interpreter
 - the collector is stop-the-world and non-moving
+- concurrency is cooperative: tasks run on one os thread, share the heap, and
+  switch only at `task_yield`, `task_sleep`, or a channel operation. there is
+  no preemption, priority, or parallel execution, so a compute bound task that
+  never yields keeps the thread until it returns. a deadlock is reported only
+  when every task is parked and no timer remains
+- channels carry one value and have no select, receive timeout, or async
+  iterator. tasks still running when the entry task returns are abandoned with
+  the runtime instead of being joined implicitly
 - the heap grows up to `--heap-max`, but a single allocation must still fit in
   the reserved address space
 - `==` and map keys compare lists and records by identity; use `deep_equal` for

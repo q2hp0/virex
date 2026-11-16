@@ -1,0 +1,80 @@
+// cooperative tasks share one thread and exchange values through channels
+
+fn producer(ch, base) {
+    let i = 0;
+    while (i < 3) {
+        channel.send(ch, base + i);
+        i += 1;
+    }
+}
+
+fn collect(ch, count) {
+    let total = 0;
+    let i = 0;
+    while (i < count) {
+        total += channel.recv(ch);
+        i += 1;
+    }
+    return total;
+}
+
+fn waiter(ch) {
+    try {
+        channel.recv(ch);
+        return "received";
+    } catch (e) {
+        return error.kind(e);
+    }
+}
+
+fn broken() {
+    throw "boom";
+}
+
+fn main() {
+    // a small buffer lets both producers park while the reader catches up
+    let ch = channel.new(2);
+    let low = task.spawn(producer, [ch, 0], "low");
+    let high = task.spawn(producer, [ch, 10], "high");
+    let first = collect(ch, 3);
+    let second = collect(ch, 3);
+    task.join(low);
+    task.join(high);
+    println("produced " + str(first + second));
+
+    // a task parked on a channel is cancellable, and the wake becomes a
+    // catchable error on the slumbering task's own stack
+    let idle = channel.new();
+    let parked = task.spawn(waiter, [idle], "waiter");
+    task.yield();
+    println(task.state(parked));
+    println(task.cancel(parked));
+    println(task.join(parked));
+
+    // an uncaught failure stays on the task record after join rethrows it
+    let bad = task.spawn(broken, [], "broken");
+    try {
+        task.join(bad);
+    } catch (e) {
+        println(error.kind(e));
+        println(error.name(e));
+    }
+    println(task.failed(bad));
+    println(get(task.error(bad), "kind"));
+
+    // non blocking channel operations report instead of parking the caller
+    let small = channel.new(1);
+    println(channel.try_send(small, 5));
+    println(channel.try_send(small, 6));
+    let got = channel.try_recv(small);
+    println(got[0]);
+    println(got[1]);
+    println(get(channel.info(small), "sent"));
+
+    let stats = task.stats();
+    println("spawned " + str(get(stats, "spawned")));
+    println("completed " + str(get(stats, "completed")));
+    println("failed " + str(get(stats, "failed")));
+    println("cancelled " + str(get(stats, "cancelled")));
+    println("channels " + str(get(stats, "channels")));
+}

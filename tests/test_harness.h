@@ -112,4 +112,8 @@ void test_lsp_symbols();
 void test_lsp_diagnostics();
 void test_lsp_completion();
 void test_lsp_server();
+void test_task_scheduler();
+void test_task_runtime();
+void test_task_channels();
+void test_native_task();
 void test_golden();
