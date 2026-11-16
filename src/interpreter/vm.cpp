@@ -3,6 +3,7 @@
 #include "bytecode/opcode.h"
 #include "bytecode/verifier.h"
 #include "common/error.h"
+#include "concurrency/task_runtime.h"
 #include "errors/error_format.h"
 #include "errors/error_object.h"
 #include "errors/error_trace.h"
@@ -55,24 +56,61 @@ vm::vm(program& p, heap& h, vm_options options)
     jit_ = std::make_unique<jit_engine>(program_, profiler_.block_count());
 
     stack_data_.assign(options_.stack_limit, null_value);
-    globals_.assign(program_.global_count, null_value);
+    if (options_.globals) {
+        // a task machine runs against the entry machine's globals, so module
+        // state and every global assignment are shared across tasks.
+        globals_ = options_.globals;
+        owns_globals_ = false;
+        if (globals_->size() < program_.global_count) {
+            globals_->resize(program_.global_count, null_value);
+        }
+    } else {
+        globals_ = std::make_shared<std::vector<value>>(program_.global_count,
+                                                        null_value);
+        owns_globals_ = true;
+    }
     state.stack = stack_data_.data();
     state.sp = 0;
     state.frame_base = 0;
-    state.globals = globals_.data();
+    state.globals = globals_->data();
     state.signal = 0;
     state.call_fn = 0;
     state.call_argc = 0;
     state.call_ret = 0;
     next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
+
+    // suspended tasks still hold live objects on their operand stacks, and a
+    // channel may hold values between sends. every machine registers itself so
+    // a collection started by one task keeps the others intact.
+    heap_.add_root_marker(this, [this](heap& h) {
+        h.mark_range(stack_data_.data(), state.sp);
+        h.mark_range(globals_->data(), globals_->size());
+        h.mark_value(result_);
+    });
+
+    if (options_.runtime == nullptr) {
+        runtime_storage_ = std::make_unique<task_runtime>(*this);
+        runtime_ = runtime_storage_.get();
+    } else {
+        runtime_ = options_.runtime;
+    }
 }
 
-vm::~vm() = default;
+vm::~vm() {
+    // task machines borrow the runtime, so only the entry machine destroys it.
+    // doing this first leaves the heap without root markers for machines that
+    // are already gone.
+    runtime_storage_.reset();
+    runtime_ = nullptr;
+    heap_.remove_root_marker(this);
+}
 
 void vm::reset() {
     // reset wipes both stacks but leaves the heap and the compiled jit blocks exactly where they were
     std::fill(stack_data_.begin(), stack_data_.end(), null_value);
-    std::fill(globals_.begin(), globals_.end(), null_value);
+    if (owns_globals_) {
+        std::fill(globals_->begin(), globals_->end(), null_value);
+    }
     frames_.clear();
     handlers_.clear();
     state.sp = 0;
@@ -84,6 +122,7 @@ void vm::reset() {
     next_gc_ = std::max<std::size_t>(options_.gc_threshold, 1);
     exit_requested_ = false;
     exit_code_ = 0;
+    yield_counter_ = 0;
     profiler_.reset_hits();
 }
 
@@ -114,8 +153,60 @@ bool vm::step_once() {
 
 value vm::run() {
     start();
+    // the entry machine runs as task zero. the runtime owns the scheduler so a
+    // blocking native can suspend this frame and another task can use the cpu.
+    if (runtime_storage_) {
+        return runtime_storage_->run_root(*this);
+    }
+    return execute();
+}
 
+void vm::start_function(value callable, const std::vector<value>& args) {
+    reset();
+    object_header* o = heap_.object_of(callable);
+    if (o == nullptr || o->kind != obj_kind::closure) {
+        throw vm_error("task_spawn expects a function", 0, "type");
+    }
+    if (o->type_id >= program_.functions.size()) {
+        throw fatal_error("task function is missing from the program", 0);
+    }
+    const function_info& f = program_.functions[o->type_id];
+    const bool has_env = closure_has_env(o);
+    const std::size_t hidden = has_env ? 1 : 0;
+    if (args.size() + hidden != f.arity) {
+        throw vm_error("task function expects " +
+                           std::to_string(f.arity - hidden) + " arguments",
+                       0, "type");
+    }
+    if (options_.stack_limit <= f.slots) {
+        throw vm_error("task needs more stack than the limit", 0, "range");
+    }
+
+    frames_.push_back(frame_info{o->type_id, 0, 0});
+    state.frame_base = 0;
+    // a closure keeps itself in slot zero so load_capture can find its
+    // environment. plain function values have no hidden slot.
+    if (has_env) {
+        push(callable);
+    }
+    for (value v : args) {
+        push(v);
+    }
+    for (std::uint16_t i = f.arity; i < f.slots; ++i) {
+        push(null_value);
+    }
+    pc_ = f.entry;
+    running_ = true;
+}
+
+value vm::execute() {
     while (running_ && !frames_.empty()) {
+        if (options_.yield_interval != 0 && runtime_ != nullptr) {
+            if (++yield_counter_ >= options_.yield_interval) {
+                yield_counter_ = 0;
+                runtime_->yield();
+            }
+        }
         // every single instruction asks the profiler which block it belongs to before it is even decoded
         int id = profiler_.block_at(pc_);
         if (id >= 0) {
@@ -168,7 +259,7 @@ value vm::run() {
 }
 
 void vm::collect_gc() {
-    heap_.collect(state.stack, state.sp, globals_.data(), globals_.size());
+    heap_.collect(state.stack, state.sp, globals_->data(), globals_->size());
     ++stats_.gc_collections;
     std::size_t live = heap_.live_bytes();
     // the next collection waits for twice the live size, so a heap that keeps growing keeps moving the goal
@@ -279,12 +370,14 @@ void vm::step() {
         state.stack[at] = pop();
         break;
     }
-    case op::load_global:
-        push(globals_[in.slot]);
+    case op::load_global: {
+        push(globals_->at(in.slot));
         break;
-    case op::store_global:
-        globals_[in.slot] = pop();
+    }
+    case op::store_global: {
+        globals_->at(in.slot) = pop();
         break;
+    }
     case op::add: {
         value b = peek();
         value a = state.stack[state.sp - 2];
@@ -527,6 +620,7 @@ void vm::step() {
         }
         native_context ctx{heap_, here, out_, &options_.program_args};
         ctx.code = &program_;
+        ctx.runtime = runtime_;
         value r = null_value;
         try {
             r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);

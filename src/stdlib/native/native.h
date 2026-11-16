@@ -11,6 +11,7 @@ namespace virex {
 
 class heap;
 struct program;
+class task_runtime;
 
 // natives are plain C++ functions behind one opcode. they keep the language
 // surface out of the opcode table: adding a builtin is one table entry and one
@@ -25,6 +26,10 @@ struct native_context {
     // set by the vm so natives that need record field names, such as json, can
     // read the type table without linking the interpreter into the stdlib
     const program* code = nullptr;
+    // task and channel natives talk to the scheduler through this pointer.
+    // it is null when a native runs outside a normal machine, as in a tool
+    // that drives single instructions.
+    task_runtime* runtime = nullptr;
 };
 
 using native_fn = value (*)(native_context&, const value* args, std::size_t argc);

@@ -289,6 +289,12 @@ void heap::collect(const value* stack, std::size_t sp,
     gray_.clear();
     mark_range(stack, sp);
     mark_range(globals, global_count);
+    // suspended tasks and channel buffers mark themselves through registered
+    // callbacks. they have to run before the gray stack is drained, because a
+    // callback only pushes new objects onto it.
+    for (std::size_t i = 0; i < root_markers_.size(); ++i) {
+        root_markers_[i].second(*this);
+    }
 
     // the gray stack is drained iteratively because marking a deeply nested list
     // recursively would overflow the real stack before the heap runs out
@@ -331,6 +337,19 @@ void heap::mark_range(const value* roots, std::size_t n) {
     }
     for (std::size_t i = 0; i < n; ++i) {
         mark_value(roots[i]);
+    }
+}
+
+void heap::add_root_marker(const void* owner, root_marker marker) {
+    root_markers_.emplace_back(owner, std::move(marker));
+}
+
+void heap::remove_root_marker(const void* owner) {
+    for (auto it = root_markers_.begin(); it != root_markers_.end(); ++it) {
+        if (it->first == owner) {
+            root_markers_.erase(it);
+            return;
+        }
     }
 }
 

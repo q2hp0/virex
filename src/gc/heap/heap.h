@@ -4,6 +4,8 @@
 #include "memory/block_allocator.h"
 
 #include <cstddef>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace virex {
@@ -38,6 +40,14 @@ public:
 
     void mark_value(value v);
     void mark_range(const value* roots, std::size_t n);
+
+    // roots that do not live in one contiguous vm stack. a suspended task, a
+    // channel buffer, and anything else holding values between instructions
+    // has to keep them alive across a collection triggered by another task.
+    // markers run on every collection and may only call mark_value/mark_range.
+    using root_marker = std::function<void(heap&)>;
+    void add_root_marker(const void* owner, root_marker marker);
+    void remove_root_marker(const void* owner);
 
     void list_reserve(object_header* list, std::size_t min_capacity);
     void list_push(object_header* list, value v);
@@ -88,6 +98,7 @@ private:
     std::size_t live_count_ = 0;
     std::size_t collections_ = 0;
     std::size_t last_freed_ = 0;
+    std::vector<std::pair<const void*, root_marker>> root_markers_;
     std::vector<object_header*> gray_;
 };
 

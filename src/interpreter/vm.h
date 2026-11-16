@@ -16,6 +16,7 @@
 namespace virex {
 
 struct vm_error;
+class task_runtime;
 
 class vm_options {
 public:
@@ -30,6 +31,18 @@ public:
     std::uint64_t fuel = 0;
     std::ostream* out = nullptr;
     std::vector<std::string> program_args;
+    // tasks share the parent's runtime, heap and globals. a root vm creates
+    // the runtime itself, so these stay empty for the entry machine.
+    task_runtime* runtime = nullptr;
+    std::shared_ptr<std::vector<value>> globals;
+    // interpreted instructions between cooperative switches. zero keeps the
+    // task running until it calls a blocking native, which is what the entry
+    // machine wants.
+    std::size_t yield_interval = 0;
+    // spawned tasks keep a modest stack. the entry task keeps a larger one so
+    // deeply recursive natives behave as they did on the process stack.
+    std::size_t task_stack_bytes = 256 * 1024;
+    std::size_t root_stack_bytes = 2 * 1024 * 1024;
 };
 
 struct frame_info {
@@ -55,9 +68,16 @@ public:
     vm& operator=(const vm&) = delete;
 
     value run();
+    // runs the frame that start or start_function installed to completion.
+    // a task fiber calls this directly because start has already happened.
+    value execute();
     void reset();
     // initialize the entry frame without running, used by the debugger
     void start();
+    // install a frame for a function value and the supplied arguments. used
+    // by task_spawn; the callee may be a plain function or a closure with a
+    // hidden slot zero.
+    void start_function(value callable, const std::vector<value>& args);
     // execute exactly one bytecode instruction, returns false when the vm stops
     bool step_once();
     void collect_gc();
@@ -67,7 +87,13 @@ public:
     heap& gc_heap() { return heap_; }
     const run_stats& stats() const { return stats_; }
     profiler& profile() { return profiler_; }
-    std::vector<value>& globals() { return globals_; }
+    std::vector<value>& globals() { return *globals_; }
+    const std::vector<value>& globals() const { return *globals_; }
+    const std::shared_ptr<std::vector<value>>& shared_globals() const {
+        return globals_;
+    }
+    task_runtime* runtime() { return runtime_; }
+    const vm_options& options() const { return options_; }
     std::vector<frame_info>& frames() { return frames_; }
     const std::vector<frame_info>& frames() const { return frames_; }
     jit_engine* jit() { return jit_.get(); }
@@ -105,12 +131,17 @@ private:
     vm_options options_;
     std::ostream* out_;
     std::vector<value> stack_data_;
-    std::vector<value> globals_;
+    std::shared_ptr<std::vector<value>> globals_;
     std::vector<frame_info> frames_;
     handler_stack handlers_;
 
     profiler profiler_;
     std::unique_ptr<jit_engine> jit_;
+    // the entry machine owns the runtime; task machines only borrow it
+    std::unique_ptr<task_runtime> runtime_storage_;
+    task_runtime* runtime_ = nullptr;
+    bool owns_globals_ = false;
+    std::size_t yield_counter_ = 0;
     run_stats stats_;
     std::size_t next_gc_ = 0;
     std::uint32_t pc_ = 0;
