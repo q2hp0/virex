@@ -63,7 +63,8 @@ int register_socket(int fd, net_kind kind) {
 
 [[noreturn]] void fail_errno(native_context& ctx, const char* what,
                              int error) {
-    throw vm_error(std::string(what) + ": " + std::strerror(error), ctx.pc);
+    throw vm_error(std::string(what) + ": " + std::strerror(error), ctx.pc,
+                   "os", "runtime", error);
 }
 
 bool would_block(int error) {

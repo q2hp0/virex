@@ -3,6 +3,7 @@
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
+#include "common/error.h"
 
 #include <sstream>
 #include <string>
@@ -46,6 +47,31 @@ inline bool run_fails(const std::string& src) {
         return true;
     }
     return false;
+}
+
+// an uncaught runtime error leaves the machine as a vm_error. tests need the
+// classification too, not only the text, so the fields travel back together.
+struct caught_error {
+    std::string message;
+    std::string kind;
+    std::string name;
+    int code = 0;
+    std::size_t pc = 0;
+};
+
+inline caught_error eval_error(const std::string& src) {
+    try {
+        (void)eval_output(src);
+    } catch (const virex::vm_error& e) {
+        caught_error out;
+        out.message = e.what();
+        out.kind = e.kind;
+        out.name = e.name;
+        out.code = e.code;
+        out.pc = e.pc;
+        return out;
+    }
+    throw std::runtime_error("expected the script to fail");
 }
 
 } // namespace native_test

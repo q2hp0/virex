@@ -15,6 +15,8 @@
 
 namespace virex {
 
+struct vm_error;
+
 class vm_options {
 public:
     std::size_t stack_limit = 65536;
@@ -61,11 +63,13 @@ public:
     void collect_gc();
 
     program& code() { return program_; }
+    const program& code() const { return program_; }
     heap& gc_heap() { return heap_; }
     const run_stats& stats() const { return stats_; }
     profiler& profile() { return profiler_; }
     std::vector<value>& globals() { return globals_; }
     std::vector<frame_info>& frames() { return frames_; }
+    const std::vector<frame_info>& frames() const { return frames_; }
     jit_engine* jit() { return jit_.get(); }
 
     std::uint32_t pc() const { return pc_; }
@@ -78,6 +82,10 @@ public:
 
 private:
     void step();
+    // runs one instruction and turns a caught runtime error into a language
+    // error object before control leaves the machine
+    void step_checked();
+    void dispatch_error(const vm_error& e, const char* source);
     void push(value v);
     value pop();
     value peek() const;

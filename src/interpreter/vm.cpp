@@ -3,6 +3,9 @@
 #include "bytecode/opcode.h"
 #include "bytecode/verifier.h"
 #include "common/error.h"
+#include "errors/error_format.h"
+#include "errors/error_object.h"
+#include "errors/error_trace.h"
 #include "jit/jit.h"
 #include "stdlib/builtins.h"
 #include "stdlib/native/native.h"
@@ -21,7 +24,7 @@ namespace {
 
 std::int64_t want_int(value v, std::size_t pc, const char* what) {
     if (!is_int(v)) {
-        throw vm_error(std::string(what) + " expects ints", pc);
+        throw vm_error(std::string(what) + " expects ints", pc, "type");
     }
     return int_of(v);
 }
@@ -87,7 +90,7 @@ void vm::reset() {
 void vm::start() {
     reset();
     if (program_.functions.empty()) {
-        throw vm_error("no entry function", 0);
+        throw fatal_error("no entry function", 0);
     }
 
     auto& main_fn = program_.functions.front();
@@ -105,7 +108,7 @@ bool vm::step_once() {
     if (!running_ || frames_.empty()) {
         return false;
     }
-    step();
+    step_checked();
     return running_ && !frames_.empty();
 }
 
@@ -150,7 +153,7 @@ value vm::run() {
                     // that one instruction in the interpreter instead
                     if (state.signal == static_cast<std::uint32_t>(jit_signal::bail)) {
                         pc_ = next;
-                        step();
+                        step_checked();
                         continue;
                     }
                     pc_ = next;
@@ -158,7 +161,7 @@ value vm::run() {
                 }
             }
         }
-        step();
+        step_checked();
     }
 
     return result_;
@@ -175,6 +178,47 @@ void vm::collect_gc() {
     }
 }
 
+void vm::step_checked() {
+    try {
+        step();
+    } catch (const fatal_error&) {
+        throw;
+    } catch (const vm_error& e) {
+        if (e.final) {
+            throw;
+        }
+        dispatch_error(e, nullptr);
+    }
+}
+
+void vm::dispatch_error(const vm_error& e, const char* source) {
+    std::string name = e.name;
+    if ((name.empty() || name == "runtime") && source != nullptr) {
+        name = source;
+    }
+    if (name.empty()) {
+        name = "runtime";
+    }
+    if (handlers_.empty()) {
+        // a handler would have received the object, so this is the terminal
+        // path. keep the category and code on the exception for the cli.
+        throw vm_error(errors::describe_uncaught(e, name), e.pc, e.kind, name,
+                       e.code, true);
+    }
+
+    value object = null_value;
+    try {
+        // the trace is taken before throw_value unwinds, because after that the
+        // frames that produced the error no longer exist
+        object = errors::make_error(
+            heap_, e.what(), e.kind, name, e.code, e.pc,
+            errors::capture_trace(*this, static_cast<std::uint32_t>(e.pc)));
+    } catch (const allocation_error&) {
+        throw fatal_error("out of memory while raising an error", e.pc);
+    }
+    throw_value(object, static_cast<std::uint32_t>(e.pc));
+}
+
 void vm::step() {
     // one opcode, one unit. a budget that counts only some instructions is
     // just a delay before the same crash
@@ -184,7 +228,7 @@ void vm::step() {
         if (options_.fuel != 1) {
             message += "s";
         }
-        throw vm_error(std::move(message), pc_);
+        throw fatal_error(std::move(message), pc_);
     }
     // the bytes are decoded again for every instruction, even the ones the profiler walked earlier
     instruction in = decode(program_.code.data(), program_.code.size(), pc_);
@@ -387,15 +431,15 @@ void vm::step() {
     case op::call_method: {
         // the method table uses max uint16 as "no such method", so every call pays for a sentinel check
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
-            throw vm_error("method call is missing arguments", here);
+            throw fatal_error("method call is missing arguments", here);
         }
         value receiver = state.stack[state.sp - in.argc - 1];
         object_header* o = heap_.object_of(receiver);
         if (o == nullptr || o->kind != obj_kind::record) {
-            throw vm_error("method call on a non record", here);
+            throw vm_error("method call on a non record", here, "type");
         }
         if (o->type_id >= program_.structs.size()) {
-            throw vm_error("record has an unknown type", here);
+            throw fatal_error("record has an unknown type", here);
         }
         const struct_info& info = program_.structs[o->type_id];
         std::uint16_t fn = std::numeric_limits<std::uint16_t>::max();
@@ -406,23 +450,23 @@ void vm::step() {
             std::string name = in.slot < program_.members.size()
                                    ? program_.members[in.slot]
                                    : std::to_string(in.slot);
-            throw vm_error("no method " + name + " on " + display_symbol_name(info.name), here);
+            throw vm_error("no method " + name + " on " + display_symbol_name(info.name), here, "method");
         }
         call_function(fn, static_cast<std::uint16_t>(in.argc + 1), next);
         break;
     }
     case op::call_member: {
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
-            throw vm_error("member call is missing arguments", here);
+            throw fatal_error("member call is missing arguments", here);
         }
         std::size_t rec_at = state.sp - in.argc - 1;
         value receiver = state.stack[rec_at];
         object_header* o = heap_.object_of(receiver);
         if (o == nullptr || o->kind != obj_kind::record) {
-            throw vm_error("member call on a non record", here);
+            throw vm_error("member call on a non record", here, "type");
         }
         if (o->type_id >= program_.structs.size()) {
-            throw vm_error("record has an unknown type", here);
+            throw fatal_error("record has an unknown type", here);
         }
         const struct_info& info = program_.structs[o->type_id];
         std::uint16_t fn = std::numeric_limits<std::uint16_t>::max();
@@ -445,16 +489,16 @@ void vm::step() {
                                    : std::to_string(in.slot);
             throw vm_error("no method or field " + name + " on " +
                                display_symbol_name(info.name),
-                           here);
+                           here, "field");
         }
         value callee = record_data(o)[at];
         // the field turned out to hold a closure, so it is called with the receiver still sitting in slot zero
         object_header* c = heap_.object_of(callee);
         if (c == nullptr || c->kind != obj_kind::closure) {
-            throw vm_error("member is not callable", here);
+            throw vm_error("member is not callable", here, "type");
         }
         if (c->type_id >= program_.functions.size()) {
-            throw vm_error("function value points at a missing function", here);
+            throw fatal_error("function value points at a missing function", here);
         }
         state.stack[rec_at] = callee;
         if (closure_has_env(c)) {
@@ -473,17 +517,29 @@ void vm::step() {
         // a native gets a raw pointer into the operand stack and the interpreter fixes the stack pointer afterwards
         const native_entry* e = native_by_id(in.slot);
         if (e == nullptr) {
-            throw vm_error("call to a missing native", here);
+            throw fatal_error("call to a missing native", here);
         }
         if (!native_accepts(*e, in.argc)) {
-            throw vm_error("native argument count mismatch", here);
+            throw fatal_error("native argument count mismatch", here);
         }
         if (in.argc > state.sp) {
-            throw vm_error("native call is missing arguments", here);
+            throw fatal_error("native call is missing arguments", here);
         }
         native_context ctx{heap_, here, out_, &options_.program_args};
         ctx.code = &program_;
-        value r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);
+        value r = null_value;
+        try {
+            r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);
+        } catch (const fatal_error&) {
+            throw;
+        } catch (const vm_error& err) {
+            // a native cannot see the handler stack. hand the error back to the
+            // dispatcher with the native name attached, then leave the stack in
+            // whatever shape the catch target expects. dispatch_error only
+            // returns when a handler took the error.
+            dispatch_error(err, e->name);
+            break;
+        }
         state.sp -= in.argc;
         push(r);
         if (ctx.exit_requested) {
@@ -496,10 +552,10 @@ void vm::step() {
     }
     case op::make_closure: {
         if (in.fn >= program_.functions.size()) {
-            throw vm_error("closure body is missing", here);
+            throw fatal_error("closure body is missing", here);
         }
         if (in.count > state.sp) {
-            throw vm_error("closure is missing captured values", here);
+            throw fatal_error("closure is missing captured values", here);
         }
         value cl = with_gc([&] {
             object_header* o = heap_.alloc_closure(
@@ -512,7 +568,7 @@ void vm::step() {
     }
     case op::make_function: {
         if (in.fn >= program_.functions.size()) {
-            throw vm_error("function value is missing", here);
+            throw fatal_error("function value is missing", here);
         }
         value cl = with_gc([&] {
             return make_obj(heap_.alloc_closure(in.fn, nullptr, 0, false));
@@ -524,10 +580,10 @@ void vm::step() {
         value cl = pop();
         object_header* o = heap_.object_of(cl);
         if (o == nullptr || o->kind != obj_kind::closure) {
-            throw vm_error("capture read on a non closure", here);
+            throw fatal_error("capture read on a non closure", here);
         }
         if (in.slot >= o->length) {
-            throw vm_error("capture index out of range", here);
+            throw fatal_error("capture index out of range", here);
         }
         push(closure_data(o)[in.slot]);
         break;
@@ -537,17 +593,17 @@ void vm::step() {
         value v = pop();
         object_header* o = heap_.object_of(cl);
         if (o == nullptr || o->kind != obj_kind::closure) {
-            throw vm_error("capture write on a non closure", here);
+            throw fatal_error("capture write on a non closure", here);
         }
         if (in.slot >= o->length) {
-            throw vm_error("capture index out of range", here);
+            throw fatal_error("capture index out of range", here);
         }
         closure_data(o)[in.slot] = v;
         break;
     }
     case op::new_cell: {
         if (state.sp == 0) {
-            throw vm_error("cell is missing a value", here);
+            throw fatal_error("cell is missing a value", here);
         }
         // keep the value on the operand stack while the cell allocates, so a
         // collection triggered by the allocation can still see it
@@ -560,7 +616,7 @@ void vm::step() {
         value v = pop();
         object_header* o = heap_.object_of(v);
         if (o == nullptr || o->kind != obj_kind::cell) {
-            throw vm_error("cell read on a non cell", here);
+            throw fatal_error("cell read on a non cell", here);
         }
         push(cell_data(o)[0]);
         break;
@@ -570,23 +626,23 @@ void vm::step() {
         value v = pop();
         object_header* o = heap_.object_of(cell);
         if (o == nullptr || o->kind != obj_kind::cell) {
-            throw vm_error("cell write on a non cell", here);
+            throw fatal_error("cell write on a non cell", here);
         }
         cell_data(o)[0] = v;
         break;
     }
     case op::call_value: {
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
-            throw vm_error("function value call is missing arguments", here);
+            throw fatal_error("function value call is missing arguments", here);
         }
         std::size_t fn_at = state.sp - in.argc - 1;
         value callee = state.stack[fn_at];
         object_header* o = heap_.object_of(callee);
         if (o == nullptr || o->kind != obj_kind::closure) {
-            throw vm_error("call_value expects a function", here);
+            throw vm_error("call_value expects a function", here, "type");
         }
         if (o->type_id >= program_.functions.size()) {
-            throw vm_error("function value points at a missing function", here);
+            throw fatal_error("function value points at a missing function", here);
         }
         if (closure_has_env(o)) {
             call_function(static_cast<std::uint16_t>(o->type_id),
@@ -613,14 +669,14 @@ void vm::step() {
     }
     case op::new_struct: {
         if (in.slot >= program_.structs.size()) {
-            throw vm_error("new_struct with a missing type", here);
+            throw fatal_error("new_struct with a missing type", here);
         }
         if (in.count > state.sp) {
-            throw vm_error("new_struct is missing fields", here);
+            throw fatal_error("new_struct is missing fields", here);
         }
         const struct_info& info = program_.structs[in.slot];
         if (info.fields.size() != in.count) {
-            throw vm_error("new_struct field count mismatch", here);
+            throw fatal_error("new_struct field count mismatch", here);
         }
         value rec = with_gc([&] {
             object_header* o = heap_.alloc_record(in.slot, in.count);
@@ -639,10 +695,10 @@ void vm::step() {
         value rec = pop();
         object_header* o = heap_.object_of(rec);
         if (o == nullptr || o->kind != obj_kind::record) {
-            throw vm_error("field read on a non record", here);
+            throw vm_error("field read on a non record", here, "type");
         }
         if (o->type_id >= program_.structs.size()) {
-            throw vm_error("record has an unknown type", here);
+            throw fatal_error("record has an unknown type", here);
         }
         const struct_info& info = program_.structs[o->type_id];
         std::uint16_t at = std::numeric_limits<std::uint16_t>::max();
@@ -653,7 +709,7 @@ void vm::step() {
             std::string name = in.slot < program_.members.size()
                                    ? program_.members[in.slot]
                                    : std::to_string(in.slot);
-            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here);
+            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here, "field");
         }
         push(record_data(o)[at]);
         break;
@@ -663,10 +719,10 @@ void vm::step() {
         value rec = pop();
         object_header* o = heap_.object_of(rec);
         if (o == nullptr || o->kind != obj_kind::record) {
-            throw vm_error("field write on a non record", here);
+            throw vm_error("field write on a non record", here, "type");
         }
         if (o->type_id >= program_.structs.size()) {
-            throw vm_error("record has an unknown type", here);
+            throw fatal_error("record has an unknown type", here);
         }
         const struct_info& info = program_.structs[o->type_id];
         std::uint16_t at = std::numeric_limits<std::uint16_t>::max();
@@ -677,7 +733,7 @@ void vm::step() {
             std::string name = in.slot < program_.members.size()
                                    ? program_.members[in.slot]
                                    : std::to_string(in.slot);
-            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here);
+            throw vm_error("no field " + name + " on " + display_symbol_name(info.name), here, "field");
         }
         record_data(o)[at] = item;
         break;
@@ -825,7 +881,7 @@ void vm::step() {
         value map = peek();
         object_header* o = heap_.object_of(map);
         if (o == nullptr || o->kind != obj_kind::map) {
-            throw vm_error("keys/values expect a map", here);
+            throw vm_error("keys/values expect a map", here, "type");
         }
         std::uint32_t pairs = o->length / 2;
         value list = alloc_list_raw(pairs);
@@ -869,7 +925,7 @@ void vm::step() {
             std::uint32_t n = o->kind == obj_kind::map ? o->length / 2
                                                        : o->length;
             if (n > std::numeric_limits<std::uint32_t>::max() / 2) {
-                throw vm_error("container is too large to iterate", here);
+                throw vm_error("container is too large to iterate", here, "range");
             }
             value list = alloc_list_raw(n * 2);
             object_header* lo = heap_.object_of(list);
@@ -888,7 +944,7 @@ void vm::step() {
         } else if (o->kind == obj_kind::string) {
             std::uint32_t n = o->length;
             if (n > std::numeric_limits<std::uint32_t>::max() / 2) {
-                throw vm_error("string is too large to iterate", here);
+                throw vm_error("string is too large to iterate", here, "range");
             }
             value list = alloc_list_raw(n * 2);
             // root the list while allocating one string per character, so a
@@ -974,7 +1030,7 @@ void vm::step() {
     case op::assert_value: {
         value v = peek();
         if (!value_truthy(v, heap_)) {
-            throw vm_error("assertion failed", here);
+            throw vm_error("assertion failed", here, "assert");
         }
         break;
     }
@@ -988,7 +1044,7 @@ void vm::step() {
         // only the innermost handler is checked, so a try in an outer frame cannot be closed from here
         if (handlers_.empty() ||
             handlers_.top().frame != frames_.size() - 1) {
-            throw vm_error("try_end without a matching try", here);
+            throw fatal_error("try_end without a matching try", here);
         }
         handlers_.pop();
         break;
@@ -1042,41 +1098,41 @@ void vm::step() {
         running_ = false;
         break;
     default:
-        throw vm_error("bad opcode", here);
+        throw fatal_error("bad opcode", here);
     }
 }
 
 void vm::push(value v) {
     if (state.sp >= stack_data_.size()) {
-        throw vm_error("operand stack overflow", pc_);
+        throw fatal_error("operand stack overflow", pc_);
     }
     state.stack[state.sp++] = v;
 }
 
 value vm::pop() {
     if (state.sp == 0) {
-        throw vm_error("operand stack underflow", pc_);
+        throw fatal_error("operand stack underflow", pc_);
     }
     return state.stack[--state.sp];
 }
 
 value vm::peek() const {
     if (state.sp == 0) {
-        throw vm_error("operand stack empty", pc_);
+        throw fatal_error("operand stack empty", pc_);
     }
     return state.stack[state.sp - 1];
 }
 
 void vm::call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_pc) {
     if (fn >= program_.functions.size()) {
-        throw vm_error("call to missing function", pc_);
+        throw fatal_error("call to missing function", pc_);
     }
     const function_info& f = program_.functions[fn];
     if (argc != f.arity) {
-        throw vm_error("argument count mismatch", pc_);
+        throw fatal_error("argument count mismatch", pc_);
     }
     if (state.sp < argc) {
-        throw vm_error("missing call arguments", pc_);
+        throw fatal_error("missing call arguments", pc_);
     }
     std::uint32_t base = static_cast<std::uint32_t>(state.sp - argc);
     for (std::uint16_t i = argc; i < f.slots; ++i) {
@@ -1124,7 +1180,7 @@ void vm::throw_value(value ex, std::uint32_t where) {
         return;
     }
     throw vm_error("uncaught exception: " + format_value(ex, heap_, where),
-                   where);
+                   where, "exception", "runtime", 0, true);
 }
 
 void vm::maybe_collect() {
@@ -1144,7 +1200,7 @@ value vm::with_gc(const std::function<value()>& work) {
         try {
             return work();
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
 }
@@ -1158,7 +1214,7 @@ void vm::with_gc_void(const std::function<void()>& work) {
         try {
             work();
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
 }
@@ -1174,7 +1230,7 @@ value vm::alloc_string(const std::uint8_t* data, std::uint32_t len) {
         try {
             o = heap_.alloc_string(data, len);
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
     return make_obj(o);
@@ -1182,7 +1238,7 @@ value vm::alloc_string(const std::uint8_t* data, std::uint32_t len) {
 
 value vm::alloc_list(std::uint32_t count) {
     if (state.sp < count) {
-        throw vm_error("new_list underflow", pc_);
+        throw fatal_error("new_list underflow", pc_);
     }
     maybe_collect();
     object_header* o = nullptr;
@@ -1193,7 +1249,7 @@ value vm::alloc_list(std::uint32_t count) {
         try {
             o = heap_.alloc_list(count);
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
     value* items = list_data(o);
@@ -1214,7 +1270,7 @@ value vm::alloc_list_raw(std::uint32_t count) {
         try {
             o = heap_.alloc_list(count, count);
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
     return make_obj(o);
@@ -1230,7 +1286,7 @@ value vm::alloc_map() {
         try {
             o = heap_.alloc_map();
         } catch (const allocation_error&) {
-            throw vm_error(std::string("out of memory: ") + e.what(), pc_);
+            throw fatal_error(std::string("out of memory: ") + e.what(), pc_);
         }
     }
     return make_obj(o);

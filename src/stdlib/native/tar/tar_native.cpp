@@ -37,12 +37,13 @@ constexpr std::uint64_t tar_max_mode = 07777;
 
 [[noreturn]] void fail(native_context& ctx, const char* what,
                        const std::string& detail) {
-    throw vm_error(std::string(what) + ": " + detail, ctx.pc);
+    throw vm_error(std::string(what) + ": " + detail, ctx.pc, "format");
 }
 
 [[noreturn]] void fail_code(native_context& ctx, const char* what,
                             const std::error_code& ec) {
-    throw vm_error(std::string(what) + ": " + ec.message(), ctx.pc);
+    throw vm_error(std::string(what) + ": " + ec.message(), ctx.pc, "os",
+                   "runtime", ec ? ec.value() : 0);
 }
 
 bool all_zero(const char* data, std::size_t len) {

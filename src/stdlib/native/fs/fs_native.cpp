@@ -26,7 +26,8 @@ constexpr std::size_t read_limit = 256 * 1024 * 1024;
 
 [[noreturn]] void fail(native_context& ctx, const char* what,
                        const std::error_code& ec) {
-    throw vm_error(std::string(what) + ": " + ec.message(), ctx.pc);
+    throw vm_error(std::string(what) + ": " + ec.message(), ctx.pc, "os",
+                   "runtime", ec ? ec.value() : 0);
 }
 
 value info_map(native_context& ctx, const fsx::file_info& info) {

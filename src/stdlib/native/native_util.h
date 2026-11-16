@@ -16,14 +16,14 @@ namespace native {
 inline std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::string) {
-        throw vm_error(std::string(what) + " expects a string", ctx.pc);
+        throw vm_error(std::string(what) + " expects a string", ctx.pc, "type");
     }
     return std::string(string_data(o), o->length);
 }
 
 inline std::int64_t want_int(native_context& ctx, value v, const char* what) {
     if (!is_int(v)) {
-        throw vm_error(std::string(what) + " expects an int", ctx.pc);
+        throw vm_error(std::string(what) + " expects an int", ctx.pc, "type");
     }
     return int_of(v);
 }
@@ -34,7 +34,7 @@ inline double want_real(native_context& ctx, value v, const char* what) {
     }
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::real) {
-        throw vm_error(std::string(what) + " expects a number", ctx.pc);
+        throw vm_error(std::string(what) + " expects a number", ctx.pc, "type");
     }
     return *real_data(o);
 }
@@ -42,7 +42,7 @@ inline double want_real(native_context& ctx, value v, const char* what) {
 inline object_header* want_list(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::list) {
-        throw vm_error(std::string(what) + " expects a list", ctx.pc);
+        throw vm_error(std::string(what) + " expects a list", ctx.pc, "type");
     }
     return o;
 }
@@ -50,7 +50,7 @@ inline object_header* want_list(native_context& ctx, value v, const char* what) 
 inline object_header* want_map(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
     if (o == nullptr || o->kind != obj_kind::map) {
-        throw vm_error(std::string(what) + " expects a map", ctx.pc);
+        throw vm_error(std::string(what) + " expects a map", ctx.pc, "type");
     }
     return o;
 }
@@ -88,14 +88,15 @@ inline void set_text(native_context& ctx, object_header* map, const char* key,
 inline value map_get(native_context& ctx, object_header* map, const char* key) {
     value out = null_value;
     if (!ctx.h.map_get(map, text(ctx, key), out)) {
-        throw vm_error(std::string("missing key: ") + key, ctx.pc);
+        throw vm_error(std::string("missing key: ") + key, ctx.pc, "key");
     }
     return out;
 }
 
 [[noreturn]] inline void fail_errno(native_context& ctx, const char* what,
                                     int error) {
-    throw vm_error(std::string(what) + ": " + std::strerror(error), ctx.pc);
+    throw vm_error(std::string(what) + ": " + std::strerror(error), ctx.pc,
+                   "os", "runtime", error);
 }
 
 } // namespace native

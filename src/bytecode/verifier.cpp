@@ -145,6 +145,7 @@ std::size_t push_count(op code) {
     case op::chr:
     case op::ord:
     case op::push_real:
+    case op::assert_value:
     case op::to_real:
     case op::math_sqrt:
     case op::math_pow:
