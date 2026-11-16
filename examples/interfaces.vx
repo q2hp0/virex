@@ -1,0 +1,93 @@
+// an interface names the methods a record must provide. an implements clause
+// is checked while compiling, while an interface annotation is also checked
+// against the record that arrives at run time, which keeps imported types
+// honest without needing their source.
+
+interface Shape {
+    fn area(self): real;
+    fn scale(self, by: real): Shape;
+    fn name(self): string;
+}
+
+interface Printable {
+    fn render(self, width: int): string;
+}
+
+type Circle implements Shape, Printable {
+    radius: real,
+}
+
+type Rect implements Shape, Printable {
+    width: real,
+    height: real,
+}
+
+fn Circle.area(self): real {
+    return 3.14159 * self.radius * self.radius;
+}
+
+fn Circle.scale(self, by: real): Shape {
+    return Circle(self.radius * by);
+}
+
+fn Circle.name(self): string {
+    return "circle";
+}
+
+fn Circle.render(self, width: int): string {
+    return self.name() + " r=" + str(self.radius);
+}
+
+fn Rect.area(self): real {
+    return self.width * self.height;
+}
+
+fn Rect.scale(self, by: real): Shape {
+    return Rect(self.width * by, self.height * by);
+}
+
+fn Rect.name(self): string {
+    return "rect";
+}
+
+fn Rect.render(self, width: int): string {
+    return self.name() + " " + str(self.width) + "x" + str(self.height);
+}
+
+fn area_of(s: Shape): real {
+    return s.area();
+}
+
+fn grow(s: Shape): Shape {
+    return s.scale(2.0);
+}
+
+fn label(s: Shape): string {
+    return s.name();
+}
+
+fn show(p: Printable): string {
+    return p.render(40);
+}
+
+fn main() {
+    let shapes = [Circle(1.0), Rect(2.0, 3.0)];
+
+    let total: real = 0.0;
+    let i = 0;
+    while (i < len(shapes)) {
+        let shape = shapes[i];
+        println(label(shape) + ": " + show(shape) + " area " + str(area_of(shape)));
+        total = total + area_of(shape);
+        i = i + 1;
+    }
+    println("total " + str(total));
+
+    let bigger = grow(Circle(2.0));
+    println(label(bigger) + " " + str(area_of(bigger)));
+
+    // a record satisfies an interface structurally, without an implements
+    // clause, as long as it carries the promised methods
+    let again = Rect(1.0, 4.0);
+    println(show(again));
+}

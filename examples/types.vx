@@ -1,0 +1,69 @@
+// annotations are checked at every typed boundary: parameters, returns,
+// locals, globals, and record fields. checks are gradual, so a declaration
+// without an annotation keeps accepting any value.
+
+type Meter {
+    label: string,
+    value: real,
+    unit: string?,
+}
+
+type Ledger {
+    entries,
+    open,
+}
+
+fn clamp(n: int, low: int, high: int): int {
+    if (n < low) {
+        return low;
+    }
+    if (n > high) {
+        return high;
+    }
+    return n;
+}
+
+fn scale(m: Meter, by: num): Meter {
+    return Meter(m.label, m.value * by, m.unit);
+}
+
+fn describe(name: string?): string {
+    if (name == null) {
+        return "anonymous";
+    }
+    return name;
+}
+
+var start: int = 10;
+
+fn main() {
+    let m = Meter("load", 2.5, "kN");
+    let doubled = scale(m, 2);
+    println(doubled.label);
+    println(doubled.value);
+    println(describe(doubled.unit));
+    println(describe(null));
+
+    // an unannotated field accepts anything, which keeps gradual code short
+    let ledger = Ledger([], true);
+    ledger.entries = [1, 2, 3];
+    ledger.open = false;
+    println(len(ledger.entries));
+    println(ledger.open);
+
+    // reassignment goes through the same check as the first store
+    start = start + clamp(15, 0, 20);
+    println(start);
+
+    let ratio: real = start / 4.0;
+    println(ratio);
+
+    let count: int = 0;
+    while (count < 3) {
+        count += 1;
+    }
+    println(count);
+
+    let double = fn(n: int): int { return n * 2; };
+    println(double(start));
+}

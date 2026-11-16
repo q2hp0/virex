@@ -139,6 +139,12 @@ int main() {
         {"task_runtime", test_task_runtime},
         {"task_channels", test_task_channels},
         {"native_task", test_native_task},
+        {"type_descriptor", test_type_descriptor},
+        {"type_checker", test_type_checker},
+        {"type_annotations", test_type_annotations},
+        {"type_records", test_type_records},
+        {"type_interfaces", test_type_interfaces},
+        {"type_modules", test_type_modules},
         {"golden", test_golden},
     };
 

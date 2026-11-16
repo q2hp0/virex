@@ -97,7 +97,8 @@ use a dot or an exponent.
 `.vx` is a small statically slotted language that compiles straight to virex
 bytecode. it has functions and function values, closures, globals, locals,
 lists, maps, strings, integer and real arithmetic, records with methods,
-bitwise operators, and normal control flow.
+optional type annotations, interfaces, bitwise operators, and normal control
+flow.
 
 ```virex
 var counter = 0;
@@ -142,6 +143,11 @@ syntax notes:
 - `type Name { field, ... }` declares a record; `Name(args)` constructs one with
   positional fields, `x.field` reads or writes a field, and `x.method(args)`
   calls a method declared as `fn Name.method(self, ...)`
+- a field may carry a type: `type Point { x: int, y: int, }`. parameters and
+  returns may too: `fn add(a: int, b: int): int { ... }`. locals and globals
+  accept the same form. see [types and interfaces](#types-and-interfaces)
+- `interface Name { fn method(self, arg: T): R; }` names a method contract, and
+  `type Name implements A, B { ... }` asks the compiler to check it
 - `var name = expr;` at top level defines a global, initialised in source order
 - `let name = expr;` and `var name = expr;` inside a function define a local
 - `if (cond) { ... } else if (cond) { ... } else { ... }`
@@ -1259,6 +1265,115 @@ records are not classes: there is no inheritance, visibility, or per-instance
 method table. that keeps the representation one header, one `value*` field
 buffer, and a `type_id`.
 
+## types and interfaces
+
+annotations are optional everywhere, so a program starts untyped and grows
+contracts where they matter. a written annotation is a runtime check: the value
+crossing that boundary is validated once, and a mismatch raises a catchable
+error instead of corrupting a later operation.
+
+```virex
+interface Shape {
+    fn area(self): real;
+    fn scale(self, by: real): Shape;
+}
+
+type Circle implements Shape {
+    radius: real,
+}
+
+fn Circle.area(self): real {
+    return 3.14159 * self.radius * self.radius;
+}
+
+fn Circle.scale(self, by: real): Shape {
+    return Circle(self.radius * by);
+}
+
+fn grow(s: Shape): Shape {
+    return s.scale(2.0);
+}
+
+fn main() {
+    let c = Circle(2.0);
+    let bigger = grow(c);
+    println(bigger.area());
+}
+```
+
+annotation names:
+
+| name | accepts |
+| --- | --- |
+| `any` | every value |
+| `null` | only `null` |
+| `int` | integer values |
+| `real`, `float` | reals, and ints promoted by the contract |
+| `num` | ints and reals |
+| `string` | strings |
+| `list` | lists |
+| `map` | maps |
+| `fn`, `function` | closures and function values |
+| a record name | a record of exactly that type |
+| an interface name | any record carrying the promised methods |
+
+`real` and `num` accept an integer value, but they do not rewrite it. integer
+arithmetic stays integer until one operand is a real, so `start / 4` is integer
+division while `start / 4.0` is real division. use `float(x)` when the value
+itself must become a real.
+
+the grammar for an annotation is a name with an optional `?` suffix. `string?`
+accepts a string or `null`; `any?` is normalised to `any` because `any` already
+covers null.
+
+placement:
+
+- parameters and returns: `fn scale(n: real, by: num): real { ... }`
+- locals and globals: `let count: int = 0;` and `var limit: int = 10;`. a
+  later assignment runs the same check, so a typed binding keeps its promise
+- record fields: `type Point { x: int, y: int, }`. the constructor validates
+  every field before the record exists, and every later field write repeats it
+- lambda parameters and returns follow the function form:
+  `let f = fn (n: int): int { return n * 2; };`
+- a typed function that falls off the end returns `null`, which fails its
+  return check. that turns a missing `return` into a clear error
+
+a failed check reports `kind` `type` and the boundary in `name`
+(`check_type`, `new_struct`, or `store_field`). because it is an ordinary
+runtime error, `try`/`catch` can handle it like any other failure.
+
+interfaces are contracts, not base types. a record satisfies an interface when
+it has a method of that name with the promised arity, and separate checks apply
+to the signatures:
+
+- a method parameter may accept everything the interface promises. this is the
+  usual contravariant rule, so `num` satisfies an `int` promise
+- a method return may deliver no more than the interface promises. this is the
+  usual covariant rule, so `int` satisfies a `real` promise
+- an unannotated parameter or return is compatible in both directions, which
+  keeps gradual code easy to adopt
+- naming an interface in an `implements` clause makes these checks a compile
+  error. omitting the clause is still allowed: the interface annotation on a
+  parameter or return performs the same check at run time, which is what makes
+  imported records usable without their source
+
+interfaces may be declared before or after the types that implement them, and a
+type may list several interfaces. interface definitions are compile time only;
+they are not stored in the module container. an importer receives them from the
+module graph, so an imported interface name can appear in a local `implements`
+clause or annotation.
+
+the language server compiles with lenient annotations: a name it has not
+resolved yet, such as one exported by an import that is still loading, is left
+unchecked instead of producing a false error. a real syntax error is still
+reported.
+
+limitations: there are no generics, unions, or function types with parameter
+and return detail, so `list`, `map`, and `fn` do not describe their contents.
+there is no flow based narrowing; `if (x != null)` does not retype `x`, it only
+produces a checked value at the boundary. annotations never change how a value
+is represented, which is why `real` accepts an int without converting it.
+
 ## functions and closures
 
 functions are first class values. a top level function name used without
@@ -1551,18 +1666,20 @@ each change. it answers:
 - `textDocument/publishDiagnostics` after open and change. analysis compiles
   without requiring a `main`, so library files are valid on their own, and
   direct imports are resolved relative to the importing file so calls into a
-  sibling module are not reported as unknown
+  sibling module are not reported as unknown. annotations the server cannot
+  resolve yet are left unchecked, so an editor buffer that names an interface or
+  record from a module still loading does not produce a false error
 - `textDocument/hover` with the declaration text, kind, and word range
-- `textDocument/definition` for functions, methods, types, globals, locals,
-  parameters, and fields. builtins and natives have no source location and
-  return null
+- `textDocument/definition` for functions, methods, types, interfaces, globals,
+  locals, parameters, and fields. builtins and natives have no source location
+  and return null
 - `textDocument/completion` from document symbols, language keywords, builtins,
   and every registered native, filtered by the word prefix at the cursor
 - `textDocument/references` and `textDocument/documentHighlight` over identifier
   tokens. comments and string literals are skipped, and both are capped so a
   pathological buffer cannot flood a client
-- `textDocument/documentSymbol` for module level functions, methods, types, and
-  globals, and `workspace/symbol` across every open buffer
+- `textDocument/documentSymbol` for module level functions, methods, types,
+  interfaces, and globals, and `workspace/symbol` across every open buffer
 - `shutdown` and `exit` with the state transitions the specification requires
 
 positions are utf-16 code units, and lines are zero based. the compiler counts
@@ -1622,7 +1739,7 @@ source line for the current instruction and the line table is preserved inside
 
 ## module format
 
-`.vxc` and `.vxbc` are the same container. version 5 layout, all integers little
+`.vxc` and `.vxbc` are the same container. version 6 layout, all integers little
 endian:
 
 ```
@@ -1639,17 +1756,20 @@ member_count u32 | [member_len u32 | bytes]...
 struct_count u32 | per struct:
     name_len u32 | name bytes
     field_count u32 | [field_len u32 | bytes]...
+    type_count u32 | [type_len u32 | descriptor bytes]...
     method_count u32 | [member_id u16 | function_id u16]...
 string_count u32 | [string_len u32 | bytes]...
 name_len u32 | name bytes
 ```
 
-versions 1 through 4 are still readable. version 1 files carry only code,
+versions 1 through 5 are still readable. version 1 files carry only code,
 strings, and the module name, and load with an empty function table and zero
 globals. version 2 added the function table and global count; version 3 adds the
 source line table used by the debugger; version 4 adds record types, member
 names, and the per-type method index; version 5 puts a file name next to every
-line. the in-memory `encode_vxc`/`decode_vxc` helpers are used by tests and can
+line; version 6 adds one type descriptor per record field, in field order. an
+empty descriptor means the field was declared without a type and accepts any
+value. the in-memory `encode_vxc`/`decode_vxc` helpers are used by tests and can
 be embedded directly.
 
 file names in a linked program are relative to the directory of the entry file
@@ -1759,6 +1879,11 @@ directives:
 | `.file "path"` | source file that later `.line` directives belong to |
 | `.function name arity locals` | start a function; `arity + locals` stack slots |
 | `.end` | optional explicit end of the current function |
+| `.line n` | source line for later instructions |
+| `.struct "name" n "field"...` | record type with n fields in declaration order |
+| `.fieldtype "name" i "descriptor"` | type checked on field i of that record |
+| `.member "name"` | intern a member name before structs or methods use it |
+| `.method "type" "name" fn` | attach function fn as method name on type |
 
 labels end with `:` and resolve to bytecode offsets. comments start with `;` or
 `#`. strings support `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, and `\xNN` escapes.
