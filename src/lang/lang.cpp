@@ -354,7 +354,7 @@ struct builtin_value_info {
     bool push_null = false;
 };
 
-const builtin_value_info* builtin_value_info_for(const std::string& name) {
+const std::unordered_map<std::string, builtin_value_info>& builtin_value_table() {
     static const std::unordered_map<std::string, builtin_value_info> table = {
         {"print", {1, "print", true}},
         {"println", {1, "print", true}},
@@ -399,6 +399,11 @@ const builtin_value_info* builtin_value_info_for(const std::string& name) {
         {"assert", {1, "assert", false}},
         {"gc", {0, "gc", true}},
     };
+    return table;
+}
+
+const builtin_value_info* builtin_value_info_for(const std::string& name) {
+    const auto& table = builtin_value_table();
     auto it = table.find(name);
     return it == table.end() ? nullptr : &it->second;
 }
@@ -2787,12 +2792,25 @@ private:
 }
 // well done guys
 // ill stop here im tired
-program compile_language(const std::string& source, const std::string& source_name) {
+program compile_language(const std::string& source, const std::string& source_name,
+                         bool require_main) {
     module_compile_context context;
     context.source_name = source_name;
-    context.require_main = true;
+    context.require_main = require_main;
     module_unit unit = compile_module(source, context);
     return link_module_units({std::move(unit)}, 0, source_name);
+}
+
+std::vector<builtin_signature> builtin_signatures() {
+    std::vector<builtin_signature> out;
+    for (const auto& entry : builtin_value_table()) {
+        out.push_back({entry.first, entry.second.arity});
+    }
+    std::sort(out.begin(), out.end(),
+              [](const builtin_signature& left, const builtin_signature& right) {
+                  return left.name < right.name;
+              });
+    return out;
 }
 
 module_decls scan_module(const std::string& source) {
