@@ -1386,11 +1386,52 @@ runtime rules:
   reachable through the operand stack until the catch consumes them
 - `return`, `break`, and `continue` that leave a `try` body emit `try_end` first,
   so an abandoned handler never captures a later throw
-- only explicit `throw` is caught. division by zero, bad types, assertions, and
-  other vm errors are fatal `vm_error`s
-- an uncaught throw becomes `uncaught exception: <value>` and stops the program
+- explicit `throw` and runtime errors both reach the handler. a failing builtin,
+  native, assertion, index, field, or type check becomes a structured error
+  value instead of stopping the machine
+- faults in the machine itself stay fatal and bypass the handler stack: fuel
+  exhaustion, a bad opcode, operand stack overflow or underflow, corrupt
+  closures or records, broken bytecode invariants, and out of memory
+- an uncaught throw becomes `uncaught exception: <value>`. an uncaught runtime
+  error keeps its category, origin and errno, for example
+  `uncaught os error: fs_read_bytes: No such file or directory [code 2]`
 - blocks that contain `throw`, `try_begin`, or `try_end` run in the interpreter;
   the jit bails out for them and resumes on the surrounding integer code
+
+a caught runtime error is a normal map with a marker and a fixed set of fields.
+`error_is` is the test, because a user map may also contain `message`:
+
+| field | meaning |
+| --- | --- |
+| `__error` | marker, `1` for a runtime error |
+| `message` | the message the failing operation produced |
+| `kind` | `runtime`, `type`, `field`, `key`, `os`, `format`, `range`, `assert`, `value`, or `user` |
+| `name` | the native that raised it, or `runtime` for an opcode |
+| `code` | errno or module number, `0` when there is none |
+| `pc` | bytecode offset where the error was raised |
+| `trace` | captured call stack at raise time, empty only for `error_make` |
+
+```virex
+fn main() {
+    try {
+        fs_read_bytes("/missing");
+    } catch (e) {
+        if (error_is(e)) {
+            println(error_kind(e) + " " + error_name(e));
+            println(error_message(e));
+            println(str(error_code(e)));
+            println(error_trace(e));
+        }
+    }
+}
+```
+
+`error_make(message)` builds a user error; the optional arguments are
+`kind`, `name`, and `code`. `error_is`, `error_message`, `error_kind`,
+`error_name`, `error_code`, `error_pc`, and `error_trace` read an error and
+raise a `type` error for any other value. `throw error_make(...)` enters the
+same handler path as a native failure, while its uncaught message keeps the
+language wording.
 
 ## debugging
 
@@ -1970,6 +2011,7 @@ slot and every pair.
 | `examples/sort.vx` | nested for loops and indexed assignment |
 | `examples/maps.vx` | maps, keys, values, lookup, deletion |
 | `examples/exceptions.vx` | throw, try/catch, unwinding, loop cleanup |
+| `examples/errors.vx` | structured runtime errors, native origin, errno, trace, rethrow |
 | `examples/tour.vx` | maps, strings, for-in, do while, ternary |
 | `examples/numbers.vx` | reals, promotion, math builtins, map key canonicalization |
 | `examples/records.vx` | record types, constructors, methods, chaining, nesting |

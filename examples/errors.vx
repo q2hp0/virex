@@ -1,0 +1,59 @@
+// structured errors: one catch path for native failures, builtins and user throws
+
+fn load(path) {
+    return fs_read_bytes(path);
+}
+
+fn describe(e) {
+    return error_kind(e) + "/" + error_name(e) + " code=" + str(error_code(e));
+}
+
+fn main() {
+    // a missing file carries the native name, the os category and errno
+    try {
+        load("/virex/example/missing");
+    } catch (e) {
+        println(error_is(e));
+        println(describe(e));
+        println(error_message(e));
+        println(index_of(error_trace(e), "load") >= 0);
+    }
+
+    // a map with a message field is still a map, not an error
+    let metadata = map();
+    set(metadata, "message", "not an error");
+    println(error_is(metadata));
+
+    // user errors travel through the same handlers
+    try {
+        throw error_make("bad port", "value", "config", 22);
+    } catch (e) {
+        println(describe(e));
+    }
+
+    // builtins produce the same shape as natives
+    try {
+        let empty = [];
+        let first = empty[0];
+    } catch (e) {
+        println(error_kind(e) + " " + error_message(e));
+    }
+
+    // rethrow keeps the message, category and code
+    try {
+        try {
+            throw error_make("inner", "user", "app", 7);
+        } catch (e) {
+            throw e;
+        }
+    } catch (outer) {
+        println(error_message(outer) + " " + str(error_code(outer)));
+    }
+
+    // readers reject values that never came from raise
+    try {
+        error_message(metadata);
+    } catch (e) {
+        println(error_kind(e) + "/" + error_name(e));
+    }
+}
