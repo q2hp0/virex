@@ -1,0 +1,1270 @@
+# package discovery and ast linking for multi file and multi package programs.
+#
+# the checker and emitter work on one flat file. the linker builds that file:
+# it discovers every package reachable from the command line inputs, renames
+# package level declarations to unique names, rewrites qualified selectors and
+# type names, and concatenates the declarations in dependency order. local
+# imports disappear because every declaration ends up in one namespace.
+#
+# a program with one package and one file is returned untouched, so the single
+# file behaviour stays byte for byte identical.
+
+import "ast.vx";
+import "diag.vx";
+import "parser.vx";
+
+type LinkPkg {
+    kind,
+    dir,
+    name,
+    prefix,
+    is_root,
+    files,
+    paths,
+    imports,
+    top_names,
+    type_names,
+    inits,
+}
+
+type LinkAliases {
+    local,
+    std,
+}
+
+type LinkCtx {
+    lk,
+    pkg,
+    aliases,
+    scopes,
+}
+
+type Linker {
+    root,
+    module,
+    pkgs,
+    by_dir,
+    errors,
+    kinds,
+    bases,
+    used_names,
+    entry,
+    order,
+    aliases_by_path,
+    std_by_path,
+    std_by_alias,
+    saw_main,
+    seen_paths,
+}
+
+type LinkResult {
+    file,
+    errors,
+}
+
+fn lk_add_error(lk, file, line, col, message) {
+    diag_add(lk.errors, file, line, col, message);
+    return null;
+}
+
+fn lk_is_go_source(name) {
+    if (!ends(name, ".go")) {
+        return false;
+    }
+    if (ends(name, "_test.go")) {
+        return false;
+    }
+    if (starts(name, "_") || starts(name, ".")) {
+        return false;
+    }
+    return true;
+}
+
+fn lk_read_module(root) {
+    if (root == "") {
+        return "";
+    }
+    let path = path_join(root, "go.mod");
+    if (!file_exists(path)) {
+        return "";
+    }
+    var text = "";
+    try {
+        text = read_file(path);
+    } catch (e) {
+        return "";
+    }
+    let lines = split(text, "\n");
+    var i = 0;
+    while (i < len(lines)) {
+        let line = trim(lines[i]);
+        if (starts(line, "module ")) {
+            var name = trim(slice(line, 7, len(line)));
+            name = replace(name, "\"", "");
+            return name;
+        }
+        i += 1;
+    }
+    return "";
+}
+
+# walk up from a source path looking for the module root.
+fn lk_find_root(start) {
+    var dir = normalize_path(start);
+    while (true) {
+        if (file_exists(path_join(dir, "go.mod"))) {
+            return dir;
+        }
+        let parent = dirname(dir);
+        if (parent == dir || parent == "") {
+            return "";
+        }
+        dir = parent;
+    }
+}
+
+fn lk_new(root) {
+    return Linker(root, lk_read_module(root), [], map(), [], map(), map(),
+        map(), -1, [], map(), map(), map(), 0, map());
+}
+
+# resolve an import path to a local package directory. an empty result means
+# the import is a standard library package.
+fn lk_resolve_import(lk, from_dir, path) {
+    if (starts(path, "./") || starts(path, "../")) {
+        return normalize_path(path_join(from_dir, path));
+    }
+    if (lk.module != "") {
+        if (path == lk.module) {
+            return normalize_path(lk.root);
+        }
+        let pre = lk.module + "/";
+        if (starts(path, pre)) {
+            let rest = slice(path, len(pre), len(path));
+            return normalize_path(path_join(lk.root, rest));
+        }
+        return "";
+    }
+    if (lk.root != "") {
+        let candidate = normalize_path(path_join(lk.root, path));
+        if (dir_exists(candidate)) {
+            return candidate;
+        }
+    }
+    return "";
+}
+
+fn lk_has_path(pkg, path) {
+    var i = 0;
+    while (i < len(pkg.paths)) {
+        if (pkg.paths[i] == path) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn lk_parse_file(lk, idx, path) {
+    let pkg = lk.pkgs[idx];
+    if (lk_has_path(pkg, path)) {
+        return null;
+    }
+    # the same file can be named twice on the command line. parse it once so a
+    # broken file reports its diagnostics once.
+    if (has(lk.seen_paths, path)) {
+        return null;
+    }
+    set(lk.seen_paths, path, 1);
+    var src = "";
+    try {
+        src = read_file(path);
+    } catch (e) {
+        lk_add_error(lk, path, 1, 1, "cannot read file: " + str(e));
+        return null;
+    }
+    let parsed = parse_source(src, path);
+    var i = 0;
+    while (i < len(parsed.errors)) {
+        push(lk.errors, parsed.errors[i]);
+        i += 1;
+    }
+    if (parsed.file == null) {
+        return null;
+    }
+    let file = parsed.file;
+    if (pkg.name == "") {
+        pkg.name = file.package_name;
+    } else if (pkg.name != file.package_name) {
+        lk_add_error(lk, path, 1, 1, "found packages " + pkg.name + " and "
+            + file.package_name + " in " + pkg.dir);
+    }
+    push(pkg.paths, path);
+    push(pkg.files, file);
+    i = 0;
+    while (i < len(file.imports)) {
+        push(pkg.imports, file.imports[i]);
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_load_dir(lk, dir) {
+    let nd = normalize_path(dir);
+    if (has(lk.by_dir, nd)) {
+        return get(lk.by_dir, nd);
+    }
+    if (!dir_exists(nd)) {
+        lk_add_error(lk, nd, 1, 1, "package directory does not exist");
+        return -1;
+    }
+    let idx = len(lk.pkgs);
+    push(lk.pkgs, LinkPkg("pkg", nd, "", "", 0, [], [], [], map(), map(),
+        []));
+    set(lk.by_dir, nd, idx);
+    var names = [];
+    try {
+        names = list_dir(nd);
+    } catch (e) {
+        lk_add_error(lk, nd, 1, 1, "cannot read directory: " + str(e));
+        return idx;
+    }
+    var count = 0;
+    var i = 0;
+    while (i < len(names)) {
+        let name = names[i];
+        if (lk_is_go_source(name)) {
+            count += 1;
+            lk_parse_file(lk, idx, normalize_path(path_join(nd, name)));
+        }
+        i += 1;
+    }
+    if (count == 0) {
+        lk_add_error(lk, nd, 1, 1, "no go files in " + nd);
+    }
+    return idx;
+}
+
+fn lk_load_files(lk, dir, paths) {
+    let nd = normalize_path(dir);
+    var idx = -1;
+    if (has(lk.by_dir, nd)) {
+        idx = get(lk.by_dir, nd);
+    } else {
+        idx = len(lk.pkgs);
+        push(lk.pkgs, LinkPkg("pkg", nd, "", "", 0, [], [], [], map(), map(),
+            []));
+        set(lk.by_dir, nd, idx);
+    }
+    var i = 0;
+    while (i < len(paths)) {
+        let path = normalize_path(paths[i]);
+        if (!ends(path, ".go")) {
+            lk_add_error(lk, path, 1, 1, "input is not a go source file");
+        } else {
+            lk_parse_file(lk, idx, path);
+        }
+        i += 1;
+    }
+    return idx;
+}
+
+fn lk_scan_imports(lk, idx) {
+    let pkg = lk.pkgs[idx];
+    var i = 0;
+    while (i < len(pkg.imports)) {
+        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i].path);
+        if (dir != "" && !has(lk.by_dir, dir)) {
+            lk_load_dir(lk, dir);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_discover(lk, paths) {
+    var i = 0;
+    while (i < len(paths)) {
+        let path = paths[i];
+        if (dir_exists(path)) {
+            let idx = lk_load_dir(lk, path);
+            if (idx >= 0) {
+                let pkg = lk.pkgs[idx];
+                pkg.is_root = 1;
+            }
+        } else if (file_exists(path)) {
+            let idx = lk_load_files(lk, dirname(path), [path]);
+            if (idx >= 0) {
+                let pkg = lk.pkgs[idx];
+                pkg.is_root = 1;
+            }
+        } else {
+            lk_add_error(lk, path, 1, 1, "no such file or directory");
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(lk.pkgs)) {
+        lk_scan_imports(lk, i);
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_has_init(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            var d = 0;
+            while (d < len(file.decls)) {
+                let decl = file.decls[d];
+                if (decl.kind == "func" && decl.recv == null
+                    && decl.name == "init") {
+                    return true;
+                }
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn lk_find_entry(lk) {
+    var found = -1;
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        if (pkg.name == "main") {
+            if (pkg.is_root == 0) {
+                lk_add_error(lk, pkg.dir, 1, 1, "cannot import package main");
+            }
+            if (found >= 0) {
+                lk_add_error(lk, pkg.dir, 1, 1,
+                    "multiple packages named main");
+            }
+            found = i;
+        }
+        i += 1;
+    }
+    if (found < 0) {
+        lk_add_error(lk, "", 1, 1, "no package main found");
+    }
+    return found;
+}
+
+fn lk_assign_prefixes(lk, entry) {
+    var k = 0;
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        if (i == entry) {
+            pkg.prefix = "";
+        } else {
+            pkg.prefix = "p" + str(k) + "_" + pkg.name + "_";
+            k += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_collect_names(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            var d = 0;
+            while (d < len(file.decls)) {
+                let decl = file.decls[d];
+                if (decl.kind == "func") {
+                    if (decl.recv == null) {
+                        set(pkg.top_names, decl.name, "func");
+                    }
+                } else if (decl.kind == "type") {
+                    set(pkg.top_names, decl.name, "type");
+                    set(pkg.type_names, decl.name, 1);
+                } else if (decl.kind == "var" || decl.kind == "const") {
+                    var n = 0;
+                    while (n < len(decl.names)) {
+                        if (decl.names[n] != "_") {
+                            set(pkg.top_names, decl.names[n], decl.kind);
+                        }
+                        n += 1;
+                    }
+                }
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_collect_used(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            var d = 0;
+            while (d < len(file.decls)) {
+                let decl = file.decls[d];
+                if (decl.kind == "type") {
+                    set(lk.used_names, pkg.prefix + decl.name, 1);
+                } else if (decl.kind == "func" && decl.recv == null) {
+                    if (decl.name != "init"
+                        && !(decl.name == "main" && pkg.prefix == "")) {
+                        set(lk.used_names, pkg.prefix + decl.name, 1);
+                    }
+                } else if (decl.kind == "var" || decl.kind == "const") {
+                    var n = 0;
+                    while (n < len(decl.names)) {
+                        if (decl.names[n] != "_") {
+                            set(lk.used_names, pkg.prefix + decl.names[n], 1);
+                        }
+                        n += 1;
+                    }
+                }
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_claim_name(lk, base) {
+    var name = base;
+    var n = 1;
+    while (has(lk.used_names, name)) {
+        name = base + "_" + str(n);
+        n += 1;
+    }
+    set(lk.used_names, name, 1);
+    return name;
+}
+
+fn lk_canonical_alias(lk, path) {
+    if (has(lk.std_by_path, path)) {
+        return get(lk.std_by_path, path);
+    }
+    let base = basename(path);
+    var name = base;
+    var n = 2;
+    while (has(lk.std_by_alias, name)) {
+        name = base + "_" + str(n);
+        n += 1;
+    }
+    set(lk.std_by_path, path, name);
+    set(lk.std_by_alias, name, path);
+    return name;
+}
+
+fn lk_build_stdlib(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            var k = 0;
+            while (k < len(file.imports)) {
+                let imp = file.imports[k];
+                let dir = lk_resolve_import(lk, pkg.dir, imp.path);
+                if (dir == "") {
+                    if (imp.alias == "." || imp.alias == "_") {
+                        lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
+                            "dot and blank imports of standard packages are not supported");
+                    } else {
+                        lk_canonical_alias(lk, imp.path);
+                    }
+                }
+                k += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_build_aliases(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            let local = map();
+            let std = map();
+            var k = 0;
+            while (k < len(file.imports)) {
+                let imp = file.imports[k];
+                let dir = lk_resolve_import(lk, pkg.dir, imp.path);
+                if (dir != "") {
+                    if (!has(lk.by_dir, dir)) {
+                        lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
+                            "cannot resolve import " + imp.path);
+                    } else {
+                        let target = get(lk.by_dir, dir);
+                        let tpkg = lk.pkgs[target];
+                        var name = imp.alias;
+                        if (name == "") {
+                            name = tpkg.name;
+                        }
+                        if (name == ".") {
+                            lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
+                                "dot imports are not supported");
+                        } else if (name != "_") {
+                            if (has(local, name)) {
+                                lk_add_error(lk, pkg.paths[f], imp.line,
+                                    imp.col, "package " + name
+                                    + " is imported twice");
+                            }
+                            set(local, name, target);
+                        }
+                    }
+                } else {
+                    var name = imp.alias;
+                    if (name == "") {
+                        name = basename(imp.path);
+                    }
+                    if (name != "_" && name != ".") {
+                        if (has(std, name)) {
+                            lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
+                                "package " + name + " is imported twice");
+                        }
+                        set(std, name, get(lk.std_by_path, imp.path));
+                    }
+                }
+                k += 1;
+            }
+            set(lk.aliases_by_path, pkg.paths[f], LinkAliases(local, std));
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_push(ctx) {
+    push(ctx.scopes, map());
+    return null;
+}
+
+fn lk_pop(ctx) {
+    pop(ctx.scopes);
+    return null;
+}
+
+fn lk_define_local(ctx, name) {
+    set(ctx.scopes[len(ctx.scopes) - 1], name, 1);
+    return null;
+}
+
+fn lk_local_has(ctx, name) {
+    var i = len(ctx.scopes) - 1;
+    while (i >= 0) {
+        if (has(ctx.scopes[i], name)) {
+            return true;
+        }
+        i -= 1;
+    }
+    return false;
+}
+
+fn lk_rename_type(ctx, t) {
+    if (t == null) {
+        return null;
+    }
+    let kind = t.kind;
+    if (kind == "named") {
+        let name = t.name;
+        let parts = split(name, ".");
+        if (len(parts) > 1) {
+            let alias = parts[0];
+            let base = parts[len(parts) - 1];
+            if (has(ctx.aliases.local, alias)) {
+                let target = get(ctx.aliases.local, alias);
+                let tpkg = ctx.lk.pkgs[target];
+                t.name = tpkg.prefix + base;
+            }
+        } else if (!lk_local_has(ctx, name)
+            && has(ctx.pkg.type_names, name)) {
+            t.name = ctx.pkg.prefix + name;
+        }
+        return null;
+    }
+    if (kind == "slice" || kind == "pointer") {
+        lk_rename_type(ctx, t.elem);
+        return null;
+    }
+    if (kind == "array") {
+        lk_rename_type(ctx, t.elem);
+        lk_rename_expr(ctx, t.length);
+        return null;
+    }
+    if (kind == "map") {
+        lk_rename_type(ctx, t.key);
+        lk_rename_type(ctx, t.elem);
+        return null;
+    }
+    if (kind == "func") {
+        var i = 0;
+        while (i < len(t.params)) {
+            lk_rename_type(ctx, t.params[i].typ);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(t.results)) {
+            lk_rename_type(ctx, t.results[i].typ);
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "struct") {
+        var i = 0;
+        while (i < len(t.fields)) {
+            lk_rename_type(ctx, t.fields[i].typ);
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+fn lk_rename_ident(ctx, node) {
+    let name = node.name;
+    if (name == "_") {
+        return null;
+    }
+    if (lk_local_has(ctx, name)) {
+        return null;
+    }
+    if (has(ctx.pkg.top_names, name)) {
+        node.name = ctx.pkg.prefix + name;
+    }
+    return null;
+}
+
+fn lk_type_is_struct(ctx, t) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "struct") {
+        return true;
+    }
+    if (t.kind == "named") {
+        return getor(ctx.lk.kinds, t.name, "other") == "struct";
+    }
+    return false;
+}
+
+fn lk_rename_composite(ctx, node) {
+    lk_rename_type(ctx, node.typenode);
+    let is_struct = lk_type_is_struct(ctx, node.typenode);
+    var i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        if (elem.kind == "keyvalue") {
+            if (!is_struct) {
+                lk_rename_expr(ctx, elem.key);
+            }
+            lk_rename_expr(ctx, elem.value);
+        } else {
+            lk_rename_expr(ctx, elem);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_rename_expr(ctx, node) {
+    if (node == null) {
+        return null;
+    }
+    let kind = node.kind;
+    if (kind == "ident") {
+        lk_rename_ident(ctx, node);
+        return null;
+    }
+    if (kind == "binary") {
+        lk_rename_expr(ctx, node.left);
+        lk_rename_expr(ctx, node.right);
+        return null;
+    }
+    if (kind == "unary") {
+        lk_rename_expr(ctx, node.expr);
+        return null;
+    }
+    if (kind == "paren") {
+        lk_rename_expr(ctx, node.expr);
+        return null;
+    }
+    if (kind == "call") {
+        lk_rename_expr(ctx, node.fun);
+        var i = 0;
+        while (i < len(node.args)) {
+            lk_rename_expr(ctx, node.args[i]);
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "selector") {
+        if (node.expr != null && node.expr.kind == "ident") {
+            let alias = node.expr.name;
+            if (!lk_local_has(ctx, alias)) {
+                if (has(ctx.aliases.local, alias)) {
+                    let target = get(ctx.aliases.local, alias);
+                    let tpkg = ctx.lk.pkgs[target];
+                    let selected = node.name;
+                    node.kind = "ident";
+                    node.name = tpkg.prefix + selected;
+                    return null;
+                }
+                if (has(ctx.aliases.std, alias)) {
+                    node.expr.name = get(ctx.aliases.std, alias);
+                    return null;
+                }
+            }
+        }
+        lk_rename_expr(ctx, node.expr);
+        return null;
+    }
+    if (kind == "index") {
+        lk_rename_expr(ctx, node.expr);
+        lk_rename_expr(ctx, node.index);
+        return null;
+    }
+    if (kind == "sliceexpr") {
+        lk_rename_expr(ctx, node.expr);
+        lk_rename_expr(ctx, node.low);
+        lk_rename_expr(ctx, node.high);
+        lk_rename_expr(ctx, node.max);
+        return null;
+    }
+    if (kind == "composite") {
+        lk_rename_composite(ctx, node);
+        return null;
+    }
+    if (kind == "keyvalue") {
+        lk_rename_expr(ctx, node.key);
+        lk_rename_expr(ctx, node.value);
+        return null;
+    }
+    if (kind == "named" || kind == "slice" || kind == "array"
+        || kind == "map" || kind == "func" || kind == "struct"
+        || kind == "pointer") {
+        lk_rename_type(ctx, node);
+        return null;
+    }
+    return null;
+}
+
+fn lk_rename_stmt(ctx, stmt) {
+    if (stmt == null) {
+        return null;
+    }
+    let kind = stmt.kind;
+    if (kind == "block") {
+        lk_push(ctx);
+        var i = 0;
+        while (i < len(stmt.stmts)) {
+            lk_rename_stmt(ctx, stmt.stmts[i]);
+            i += 1;
+        }
+        lk_pop(ctx);
+        return null;
+    }
+    if (kind == "exprstmt") {
+        lk_rename_expr(ctx, stmt.expr);
+        return null;
+    }
+    if (kind == "assign") {
+        var i = 0;
+        if (stmt.op == ":=") {
+            i = 0;
+            while (i < len(stmt.rhs)) {
+                lk_rename_expr(ctx, stmt.rhs[i]);
+                i += 1;
+            }
+            i = 0;
+            while (i < len(stmt.lhs)) {
+                let lhs = stmt.lhs[i];
+                if (lhs.kind == "ident") {
+                    if (lhs.name != "_" && !lk_local_has(ctx, lhs.name)) {
+                        lk_define_local(ctx, lhs.name);
+                    }
+                } else {
+                    lk_rename_expr(ctx, lhs);
+                }
+                i += 1;
+            }
+            return null;
+        }
+        i = 0;
+        while (i < len(stmt.lhs)) {
+            lk_rename_expr(ctx, stmt.lhs[i]);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(stmt.rhs)) {
+            lk_rename_expr(ctx, stmt.rhs[i]);
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "incdec") {
+        lk_rename_expr(ctx, stmt.expr);
+        return null;
+    }
+    if (kind == "declstmt") {
+        var i = 0;
+        while (i < len(stmt.decls)) {
+            let decl = stmt.decls[i];
+            if (decl.kind == "var" || decl.kind == "const") {
+                var v = 0;
+                while (v < len(decl.values)) {
+                    lk_rename_expr(ctx, decl.values[v]);
+                    v += 1;
+                }
+                lk_rename_type(ctx, decl.typ);
+                var n = 0;
+                while (n < len(decl.names)) {
+                    if (decl.names[n] != "_") {
+                        lk_define_local(ctx, decl.names[n]);
+                    }
+                    n += 1;
+                }
+            } else if (decl.kind == "type") {
+                lk_rename_type(ctx, decl.typ);
+                lk_define_local(ctx, decl.name);
+            }
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "if") {
+        lk_push(ctx);
+        lk_rename_stmt(ctx, stmt.init);
+        lk_rename_expr(ctx, stmt.cond);
+        lk_rename_stmt(ctx, stmt.then);
+        lk_rename_stmt(ctx, stmt.els);
+        lk_pop(ctx);
+        return null;
+    }
+    if (kind == "for") {
+        lk_push(ctx);
+        lk_rename_stmt(ctx, stmt.init);
+        lk_rename_expr(ctx, stmt.cond);
+        lk_rename_stmt(ctx, stmt.post);
+        lk_rename_stmt(ctx, stmt.body);
+        lk_pop(ctx);
+        return null;
+    }
+    if (kind == "rangefor") {
+        lk_rename_expr(ctx, stmt.expr);
+        lk_push(ctx);
+        if (stmt.define == 1) {
+            if (stmt.key != null && stmt.key.kind == "ident"
+                && stmt.key.name != "_") {
+                lk_define_local(ctx, stmt.key.name);
+            }
+            if (stmt.value != null && stmt.value.kind == "ident"
+                && stmt.value.name != "_") {
+                lk_define_local(ctx, stmt.value.name);
+            }
+        } else {
+            lk_rename_expr(ctx, stmt.key);
+            lk_rename_expr(ctx, stmt.value);
+        }
+        lk_rename_stmt(ctx, stmt.body);
+        lk_pop(ctx);
+        return null;
+    }
+    if (kind == "return") {
+        var i = 0;
+        while (i < len(stmt.results)) {
+            lk_rename_expr(ctx, stmt.results[i]);
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "defer") {
+        lk_rename_expr(ctx, stmt.call);
+        return null;
+    }
+    return null;
+}
+
+fn lk_rename_top_decl(ctx, decl) {
+    let lk = ctx.lk;
+    let pkg = ctx.pkg;
+    if (decl.kind == "type") {
+        decl.name = pkg.prefix + decl.name;
+        lk_rename_type(ctx, decl.typ);
+        set(lk.bases, decl.name, decl.typ);
+        return null;
+    }
+    if (decl.kind == "func") {
+        if (decl.recv == null) {
+            if (decl.name == "init") {
+                let name = lk_claim_name(lk,
+                    "goc_init_" + str(len(pkg.inits)));
+                decl.name = name;
+                push(pkg.inits, name);
+            } else if (decl.name == "main" && pkg.prefix == "") {
+                lk.saw_main = 1;
+            } else {
+                decl.name = pkg.prefix + decl.name;
+            }
+        }
+        if (decl.recv != null) {
+            lk_rename_type(ctx, decl.recv.typ);
+        }
+        var i = 0;
+        while (i < len(decl.params)) {
+            lk_rename_type(ctx, decl.params[i].typ);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(decl.results)) {
+            lk_rename_type(ctx, decl.results[i].typ);
+            i += 1;
+        }
+        return null;
+    }
+    if (decl.kind == "var" || decl.kind == "const") {
+        let names = decl.names;
+        var i = 0;
+        while (i < len(names)) {
+            if (names[i] != "_") {
+                names[i] = pkg.prefix + names[i];
+            }
+            i += 1;
+        }
+        lk_rename_type(ctx, decl.typ);
+        return null;
+    }
+    return null;
+}
+
+fn lk_rename_decls(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            let ctx = LinkCtx(lk, pkg,
+                get(lk.aliases_by_path, pkg.paths[f]), []);
+            var d = 0;
+            while (d < len(file.decls)) {
+                lk_rename_top_decl(ctx, file.decls[d]);
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_resolve_kind(lk, name, seen) {
+    if (has(lk.kinds, name)) {
+        return get(lk.kinds, name);
+    }
+    if (has(seen, name)) {
+        return "other";
+    }
+    set(seen, name, 1);
+    if (!has(lk.bases, name)) {
+        return "other";
+    }
+    let t = get(lk.bases, name);
+    var kind = "other";
+    if (t.kind == "struct") {
+        kind = "struct";
+    } else if (t.kind == "map") {
+        kind = "map";
+    } else if (t.kind == "slice") {
+        kind = "slice";
+    } else if (t.kind == "array") {
+        kind = "array";
+    } else if (t.kind == "named") {
+        kind = lk_resolve_kind(lk, t.name, seen);
+    }
+    set(lk.kinds, name, kind);
+    return kind;
+}
+
+fn lk_build_kinds(lk) {
+    let names = keys(lk.bases);
+    var i = 0;
+    while (i < len(names)) {
+        lk_resolve_kind(lk, names[i], map());
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_rename_decl_body(ctx, decl) {
+    if (decl.kind == "func") {
+        if (decl.body == null) {
+            return null;
+        }
+        lk_push(ctx);
+        if (decl.recv != null && decl.recv.name != ""
+            && decl.recv.name != "_") {
+            lk_define_local(ctx, decl.recv.name);
+        }
+        var i = 0;
+        while (i < len(decl.params)) {
+            let p = decl.params[i];
+            if (p.name != "" && p.name != "_") {
+                lk_define_local(ctx, p.name);
+            }
+            i += 1;
+        }
+        i = 0;
+        while (i < len(decl.results)) {
+            let r = decl.results[i];
+            if (r.name != "" && r.name != "_") {
+                lk_define_local(ctx, r.name);
+            }
+            i += 1;
+        }
+        i = 0;
+        while (i < len(decl.body.stmts)) {
+            lk_rename_stmt(ctx, decl.body.stmts[i]);
+            i += 1;
+        }
+        lk_pop(ctx);
+        return null;
+    }
+    if (decl.kind == "var" || decl.kind == "const") {
+        var i = 0;
+        while (i < len(decl.values)) {
+            lk_rename_expr(ctx, decl.values[i]);
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+fn lk_rename_bodies(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            let ctx = LinkCtx(lk, pkg,
+                get(lk.aliases_by_path, pkg.paths[f]), []);
+            var d = 0;
+            while (d < len(file.decls)) {
+                lk_rename_decl_body(ctx, file.decls[d]);
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_deps(lk, idx) {
+    let pkg = lk.pkgs[idx];
+    let out = [];
+    let seen = map();
+    var i = 0;
+    while (i < len(pkg.imports)) {
+        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i].path);
+        if (dir != "" && has(lk.by_dir, dir)) {
+            let target = get(lk.by_dir, dir);
+            if (!has(seen, target)) {
+                set(seen, target, 1);
+                push(out, target);
+            }
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn lk_visit(lk, idx, color, stack) {
+    let state = getor(color, idx, 0);
+    if (state == 2) {
+        return null;
+    }
+    if (state == 1) {
+        lk_add_error(lk, lk.pkgs[idx].dir, 1, 1,
+            "import cycle involving " + lk.pkgs[idx].name);
+        return null;
+    }
+    set(color, idx, 1);
+    push(stack, idx);
+    let deps = lk_deps(lk, idx);
+    var i = 0;
+    while (i < len(deps)) {
+        lk_visit(lk, deps[i], color, stack);
+        i += 1;
+    }
+    pop(stack);
+    set(color, idx, 2);
+    push(lk.order, idx);
+    return null;
+}
+
+fn lk_compute_order(lk, entry) {
+    let color = map();
+    let stack = [];
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        if (pkg.is_root == 1 && i != entry) {
+            lk_visit(lk, i, color, stack);
+        }
+        i += 1;
+    }
+    lk_visit(lk, entry, color, stack);
+    i = 0;
+    while (i < len(lk.pkgs)) {
+        if (getor(color, i, 0) != 2) {
+            lk_visit(lk, i, color, stack);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_merge_imports(lk) {
+    let out = [];
+    let paths = keys(lk.std_by_path);
+    sort(paths);
+    var i = 0;
+    while (i < len(paths)) {
+        let path = paths[i];
+        push(out, ast_import(path, get(lk.std_by_path, path), 1, 1));
+        i += 1;
+    }
+    return out;
+}
+
+fn lk_insert_inits(lk) {
+    var i = 0;
+    while (i < len(lk.pkgs)) {
+        let pkg = lk.pkgs[i];
+        if (len(pkg.inits) > 0) {
+            let runner = lk_claim_name(lk, "goc_run_inits_" + str(i));
+            let guard = lk_claim_name(lk, "goc_init_guard_" + str(i));
+            let stmts = [];
+            var k = 0;
+            while (k < len(pkg.inits)) {
+                push(stmts, ast_expr_stmt(ast_call(ast_ident(pkg.inits[k],
+                    1, 1), [], 0, 1, 1), 1, 1));
+                k += 1;
+            }
+            let results = [ast_param("", ast_type_named("int", 1, 1), 1, 1)];
+            push(stmts, ast_return([ast_int_lit("0", 1, 1)], 1, 1));
+            let runner_decl = ast_func(runner, null, [], results,
+                ast_block(stmts, 1, 1), 1, 1);
+            let guard_decl = ast_var([guard], null,
+                [ast_call(ast_ident(runner, 1, 1), [], 0, 1, 1)], 1, 1);
+            let last = pkg.files[len(pkg.files) - 1];
+            push(last.decls, guard_decl);
+            push(last.decls, runner_decl);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn lk_merge(lk) {
+    let decls = [];
+    var i = 0;
+    while (i < len(lk.order)) {
+        let pkg = lk.pkgs[lk.order[i]];
+        var f = 0;
+        while (f < len(pkg.files)) {
+            let file = pkg.files[f];
+            var d = 0;
+            while (d < len(file.decls)) {
+                push(decls, file.decls[d]);
+                d += 1;
+            }
+            f += 1;
+        }
+        i += 1;
+    }
+    return ast_file("main", lk_merge_imports(lk), decls);
+}
+
+fn link_program(paths, root) {
+    var actual_root = root;
+    if (actual_root == "") {
+        if (len(paths) > 0) {
+            var start = paths[0];
+            if (!dir_exists(start)) {
+                start = dirname(start);
+            }
+            actual_root = lk_find_root(start);
+        }
+    }
+    let lk = lk_new(actual_root);
+    lk_discover(lk, paths);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    if (len(lk.pkgs) == 1 && len(lk.pkgs[0].files) == 1
+        && !lk_has_init(lk)) {
+        return LinkResult(lk.pkgs[0].files[0], lk.errors);
+    }
+    let entry = lk_find_entry(lk);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    lk.entry = entry;
+    lk_assign_prefixes(lk, entry);
+    lk_collect_names(lk);
+    lk_collect_used(lk);
+    lk_build_stdlib(lk);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    lk_build_aliases(lk);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    lk_rename_decls(lk);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    if (lk.saw_main == 0) {
+        lk_add_error(lk, lk.pkgs[entry].dir, 1, 1,
+            "package main has no main function");
+        return LinkResult(null, lk.errors);
+    }
+    lk_build_kinds(lk);
+    lk_rename_bodies(lk);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    lk_insert_inits(lk);
+    lk_compute_order(lk, entry);
+    if (len(lk.errors) > 0) {
+        return LinkResult(null, lk.errors);
+    }
+    return LinkResult(lk_merge(lk), lk.errors);
+}
