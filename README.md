@@ -1758,8 +1758,10 @@ byte for byte tests.
 m1 covers one `package main` file, scalar types, functions with zero or one
 result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
 of `fmt`, `strconv`, `math`, and `os`. m2 adds slices, arrays, composite
-literals, `append`/`copy`/`make`, slicing, and `for range`. structs, maps,
-interfaces, defer, packages, concurrency, and generics follow in later
+literals, `append`/`copy`/`make`, slicing, and `for range`. m3a adds named
+structs, keyed and positional literals, field access, `&`/`*`, pointer and
+value receivers, and go-style struct printing. interfaces, embedded field
+promotion, maps, defer, packages, concurrency, and generics follow in later
 milestones. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 

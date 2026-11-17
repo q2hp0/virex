@@ -130,9 +130,14 @@ the first versions are deliberately concrete.
 - user code is emitted inside `namespace gopkg`; the global `main` is a small
   wrapper that calls `gopkg::main`. this keeps go names such as `printf` and
   `exit` away from the c library.
-- go identifiers that collide with c++ keywords get a trailing underscore.
+- go identifiers that collide with c++ keywords get a trailing underscore, and
+  identifiers containing a double underscore are rewritten once through
+  `gt_ident`; joined method names are rewritten as a whole so the join cannot
+  introduce a reserved spelling.
 - the build command uses `-fwrapv`, because go integer overflow wraps and
   signed overflow in c++ is undefined otherwise.
+- call arguments are captured left to right in `auto` temporaries before the
+  call, because c++ does not promise go's argument evaluation order.
 - every supported function gets a forward declaration, so declaration order in
   go does not matter for calls.
 - package globals are emitted before the function bodies in source order. a
@@ -182,11 +187,33 @@ the first versions are deliberately concrete.
 
 ### m3: structs, methods, interfaces
 
-- struct declarations, literals, field access
-- pointer receivers and value receivers
+#### m3a: structs and methods (implemented)
+
+- named struct declarations, including aliases of struct types
+- named fields, keyed and positional literals, and zero values for omitted fields
+- keyed elements are reordered by field name; mixing keyed and positional
+  elements is rejected
+- field reads and writes through values, pointers, slice elements, nested
+  selectors, and array elements
+- pointer receivers and value receivers emitted as free functions
+  `Type_Method`, with implicit address or dereference at call sites
+- explicit `&` on addressable operands and `*` on pointers, including
+  assignment through a dereferenced pointer
+- method calls on values, pointers, collection elements, and nested fields
+- struct printing through generated `operator<<`; nested structs and
+  collections follow go's spacing
+- struct definitions are emitted in dependency order, and stream operators are
+  declared before any definition body uses them
+- diagnostics for undefined fields and methods, bad method arguments, duplicate
+  fields, invalid receivers, bad literal keys, and non-addressable `&`
+
+#### m3b: interfaces and advanced methods (planned)
+
+- interfaces, type assertions, and type switches
+- embedded fields with promoted fields and methods; embedded fields currently
+  emit as ordinary named fields without promotion
+- anonymous struct types used directly as variable or parameter types
 - method values and method expressions
-- interfaces, type assertions, type switches
-- embedded fields
 
 ### m4: maps, errors, defer
 
@@ -319,3 +346,15 @@ m2 adds these checks on top of m1:
 - range variables are scoped to the loop and can use `=` or `:=`
 - arrays keep value semantics when passed to a function
 - string ranges decode utf-8 and yield byte offsets with rune values
+
+m3 adds these checks on top of m2:
+
+- keyed literals print in field order even when written in another order
+- pointer receiver calls mutate the original value, while value receiver calls
+  see a copy
+- a pointer receiver called on an addressable value takes its address
+- structs print with go's brace and spacing form, including nested structs and
+  slices of structs
+- an argument mutated by a later argument keeps its original value at the call
+- invalid fields, methods, receivers, and literal keys are rejected before
+  emission
