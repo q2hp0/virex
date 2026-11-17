@@ -182,6 +182,16 @@ struct Slice {
           std::size_t c)
         : buf(std::move(b)), off(o), len(n), cap(c) {}
 
+    // assigning nil is how a returned or cleared slice is spelled. resetting
+    // the header gives the same zero slice the constructor produces.
+    Slice& operator=(std::nullptr_t) {
+        buf.reset();
+        off = 0;
+        len = 0;
+        cap = 0;
+        return *this;
+    }
+
     T& operator[](std::size_t i) { return (*buf)[off + i]; }
     const T& operator[](std::size_t i) const { return (*buf)[off + i]; }
 

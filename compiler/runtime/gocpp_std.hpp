@@ -38,6 +38,15 @@ struct Map {
 
     Map() = default;
 
+    // a returned nil map is assigned to the named result, and a nil literal
+    // has type std::nullptr_t in the emitted code. both spell the nil header.
+    Map(std::nullptr_t) {}
+
+    Map& operator=(std::nullptr_t) {
+        data.reset();
+        return *this;
+    }
+
     Map(std::initializer_list<std::pair<K, V>> xs) {
         data = std::make_shared<std::unordered_map<K, V>>();
         for (const auto& item : xs) {
