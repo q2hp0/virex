@@ -1766,10 +1766,13 @@ basic, slice, array, map, and pointer bases, recursive definitions such as
 m4 adds Go maps, `range` over maps, reference semantics for map copies, and a
 C++17 standard library bridge in `compiler/runtime/gocpp_std.hpp`, with wrappers
 for `strings`, `sort`, `bytes`, `path/filepath`, `path`, `strconv`,
-`unicode/utf8`, `math/bits`, and `math/rand`. emitted code is compiled with
-`-Werror`. interfaces, embedded field promotion, comma-ok reads, defer,
-packages, concurrency, and generics follow in later milestones. the design,
-scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+`unicode/utf8`, `math/bits`, and `math/rand`. m4b adds multiple results,
+`error` with `errors.New` and `fmt.Errorf`, user error types, `strconv.Atoi`
+error values, comma-ok map reads, and the byte counts returned by `fmt.Print*`.
+emitted code is compiled with `-Werror`. interfaces, embedded field promotion,
+`defer`/`recover`, named results, packages, concurrency, and generics follow in
+later milestones. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

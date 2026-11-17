@@ -170,7 +170,7 @@ the first versions are deliberately concrete.
 - `strconv.Itoa`
 - `math.Sqrt`, `math.Abs`, `math.Floor`, `math.Ceil`, `math.Pow`, constants
   `math.Pi`
-- two result calls such as `strconv.Atoi` can only be discarded until m4, where
+- two result calls such as `strconv.Atoi` are represented from m4b on, where
   `error` and multiple assignment exist together
 - `os.Args` is not part of m1 because it needs slices
 
@@ -262,11 +262,26 @@ the first versions are deliberately concrete.
   family are ASCII-only; UTF-8 case maps and Unicode whitespace remain a
   documented gap
 
-#### m4b: error handling (planned)
+#### m4b: error handling and multiple results (implemented)
 
-- comma-ok map reads
-- `error`, `errors.New`, `fmt.Errorf`
-- `defer`, `recover`, named results, and bare `return`
+- multiple results on functions, including three or more values
+- a single multiple-result call on the right side of `:=`, `=`, a `var`
+  declaration, or `return`; the call runs once and each name takes one
+  component, so `a, b := split(x)` and `return split(x)` both work
+- `_` discards any component, and tuple results cannot be mixed with other
+  operands or passed as one argument
+- `error` as a built-in result and variable type, with the zero value `nil`
+- `errors.New`, `fmt.Errorf`, `err.Error()`, and `err == nil` / `err != nil`
+- a user type with an `Error() string` method, value or pointer receiver, is
+  assignable to `error`; a pointer receiver type keeps its pointer identity
+- `fmt` prints an error through its message, and `%w` formats like `%v`
+- `strconv.Atoi` returns `(int, error)` with Go's exact message text, including
+  `value out of range` and saturation at `INT64_MAX` / `INT64_MIN`
+- comma-ok map reads: `v, ok := m[k]` and `v, ok = m[k]`
+- `fmt.Print`, `fmt.Println`, and `fmt.Printf` return `(int, error)` with the
+  byte count actually written
+- named results, bare `return`, `defer`, and `recover` are rejected or remain
+  for m4c
 
 ### m5: packages and multiple files
 
@@ -305,6 +320,11 @@ formatting part of the contract, not an afterthought.
   `std::to_chars` and normalizes exponents to go's two digit form.
 - booleans print as `true` and `false`; nil prints as `<nil>` where it can
   reach the formatter.
+- an `error` prints as its message. `%w` behaves like `%v` in every `fmt` call,
+  so `fmt.Errorf` records the message without a wrapped chain; `%s`, `%q`, and
+  `%x` apply to the message text as if it were a string.
+- `fmt.Print`, `fmt.Println`, and `fmt.Printf` return the number of bytes they
+  wrote and a nil error, so `n, err := fmt.Println(...)` matches Go.
 - a panic writes `panic: value` to standard error and exits with status 2.
   stack traces are intentionally not byte compatible, so the harness compares
   only the status and standard output for panic cases.
@@ -334,6 +354,18 @@ clean, so a broken program never produces c++.
   plain pointer have the right shape but not the same digits.
 - a nil pointer whose type has a `String` or `Error` method prints `<nil>`
   rather than calling the method, which avoids dereferencing null on the host.
+- `error` is not a general interface. `errors.Is`, `errors.As`, `errors.Unwrap`,
+  and custom `Unwrap` chains are not implemented, so `%w` records the message
+  only and cannot be traversed later.
+- an error value stores its message when it is assigned, which is why a typed
+  nil pointer keeps the `<nil>` text and compares non-nil, matching Go.
+- calling `Error()` on a nil `error` panics in Go. goc panics too, but the
+  message is a fixed nil-dereference text rather than the Go stack trace.
+- comparing two non-nil error values with `==` or `!=` is rejected; only the
+  comparison against `nil` is meaningful without interface identity.
+- a numeric verb on an `error` formats the message as a string, so `%d` yields
+  `%!d(string=boom)` where Go wraps the dynamic value as `&{%!d(string=boom)}`.
+  The message verbs `%v`, `%s`, `%q`, and `%x` match exactly.
 
 ## differential testing
 
@@ -437,3 +469,20 @@ m4 adds these checks on top of m3:
   follows the same rule
 - `math/bits` results match Go for zero, powers of two, and full-width values
 - `strconv.FormatInt` prints lower-case digits for bases above ten
+
+m4b adds these checks on top of m4:
+
+- a multiple-result call assigns every component exactly once and evaluates
+  side effects once, including `return f()` and `var a, b = f()`
+- `_` drops a component without evaluating it twice
+- a user error type with a value or pointer receiver is assignable to `error`,
+  prints through its message, and a typed nil pointer stays non-nil
+- `errors.New` and `fmt.Errorf` produce distinct values that compare unequal to
+  `nil` and print their message
+- `strconv.Atoi` matches Go for valid input, invalid syntax, and both range
+  errors, including the saturated value
+- comma-ok map reads yield the zero value and `false` for a missing key without
+  inserting it
+- `fmt.Print`, `fmt.Println`, and `fmt.Printf` return the written byte count
+- named results, bare `return`, `defer`, and `recover` are rejected with a
+  clear message rather than compiled with different semantics
