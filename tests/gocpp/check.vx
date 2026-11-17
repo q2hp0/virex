@@ -68,15 +68,30 @@ fn main() {
         "package main\nfunc main(a int) {}\n",
         "function main must not take parameters");
 
-    check_case("multiple_results",
-        "package main\nfunc f() (int, int) { return 1, 2 }\n"
-        + "func main() { f() }\n",
-        "multiple results are not supported yet");
+    check_case("error_assign",
+        "package main\ntype T struct { X int }\n"
+        + "func main() { var e error = T{1}; println(e) }\n",
+        "cannot use T as error");
 
-    check_case("tuple_assignment",
+    check_case("error_method_arity",
+        "package main\nimport \"errors\"\n"
+        + "func main() { e := errors.New(\"x\"); println(e.Error(1)) }\n",
+        "method error.Error takes no arguments");
+
+    check_case("return_count",
+        "package main\nfunc f() (int, int) { return 1 }\n"
+        + "func main() { f() }\n",
+        "return count does not match function results");
+
+    check_case("named_results",
+        "package main\nfunc f() (n int) { return 1 }\n"
+        + "func main() { f() }\n",
+        "named results are not supported yet");
+
+    check_case("tuple_argument",
         "package main\nimport \"strconv\"\n"
-        + "func main() { n, err := strconv.Atoi(\"1\"); println(n, err) }\n",
-        "multiple-result assignment is not supported yet");
+        + "func main() { println(strconv.Atoi(\"1\")) }\n",
+        "multiple-result expression cannot be used as an argument");
 
     check_case("array_length",
         "package main\nfunc main() { n := 3; var a [n]int; println(a) }\n",
@@ -180,6 +195,6 @@ fn main() {
         "package main\ntype T T\nfunc main() {}\n",
         "invalid recursive type: T");
 
-    println("31 diagnostic case(s) passed");
+    println("34 diagnostic case(s) passed");
     exit(0);
 }
