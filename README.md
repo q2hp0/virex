@@ -1760,10 +1760,12 @@ result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
 of `fmt`, `strconv`, `math`, and `os`. m2 adds slices, arrays, composite
 literals, `append`/`copy`/`make`, slicing, and `for range`. m3a adds named
 structs, keyed and positional literals, field access, `&`/`*`, pointer and
-value receivers, and go-style struct printing. interfaces, embedded field
-promotion, maps, defer, packages, concurrency, and generics follow in later
-milestones. the design, scope matrix, and honest gaps are in
-`docs/go-to-cpp.md`.
+value receivers, and go-style struct printing. m4 adds Go maps and a C++17
+standard library bridge in `compiler/runtime/gocpp_std.hpp`, with wrappers for
+`strings`, `sort`, `bytes`, `path/filepath`, and `math/rand`. interfaces,
+embedded field promotion, map `range`, defer, packages, concurrency, and
+generics follow in later milestones. the design, scope matrix, and honest gaps
+are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

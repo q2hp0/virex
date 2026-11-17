@@ -130,6 +130,32 @@ fn main() {
         + "func main() { p := &f(); println(p) }\n",
         "operand of & must be addressable");
 
-    println("20 diagnostic case(s) passed");
+    check_case("package_call_arity",
+        "package main\nimport \"strings\"\n"
+        + "func main() { println(strings.Contains(\"x\")) }\n",
+        "strings.Contains expects 2 arguments, got 1");
+
+    check_case("package_call_unsupported",
+        "package main\nimport \"strings\"\n"
+        + "func main() { println(strings.Title(\"x\")) }\n",
+        "strings.Title is not supported yet");
+
+    check_case("map_key_type",
+        "package main\nfunc main() { var m map[[]int]int; println(m) }\n",
+        "map key type []int is not supported");
+
+    check_case("map_assignment_type",
+        "package main\nfunc main() { m := map[string]int{}; m[\"a\"] = \"x\" }\n",
+        "cannot use string as int");
+
+    check_case("map_literal_key_type",
+        "package main\nfunc main() { m := map[string]int{1: 2}; println(m) }\n",
+        "cannot use int as map key string");
+
+    check_case("delete_argument",
+        "package main\nfunc main() { delete([]int{}, 1) }\n",
+        "first argument to delete must be a map");
+
+    println("26 diagnostic case(s) passed");
     exit(0);
 }

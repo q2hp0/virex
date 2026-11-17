@@ -215,12 +215,31 @@ the first versions are deliberately concrete.
 - anonymous struct types used directly as variable or parameter types
 - method values and method expressions
 
-### m4: maps, errors, defer
+### m4: maps and the standard library bridge (implemented)
 
-- map literals, indexing, comma ok, delete, range
+- `map[K]V` with key literals and `int`, `string`, `bool`, or pointer keys;
+  keys must be hashable by the C++ bridge as well as comparable in Go
+- map composite literals, `make(map[K]V)`, reads, writes, compound writes,
+  `++`/`--` on entries, `delete`, and `len`
+- missing-key reads return the zero value without inserting, and `fmt` prints
+  map entries in sorted key order, both matching Go
+- `strings`: `Contains`, `HasPrefix`, `HasSuffix`, `Index`, `Compare`, `Join`,
+  `Split`, `Fields`, `TrimSpace`, `ToUpper`, `ToLower`, `Repeat`, `Replace`
+- `sort`: `Ints`, `Strings`, `Float64s`, `SearchInts`
+- `bytes`: `Equal`, `Compare`, `Contains`, `Repeat`
+- `path/filepath`: `Join` (variadic), `Clean`, `Base`, `Dir`, `Ext`
+- `math/rand`: `Seed`, `Int`, `Intn`, `Float64`
+- the bridge lives in `compiler/runtime/gocpp_std.hpp`; Go-facing wrappers use
+  `std::unordered_map`, `std::sort`, `std::string`, and `<random>` behind stable
+  helper names, so emitted code never spells a C++ container directly
+- `strings.ToUpper`, `ToLower`, `Fields`, and `TrimSpace` are ASCII-only; UTF-8
+  case maps and Unicode whitespace remain a documented gap
+
+#### m4b: error handling (planned)
+
+- comma-ok map reads and `range` over maps
 - `error`, `errors.New`, `fmt.Errorf`
-- `defer`, `panic`, `recover`
-- named results and `return` with bare values
+- `defer`, `recover`, named results, and bare `return`
 
 ### m5: packages and multiple files
 
@@ -235,12 +254,12 @@ the first versions are deliberately concrete.
 - generated code maps goroutines to host threads or a small scheduler,
   whichever the runtime milestone settles on
 
-### m7: generics and a useful standard library
+### m7: generics and wider standard library
 
 - type parameters on functions and types
 - instantiations emitted as c++ templates where possible
-- `strings`, `sort`, `strconv`, `bytes`, `io` subsets
-- `bufio`, `os` file basics over posix
+- additional wrappers in the m4 bridge: `io`, `bufio`, `regexp`, `encoding/*`
+- `os` file basics over posix and more `time` and `net` helpers
 
 ## printing compatibility
 
@@ -358,3 +377,13 @@ m3 adds these checks on top of m2:
 - an argument mutated by a later argument keeps its original value at the call
 - invalid fields, methods, receivers, and literal keys are rejected before
   emission
+
+m4 adds these checks on top of m3:
+
+- map literals print in sorted key order even when written in another order
+- a map read of a missing key yields the zero value and does not grow the map
+- `delete` on an existing key lowers `len`, and deleting a missing key is safe
+- `sort.SearchInts` returns an insertion index in `0..len`, including `len`
+- `filepath.Join` accepts a variadic list and cleans absolute paths to one slash
+- wrong package-call arity, unsupported package functions, invalid map keys,
+  bad map literal keys, and bad `delete` arguments are rejected before emission
