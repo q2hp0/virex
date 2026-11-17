@@ -232,7 +232,9 @@ fn gt_key(t) {
     }
     if (t.kind == "struct") {
         if (t.name != "") {
-            return "struct:" + t.name;
+            # a resolved named struct and a reference to that name are the same
+            # go type, so both spell the identity key the same way.
+            return "named:" + t.name;
         }
         return "struct{" + gt_field_key(t.fields) + "}";
     }
@@ -328,6 +330,9 @@ fn gt_cpp(t) {
     }
     if (t.kind == "pointer") {
         return gt_cpp(t.elem) + "*";
+    }
+    if (t.kind == "named") {
+        return gt_ident(t.name);
     }
     if (t.kind == "map") {
         return "gocpp::Map<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem) + ">";

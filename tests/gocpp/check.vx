@@ -171,6 +171,15 @@ fn main() {
         + "func main() { println(strconv.FormatInt(1, \"x\")) }\n",
         "argument 2 of strconv.FormatInt is string, want int");
 
-    println("29 diagnostic case(s) passed");
+    check_case("recursive_direct_struct",
+        "package main\ntype T struct { X T }\n"
+        + "func main() { var t T; println(t) }\n",
+        "invalid recursive type: T");
+
+    check_case("recursive_alias",
+        "package main\ntype T T\nfunc main() {}\n",
+        "invalid recursive type: T");
+
+    println("31 diagnostic case(s) passed");
     exit(0);
 }

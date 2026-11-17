@@ -41,6 +41,7 @@ type Checker {
     type_decls,
     type_values,
     resolving,
+    indirection,
     methods,
 }
 
@@ -196,6 +197,12 @@ fn chk_lookup_type(c, name, line, col) {
         return sym.typ;
     }
     if (has(c.resolving, name)) {
+        # a cycle is legal when at least one step is a slice, pointer, or map,
+        # because those are references in go. a direct cycle such as type t t
+        # has no finite c++ representation and stays rejected.
+        if (c.indirection > 0) {
+            return gt_named(name);
+        }
         chk_error(c, line, col, "invalid recursive type: " + name);
         return gt_basic("int");
     }
@@ -231,9 +238,14 @@ fn chk_type(c, node) {
         return chk_lookup_type(c, node.name, node.line, node.col);
     }
     if (node.kind == "slice") {
-        return gt_slice(chk_type(c, node.elem));
+        c.indirection += 1;
+        let elem = chk_type(c, node.elem);
+        c.indirection -= 1;
+        return gt_slice(elem);
     }
     if (node.kind == "array") {
+        # arrays are values in go, so an array cycle has infinite size and is
+        # deliberately left to the direct cycle diagnostic.
         let elem = chk_type(c, node.elem);
         let n = chk_const_int(node.length);
         if (n[0] == 0) {
@@ -251,7 +263,10 @@ fn chk_type(c, node) {
         return gt_array(n[1], elem);
     }
     if (node.kind == "pointer") {
-        return gt_pointer(chk_type(c, node.elem));
+        c.indirection += 1;
+        let elem = chk_type(c, node.elem);
+        c.indirection -= 1;
+        return gt_pointer(elem);
     }
     if (node.kind == "map") {
         let key = chk_type(c, node.key);
@@ -259,7 +274,10 @@ fn chk_type(c, node) {
             chk_error(c, node.key.line, node.key.col,
                 "map key type " + gt_display(key) + " is not supported");
         }
-        return gt_map(key, chk_type(c, node.elem));
+        c.indirection += 1;
+        let elem = chk_type(c, node.elem);
+        c.indirection -= 1;
+        return gt_map(key, elem);
     }
     if (node.kind == "func") {
         let params = [];
@@ -671,6 +689,11 @@ fn chk_addressable(c, node) {
         return chk_addressable(c, node.expr);
     }
     if (node.kind == "index" || (node.kind == "unary" && node.op == "*")) {
+        return true;
+    }
+    if (node.kind == "composite") {
+        # go allows &T{...}; the emitter heap allocates it so the pointer
+        # never refers to a temporary.
         return true;
     }
     return false;
@@ -1675,6 +1698,12 @@ fn chk_expr(c, node) {
     }
     if (node.kind == "composite") {
         let t = chk_type(c, node.typenode);
+        if (t.kind == "pointer" && t.elem.kind == "struct") {
+            # inside []*T or map[K]*T an element may elide &T{...}.
+            node.typ = t;
+            chk_struct_literal(c, node, t.elem);
+            return t;
+        }
         if (t.kind == "struct") {
             node.typ = t;
             chk_struct_literal(c, node, t);
@@ -2340,7 +2369,7 @@ fn chk_program_shape(c) {
 
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], "", 0, map(), map(),
-        map(), map());
+        map(), 0, map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

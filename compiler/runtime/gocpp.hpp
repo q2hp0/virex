@@ -19,8 +19,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -174,6 +176,13 @@ inline Slice<T> slice_lit(std::initializer_list<T> xs) {
     return Slice<T>(buf, 0, xs.size(), xs.size());
 }
 
+// go's &T{...} allocates the literal. c++ must not take the address of a
+// temporary because the pointer would outlive the full expression.
+template <typename T>
+inline T* heap_new(T value) {
+    return new T(std::move(value));
+}
+
 // grows the receiver in place when the header owns spare capacity. the copy
 // makes the shared buffer stable before the caller reads the old elements.
 // go's allocator rounds allocation sizes to a small set of classes, which is
@@ -195,14 +204,26 @@ inline std::size_t size_class(std::size_t bytes) {
 
 template <typename T>
 inline void slice_grow(Slice<T>& s, std::size_t extra) {
-    if (s.len + extra <= s.cap) {
+    const std::size_t limit = std::numeric_limits<std::size_t>::max();
+    if (extra > limit - s.len) {
+        panic("append: slice too large");
+    }
+    const std::size_t need = s.len + extra;
+    if (need <= s.cap) {
         return;
     }
-    std::size_t next = s.cap * 2;
-    if (next < s.len + extra) {
-        next = s.len + extra;
+    std::size_t next = s.cap > limit / 2 ? limit : s.cap * 2;
+    if (next < need) {
+        next = need;
     }
-    next = ((size_class(next * sizeof(T)) + sizeof(T) - 1) / sizeof(T));
+    if (next > limit / sizeof(T)) {
+        panic("append: slice too large");
+    }
+    const std::size_t bytes = next * sizeof(T);
+    if (bytes > limit - 4095) {
+        panic("append: slice too large");
+    }
+    next = size_class(bytes) / sizeof(T);
     auto buf = std::make_shared<std::vector<T>>(next);
     if (s.buf != nullptr) {
         std::copy(s.buf->begin() + static_cast<std::ptrdiff_t>(s.off),
@@ -289,6 +310,10 @@ inline Slice<T> slice_of(const std::array<T, N>& a, std::int64_t low,
     }
     if (max < 0) {
         max = static_cast<std::int64_t>(N);
+    }
+    if (max > static_cast<std::int64_t>(N)) {
+        // a three index expression may not raise the capacity past the array.
+        panic("slice bounds out of range");
     }
     check_slice_bounds(low, high, max);
     auto buf = std::make_shared<std::vector<T>>(
@@ -450,6 +475,15 @@ inline std::size_t decode_rune(const std::string& s, std::size_t pos,
             return 0;
         }
         value = (value << 6) | (b & 0x3f);
+    }
+    // reject overlong encodings, surrogate halves and values outside the
+    // unicode range. go's utf8 decoder treats each of these as invalid.
+    if ((need == 1 && value < 0x80)
+        || (need == 2 && value < 0x800)
+        || (need == 3 && value < 0x10000)
+        || (value >= 0xd800 && value <= 0xdfff)
+        || value > 0x10ffff) {
+        return 0;
     }
     cp = value;
     return need + 1;
@@ -1049,6 +1083,63 @@ inline std::string apply_int_format(const format_spec& spec,
                      spec.width);
 }
 
+// approximates strconv.IsPrint closely enough for the %#U annotation. control,
+// format, surrogate and private-use code points are rejected; the common
+// printable blocks are accepted. the exact unicode tables live in the go
+// standard library and are intentionally not duplicated here.
+inline bool is_print_rune(std::uint64_t cp) {
+    if (cp > 0x10ffff) {
+        return false;
+    }
+    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) {
+        return false;
+    }
+    if (cp >= 0xd800 && cp <= 0xdfff) {
+        return false;
+    }
+    if (cp == 0xad || cp == 0x061c || cp == 0x180e) {
+        return false;
+    }
+    if (cp >= 0x200b && cp <= 0x200f) {
+        return false;
+    }
+    if (cp >= 0x202a && cp <= 0x202e) {
+        return false;
+    }
+    if (cp >= 0x2060 && cp <= 0x206f) {
+        return false;
+    }
+    if (cp >= 0xfe00 && cp <= 0xfe0f) {
+        return false;
+    }
+    if (cp == 0xfeff) {
+        return false;
+    }
+    if (cp >= 0xe000 && cp <= 0xf8ff) {
+        return false;
+    }
+    if (cp >= 0xe0000 && cp <= 0xe007f) {
+        return false;
+    }
+    return true;
+}
+
+// %U prints U+XXXX with at least four uppercase hex digits. the precision
+// raises the minimum digit count and the zero flag is ignored, matching go.
+inline std::string format_unicode(const format_spec& spec, std::uint64_t v) {
+    int prec = spec.precision > 4 ? spec.precision : 4;
+    std::string hex = unsigned_digits(v, 16, true);
+    if (static_cast<int>(hex.size()) < prec) {
+        hex.insert(0, static_cast<std::size_t>(prec) - hex.size(), '0');
+    }
+    std::string body = "U+" + hex;
+    if (spec.alt && v <= 0x10ffff && is_print_rune(v)) {
+        body += " ";
+        body += quote_rune(static_cast<std::int64_t>(v));
+    }
+    return pad_field(body, spec.left, false, spec.width);
+}
+
 inline std::string format_integer(const format_spec& spec, std::int64_t v,
                                   bool upper) {
     switch (spec.verb) {
@@ -1074,6 +1165,8 @@ inline std::string format_integer(const format_spec& spec, std::int64_t v,
         return pad_field(string_from_rune(v), spec.left, false, spec.width);
     case 'q':
         return pad_field(quote_rune(v), spec.left, false, spec.width);
+    case 'U':
+        return format_unicode(spec, static_cast<std::uint64_t>(v));
     default:
         return std::string("%!") + spec.verb + "(int64=" + itoa(v) + ")";
     }
@@ -1154,7 +1247,22 @@ inline std::string float_with_printf(const format_spec& spec, double v,
     if (n < 0) {
         return std::string("%!") + verb + "(float64)";
     }
-    return std::string(buf, static_cast<std::size_t>(n));
+    const std::size_t size = static_cast<std::size_t>(n);
+    if (size < sizeof(buf)) {
+        return std::string(buf, size);
+    }
+    // snprintf reports the length it would have written. the fixed buffer is
+    // too small, so allocate exactly that size instead of reading past it.
+    std::vector<char> large(size + 1);
+    const int written =
+        std::snprintf(large.data(), large.size(), fmt.c_str(), v);
+    if (written < 0) {
+        return std::string("%!") + verb + "(float64)";
+    }
+    return std::string(large.data(),
+                       static_cast<std::size_t>(written) < large.size()
+                           ? static_cast<std::size_t>(written)
+                           : size);
 }
 
 inline std::string format_double(const format_spec& spec, double v,
@@ -1272,6 +1380,8 @@ inline std::string format_unsigned_integer(const format_spec& spec,
     case 'q':
         return pad_field(quote_rune(static_cast<std::int64_t>(v)),
                          spec.left, false, spec.width);
+    case 'U':
+        return format_unicode(spec, v);
     default:
         return std::string("%!") + spec.verb + "(uint64="
             + unsigned_digits(v, 10, false) + ")";
@@ -1290,93 +1400,300 @@ format_value(const format_spec& spec, T v) {
     return format_unsigned_integer(spec, static_cast<std::uint64_t>(v));
 }
 
-// parses one verb starting after '%'. returns the index after the verb.
-inline std::size_t parse_spec(const std::string& fmt, std::size_t at,
-                              format_spec& spec) {
-    const std::size_t n = fmt.size();
-    while (at < n) {
-        const char c = fmt[at];
-        if (c == '-') {
-            spec.left = true;
-        } else if (c == '0') {
-            spec.zero = true;
-        } else if (c == '+') {
-            spec.plus = true;
-        } else if (c == ' ') {
-            spec.space = true;
-        } else if (c == '#') {
-            spec.alt = true;
-        } else {
-            break;
-        }
-        at += 1;
+// the printf engine keeps every argument behind a small type-erased closure so
+// that indexed operands (%[2]d) and width/precision taken from arguments
+// (%*.*f) work without compiling a different formatter for every ordering.
+struct format_arg {
+    std::function<std::string(const format_spec&)> format;
+    std::function<bool(std::int64_t&)> as_int;
+};
+
+template <typename T>
+inline format_arg make_format_arg(const T& value) {
+    format_arg arg;
+    arg.format = [&value](const format_spec& spec) {
+        return format_value(spec, value);
+    };
+    if constexpr (std::is_integral<T>::value
+                  && !std::is_same<T, bool>::value) {
+        arg.as_int = [&value](std::int64_t& out) {
+            if constexpr (std::is_signed<T>::value) {
+                out = static_cast<std::int64_t>(value);
+                return true;
+            } else {
+                const std::uint64_t u = static_cast<std::uint64_t>(value);
+                if (u > static_cast<std::uint64_t>(
+                            std::numeric_limits<std::int64_t>::max())) {
+                    return false;
+                }
+                out = static_cast<std::int64_t>(u);
+                return true;
+            }
+        };
+    } else {
+        arg.as_int = [](std::int64_t&) { return false; };
     }
-    while (at < n && fmt[at] >= '0' && fmt[at] <= '9') {
-        spec.width = spec.width * 10 + (fmt[at] - '0');
-        at += 1;
-    }
-    if (at < n && fmt[at] == '.') {
-        at += 1;
-        spec.precision = 0;
-        while (at < n && fmt[at] >= '0' && fmt[at] <= '9') {
-            spec.precision = spec.precision * 10 + (fmt[at] - '0');
-            at += 1;
-        }
-    }
-    if (at < n) {
-        spec.verb = fmt[at];
-        at += 1;
-    }
-    return at;
+    return arg;
 }
 
-// formats the next operand against the next argument consuming verb and
-// copies any literal text in between. a doubled percent does not consume an
-// argument, so the scan keeps going.
-template <typename T>
-inline std::string format_next(const std::string& fmt, std::size_t& at,
-                               const T& value) {
-    std::string out;
+inline void collect_format_args(std::vector<format_arg>&) {}
+
+template <typename T, typename... Rest>
+inline void collect_format_args(std::vector<format_arg>& out,
+                                const T& value, const Rest&... rest) {
+    out.push_back(make_format_arg(value));
+    collect_format_args(out, rest...);
+}
+
+// fmt caps widths and precisions at one million. keeping the same cap here
+// stops a hostile format string from turning into a multi gigabyte allocation.
+inline constexpr std::int64_t format_limit = 1000000;
+
+struct bracket_index {
+    std::size_t next = 0;
+    std::size_t index = 0;
+    bool syntax_ok = false;
+};
+
+inline bracket_index parse_bracket_index(const std::string& fmt,
+                                         std::size_t at) {
+    bracket_index result;
     const std::size_t n = fmt.size();
-    while (true) {
+    std::size_t close = n;
+    for (std::size_t i = at + 1; i < n; i += 1) {
+        if (fmt[i] == ']') {
+            close = i;
+            break;
+        }
+    }
+    if (close == n) {
+        result.next = at + 1;
+        return result;
+    }
+    std::size_t value = 0;
+    bool any = false;
+    bool overflow = false;
+    for (std::size_t i = at + 1; i < close; i += 1) {
+        const char c = fmt[i];
+        if (c < '0' || c > '9') {
+            result.next = close + 1;
+            return result;
+        }
+        if (value > static_cast<std::size_t>(format_limit)) {
+            overflow = true;
+        }
+        value = value * 10 + static_cast<std::size_t>(c - '0');
+        any = true;
+    }
+    result.next = close + 1;
+    if (!any || overflow) {
+        return result;
+    }
+    result.index = value;
+    result.syntax_ok = true;
+    return result;
+}
+
+// returns 0 when there is no bracket, 1 for an in range index and 2 for a
+// malformed or out of range index. the caller mirrors fmt's goodArgNum flag.
+inline int take_arg_number(const std::string& fmt, std::size_t& at,
+                           std::size_t arg_count, std::size_t& arg_num) {
+    if (at >= fmt.size() || fmt[at] != '[') {
+        return 0;
+    }
+    const bracket_index b = parse_bracket_index(fmt, at);
+    at = b.next;
+    if (b.syntax_ok && b.index >= 1 && b.index <= arg_count) {
+        arg_num = b.index - 1;
+        return 1;
+    }
+    return 2;
+}
+
+inline void parse_digits(const std::string& fmt, std::size_t& at,
+                         int& value, bool& present) {
+    const std::size_t n = fmt.size();
+    std::int64_t parsed = 0;
+    bool any = false;
+    bool overflow = false;
+    while (at < n && fmt[at] >= '0' && fmt[at] <= '9') {
+        if (parsed > format_limit) {
+            overflow = true;
+        }
+        parsed = parsed * 10 + (fmt[at] - '0');
+        at += 1;
+        any = true;
+    }
+    if (!any || overflow) {
+        return;
+    }
+    value = static_cast<int>(parsed);
+    present = true;
+}
+
+inline bool take_format_int(const std::vector<format_arg>& args,
+                            std::size_t& arg_num, std::int64_t& value) {
+    if (arg_num >= args.size()) {
+        return false;
+    }
+    const bool ok = args[arg_num].as_int(value);
+    arg_num += 1;
+    return ok && value <= format_limit && value >= -format_limit;
+}
+
+// formats one format string. this follows the operand ordering of go's fmt:
+// flags, an optional [n] index, width, precision, another optional [n] index,
+// then the verb. explicit indices are one based.
+inline std::string format_apply(const std::string& fmt,
+                                const std::vector<format_arg>& args) {
+    std::string out;
+    std::size_t at = 0;
+    std::size_t arg_num = 0;
+    const std::size_t n = fmt.size();
+    while (at < n) {
         const std::size_t p = fmt.find('%', at);
         if (p == std::string::npos) {
             out.append(fmt, at, std::string::npos);
-            at = n;
-            return out;
+            break;
         }
         out.append(fmt, at, p - at);
-        if (p + 1 < n && fmt[p + 1] == '%') {
+        at = p + 1;
+        if (at >= n) {
+            out += "%!(NOVERB)";
+            break;
+        }
+        if (fmt[at] == '%') {
             out += '%';
-            at = p + 2;
+            at += 1;
             continue;
         }
+
         format_spec spec;
-        at = parse_spec(fmt, p + 1, spec);
-        out += format_value(spec, value);
-        return out;
+        bool after_index = false;
+        bool good_index = true;
+
+        while (at < n) {
+            const char c = fmt[at];
+            if (c == '-') {
+                spec.left = true;
+            } else if (c == '0') {
+                spec.zero = true;
+            } else if (c == '+') {
+                spec.plus = true;
+            } else if (c == ' ') {
+                spec.space = true;
+            } else if (c == '#') {
+                spec.alt = true;
+            } else {
+                break;
+            }
+            at += 1;
+        }
+
+        int taken = take_arg_number(fmt, at, args.size(), arg_num);
+        if (taken != 0) {
+            after_index = true;
+            if (taken == 2) {
+                good_index = false;
+            }
+        }
+
+        if (at < n && fmt[at] == '*') {
+            at += 1;
+            std::int64_t width = 0;
+            if (!take_format_int(args, arg_num, width)) {
+                out += "%!(BADWIDTH)";
+            } else {
+                if (width < 0) {
+                    spec.left = true;
+                    spec.zero = false;
+                    width = -width;
+                }
+                spec.width = static_cast<int>(width);
+            }
+            after_index = false;
+        } else {
+            bool width_present = false;
+            parse_digits(fmt, at, spec.width, width_present);
+            if (after_index && width_present) {
+                good_index = false;
+            }
+        }
+
+        if (at + 1 < n && fmt[at] == '.') {
+            at += 1;
+            if (after_index) {
+                good_index = false;
+            }
+            taken = take_arg_number(fmt, at, args.size(), arg_num);
+            if (taken != 0) {
+                after_index = true;
+                if (taken == 2) {
+                    good_index = false;
+                }
+            }
+            if (at < n && fmt[at] == '*') {
+                at += 1;
+                std::int64_t precision = 0;
+                if (!take_format_int(args, arg_num, precision)) {
+                    out += "%!(BADPREC)";
+                } else if (precision >= 0) {
+                    spec.precision = static_cast<int>(precision);
+                }
+                after_index = false;
+            } else {
+                bool precision_present = false;
+                parse_digits(fmt, at, spec.precision, precision_present);
+                if (!precision_present) {
+                    spec.precision = 0;
+                }
+            }
+        }
+
+        if (!after_index) {
+            taken = take_arg_number(fmt, at, args.size(), arg_num);
+            if (taken != 0) {
+                after_index = true;
+                if (taken == 2) {
+                    good_index = false;
+                }
+            }
+        }
+
+        if (at >= n) {
+            out += "%!(NOVERB)";
+            break;
+        }
+        spec.verb = fmt[at];
+        at += 1;
+
+        if (spec.verb == '%') {
+            out += '%';
+            continue;
+        }
+        if (!good_index) {
+            out += "%!";
+            out += spec.verb;
+            out += "(BADINDEX)";
+            continue;
+        }
+        if (arg_num >= args.size()) {
+            out += "%!";
+            out += spec.verb;
+            out += "(MISSING)";
+            continue;
+        }
+        out += args[arg_num].format(spec);
+        arg_num += 1;
     }
-}
-
-inline void format_all(std::string&, const std::string&, std::size_t&) {}
-
-template <typename T, typename... Rest>
-inline void format_all(std::string& out, const std::string& fmt,
-                       std::size_t& at, const T& value,
-                       const Rest&... rest) {
-    out += format_next(fmt, at, value);
-    format_all(out, fmt, at, rest...);
+    return out;
 }
 
 template <typename... Args>
 inline std::string sprintf(const std::string& fmt, const Args&... args) {
-    std::string out;
-    std::size_t at = 0;
-    format_all(out, fmt, at, args...);
-    if (at < fmt.size()) {
-        out.append(fmt, at, std::string::npos);
-    }
-    return out;
+    std::vector<format_arg> collected;
+    collect_format_args(collected, args...);
+    return format_apply(fmt, collected);
 }
 
 template <typename... Args>
