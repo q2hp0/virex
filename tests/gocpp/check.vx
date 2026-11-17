@@ -83,10 +83,10 @@ fn main() {
         + "func main() { f() }\n",
         "return count does not match function results");
 
-    check_case("named_results",
-        "package main\nfunc f() (n int) { return 1 }\n"
+    check_case("named_result_type",
+        "package main\nfunc f() (n int) { n = \"x\"; return }\n"
         + "func main() { f() }\n",
-        "named results are not supported yet");
+        "cannot use string as int");
 
     check_case("tuple_argument",
         "package main\nimport \"strconv\"\n"
@@ -195,6 +195,39 @@ fn main() {
         "package main\ntype T T\nfunc main() {}\n",
         "invalid recursive type: T");
 
-    println("34 diagnostic case(s) passed");
+    check_case("bare_return_unnamed",
+        "package main\nfunc f() int { return }\nfunc main() { println(f()) }\n",
+        "not enough return values");
+
+    check_case("mixed_results",
+        "package main\nfunc f() (a int, string) { return }\nfunc main() {}\n",
+        "mixed named and unnamed results");
+
+    check_case("defer_not_call",
+        "package main\nfunc main() { defer 1 }\n",
+        "expression in defer must be function call");
+
+    check_case("defer_parenthesized",
+        "package main\nfunc main() { defer (println(\"x\")) }\n",
+        "expression in defer must not be parenthesized");
+
+    check_case("defer_conversion",
+        "package main\nfunc main() { defer int(1) }\n",
+        "defer requires function call, not conversion");
+
+    check_case("defer_blocked_builtin",
+        "package main\nfunc main() { defer len(\"x\") }\n",
+        "defer discards result of len");
+
+    check_case("recover_arity",
+        "package main\nfunc main() { println(recover(1)) }\n",
+        "recover takes no arguments");
+
+    check_case("defer_function_value",
+        "package main\n"
+        + "func main() { var g func(); defer g() }\n",
+        "defer of a function value is not supported yet");
+
+    println("42 diagnostic case(s) passed");
     exit(0);
 }
