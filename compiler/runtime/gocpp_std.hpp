@@ -311,6 +311,111 @@ inline std::string strings_join(const Slice<std::string>& parts,
     return out;
 }
 
+inline std::int64_t strings_count(const std::string& s,
+                                  const std::string& sub) {
+    if (sub.empty()) {
+        return static_cast<std::int64_t>(s.size()) + 1;
+    }
+    std::int64_t total = 0;
+    std::size_t pos = 0;
+    while (true) {
+        const std::size_t at = s.find(sub, pos);
+        if (at == std::string::npos) {
+            break;
+        }
+        total += 1;
+        pos = at + sub.size();
+    }
+    return total;
+}
+
+inline std::int64_t strings_last_index(const std::string& s,
+                                       const std::string& sub) {
+    const std::size_t at = s.rfind(sub);
+    if (at == std::string::npos) {
+        return -1;
+    }
+    return static_cast<std::int64_t>(at);
+}
+
+inline std::string strings_trim_set(const std::string& s,
+                                    const std::string& cutset,
+                                    bool from_left, bool from_right) {
+    std::size_t first = 0;
+    std::size_t last = s.size();
+    if (from_left) {
+        while (first < last && cutset.find(s[first]) != std::string::npos) {
+            first += 1;
+        }
+    }
+    if (from_right) {
+        while (last > first && cutset.find(s[last - 1]) != std::string::npos) {
+            last -= 1;
+        }
+    }
+    return s.substr(first, last - first);
+}
+
+inline std::string strings_trim(const std::string& s,
+                                const std::string& cutset) {
+    return strings_trim_set(s, cutset, true, true);
+}
+
+inline std::string strings_trim_left(const std::string& s,
+                                     const std::string& cutset) {
+    return strings_trim_set(s, cutset, true, false);
+}
+
+inline std::string strings_trim_right(const std::string& s,
+                                      const std::string& cutset) {
+    return strings_trim_set(s, cutset, false, true);
+}
+
+inline Slice<std::string> strings_split_n(const std::string& s,
+                                          const std::string& sep,
+                                          std::int64_t n) {
+    if (n == 0) {
+        return Slice<std::string>();
+    }
+    if (n < 0) {
+        return strings_split(s, sep);
+    }
+    std::vector<std::string> out;
+    if (sep.empty()) {
+        const Slice<std::string> all = strings_split(s, sep);
+        const std::size_t limit = all.len < static_cast<std::size_t>(n)
+            ? all.len : static_cast<std::size_t>(n);
+        std::size_t i = 0;
+        while (i < limit) {
+            out.push_back(all[i]);
+            i += 1;
+        }
+    } else {
+        std::size_t pos = 0;
+        std::int64_t left = n - 1;
+        while (left > 0) {
+            const std::size_t at = s.find(sep, pos);
+            if (at == std::string::npos) {
+                break;
+            }
+            out.push_back(s.substr(pos, at - pos));
+            pos = at + sep.size();
+            left -= 1;
+        }
+        out.push_back(s.substr(pos));
+    }
+    const std::size_t count = out.size();
+    return Slice<std::string>(
+        std::make_shared<std::vector<std::string>>(std::move(out)), 0, count,
+        count);
+}
+
+inline std::string strings_replace_all(const std::string& s,
+                                       const std::string& old_text,
+                                       const std::string& new_text) {
+    return strings_replace(s, old_text, new_text, -1);
+}
+
 // bytes package, backed by std::vector<uint8_t> through the slice header.
 inline std::vector<std::uint8_t> bytes_data(const Slice<std::uint8_t>& s) {
     std::vector<std::uint8_t> out;
@@ -381,6 +486,46 @@ inline Slice<std::uint8_t> bytes_repeat(const Slice<std::uint8_t>& s,
         i += 1;
     }
     return bytes_from_vector(std::move(out));
+}
+
+inline std::int64_t bytes_count(const Slice<std::uint8_t>& s,
+                                const Slice<std::uint8_t>& sub) {
+    const std::vector<std::uint8_t> haystack = bytes_data(s);
+    const std::vector<std::uint8_t> needle = bytes_data(sub);
+    if (needle.empty()) {
+        return static_cast<std::int64_t>(haystack.size()) + 1;
+    }
+    std::int64_t total = 0;
+    std::size_t pos = 0;
+    while (true) {
+        const auto at = std::search(haystack.begin() + pos, haystack.end(),
+                                    needle.begin(), needle.end());
+        if (at == haystack.end()) {
+            break;
+        }
+        total += 1;
+        pos = static_cast<std::size_t>(at - haystack.begin()) + needle.size();
+    }
+    return total;
+}
+
+inline std::int64_t bytes_last_index(const Slice<std::uint8_t>& s,
+                                     const Slice<std::uint8_t>& sub) {
+    const std::vector<std::uint8_t> haystack = bytes_data(s);
+    const std::vector<std::uint8_t> needle = bytes_data(sub);
+    if (needle.empty()) {
+        return static_cast<std::int64_t>(haystack.size());
+    }
+    for (std::size_t pos = haystack.size(); pos >= needle.size(); pos -= 1) {
+        const auto at = haystack.begin() + (pos - needle.size());
+        if (std::equal(needle.begin(), needle.end(), at)) {
+            return static_cast<std::int64_t>(pos - needle.size());
+        }
+        if (pos == needle.size()) {
+            break;
+        }
+    }
+    return -1;
 }
 
 // path/filepath package, implemented as lexical path normalisation.
@@ -477,6 +622,123 @@ inline std::string filepath_ext(const std::string& path) {
         return "";
     }
     return base.substr(pos);
+}
+
+// path package uses the same slash-only lexer as filepath on the host platform.
+inline std::string path_clean(const std::string& p) { return filepath_clean(p); }
+inline std::string path_base(const std::string& p) { return filepath_base(p); }
+inline std::string path_dir(const std::string& p) { return filepath_dir(p); }
+inline std::string path_ext(const std::string& p) { return filepath_ext(p); }
+
+inline std::string path_join(const Slice<std::string>& parts) {
+    return filepath_join(parts);
+}
+
+// unicode/utf8 package, built on the core rune decoder.
+inline std::int64_t utf8_rune_count_in_string(const std::string& s) {
+    std::size_t i = 0;
+    std::int64_t total = 0;
+    while (i < s.size()) {
+        std::int64_t cp = 0;
+        const std::size_t width = decode_rune(s, i, cp);
+        i += width == 0 ? 1 : width;
+        total += 1;
+    }
+    return total;
+}
+
+inline bool utf8_valid_string(const std::string& s) {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        std::int64_t cp = 0;
+        const std::size_t width = decode_rune(s, i, cp);
+        if (width == 0) {
+            return false;
+        }
+        i += width;
+    }
+    return true;
+}
+
+inline std::int64_t utf8_rune_len(std::int64_t r) {
+    if (r < 0 || r > 0x10ffff
+        || (r >= 0xd800 && r <= 0xdfff)) {
+        return -1;
+    }
+    if (r < 0x80) {
+        return 1;
+    }
+    if (r < 0x800) {
+        return 2;
+    }
+    if (r < 0x10000) {
+        return 3;
+    }
+    return 4;
+}
+
+// math/bits package. the operations stay explicit so they do not depend on
+// compiler intrinsics that differ between c++17 toolchains.
+inline int bits_ones_count64(std::uint64_t x) {
+    int total = 0;
+    while (x != 0) {
+        x &= x - 1;
+        total += 1;
+    }
+    return total;
+}
+
+inline int bits_len64(std::uint64_t x) {
+    int total = 0;
+    while (x != 0) {
+        x >>= 1;
+        total += 1;
+    }
+    return total;
+}
+
+inline int bits_trailing_zeros64(std::uint64_t x) {
+    if (x == 0) {
+        return 64;
+    }
+    int total = 0;
+    while ((x & 1) == 0) {
+        x >>= 1;
+        total += 1;
+    }
+    return total;
+}
+
+inline int bits_leading_zeros64(std::uint64_t x) {
+    return 64 - bits_len64(x);
+}
+
+// strconv formatters used by generated code. go prints digits in lower case
+// for bases above ten, which matches the table below.
+inline std::string strconv_format_bool(bool value) {
+    return value ? "true" : "false";
+}
+
+inline std::string strconv_format_int(std::int64_t value, std::int64_t base) {
+    if (value == 0) {
+        return "0";
+    }
+    if (base < 2 || base > 36) {
+        panic("strconv: invalid base");
+    }
+    const char* digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+    std::uint64_t rest = value < 0
+        ? static_cast<std::uint64_t>(-(value + 1)) + 1
+        : static_cast<std::uint64_t>(value);
+    std::string out;
+    while (rest != 0) {
+        out.insert(out.begin(), digits[rest % static_cast<std::uint64_t>(base)]);
+        rest /= static_cast<std::uint64_t>(base);
+    }
+    if (value < 0) {
+        out.insert(out.begin(), '-');
+    }
+    return out;
 }
 
 // sort package. only the active window of a slice is sorted, so slice views

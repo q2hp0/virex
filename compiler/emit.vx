@@ -514,6 +514,12 @@ fn em_package_call(e, path, name, node) {
         if (name == "Quote") {
             return "gocpp::quote_bytes(" + args + ")";
         }
+        if (name == "FormatBool") {
+            return "gocpp::strconv_format_bool(" + args + ")";
+        }
+        if (name == "FormatInt") {
+            return "gocpp::strconv_format_int(" + args + ")";
+        }
     }
     if (path == "math") {
         if (name == "Sqrt") {
@@ -570,7 +576,8 @@ fn em_package_call(e, path, name, node) {
     if (path == "strings") {
         let names = ["Contains", "HasPrefix", "HasSuffix", "Index",
             "Compare", "Join", "Split", "Fields", "TrimSpace", "ToUpper",
-            "ToLower", "Repeat", "Replace"];
+            "ToLower", "Repeat", "Replace", "Count", "LastIndex", "Trim",
+            "TrimLeft", "TrimRight", "SplitN", "ReplaceAll"];
         var i = 0;
         while (i < len(names)) {
             if (names[i] == name) {
@@ -606,6 +613,12 @@ fn em_package_call(e, path, name, node) {
         if (name == "Repeat") {
             return "gocpp::bytes_repeat(" + args + ")";
         }
+        if (name == "Count") {
+            return "gocpp::bytes_count(" + args + ")";
+        }
+        if (name == "LastIndex") {
+            return "gocpp::bytes_last_index(" + args + ")";
+        }
     }
     if (path == "path/filepath") {
         if (name == "Join") {
@@ -623,6 +636,49 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Dir") {
             return "gocpp::filepath_dir(" + args + ")";
+        }
+    }
+    if (path == "path") {
+        if (name == "Join") {
+            return "gocpp::path_join(gocpp::slice_lit<std::string>({" + args
+                + "}))";
+        }
+        if (name == "Clean") {
+            return "gocpp::path_clean(" + args + ")";
+        }
+        if (name == "Base") {
+            return "gocpp::path_base(" + args + ")";
+        }
+        if (name == "Ext") {
+            return "gocpp::path_ext(" + args + ")";
+        }
+        if (name == "Dir") {
+            return "gocpp::path_dir(" + args + ")";
+        }
+    }
+    if (path == "unicode/utf8") {
+        if (name == "RuneCountInString") {
+            return "gocpp::utf8_rune_count_in_string(" + args + ")";
+        }
+        if (name == "ValidString") {
+            return "gocpp::utf8_valid_string(" + args + ")";
+        }
+        if (name == "RuneLen") {
+            return "gocpp::utf8_rune_len(" + args + ")";
+        }
+    }
+    if (path == "math/bits") {
+        if (name == "OnesCount64") {
+            return "gocpp::bits_ones_count64(" + args + ")";
+        }
+        if (name == "Len64") {
+            return "gocpp::bits_len64(" + args + ")";
+        }
+        if (name == "TrailingZeros64") {
+            return "gocpp::bits_trailing_zeros64(" + args + ")";
+        }
+        if (name == "LeadingZeros64") {
+            return "gocpp::bits_leading_zeros64(" + args + ")";
         }
     }
     if (path == "math/rand") {

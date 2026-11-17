@@ -859,6 +859,16 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [gt_basic("string")], line, col, "strconv.Quote");
             return gt_basic("string");
         }
+        if (name == "FormatBool") {
+            chk_fixed_call(c, args, [gt_basic("bool")], line, col,
+                "strconv.FormatBool");
+            return gt_basic("string");
+        }
+        if (name == "FormatInt") {
+            chk_fixed_call(c, args, [gt_basic("int64"), gt_basic("int")],
+                line, col, "strconv.FormatInt");
+            return gt_basic("string");
+        }
         chk_error(c, line, col, "strconv." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -936,6 +946,24 @@ fn chk_package_call(c, sel, args, line, col) {
                 "strings.Replace");
             return text;
         }
+        if (name == "Count" || name == "LastIndex") {
+            chk_fixed_call(c, args, [text, text], line, col, "strings." + name);
+            return number;
+        }
+        if (name == "Trim" || name == "TrimLeft" || name == "TrimRight") {
+            chk_fixed_call(c, args, [text, text], line, col, "strings." + name);
+            return text;
+        }
+        if (name == "SplitN") {
+            chk_fixed_call(c, args, [text, text, number], line, col,
+                "strings.SplitN");
+            return text_slice;
+        }
+        if (name == "ReplaceAll") {
+            chk_fixed_call(c, args, [text, text, text], line, col,
+                "strings.ReplaceAll");
+            return text;
+        }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -972,6 +1000,10 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [raw, number], line, col, "bytes.Repeat");
             return raw;
         }
+        if (name == "Count" || name == "LastIndex") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            return number;
+        }
         chk_error(c, line, col, "bytes." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -997,6 +1029,54 @@ fn chk_package_call(c, sel, args, line, col) {
             return text;
         }
         chk_error(c, line, col, "filepath." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "path") {
+        if (name == "Join") {
+            var i = 0;
+            while (i < len(args)) {
+                let t = chk_expr(c, args[i]);
+                if (!gt_assignable(text, t)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of path.Join is "
+                        + gt_display(t) + ", want string");
+                }
+                i += 1;
+            }
+            return text;
+        }
+        if (name == "Clean" || name == "Base" || name == "Ext"
+            || name == "Dir") {
+            chk_fixed_call(c, args, [text], line, col, "path." + name);
+            return text;
+        }
+        chk_error(c, line, col, "path." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "unicode/utf8") {
+        if (name == "RuneCountInString") {
+            chk_fixed_call(c, args, [text], line, col, "utf8." + name);
+            return number;
+        }
+        if (name == "ValidString") {
+            chk_fixed_call(c, args, [text], line, col, "utf8." + name);
+            return gt_basic("bool");
+        }
+        if (name == "RuneLen") {
+            chk_fixed_call(c, args, [number], line, col, "utf8." + name);
+            return number;
+        }
+        chk_error(c, line, col, "utf8." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "math/bits") {
+        if (name == "OnesCount64" || name == "Len64"
+            || name == "TrailingZeros64" || name == "LeadingZeros64") {
+            chk_fixed_call(c, args, [gt_basic("uint64")], line, col,
+                "bits." + name);
+            return number;
+        }
+        chk_error(c, line, col, "bits." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "math/rand") {
