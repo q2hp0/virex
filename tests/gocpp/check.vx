@@ -94,6 +94,42 @@ fn main() {
         "package main\nfunc main() { println(1) \n",
         "block is not closed");
 
-    println("13 diagnostic case(s) passed");
+    check_case("struct_undefined_field",
+        "package main\ntype P struct { X int }\n"
+        + "func main() { p := P{X: 1}; println(p.Y) }\n",
+        "undefined field Y in P");
+
+    check_case("struct_undefined_method",
+        "package main\ntype P struct { X int }\n"
+        + "func main() { p := P{X: 1}; p.Move(1) }\n",
+        "undefined method Move on P");
+
+    check_case("struct_method_argument",
+        "package main\ntype P struct { X int }\n"
+        + "func (p *P) Add(v int) {}\n"
+        + "func main() { p := P{}; p.Add(\"x\") }\n",
+        "argument 1 of P.Add is string, want int");
+
+    check_case("struct_duplicate_field",
+        "package main\ntype P struct { X int; X int }\n"
+        + "func main() {}\n",
+        "field X is already declared");
+
+    check_case("struct_invalid_receiver",
+        "package main\ntype N int\n"
+        + "func (n N) Bad() {}\nfunc main() {}\n",
+        "method receiver must be a struct type");
+
+    check_case("struct_literal_key",
+        "package main\ntype P struct { X int }\n"
+        + "func main() { p := P{Y: 1}; println(p) }\n",
+        "undefined field Y in P");
+
+    check_case("addressability",
+        "package main\nfunc f() int { return 1 }\n"
+        + "func main() { p := &f(); println(p) }\n",
+        "operand of & must be addressable");
+
+    println("20 diagnostic case(s) passed");
     exit(0);
 }
