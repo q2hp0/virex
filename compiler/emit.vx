@@ -87,6 +87,24 @@ fn em_struct_name_of(t) {
     return "";
 }
 
+fn em_snake(name) {
+    var out = "";
+    var i = 0;
+    while (i < len(name)) {
+        let code = name[i];
+        if (i > 0 && code >= 65 && code <= 90) {
+            out += "_";
+        }
+        if (code >= 65 && code <= 90) {
+            out += chr(code + 32);
+        } else {
+            out += chr(code);
+        }
+        i += 1;
+    }
+    return out;
+}
+
 fn em_import_base(path) {
     var last = 0;
     var i = 0;
@@ -420,7 +438,11 @@ fn em_builtin(e, name, node) {
         return "gocpp::cap(" + em_call_args(e, args) + ")";
     }
     if (name == "make") {
-        let elem = gt_cpp(em_sem_type(e, args[0]).elem);
+        let sem = em_sem_type(e, args[0]);
+        if (sem.kind == "map") {
+            return gt_cpp(sem) + "{}";
+        }
+        let elem = gt_cpp(sem.elem);
         if (len(args) == 2) {
             return "gocpp::make_slice<" + elem + ">(" + em_expr(e, args[1])
                 + ")";
@@ -441,6 +463,9 @@ fn em_builtin(e, name, node) {
                 + em_expr(e, args[1]) + ")";
         }
         return "gocpp::copy_slice(" + em_call_args(e, args) + ")";
+    }
+    if (name == "delete") {
+        return "gocpp::map_delete(" + em_call_args(e, args) + ")";
     }
     if (name == "panic") {
         return "gocpp::panic(" + em_call_args(e, args) + ")";
@@ -540,6 +565,78 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Getenv") {
             return "gocpp::getenv(" + args + ")";
+        }
+    }
+    if (path == "strings") {
+        let names = ["Contains", "HasPrefix", "HasSuffix", "Index",
+            "Compare", "Join", "Split", "Fields", "TrimSpace", "ToUpper",
+            "ToLower", "Repeat", "Replace"];
+        var i = 0;
+        while (i < len(names)) {
+            if (names[i] == name) {
+                return "gocpp::strings_" + em_snake(name) + "(" + args + ")";
+            }
+            i += 1;
+        }
+    }
+    if (path == "sort") {
+        if (name == "Ints") {
+            return "gocpp::sort_ints(" + args + ")";
+        }
+        if (name == "Strings") {
+            return "gocpp::sort_strings(" + args + ")";
+        }
+        if (name == "Float64s") {
+            return "gocpp::sort_float64s(" + args + ")";
+        }
+        if (name == "SearchInts") {
+            return "gocpp::sort_search_ints(" + args + ")";
+        }
+    }
+    if (path == "bytes") {
+        if (name == "Equal") {
+            return "gocpp::bytes_equal(" + args + ")";
+        }
+        if (name == "Compare") {
+            return "gocpp::bytes_compare(" + args + ")";
+        }
+        if (name == "Contains") {
+            return "gocpp::bytes_contains(" + args + ")";
+        }
+        if (name == "Repeat") {
+            return "gocpp::bytes_repeat(" + args + ")";
+        }
+    }
+    if (path == "path/filepath") {
+        if (name == "Join") {
+            return "gocpp::filepath_join(gocpp::slice_lit<std::string>({"
+                + args + "}))";
+        }
+        if (name == "Clean") {
+            return "gocpp::filepath_clean(" + args + ")";
+        }
+        if (name == "Base") {
+            return "gocpp::filepath_base(" + args + ")";
+        }
+        if (name == "Ext") {
+            return "gocpp::filepath_ext(" + args + ")";
+        }
+        if (name == "Dir") {
+            return "gocpp::filepath_dir(" + args + ")";
+        }
+    }
+    if (path == "math/rand") {
+        if (name == "Seed") {
+            return "gocpp::rand_seed(" + args + ")";
+        }
+        if (name == "Intn") {
+            return "gocpp::rand_intn(" + args + ")";
+        }
+        if (name == "Int") {
+            return "gocpp::rand_int()";
+        }
+        if (name == "Float64") {
+            return "gocpp::rand_float64()";
         }
     }
     return "0 /* unsupported call " + path + "." + name + " */";
@@ -709,11 +806,42 @@ fn em_unary(e, node) {
     return "(" + node.op + inner + ")";
 }
 
+fn em_is_map_index(node) {
+    return node.kind == "index" && node.expr.typ != null
+        && node.expr.typ.kind == "map";
+}
+
+# map reads never insert, so writes go through the bridge instead of operator[].
+fn em_map_assign(e, lhs, op, rhs) {
+    let base = em_expr(e, lhs.expr);
+    let key = em_expr(e, lhs.index);
+    if (op == "=") {
+        return "gocpp::map_set(" + base + ", " + key + ", " + rhs + ")";
+    }
+    let base_op = slice(op, 0, len(op) - 1);
+    let cur = "gocpp::map_get(" + base + ", " + key + ")";
+    var value = cur + " " + base_op + " " + rhs;
+    if (base_op == "&^") {
+        value = cur + " & ~(" + rhs + ")";
+    } else if (base_op == "<<" || base_op == ">>") {
+        let helper = base_op == "<<" ? "gocpp::shift_left<" : "gocpp::shift_right<";
+        value = helper + gt_cpp(gt_default(lhs.typ)) + ">(" + cur + ", "
+            + rhs + ")";
+    } else if ((base_op == "/" || base_op == "%") && em_is_int_type(lhs.typ)) {
+        let helper = base_op == "/" ? "gocpp::idiv" : "gocpp::irem";
+        value = helper + "(" + cur + ", " + rhs + ")";
+    }
+    return "gocpp::map_set(" + base + ", " + key + ", " + value + ")";
+}
+
 fn em_index(e, node) {
     let base = em_expr(e, node.expr);
     let index = em_expr(e, node.index);
     if (node.expr.typ != null) {
         let t = node.expr.typ;
+        if (t.kind == "map") {
+            return "gocpp::map_get(" + base + ", " + index + ")";
+        }
         if (gt_is_string(t) || (t.kind == "untyped" && t.name == "string")) {
             return "gocpp::byte_at(" + base + ", " + index + ")";
         }
@@ -824,6 +952,20 @@ fn em_expr(e, node) {
             return "gocpp::slice_lit<" + gt_cpp(t.elem) + ">({" + elems
                 + "})";
         }
+        if (t.kind == "map") {
+            var pairs = [];
+            var i = 0;
+            while (i < len(node.elems)) {
+                let elem = node.elems[i];
+                if (elem.kind == "keyvalue") {
+                    push(pairs, "{" + em_expr(e, elem.key) + ", "
+                        + em_expr(e, elem.value) + "}");
+                }
+                i += 1;
+            }
+            return "gocpp::map_lit<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem)
+                + ">({" + join(pairs, ", ") + "})";
+        }
         return gt_cpp(t) + "{" + elems + "}";
     }
     if (k == "index") {
@@ -835,6 +977,10 @@ fn em_expr(e, node) {
 fn em_assign_one(e, lhs, op, rhs_node) {
     if (lhs.kind == "ident" && lhs.name == "_") {
         em_line(e, "(void)(" + em_expr(e, rhs_node) + ");");
+        return null;
+    }
+    if (em_is_map_index(lhs)) {
+        em_line(e, em_map_assign(e, lhs, op, em_expr(e, rhs_node)) + ";");
         return null;
     }
     let target = em_expr(e, lhs);
@@ -890,7 +1036,11 @@ fn em_assign(e, node) {
     while (i < len(node.lhs)) {
         let lhs = node.lhs[i];
         if (!(lhs.kind == "ident" && lhs.name == "_")) {
-            em_line(e, em_expr(e, lhs) + " = " + temps[i] + ";");
+            if (em_is_map_index(lhs)) {
+                em_line(e, em_map_assign(e, lhs, "=", temps[i]) + ";");
+            } else {
+                em_line(e, em_expr(e, lhs) + " = " + temps[i] + ";");
+            }
         }
         i += 1;
     }
@@ -1046,6 +1196,10 @@ fn em_simple_inline(e, stmt) {
         return em_expr(e, stmt.expr);
     }
     if (stmt.kind == "incdec") {
+        if (em_is_map_index(stmt.expr)) {
+            let step = stmt.op == "++" ? "+=" : "-=";
+            return em_map_assign(e, stmt.expr, step, "1");
+        }
         return em_expr(e, stmt.expr) + stmt.op;
     }
     if (stmt.kind == "assign") {
@@ -1054,6 +1208,9 @@ fn em_simple_inline(e, stmt) {
         }
         let lhs = stmt.lhs[0];
         let rhs = em_expr(e, stmt.rhs[0]);
+        if (em_is_map_index(lhs)) {
+            return em_map_assign(e, lhs, stmt.op, rhs);
+        }
         if (stmt.op == "=") {
             return em_expr(e, lhs) + " = " + rhs;
         }
@@ -1232,7 +1389,12 @@ fn em_stmt(e, stmt) {
         return null;
     }
     if (stmt.kind == "incdec") {
-        em_line(e, em_expr(e, stmt.expr) + stmt.op + ";");
+        if (em_is_map_index(stmt.expr)) {
+            let step = stmt.op == "++" ? "+=" : "-=";
+            em_line(e, em_map_assign(e, stmt.expr, step, "1") + ";");
+        } else {
+            em_line(e, em_expr(e, stmt.expr) + stmt.op + ";");
+        }
         return null;
     }
     if (stmt.kind == "declstmt") {

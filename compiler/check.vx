@@ -254,8 +254,12 @@ fn chk_type(c, node) {
         return gt_pointer(chk_type(c, node.elem));
     }
     if (node.kind == "map") {
-        chk_error(c, node.line, node.col, "map types are not supported yet");
-        return gt_map(chk_type(c, node.key), chk_type(c, node.elem));
+        let key = chk_type(c, node.key);
+        if (!gt_is_comparable(key)) {
+            chk_error(c, node.key.line, node.key.col,
+                "map key type " + gt_display(key) + " is not supported");
+        }
+        return gt_map(key, chk_type(c, node.elem));
     }
     if (node.kind == "func") {
         let params = [];
@@ -891,6 +895,131 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "os." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    let text = gt_basic("string");
+    let number = gt_basic("int");
+    let text_slice = gt_slice(text);
+    if (path == "strings") {
+        if (name == "Contains" || name == "HasPrefix" || name == "HasSuffix") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings." + name);
+            return gt_basic("bool");
+        }
+        if (name == "Index" || name == "Compare") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings." + name);
+            return number;
+        }
+        if (name == "Join") {
+            chk_fixed_call(c, args, [text_slice, text], line, col,
+                "strings.Join");
+            return text;
+        }
+        if (name == "Split") {
+            chk_fixed_call(c, args, [text, text], line, col, "strings.Split");
+            return text_slice;
+        }
+        if (name == "Fields") {
+            chk_fixed_call(c, args, [text], line, col, "strings.Fields");
+            return text_slice;
+        }
+        if (name == "TrimSpace" || name == "ToUpper" || name == "ToLower") {
+            chk_fixed_call(c, args, [text], line, col, "strings." + name);
+            return text;
+        }
+        if (name == "Repeat") {
+            chk_fixed_call(c, args, [text, number], line, col,
+                "strings.Repeat");
+            return text;
+        }
+        if (name == "Replace") {
+            chk_fixed_call(c, args, [text, text, text, number], line, col,
+                "strings.Replace");
+            return text;
+        }
+        chk_error(c, line, col, "strings." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "sort") {
+        let float_slice = gt_slice(gt_basic("float64"));
+        if (name == "Ints" || name == "Strings" || name == "Float64s") {
+            let item = gt_slice(text);
+            if (name == "Ints") {
+                item = gt_slice(number);
+            } else if (name == "Float64s") {
+                item = float_slice;
+            }
+            chk_fixed_call(c, args, [item], line, col, "sort." + name);
+            return gt_void();
+        }
+        if (name == "SearchInts") {
+            chk_fixed_call(c, args, [gt_slice(number), number], line, col,
+                "sort.SearchInts");
+            return number;
+        }
+        chk_error(c, line, col, "sort." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "bytes") {
+        let raw = gt_slice(gt_basic("byte"));
+        if (name == "Equal" || name == "Compare" || name == "Contains") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            if (name == "Compare") {
+                return number;
+            }
+            return gt_basic("bool");
+        }
+        if (name == "Repeat") {
+            chk_fixed_call(c, args, [raw, number], line, col, "bytes.Repeat");
+            return raw;
+        }
+        chk_error(c, line, col, "bytes." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "path/filepath") {
+        if (name == "Join") {
+            # filepath.Join is variadic in go; the emitter packs the arguments
+            # into the string slice the runtime helper expects.
+            var i = 0;
+            while (i < len(args)) {
+                let t = chk_expr(c, args[i]);
+                if (!gt_assignable(text, t)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of filepath.Join is "
+                        + gt_display(t) + ", want string");
+                }
+                i += 1;
+            }
+            return text;
+        }
+        if (name == "Clean" || name == "Base" || name == "Ext"
+            || name == "Dir") {
+            chk_fixed_call(c, args, [text], line, col, "filepath." + name);
+            return text;
+        }
+        chk_error(c, line, col, "filepath." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "math/rand") {
+        if (name == "Seed") {
+            chk_fixed_call(c, args, [gt_basic("int64")], line, col,
+                "rand.Seed");
+            return gt_void();
+        }
+        if (name == "Intn") {
+            chk_fixed_call(c, args, [number], line, col, "rand.Intn");
+            return number;
+        }
+        if (name == "Int") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int");
+            return number;
+        }
+        if (name == "Float64") {
+            chk_fixed_call(c, args, [], line, col, "rand.Float64");
+            return gt_basic("float64");
+        }
+        chk_error(c, line, col, "rand." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     chk_error(c, line, col, "package " + path + " is not supported yet");
     return gt_untyped("int");
 }
@@ -958,6 +1087,17 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_untyped("int");
         }
         let t = chk_type(c, args[0]);
+        if (t.kind == "map") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "make of map takes only a type");
+            }
+            var j = 1;
+            while (j < len(args)) {
+                chk_expr(c, args[j]);
+                j += 1;
+            }
+            return t;
+        }
         if (t.kind != "slice") {
             chk_error(c, line, col, "make of " + gt_display(t)
                 + " is not supported yet");
@@ -1056,6 +1196,23 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
                 "cap does not accept " + gt_display(t));
         }
         return gt_basic("int");
+    }
+    if (name == "delete") {
+        if (len(args) != 2) {
+            chk_error(c, line, col, "delete expects a map and a key");
+            chk_any_args(c, args);
+            return gt_void();
+        }
+        let m = chk_expr(c, args[0]);
+        let k = chk_expr(c, args[1]);
+        if (m.kind != "map") {
+            chk_error(c, args[0].line, args[0].col,
+                "first argument to delete must be a map");
+        } else if (!gt_assignable(m.key, k)) {
+            chk_error(c, args[1].line, args[1].col, "map key is "
+                + gt_display(k) + ", want " + gt_display(m.key));
+        }
+        return gt_void();
     }
     if (name == "panic") {
         if (len(args) != 1) {
@@ -1242,6 +1399,35 @@ fn chk_collection_conversion(c, typenode, args, line, col) {
     return target;
 }
 
+fn chk_map_literal(c, node, t) {
+    if (!gt_is_comparable(t.key)) {
+        chk_error(c, node.line, node.col,
+            "map key type " + gt_display(t.key) + " is not supported");
+    }
+    var i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        if (elem.kind != "keyvalue") {
+            chk_error(c, elem.line, elem.col,
+                "map literal entries need a key and a value");
+            chk_expr(c, elem);
+            i += 1;
+            continue;
+        }
+        let kt = chk_expr(c, elem.key);
+        if (!gt_assignable(t.key, kt)) {
+            chk_error(c, elem.key.line, elem.key.col, "cannot use "
+                + gt_display(kt) + " as map key " + gt_display(t.key));
+        }
+        let vt = chk_expr(c, elem.value);
+        if (!gt_assignable(t.elem, vt)) {
+            chk_error(c, elem.value.line, elem.value.col, "cannot use "
+                + gt_display(vt) + " as map value " + gt_display(t.elem));
+        }
+        i += 1;
+    }
+}
+
 fn chk_struct_literal(c, node, t) {
     let seen = map();
     var positional = 0;
@@ -1382,6 +1568,14 @@ fn chk_expr(c, node) {
     if (node.kind == "index") {
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
+        if (base.kind == "map") {
+            if (!gt_assignable(base.key, idx)) {
+                chk_error(c, node.index.line, node.index.col, "map key is "
+                    + gt_display(idx) + ", want " + gt_display(base.key));
+            }
+            node.typ = base.elem;
+            return node.typ;
+        }
         if (!chk_is_intish(idx)) {
             chk_error(c, node.index.line, node.index.col,
                 "index must be an integer");
@@ -1404,6 +1598,11 @@ fn chk_expr(c, node) {
         if (t.kind == "struct") {
             node.typ = t;
             chk_struct_literal(c, node, t);
+            return t;
+        }
+        if (t.kind == "map") {
+            node.typ = t;
+            chk_map_literal(c, node, t);
             return t;
         }
         if (t.kind != "slice" && t.kind != "array") {
@@ -1483,6 +1682,14 @@ fn chk_lvalue(c, node) {
     if (node.kind == "index") {
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
+        if (base.kind == "map") {
+            if (!gt_assignable(base.key, idx)) {
+                chk_error(c, node.index.line, node.index.col, "map key is "
+                    + gt_display(idx) + ", want " + gt_display(base.key));
+            }
+            node.typ = base.elem;
+            return node.typ;
+        }
         if (!chk_is_intish(idx)) {
             chk_error(c, node.index.line, node.index.col,
                 "index must be an integer");

@@ -492,6 +492,21 @@ fn p_parse_composite_literal(p, typ, start) {
             push(elems, ast_key_value(
                 ast_int_lit(key.text, key.line, key.col), value,
                 key.line, key.col));
+        } else if (t.kind == "string" && token_is_op(p_peek_at(p, 1), ":")) {
+            let key = p_advance(p);
+            p_advance(p);
+            let value = p_parse_expr(p);
+            push(elems, ast_key_value(
+                ast_string_lit(key.text, key.line, key.col), value,
+                key.line, key.col));
+        } else if (token_is_kw(t, "true") && token_is_op(p_peek_at(p, 1), ":")
+            || token_is_kw(t, "false") && token_is_op(p_peek_at(p, 1), ":")) {
+            let key = p_advance(p);
+            p_advance(p);
+            let value = p_parse_expr(p);
+            push(elems, ast_key_value(
+                ast_bool_lit(token_is_kw(key, "true") ? 1 : 0, key.line,
+                    key.col), value, key.line, key.col));
         } else if (p_check_op(p, "{") && elem_type != null) {
             # a nested literal may elide the element type, as in [][]int{{1}}.
             push(elems, p_parse_composite_literal(p, elem_type, t));
@@ -878,6 +893,9 @@ fn p_parse_operand(p) {
     }
     if (token_is_kw(t, "struct") || token_is_kw(t, "map")) {
         let typ = p_parse_type(p);
+        if (!p_check_op(p, "{")) {
+            return typ;
+        }
         return p_parse_composite_literal(p, typ, t);
     }
     if (token_is_op(t, "{")) {

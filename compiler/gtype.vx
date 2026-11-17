@@ -168,6 +168,16 @@ fn gt_is_nilable(t) {
     return false;
 }
 
+# map keys must be hashable by the c++ bridge as well as comparable in go.
+# basic scalars and pointers satisfy both today; composite keys need a
+# std::hash specialisation and stay outside this subset.
+fn gt_is_comparable(t) {
+    if (t.kind == "basic" || t.kind == "pointer") {
+        return true;
+    }
+    return false;
+}
+
 fn gt_key_join(types) {
     var out = "";
     var i = 0;

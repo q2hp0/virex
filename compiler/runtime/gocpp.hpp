@@ -1424,3 +1424,7 @@ constexpr double math_pi = 3.14159265358979323846;
 constexpr double math_e = 2.71828182845904523536;
 
 } // namespace gocpp
+
+// the standard library bridge needs the slice and printing layers above, so
+// it is included after them and opens the same namespace itself.
+#include "gocpp_std.hpp"
