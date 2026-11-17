@@ -156,6 +156,21 @@ fn main() {
         "package main\nfunc main() { delete([]int{}, 1) }\n",
         "first argument to delete must be a map");
 
-    println("26 diagnostic case(s) passed");
+    check_case("path_call_unsupported",
+        "package main\nimport \"path\"\n"
+        + "func main() { println(path.Glob(\"*\")) }\n",
+        "path.Glob is not supported yet");
+
+    check_case("bits_argument_type",
+        "package main\nimport \"math/bits\"\n"
+        + "func main() { println(bits.OnesCount64(\"x\")) }\n",
+        "argument 1 of bits.OnesCount64 is string, want uint64");
+
+    check_case("strconv_format_base",
+        "package main\nimport \"strconv\"\n"
+        + "func main() { println(strconv.FormatInt(1, \"x\")) }\n",
+        "argument 2 of strconv.FormatInt is string, want int");
+
+    println("29 diagnostic case(s) passed");
     exit(0);
 }

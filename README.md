@@ -1762,10 +1762,10 @@ literals, `append`/`copy`/`make`, slicing, and `for range`. m3a adds named
 structs, keyed and positional literals, field access, `&`/`*`, pointer and
 value receivers, and go-style struct printing. m4 adds Go maps and a C++17
 standard library bridge in `compiler/runtime/gocpp_std.hpp`, with wrappers for
-`strings`, `sort`, `bytes`, `path/filepath`, and `math/rand`. interfaces,
-embedded field promotion, map `range`, defer, packages, concurrency, and
-generics follow in later milestones. the design, scope matrix, and honest gaps
-are in `docs/go-to-cpp.md`.
+`strings`, `sort`, `bytes`, `path/filepath`, `path`, `strconv`, `unicode/utf8`,
+`math/bits`, and `math/rand`. interfaces, embedded field promotion, map `range`,
+defer, packages, concurrency, and generics follow in later milestones. the
+design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -232,8 +232,15 @@ the first versions are deliberately concrete.
 - the bridge lives in `compiler/runtime/gocpp_std.hpp`; Go-facing wrappers use
   `std::unordered_map`, `std::sort`, `std::string`, and `<random>` behind stable
   helper names, so emitted code never spells a C++ container directly
-- `strings.ToUpper`, `ToLower`, `Fields`, and `TrimSpace` are ASCII-only; UTF-8
-  case maps and Unicode whitespace remain a documented gap
+- a second wave of wrappers widens the surface without changing emitted names:
+  `strings.Count`, `LastIndex`, `Trim`, `TrimLeft`, `TrimRight`, `SplitN`,
+  `ReplaceAll`; `bytes.Count`, `LastIndex`; `strconv.FormatBool`, `FormatInt`;
+  `path.Join`, `Clean`, `Base`, `Dir`, `Ext`; `unicode/utf8.RuneCountInString`,
+  `ValidString`, `RuneLen`; `math/bits.OnesCount64`, `Len64`,
+  `TrailingZeros64`, `LeadingZeros64`
+- `strings.ToUpper`, `ToLower`, `Fields`, `TrimSpace`, and the `strings.Trim*`
+  family are ASCII-only; UTF-8 case maps and Unicode whitespace remain a
+  documented gap
 
 #### m4b: error handling (planned)
 
@@ -387,3 +394,7 @@ m4 adds these checks on top of m3:
 - `filepath.Join` accepts a variadic list and cleans absolute paths to one slash
 - wrong package-call arity, unsupported package functions, invalid map keys,
   bad map literal keys, and bad `delete` arguments are rejected before emission
+- `strings.Count` over an empty separator returns `len(s)+1`, and `bytes.Count`
+  follows the same rule
+- `math/bits` results match Go for zero, powers of two, and full-width values
+- `strconv.FormatInt` prints lower-case digits for bases above ten
