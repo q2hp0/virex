@@ -1,0 +1,138 @@
+# differential harness for multi file and multi package programs.
+#
+# every directory under tests/gocpp/pkgs is a go module. the harness builds it
+# with the go toolchain and through the virex compiler, then compares stdout
+# and the exit status byte for byte. stderr is ignored for the same reason as
+# the single file harness: panic text cannot match the go runtime.
+#
+# tests/gocpp/pkgfail holds projects that must be rejected by the compiler.
+
+fn capture(argv) {
+    try {
+        return process_run(argv, "");
+    } catch (e) {
+        return [127, "", str(e)];
+    }
+}
+
+fn capture_shell(command) {
+    try {
+        return process_shell(command, "");
+    } catch (e) {
+        return [127, "", str(e)];
+    }
+}
+
+fn report_build_failure(name, result) {
+    eprintln("FAIL " + name + ": build failed with status " + str(result[0]));
+    if (result[1] != "") {
+        eprint(result[1]);
+    }
+    if (result[2] != "") {
+        eprint(result[2]);
+    }
+    return null;
+}
+
+fn report_mismatch(name, what, expected, actual) {
+    eprintln("FAIL " + name + ": " + what + " mismatch");
+    eprintln("--- expected ---");
+    eprint(expected);
+    eprintln("--- actual ---");
+    eprint(actual);
+    return null;
+}
+
+fn run_project(name, project, work_dir) {
+    let go_bin = path_join(work_dir, name + "_go");
+    let cpp_bin = path_join(work_dir, name + "_cpp");
+    let go_build = capture_shell("cd '" + project + "' && go build -o '"
+        + go_bin + "' .");
+    if (go_build[0] != 0) {
+        report_build_failure(name, go_build);
+        return 1;
+    }
+    let cpp_build = capture(["./build/virex", "compiler/main.vx", "--",
+        project, "--root", project, "--build", cpp_bin]);
+    if (cpp_build[0] != 0) {
+        report_build_failure(name, cpp_build);
+        return 1;
+    }
+    let go_run = capture([go_bin]);
+    let cpp_run = capture([cpp_bin]);
+    if (go_run[0] != cpp_run[0]) {
+        report_mismatch(name, "status", str(go_run[0]) + "\n",
+            str(cpp_run[0]) + "\n");
+        return 1;
+    }
+    if (go_run[1] != cpp_run[1]) {
+        report_mismatch(name, "stdout", go_run[1], cpp_run[1]);
+        return 1;
+    }
+    println("ok " + name);
+    return 0;
+}
+
+fn check_failure(name, project) {
+    let result = capture(["./build/virex", "compiler/main.vx", "--",
+        project, "--root", project, "-o", "/dev/null"]);
+    if (result[0] == 0) {
+        eprintln("FAIL " + name + ": compiler accepted a broken program");
+        return 1;
+    }
+    if (!contains(result[2], "import cycle")) {
+        eprintln("FAIL " + name + ": missing import cycle diagnostic");
+        eprint(result[2]);
+        return 1;
+    }
+    println("ok " + name);
+    return 0;
+}
+
+fn main() {
+    let pkg_dir = "tests/gocpp/pkgs";
+    let fail_dir = "tests/gocpp/pkgfail";
+    let work_dir = "/tmp/opencode/gocpp_pkg";
+    if (!dir_exists(work_dir)) {
+        mkdir(work_dir);
+    }
+    if (!dir_exists(pkg_dir)) {
+        eprintln("no package directory: " + pkg_dir);
+        exit(1);
+    }
+
+    let names = [];
+    for (name in list_dir(pkg_dir)) {
+        if (dir_exists(path_join(pkg_dir, name))) {
+            push(names, name);
+        }
+    }
+    if (len(names) == 0) {
+        eprintln("no projects in " + pkg_dir);
+        exit(1);
+    }
+
+    var failed = 0;
+    var total = 0;
+    for (name in names) {
+        total += 1;
+        failed += run_project(name, path_join(pkg_dir, name), work_dir);
+    }
+
+    if (dir_exists(fail_dir)) {
+        for (name in list_dir(fail_dir)) {
+            let project = path_join(fail_dir, name);
+            if (dir_exists(project)) {
+                total += 1;
+                failed += check_failure(name, project);
+            }
+        }
+    }
+
+    if (failed > 0) {
+        eprintln(str(failed) + " of " + str(total) + " project(s) failed");
+        exit(1);
+    }
+    println(str(total) + " project(s) passed");
+    exit(0);
+}
