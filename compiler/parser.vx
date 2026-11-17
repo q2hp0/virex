@@ -273,13 +273,13 @@ fn p_parse_results(p) {
             return out;
         }
         while (true) {
+            let start = p_cur(p);
             let named = p_try_named_param(p);
             if (named != null) {
-                var i = 0;
-                while (i < len(named[0])) {
-                    push(out, named[1]);
-                    i += 1;
-                }
+                # the subset keeps only result types, so a named result would
+                # silently lose its name and its zero initialisation. reject it
+                # instead of compiling something that behaves differently.
+                p_error(p, start, "named results are not supported yet");
             } else {
                 push(out, p_parse_type(p));
             }

@@ -304,6 +304,11 @@ fn gt_is_nilable(t) {
         || u.kind == "func") {
         return true;
     }
+    # error is the one interface the subset models. its zero value is nil and
+    # it is compared with nil more often than any other type.
+    if (u.kind == "basic" && (u.name == "error" || u.name == "any")) {
+        return true;
+    }
     return false;
 }
 
@@ -463,6 +468,21 @@ fn gt_cpp(t) {
         if (n == "float32") {
             return "float";
         }
+        if (n == "error") {
+            return "gocpp::Error";
+        }
+    }
+    if (t.kind == "tuple") {
+        var out = "std::tuple<";
+        var i = 0;
+        while (i < len(t.params)) {
+            if (i > 0) {
+                out += ", ";
+            }
+            out += gt_cpp(t.params[i]);
+            i += 1;
+        }
+        return out + ">";
     }
     if (t.kind == "slice") {
         return "gocpp::Slice<" + gt_cpp(t.elem) + ">";

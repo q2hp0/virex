@@ -532,6 +532,9 @@ fn em_zero(t) {
         return "false";
     }
     let u = gt_under(t);
+    if (u.kind == "basic" && (u.name == "error" || u.name == "any")) {
+        return "gocpp::Error()";
+    }
     if (u.kind == "slice" || u.kind == "array" || u.kind == "map"
         || u.kind == "pointer" || u.kind == "func") {
         return "{}";
@@ -813,13 +816,16 @@ fn em_builtin(e, name, node) {
 fn em_package_call(e, path, name, node) {
     if (path == "fmt") {
         if (name == "Print") {
-            return "gocpp::print(" + em_fmt_args(e, node.args, 0) + ")";
+            return "std::make_tuple(gocpp::print(" + em_fmt_args(e, node.args, 0)
+                + "), gocpp::Error())";
         }
         if (name == "Println") {
-            return "gocpp::println(" + em_fmt_args(e, node.args, 0) + ")";
+            return "std::make_tuple(gocpp::println(" + em_fmt_args(e, node.args, 0)
+                + "), gocpp::Error())";
         }
         if (name == "Printf") {
-            return "gocpp::printf(" + em_fmt_args(e, node.args, 1) + ")";
+            return "std::make_tuple(gocpp::printf(" + em_fmt_args(e, node.args, 1)
+                + "), gocpp::Error())";
         }
         if (name == "Sprint") {
             return "gocpp::sprint(" + em_fmt_args(e, node.args, 0) + ")";
@@ -829,6 +835,14 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Sprintf") {
             return "gocpp::sprintf(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "Errorf") {
+            return "gocpp::errorf(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+    }
+    if (path == "errors") {
+        if (name == "New") {
+            return "gocpp::new_error(" + em_call_args(e, node.args) + ")";
         }
     }
     let args = em_call_args(e, node.args);
@@ -1070,6 +1084,12 @@ fn em_collection_conversion(e, node) {
 fn em_method_call(e, node) {
     let sel = node.fun;
     let recv_type = sel.expr.typ;
+    let recv_base = gt_under(recv_type);
+    if (recv_base != null && recv_base.kind == "basic"
+        && (recv_base.name == "error" || recv_base.name == "any")
+        && sel.name == "Error") {
+        return "gocpp::error_text(" + em_expr(e, sel.expr) + ")";
+    }
     let recv_name = em_struct_name_of(recv_type);
     var decl = null;
     if (recv_name != "") {
@@ -1166,6 +1186,13 @@ fn em_binary(e, node) {
                 }
                 return "(" + value + ".data == nullptr)";
             }
+            if (other_type.kind == "basic" && (other_type.name == "error"
+                || other_type.name == "any")) {
+                if (op == "!=") {
+                    return "(!(" + value + ".is_nil()))";
+                }
+                return "(" + value + ".is_nil())";
+            }
         }
     }
     let left = em_expr(e, node.left);
@@ -1243,6 +1270,9 @@ fn em_index(e, node) {
     if (node.expr.typ != null) {
         let t = gt_under(node.expr.typ);
         if (t.kind == "map") {
+            if (node.typ != null && node.typ.kind == "tuple") {
+                return "gocpp::map_get_ok(" + base + ", " + index + ")";
+            }
             return "gocpp::map_get(" + base + ", " + index + ")";
         }
         if (gt_is_string(t) || (t.kind == "untyped" && t.name == "string")) {
@@ -1447,6 +1477,9 @@ fn em_assign(e, node) {
         em_assign_one(e, node.lhs[0], node.op, node.rhs[0]);
         return null;
     }
+    if (em_single_tuple_rhs(node.rhs)) {
+        return em_assign_tuple(e, node.lhs, node.rhs[0]);
+    }
     let temps = [];
     var i = 0;
     while (i < len(node.rhs)) {
@@ -1470,7 +1503,58 @@ fn em_assign(e, node) {
     return null;
 }
 
+# a single call that yields several values is evaluated once, then each
+# component is read out of the tuple in order. go evaluates the call before
+# any assignment happens, so the temporary also keeps aliasing correct.
+fn em_single_tuple_rhs(rhs) {
+    if (len(rhs) != 1 || rhs[0].typ == null) {
+        return false;
+    }
+    return rhs[0].typ.kind == "tuple";
+}
+
+fn em_assign_tuple(e, lhs, rhs) {
+    let tmp = em_tmp(e);
+    em_line(e, "auto " + tmp + " = " + em_expr(e, rhs) + ";");
+    var i = 0;
+    while (i < len(lhs)) {
+        let target = lhs[i];
+        if (!(target.kind == "ident" && target.name == "_")) {
+            let value = "std::get<" + str(i) + ">(" + tmp + ")";
+            if (em_is_map_index(target)) {
+                em_line(e, em_map_assign(e, target, "=", value) + ";");
+            } else {
+                em_line(e, em_expr(e, target) + " = " + value + ";");
+            }
+        }
+        i += 1;
+    }
+    return null;
+}
+
 fn em_short_decl(e, node) {
+    if (em_single_tuple_rhs(node.rhs)) {
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = " + em_expr(e, node.rhs[0]) + ";");
+        var i = 0;
+        while (i < len(node.lhs)) {
+            let lhs = node.lhs[i];
+            if (lhs.kind == "ident" && lhs.name != "_") {
+                let value = "std::get<" + str(i) + ">(" + tmp + ")";
+                let name = em_ident(lhs.name);
+                if (em_defined_here(e, lhs.name)) {
+                    em_line(e, name + " = " + value + ";");
+                } else {
+                    let type = gt_cpp(gt_default(lhs.typ));
+                    em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
+                        + value + ";");
+                    em_define(e, lhs.name);
+                }
+            }
+            i += 1;
+        }
+        return null;
+    }
     if (len(node.lhs) == 1 && node.lhs[0].kind == "ident") {
         let lhs = node.lhs[0];
         let rhs = em_expr(e, node.rhs[0]);
@@ -1516,9 +1600,39 @@ fn em_short_decl(e, node) {
     return null;
 }
 
+# a declaration initialized by one multiple-result call binds every name from
+# a single evaluation. the tuple lives in a temporary so each name keeps its
+# declared type and the call still runs exactly once.
+fn em_decl_tuple(e, decl, prefix) {
+    let tmp = em_tmp(e);
+    em_line(e, "auto " + tmp + " = " + em_expr(e, decl.values[0]) + ";");
+    let params = decl.values[0].typ.params;
+    var i = 0;
+    while (i < len(decl.names)) {
+        let name = decl.names[i];
+        if (name != "_") {
+            var sem = null;
+            if (decl.typ != null) {
+                sem = em_sem_type(e, decl.typ);
+            } else {
+                sem = gt_default(params[i]);
+            }
+            em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
+                + em_ident(name) + " = std::get<" + str(i) + ">(" + tmp + ");");
+            em_define(e, name);
+        }
+        i += 1;
+    }
+    return null;
+}
+
 fn em_decl_local(e, decl) {
     if (decl.kind == "type") {
         set(e.types, decl.name, decl.typ);
+        return null;
+    }
+    if (em_single_tuple_rhs(decl.values)) {
+        em_decl_tuple(e, decl, "");
         return null;
     }
     var i = 0;
@@ -1876,8 +1990,11 @@ fn em_stmt(e, stmt) {
     if (stmt.kind == "return") {
         if (len(stmt.results) == 0) {
             em_line(e, "return;");
-        } else {
+        } else if (len(stmt.results) == 1) {
             em_line(e, "return " + em_expr(e, stmt.results[0]) + ";");
+        } else {
+            em_line(e, "return std::make_tuple(" + em_expr_list(e, stmt.results)
+                + ");");
         }
         return null;
     }
@@ -1920,7 +2037,19 @@ fn em_result_text(e, decl) {
     if (len(decl.results) == 0) {
         return "void";
     }
-    return em_type_text(e, decl.results[0]);
+    if (len(decl.results) == 1) {
+        return em_type_text(e, decl.results[0]);
+    }
+    var out = "std::tuple<";
+    var i = 0;
+    while (i < len(decl.results)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += em_type_text(e, decl.results[i]);
+        i += 1;
+    }
+    return out + ">";
 }
 
 fn em_struct_sem(e, name) {
@@ -2189,6 +2318,14 @@ fn em_forward_decls(e) {
 
 fn em_global_decl(e, decl) {
     if (decl.kind == "type") {
+        return null;
+    }
+    if (em_single_tuple_rhs(decl.values)) {
+        var prefix = "";
+        if (decl.kind == "const") {
+            prefix = "const ";
+        }
+        em_decl_tuple(e, decl, prefix);
         return null;
     }
     var i = 0;

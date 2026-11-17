@@ -16,6 +16,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -102,6 +103,70 @@ inline V map_get(const Map<K, V>& m,
         return V{};
     }
     return it->second;
+}
+
+// the two value form of a map read. go yields the zero value and false when the
+// key is absent, which is what the comma-ok idiom depends on.
+template <typename K, typename V>
+inline std::tuple<V, bool> map_get_ok(
+    const Map<K, V>& m, const typename type_identity<K>::type& key) {
+    if (!m.data) {
+        return std::make_tuple(V{}, false);
+    }
+    const auto it = m.data->find(key);
+    if (it == m.data->end()) {
+        return std::make_tuple(V{}, false);
+    }
+    return std::make_tuple(it->second, true);
+}
+
+// mirrors strconv.Atoi: leading sign, decimal digits, no surrounding space.
+// the error text matches the go standard library, including the %q quoting of
+// the offending input.
+inline std::tuple<std::int64_t, Error> atoi(const std::string& s) {
+    const auto invalid = [&s]() {
+        return std::make_tuple(std::int64_t{0}, new_error(
+            "strconv.Atoi: parsing " + quote_bytes(s) + ": invalid syntax"));
+    };
+    if (s.empty()) {
+        return invalid();
+    }
+    std::size_t i = 0;
+    bool neg = false;
+    if (s[i] == '+' || s[i] == '-') {
+        neg = s[i] == '-';
+        i += 1;
+        if (i == s.size()) {
+            return invalid();
+        }
+    }
+    std::uint64_t value = 0;
+    const std::uint64_t limit = neg
+        ? static_cast<std::uint64_t>(
+              std::numeric_limits<std::int64_t>::max()) + 1u
+        : static_cast<std::uint64_t>(
+              std::numeric_limits<std::int64_t>::max());
+    for (; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c < '0' || c > '9') {
+            return invalid();
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (value > (limit - digit) / 10u) {
+            // go saturates on range errors rather than returning zero.
+            const std::int64_t edge = neg
+                ? std::numeric_limits<std::int64_t>::min()
+                : std::numeric_limits<std::int64_t>::max();
+            return std::make_tuple(edge, new_error(
+                "strconv.Atoi: parsing " + quote_bytes(s)
+                + ": value out of range"));
+        }
+        value = value * 10u + digit;
+    }
+    if (neg) {
+        return std::make_tuple(static_cast<std::int64_t>(0u - value), Error());
+    }
+    return std::make_tuple(static_cast<std::int64_t>(value), Error());
 }
 
 template <typename K, typename V>

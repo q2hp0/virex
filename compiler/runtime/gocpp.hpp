@@ -168,6 +168,83 @@ struct stringer_value {
     std::string text;
 };
 
+// go's error is an interface with one method. the subset does not model
+// arbitrary interfaces, so a value assigned to error is adapted here: the
+// message is captured once through the value's Error() string method. the
+// templated constructor accepts any type whose package declared a
+// virex_go_string overload, which is exactly the set of error types the
+// checker allowed. a typed nil pointer stays non-nil like go, but prints
+// <nil> instead of calling the method.
+template <typename T, typename = void>
+struct is_error_value : std::false_type {};
+
+template <typename T>
+struct is_error_value<
+    T, std::void_t<decltype(virex_go_string(std::declval<const T&>()))>>
+    : std::true_type {};
+
+// a pointer whose pointee only has a value receiver method still belongs to
+// the pointer's method set, so the adapter dereferences it.
+template <typename T>
+struct is_error_pointer : std::integral_constant<bool,
+    std::is_pointer<T>::value
+        && !is_error_value<T>::value
+        && is_error_value<typename std::remove_pointer<T>::type>::value> {};
+
+struct Error {
+    bool nil = true;
+    std::string msg;
+
+    Error() = default;
+
+    Error(std::nullptr_t) {}
+
+    template <typename T,
+              typename std::enable_if<
+                  !std::is_same<typename std::decay<T>::type, Error>::value
+                      && (is_error_value<typename std::decay<T>::type>::value
+                          || is_error_pointer<
+                                 typename std::decay<T>::type>::value),
+                  int>::type = 0>
+    Error(const T& value) : nil(false) {
+        if constexpr (is_error_pointer<
+                          typename std::decay<T>::type>::value) {
+            if (value == nullptr) {
+                msg = "<nil>";
+                return;
+            }
+            msg = virex_go_string(*value);
+        } else if constexpr (std::is_pointer<
+                                 typename std::decay<T>::type>::value) {
+            if (value == nullptr) {
+                msg = "<nil>";
+                return;
+            }
+            msg = virex_go_string(value);
+        } else {
+            msg = virex_go_string(value);
+        }
+    }
+
+    bool is_nil() const { return nil; }
+};
+
+inline Error new_error(const std::string& text) {
+    Error e;
+    e.nil = false;
+    e.msg = text;
+    return e;
+}
+
+// calling Error() on a nil error dereferences a nil interface in go, which
+// panics. the text matches the runtime message closely enough for stderr.
+inline std::string error_text(const Error& e) {
+    if (e.nil) {
+        panic("runtime error: invalid memory address or nil pointer dereference");
+    }
+    return e.msg;
+}
+
 template <typename T>
 inline std::int64_t len(const Slice<T>& s) {
     return static_cast<std::int64_t>(s.len);
@@ -547,47 +624,6 @@ inline std::string itoa(std::int64_t v) {
     return std::string(buf, res.ptr);
 }
 
-struct atoi_result {
-    std::int64_t value;
-    bool ok;
-};
-
-// mirrors strconv.Atoi: leading sign, decimal digits, no surrounding space,
-// and an explicit ok flag instead of an error value until errors land in m4.
-inline atoi_result atoi(const std::string& s) {
-    if (s.empty()) {
-        return {0, false};
-    }
-    std::size_t i = 0;
-    bool neg = false;
-    if (s[i] == '+' || s[i] == '-') {
-        neg = s[i] == '-';
-        i += 1;
-        if (i == s.size()) {
-            return {0, false};
-        }
-    }
-    std::uint64_t value = 0;
-    const std::uint64_t limit = neg
-        ? static_cast<std::uint64_t>(INT64_MAX) + 1u
-        : static_cast<std::uint64_t>(INT64_MAX);
-    for (; i < s.size(); ++i) {
-        const char c = s[i];
-        if (c < '0' || c > '9') {
-            return {0, false};
-        }
-        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
-        if (value > (limit - digit) / 10u) {
-            return {0, false};
-        }
-        value = value * 10u + digit;
-    }
-    if (neg) {
-        return {static_cast<std::int64_t>(0u - value), true};
-    }
-    return {static_cast<std::int64_t>(value), true};
-}
-
 inline std::string getenv(const std::string& key) {
     const char* value = std::getenv(key.c_str());
     return value != nullptr ? std::string(value) : std::string();
@@ -888,6 +924,12 @@ inline void write_value(std::ostream& out, const char* v) {
     out << (v != nullptr ? v : "");
 }
 
+// an error prints as its message, and a nil error prints as <nil>. a typed nil
+// pointer error already carries the <nil> text from its constructor.
+inline void write_value(std::ostream& out, const Error& v) {
+    out << (v.nil ? std::string("<nil>") : v.msg);
+}
+
 inline void write_value(std::ostream& out, bool v) {
     out << (v ? "true" : "false");
 }
@@ -1041,14 +1083,22 @@ inline void println_to(std::ostream& out, const T& v, const Rest&... rest) {
 }
 
 template <typename... Args>
-inline void print(const Args&... args) {
-    print_to(std::cout, args...);
+inline std::int64_t print(const Args&... args) {
+    std::ostringstream out;
+    print_to(out, args...);
+    const std::string text = out.str();
+    std::cout << text;
+    return static_cast<std::int64_t>(text.size());
 }
 
 template <typename... Args>
-inline void println(const Args&... args) {
-    println_to(std::cout, args...);
-    std::cout << '\n';
+inline std::int64_t println(const Args&... args) {
+    std::ostringstream out;
+    println_to(out, args...);
+    out << '\n';
+    const std::string text = out.str();
+    std::cout << text;
+    return static_cast<std::int64_t>(text.size());
 }
 
 template <typename... Args>
@@ -1370,6 +1420,15 @@ inline std::string format_value(const format_spec& spec, const std::string& v) {
 
 inline std::string format_value(const format_spec& spec, const char* v) {
     return format_string(spec, v != nullptr ? std::string(v) : std::string());
+}
+
+// fmt prints an error through its message. nil and typed nil both render as
+// <nil>, matching the value writer above.
+inline std::string format_value(const format_spec& spec, const Error& v) {
+    if (v.nil) {
+        return pad_field("<nil>", spec.left, false, spec.width);
+    }
+    return format_string(spec, v.msg);
 }
 
 inline std::string format_value(const format_spec& spec, bool v) {
@@ -1789,6 +1848,12 @@ inline std::string format_apply(const std::string& fmt,
         spec.verb = fmt[at];
         at += 1;
 
+        // %w only wraps the error in fmt.Errorf. errors.Is and Unwrap are not
+        // modelled, so the verb formats like %v instead of printing a marker.
+        if (spec.verb == 'w') {
+            spec.verb = 'v';
+        }
+
         if (spec.verb == '%') {
             out += '%';
             continue;
@@ -1819,8 +1884,17 @@ inline std::string sprintf(const std::string& fmt, const Args&... args) {
 }
 
 template <typename... Args>
-inline void printf(const std::string& fmt, const Args&... args) {
-    std::cout << sprintf(fmt, args...);
+inline std::int64_t printf(const std::string& fmt, const Args&... args) {
+    const std::string text = sprintf(fmt, args...);
+    std::cout << text;
+    return static_cast<std::int64_t>(text.size());
+}
+
+// fmt.Errorf builds an error whose message is the formatted text. %w formats
+// like %v because wrapped error chains are outside the subset.
+template <typename... Args>
+inline Error errorf(const std::string& fmt, const Args&... args) {
+    return new_error(sprintf(fmt, args...));
 }
 
 // panic accepts any scalar that the printing layer understands. the string
