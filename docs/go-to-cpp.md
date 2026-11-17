@@ -207,6 +207,24 @@ the first versions are deliberately concrete.
 - diagnostics for undefined fields and methods, bad method arguments, duplicate
   fields, invalid receivers, bad literal keys, and non-addressable `&`
 
+#### m3c: defined types and fmt methods (implemented)
+
+- `type Name Base` for basic, slice, array, map, pointer, and struct base types,
+  with conversions in both directions and Go assignability rules
+- defined types are nominal in the checker: `type A B` does not alias `B`, and
+  methods attach to the declared name
+- methods on defined basic, slice, array, and map types, including pointer
+  receivers that mutate the value in place
+- recursive defined types such as `type Tree map[string]Tree`,
+  `type Path []Path`, and `type Link *Link`, plus mutual recursion between
+  declarations; the emitter wraps them in a nominal C++ struct with a `v`
+  member, conversion operators, and `operator<<`
+- `fmt` honours `String() string` and `Error() string` with Go's precedence
+  (`Error` first, string verbs `v`, `s`, `q`, `x`, `X` only), for values,
+  pointers, collection elements, and named basic types
+- pointers print with Go's shape: `<nil>`, `&` before struct/slice/array
+  pointees, an address otherwise, and `%p` always prints the address
+
 #### m3b: interfaces and advanced methods (planned)
 
 - interfaces, type assertions, and type switches
@@ -220,9 +238,11 @@ the first versions are deliberately concrete.
 - `map[K]V` with key literals and `int`, `string`, `bool`, or pointer keys;
   keys must be hashable by the C++ bridge as well as comparable in Go
 - map composite literals, `make(map[K]V)`, reads, writes, compound writes,
-  `++`/`--` on entries, `delete`, and `len`
+  `++`/`--` on entries, `delete`, `len`, and `range` in sorted key order
 - missing-key reads return the zero value without inserting, and `fmt` prints
   map entries in sorted key order, both matching Go
+- a map is a reference type: copies and value-receiver calls share one storage,
+  and the zero map is nil until `make` or a literal allocates it
 - `strings`: `Contains`, `HasPrefix`, `HasSuffix`, `Index`, `Compare`, `Join`,
   `Split`, `Fields`, `TrimSpace`, `ToUpper`, `ToLower`, `Repeat`, `Replace`
 - `sort`: `Ints`, `Strings`, `Float64s`, `SearchInts`
@@ -244,7 +264,7 @@ the first versions are deliberately concrete.
 
 #### m4b: error handling (planned)
 
-- comma-ok map reads and `range` over maps
+- comma-ok map reads
 - `error`, `errors.New`, `fmt.Errorf`
 - `defer`, `recover`, named results, and bare `return`
 
@@ -301,6 +321,19 @@ hello.go:7:1: missing return at end of function
 the parser reports the first syntax error and stops. the checker collects
 errors and continues where it can. emission only starts when both phases are
 clean, so a broken program never produces c++.
+
+## goc deviations from go
+
+- map iteration order is unspecified in Go and randomized at run time. goc
+  walks sorted keys so emitted programs stay deterministic; a case that depends
+  on Go's order cannot match byte for byte.
+- `fmt` applies numeric verbs to structs field by field in Go, so `%d` of a
+  struct prints `{7}`. goc reports `%!d(struct={7})` instead; `%v` and the
+  string verbs match.
+- pointer addresses differ from Go's heap addresses, so `%p` and `%v` of a
+  plain pointer have the right shape but not the same digits.
+- a nil pointer whose type has a `String` or `Error` method prints `<nil>`
+  rather than calling the method, which avoids dereferencing null on the host.
 
 ## differential testing
 
@@ -384,10 +417,16 @@ m3 adds these checks on top of m2:
 - an argument mutated by a later argument keeps its original value at the call
 - invalid fields, methods, receivers, and literal keys are rejected before
   emission
+- defined types keep their identity across conversions, methods, and map keys
+- recursive and mutually recursive defined types compile and print
+- `String` and `Error` methods drive `fmt` for values, pointers, and elements
 
 m4 adds these checks on top of m3:
 
 - map literals print in sorted key order even when written in another order
+- a map copy observes writes through the original variable, and the zero map
+  is nil until allocated
+- `range` over a map visits every key once in sorted order
 - a map read of a missing key yields the zero value and does not grow the map
 - `delete` on an existing key lowers `len`, and deleting a missing key is safe
 - `sort.SearchInts` returns an insertion index in `0..len`, including `len`
