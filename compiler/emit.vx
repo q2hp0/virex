@@ -1234,6 +1234,15 @@ fn em_binary(e, node) {
             }
         }
     }
+    # the right operand of && and || is only evaluated when the left side does
+    # not decide the result. hoisting its temporaries before the expression
+    # would evaluate them unconditionally, which turns a guarded read such as
+    # i < len(s) && s[i] == c into an out of range read.
+    if (op == "&&" || op == "||") {
+        let left_text = em_expr(e, node.left);
+        let right_text = em_cond_text(e, node.right);
+        return "(" + left_text + " " + op + " " + right_text + ")";
+    }
     let left = em_expr(e, node.left);
     let right = em_expr(e, node.right);
     if (op == "&^") {
@@ -1841,6 +1850,55 @@ fn em_simple_inline(e, stmt) {
     return "";
 }
 
+# a loop condition is evaluated on every iteration, so a temporary that the
+# emitter creates while rendering it must live inside the loop instead of
+# before it. render the expression into a scratch buffer and, when it needed
+# temporaries, wrap it in an immediately invoked lambda so the work repeats
+# each time the condition is tested.
+fn em_cond_text(e, node) {
+    let saved_lines = e.lines;
+    let saved_depth = e.depth;
+    e.lines = [];
+    e.depth = 0;
+    let text = em_expr(e, node);
+    let body = e.lines;
+    e.lines = saved_lines;
+    e.depth = saved_depth;
+    if (len(body) == 0) {
+        return text;
+    }
+    var out = "[&]() -> bool {";
+    var i = 0;
+    while (i < len(body)) {
+        out = out + " " + body[i];
+        i += 1;
+    }
+    return out + " return " + text + "; }()";
+}
+
+# the post statement of a three clause for runs after every iteration and has
+# the same problem as the condition. wrap it the same way when it needs temps.
+fn em_post_text(e, stmt) {
+    let saved_lines = e.lines;
+    let saved_depth = e.depth;
+    e.lines = [];
+    e.depth = 0;
+    let text = em_simple_inline(e, stmt);
+    let body = e.lines;
+    e.lines = saved_lines;
+    e.depth = saved_depth;
+    if (len(body) == 0) {
+        return text;
+    }
+    var out = "[&]() {";
+    var i = 0;
+    while (i < len(body)) {
+        out = out + " " + body[i];
+        i += 1;
+    }
+    return out + " " + text + "; }()";
+}
+
 fn em_for(e, stmt) {
     if (stmt.init == null && stmt.cond == null && stmt.post == null) {
         em_line(e, "while (true) {");
@@ -1857,7 +1915,7 @@ fn em_for(e, stmt) {
         return null;
     }
     if (stmt.init == null && stmt.post == null) {
-        em_line(e, "while (" + em_expr(e, stmt.cond) + ") {");
+        em_line(e, "while (" + em_cond_text(e, stmt.cond) + ") {");
         e.depth += 1;
         em_push_scope(e);
         var i = 0;
@@ -1878,11 +1936,11 @@ fn em_for(e, stmt) {
     }
     var cond = "true";
     if (stmt.cond != null) {
-        cond = em_expr(e, stmt.cond);
+        cond = em_cond_text(e, stmt.cond);
     }
     var post = "";
     if (stmt.post != null) {
-        post = em_simple_inline(e, stmt.post);
+        post = em_post_text(e, stmt.post);
     }
     em_line(e, "for (; " + cond + "; " + post + ") {");
     e.depth += 1;
