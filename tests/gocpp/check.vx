@@ -1,0 +1,99 @@
+# diagnostic regression harness for goc.
+#
+# each case is a tiny go file that must be rejected before emission. the
+# harness checks the exit status and looks for one expected message in stderr.
+# this keeps checker regressions visible without depending on exact line or
+# column numbers, which move when test sources are reformatted.
+
+fn check_case(name, src, expected) {
+    let dir = "/tmp/opencode/gocpp_diag";
+    if (!dir_exists(dir)) {
+        mkdir(dir);
+    }
+    let path = path_join(dir, name + ".go");
+    write_file(path, src);
+    var result = null;
+    try {
+        result = process_run(["./build/virex", "compiler/main.vx", "--", path],
+            "");
+    } catch (e) {
+        eprintln("FAIL " + name + ": cannot run compiler: " + str(e));
+        exit(1);
+    }
+    remove_file(path);
+    if (result[0] != 1) {
+        eprintln("FAIL " + name + ": expected status 1, got "
+            + str(result[0]));
+        eprintln(result[2]);
+        exit(1);
+    }
+    if (!contains(result[2], expected)) {
+        eprintln("FAIL " + name + ": expected message " + expected);
+        eprintln(result[2]);
+        exit(1);
+    }
+    println("ok " + name);
+    return null;
+}
+
+fn main() {
+    check_case("undefined",
+        "package main\nfunc main() { println(missing) }\n",
+        "undefined: missing");
+
+    check_case("arity",
+        "package main\nfunc f(a int) int { return a }\n"
+        + "func main() { println(f(1, 2)) }\n",
+        "expects 1 arguments, got 2");
+
+    check_case("argument_type",
+        "package main\nfunc f(a int) int { return a }\n"
+        + "func main() { println(f(\"x\")) }\n",
+        "is string, want int");
+
+    check_case("missing_return",
+        "package main\nfunc f() int { x := 1 }\n"
+        + "func main() { println(f()) }\n",
+        "missing return at end of f");
+
+    check_case("division_zero",
+        "package main\nfunc main() { println(1 / (3 - 3)) }\n",
+        "integer division by zero");
+
+    check_case("package_name",
+        "package other\nfunc main() {}\n",
+        "package main is required");
+
+    check_case("main_signature",
+        "package main\nfunc main(a int) {}\n",
+        "function main must not take parameters");
+
+    check_case("multiple_results",
+        "package main\nfunc f() (int, int) { return 1, 2 }\n"
+        + "func main() { f() }\n",
+        "multiple results are not supported yet");
+
+    check_case("tuple_assignment",
+        "package main\nimport \"strconv\"\n"
+        + "func main() { n, err := strconv.Atoi(\"1\"); println(n, err) }\n",
+        "multiple-result assignment is not supported yet");
+
+    check_case("array_length",
+        "package main\nfunc main() { n := 3; var a [n]int; println(a) }\n",
+        "array length must be a constant");
+
+    check_case("composite_type",
+        "package main\nfunc main() { x := []int{\"s\"}; println(x) }\n",
+        "cannot use string as int");
+
+    check_case("range_type",
+        "package main\nfunc main() { for _, v := range 3 { println(v) } }\n",
+        "cannot range over int");
+
+    check_case("syntax",
+        "package main\nfunc main() { println(1) \n",
+        "block is not closed");
+
+    println("13 diagnostic case(s) passed");
+    exit(0);
+}
