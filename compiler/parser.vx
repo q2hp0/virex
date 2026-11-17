@@ -14,6 +14,7 @@ type Parser {
     toks,
     i,
     file,
+    composite_ok,
 }
 
 type ParseResult {
@@ -171,8 +172,10 @@ fn p_parse_type(p) {
         let results = p_parse_results(p);
         return ast_type_func(params, results, 0, t.line, t.col);
     }
-    if (token_is_kw(t, "struct") || token_is_kw(t, "interface")
-        || token_is_kw(t, "chan")) {
+    if (token_is_kw(t, "struct")) {
+        return p_parse_struct_fields(p);
+    }
+    if (token_is_kw(t, "interface") || token_is_kw(t, "chan")) {
         p_error(p, t, "type " + token_describe(t) + " is not supported yet");
     }
     if (token_is_op(t, "*")) {
@@ -407,11 +410,132 @@ fn p_parse_type_decl(p) {
     return out;
 }
 
+# named fields in a struct declaration use the same grammar as named
+# parameters. an embedded field has no name in the source, so the base type
+# name becomes the field name.
+fn p_parse_struct_fields(p) {
+    let start = p_expect_kw(p, "struct");
+    p_expect_op(p, "{");
+    let fields = [];
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "struct declaration is not closed");
+        }
+        let named = p_try_named_param(p);
+        if (named != null) {
+            let typ = named[1];
+            var i = 0;
+            while (i < len(named[0])) {
+                push(fields, ast_param(named[0][i], typ, typ.line, typ.col));
+                i += 1;
+            }
+        } else {
+            let typ = p_parse_type(p);
+            let name = p_type_base_name(typ);
+            if (name == "") {
+                p_error(p, p_cur(p), "embedded field needs a named type");
+            }
+            push(fields, ast_param(name, typ, typ.line, typ.col));
+        }
+        p_skip_semis(p);
+    }
+    p_expect_op(p, "}");
+    return ast_type_struct(fields, start.line, start.col);
+}
+
+fn p_type_base_name(node) {
+    var cur = node;
+    while (cur != null && (cur.kind == "pointer" || cur.kind == "paren")) {
+        if (cur.kind == "pointer") {
+            cur = cur.elem;
+        } else {
+            cur = cur.expr;
+        }
+    }
+    if (cur != null && cur.kind == "named") {
+        return cur.name;
+    }
+    return "";
+}
+
+fn p_literal_elem_type(typ) {
+    if (typ != null && (typ.kind == "slice" || typ.kind == "array")) {
+        return typ.elem;
+    }
+    return null;
+}
+
+fn p_parse_composite_literal(p, typ, start) {
+    p_expect_op(p, "{");
+    let elems = [];
+    let elem_type = p_literal_elem_type(typ);
+    let old_composite = p.composite_ok;
+    p.composite_ok = 1;
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "composite literal is not closed");
+        }
+        let t = p_cur(p);
+        if (t.kind == "ident" && token_is_op(p_peek_at(p, 1), ":")) {
+            let key = p_advance(p);
+            p_advance(p);
+            let value = p_parse_expr(p);
+            push(elems, ast_key_value(
+                ast_ident(key.text, key.line, key.col), value,
+                key.line, key.col));
+        } else if (t.kind == "int" && token_is_op(p_peek_at(p, 1), ":")) {
+            let key = p_advance(p);
+            p_advance(p);
+            let value = p_parse_expr(p);
+            push(elems, ast_key_value(
+                ast_int_lit(key.text, key.line, key.col), value,
+                key.line, key.col));
+        } else if (p_check_op(p, "{") && elem_type != null) {
+            # a nested literal may elide the element type, as in [][]int{{1}}.
+            push(elems, p_parse_composite_literal(p, elem_type, t));
+        } else {
+            push(elems, p_parse_expr(p));
+        }
+        if (!p_match_op(p, ",")) {
+            break;
+        }
+        p_skip_semis(p);
+    }
+    p.composite_ok = old_composite;
+    p_skip_semis(p);
+    p_expect_op(p, "}");
+    return ast_composite(typ, elems, start.line, start.col);
+}
+
+fn p_parse_receiver(p) {
+    if (!p_check_op(p, "(")) {
+        return null;
+    }
+    let start = p_advance(p);
+    var name = "";
+    var typ = null;
+    if (p_check_op(p, "*")) {
+        typ = p_parse_type(p);
+        name = p_type_base_name(typ);
+    } else if (p_cur(p).kind == "ident"
+        && (p_peek_at(p, 1).kind == "ident"
+            || token_is_op(p_peek_at(p, 1), "*"))) {
+        let id = p_advance(p);
+        name = id.text;
+        typ = p_parse_type(p);
+    } else {
+        typ = p_parse_type(p);
+        name = p_type_base_name(typ);
+    }
+    p_expect_op(p, ")");
+    return ast_param(name, typ, start.line, start.col);
+}
+
 fn p_parse_func_decl(p) {
     let start = p_expect_kw(p, "func");
-    if (p_check_op(p, "(")) {
-        p_error(p, p_cur(p), "methods are not supported yet");
-    }
+    let recv = p_parse_receiver(p);
     let name = p_expect_ident(p);
     if (p_check_op(p, "[")) {
         p_error(p, p_cur(p), "generic functions are not supported yet");
@@ -422,7 +546,8 @@ fn p_parse_func_decl(p) {
     if (p_check_op(p, "{")) {
         body = p_parse_block(p);
     }
-    return ast_func(name.text, params, results, body, start.line, start.col);
+    return ast_func(name.text, recv, params, results, body,
+        start.line, start.col);
 }
 
 fn p_parse_decl(p) {
@@ -500,6 +625,10 @@ fn p_parse_if(p) {
     if (p_check_op(p, "{")) {
         p_error(p, p_cur(p), "if needs a condition");
     }
+    # before the opening block brace a composite literal would be ambiguous,
+    # so control clause expressions never start one.
+    let old_composite = p.composite_ok;
+    p.composite_ok = 0;
     let head = p_parse_simple_stmt(p);
     var init = null;
     var cond = null;
@@ -513,6 +642,7 @@ fn p_parse_if(p) {
         }
         cond = head.expr;
     }
+    p.composite_ok = old_composite;
     let then = p_parse_block(p);
     p_skip_semis(p);
     var els = null;
@@ -528,13 +658,17 @@ fn p_parse_if(p) {
 
 fn p_parse_for(p) {
     let start = p_expect_kw(p, "for");
+    let old_composite = p.composite_ok;
+    p.composite_ok = 0;
     if (p_check_op(p, "{")) {
+        p.composite_ok = old_composite;
         let body = p_parse_block(p);
         return ast_for(null, null, null, body, start.line, start.col);
     }
     if (p_check_kw(p, "range")) {
         p_advance(p);
         let expr = p_parse_expr(p);
+        p.composite_ok = old_composite;
         let body = p_parse_block(p);
         return ast_range_for(null, null, 0, expr, body, start.line, start.col);
     }
@@ -560,6 +694,7 @@ fn p_parse_for(p) {
                     value = lhs[1];
                 }
                 let expr = p_parse_expr(p);
+                p.composite_ok = old_composite;
                 let body = p_parse_block(p);
                 return ast_range_for(lhs[0], value, define, expr, body,
                     start.line, start.col);
@@ -594,12 +729,14 @@ fn p_parse_for(p) {
         if (!p_check_op(p, "{")) {
             post = p_parse_simple_stmt(p);
         }
+        p.composite_ok = old_composite;
         let body = p_parse_block(p);
         return ast_for(init, cond, post, body, start.line, start.col);
     }
     if (head.kind != "exprstmt") {
         p_error(p, p_cur(p), "for condition is not an expression");
     }
+    p.composite_ok = old_composite;
     let body = p_parse_block(p);
     return ast_for(null, head.expr, null, body, start.line, start.col);
 }
@@ -706,6 +843,12 @@ fn p_parse_operand(p) {
         return ast_char_lit(t.text, t.num, t.line, t.col);
     }
     if (t.kind == "ident") {
+        if (p.composite_ok == 1 && t.text != "true" && t.text != "false"
+            && t.text != "nil" && token_is_op(p_peek_at(p, 1), "{")) {
+            let name = p_advance(p);
+            let typ = ast_type_named(name.text, name.line, name.col);
+            return p_parse_composite_literal(p, typ, name);
+        }
         p_advance(p);
         if (t.text == "true") {
             return ast_bool_lit(1, t.line, t.col);
@@ -725,25 +868,17 @@ fn p_parse_operand(p) {
         return ast_paren(inner, t.line, t.col);
     }
     if (token_is_op(t, "[")) {
-        # a leading bracket in expression position starts a slice or array
-        # composite literal. p_parse_type consumes the element type, then the
-        # braces hold the element list.
+        # make and conversions take a type where an expression usually goes;
+        # keep the type node when no literal body follows.
         let typ = p_parse_type(p);
         if (!p_check_op(p, "{")) {
-            # make and conversions take a type where an expression usually
-            # goes; keep the type node so the checker can read it directly.
             return typ;
         }
-        p_expect_op(p, "{");
-        let elems = [];
-        while (!p_check_op(p, "}")) {
-            push(elems, p_parse_expr(p));
-            if (!p_match_op(p, ",")) {
-                break;
-            }
-        }
-        p_expect_op(p, "}");
-        return ast_composite(typ, elems, t.line, t.col);
+        return p_parse_composite_literal(p, typ, t);
+    }
+    if (token_is_kw(t, "struct") || token_is_kw(t, "map")) {
+        let typ = p_parse_type(p);
+        return p_parse_composite_literal(p, typ, t);
     }
     if (token_is_op(t, "{")) {
         p_error(p, t, "unexpected block in expression");
@@ -865,7 +1000,7 @@ fn parse_source(src, file) {
     if (len(errors) > 0) {
         return ParseResult(null, errors);
     }
-    let p = Parser(lexed.tokens, 0, file);
+    let p = Parser(lexed.tokens, 0, file, 1);
     var tree = null;
     var failed = 0;
     try {

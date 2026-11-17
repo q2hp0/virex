@@ -19,11 +19,12 @@ type Emitter {
     types,
     type_seen,
     imports,
+    methods,
     counter,
 }
 
 fn em_make(file, path) {
-    let e = Emitter(file, path, [], 0, [], map(), map(), map(), 0);
+    let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), 0);
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -42,7 +43,48 @@ fn em_make(file, path) {
         set(e.imports, name, imp.path);
         i += 1;
     }
+    i = 0;
+    while (i < len(file.decls)) {
+        let decl = file.decls[i];
+        if (decl.kind == "func" && decl.recv != null) {
+            let recv_name = em_type_base_name(decl.recv.typ);
+            if (recv_name != "") {
+                set(e.methods, em_method_key(recv_name, decl.name), decl);
+            }
+        }
+        i += 1;
+    }
     return e;
+}
+
+fn em_type_base_name(node) {
+    var cur = node;
+    while (cur != null && (cur.kind == "pointer" || cur.kind == "paren")) {
+        if (cur.kind == "pointer") {
+            cur = cur.elem;
+        } else {
+            cur = cur.expr;
+        }
+    }
+    if (cur != null && cur.kind == "named") {
+        return cur.name;
+    }
+    return "";
+}
+
+fn em_method_key(recv_name, name) {
+    return recv_name + "." + name;
+}
+
+fn em_struct_name_of(t) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    if (cur != null && cur.kind == "struct" && cur.name != "") {
+        return cur.name;
+    }
+    return "";
 }
 
 fn em_import_base(path) {
@@ -73,46 +115,9 @@ fn em_tmp(e) {
     return name;
 }
 
-fn em_is_cxx_keyword(word) {
-    let words = ["alignas", "alignof", "and", "and_eq", "asm", "auto",
-        "bitand", "bitor", "bool", "break", "case", "catch", "char",
-        "char16_t", "char32_t", "char8_t", "class", "co_await", "co_return",
-        "co_yield", "compl", "concept", "const", "const_cast", "consteval",
-        "constexpr", "constinit", "continue", "decltype", "default", "delete",
-        "do", "double", "dynamic_cast", "else", "enum", "explicit", "export",
-        "extern", "false", "float", "for", "friend", "goto", "if", "inline",
-        "int", "long", "mutable", "namespace", "new", "noexcept", "not",
-        "not_eq", "nullptr", "operator", "or", "or_eq", "private",
-        "protected", "public", "register", "reinterpret_cast", "requires",
-        "return", "short", "signed", "sizeof", "static", "static_assert",
-        "static_cast", "struct", "switch", "template", "this", "thread_local",
-        "throw", "true", "try", "typedef", "typeid", "typename", "union",
-        "unsigned", "using", "virtual", "void", "volatile", "wchar_t",
-        "while", "xor", "xor_eq"];
-    var i = 0;
-    while (i < len(words)) {
-        if (words[i] == word) {
-            return true;
-        }
-        i += 1;
-    }
-    return false;
-}
-
-# c++ rejects a keyword as a name and reserves identifiers holding a double
-# underscore anywhere, so both cases get a stable rewrite.
+# spelling is shared with the type layer so names and types never disagree.
 fn em_ident(name) {
-    if (name == "_") {
-        return "goc_blank";
-    }
-    var out = name;
-    while (index_of(out, "__") >= 0) {
-        out = replace(out, "__", "_u_");
-    }
-    if (em_is_cxx_keyword(out)) {
-        return out + "_";
-    }
-    return out;
+    return gt_ident(name);
 }
 
 fn em_is_basic_name(name) {
@@ -181,6 +186,9 @@ fn em_sem_type(e, node) {
         set(e.type_seen, name, 1);
         let inner = em_sem_type(e, get(e.types, name));
         del(e.type_seen, name);
+        if (inner.kind == "struct") {
+            inner.name = name;
+        }
         return inner;
     }
     if (node.kind == "slice") {
@@ -209,6 +217,17 @@ fn em_sem_type(e, node) {
             i += 1;
         }
         return gt_func(params, results, 0);
+    }
+    if (node.kind == "struct") {
+        let fields = [];
+        var i = 0;
+        while (i < len(node.fields)) {
+            let f = node.fields[i];
+            push(fields, ast_param(f.name, em_sem_type(e, f.typ),
+                f.line, f.col));
+            i += 1;
+        }
+        return gt_struct("", fields);
     }
     return gt_basic("int");
 }
@@ -240,6 +259,9 @@ fn em_zero(t) {
     if (t.kind == "slice" || t.kind == "array" || t.kind == "map"
         || t.kind == "pointer" || t.kind == "func") {
         return "{}";
+    }
+    if (t.kind == "struct") {
+        return gt_cpp(t) + "{}";
     }
     return "0";
 }
@@ -321,7 +343,19 @@ fn em_expr_list(e, nodes) {
 }
 
 fn em_call_args(e, args) {
-    return em_expr_list(e, args);
+    # go evaluates call arguments left to right. c++ leaves that order open, so
+    # each argument is first captured in a temporary; this also preserves the
+    # value a later argument may mutate.
+    var names = [];
+    var i = 0;
+    while (i < len(args)) {
+        let temp = em_tmp(e);
+        let value = em_expr(e, args[i]);
+        em_line(e, "auto " + temp + " = " + value + ";");
+        push(names, temp);
+        i += 1;
+    }
+    return join(names, ", ");
 }
 
 fn em_conversion(e, name, node) {
@@ -523,7 +557,15 @@ fn em_selector(e, node) {
             }
         }
     }
-    return "0 /* unsupported selector */";
+    let base = em_expr(e, node.expr);
+    var pointer = 0;
+    if (node.expr.typ != null && node.expr.typ.kind == "pointer") {
+        pointer = 1;
+    }
+    if (pointer == 1) {
+        return "(" + base + ")->" + em_ident(node.name);
+    }
+    return "(" + base + ")." + em_ident(node.name);
 }
 
 fn em_collection_conversion(e, node) {
@@ -541,6 +583,46 @@ fn em_collection_conversion(e, node) {
         }
     }
     return "static_cast<" + gt_cpp(target) + ">(" + inner + ")";
+}
+
+fn em_method_call(e, node) {
+    let sel = node.fun;
+    let recv_type = sel.expr.typ;
+    let recv_name = em_struct_name_of(recv_type);
+    var decl = null;
+    if (recv_name != "") {
+        let key = em_method_key(recv_name, sel.name);
+        if (has(e.methods, key)) {
+            decl = get(e.methods, key);
+        }
+    }
+    if (decl == null) {
+        return "0 /* unsupported method " + sel.name + " */";
+    }
+    var recv = em_expr(e, sel.expr);
+    var recv_pointer = recv_type != null && recv_type.kind == "pointer";
+    var method_pointer = decl.recv.typ.kind == "pointer";
+    if (method_pointer == 1) {
+        if (recv_pointer == 0) {
+            var addressable = sel.expr.kind == "ident"
+                || sel.expr.kind == "selector" || sel.expr.kind == "index"
+                || sel.expr.kind == "paren";
+            if (addressable == 1) {
+                recv = "&(" + recv + ")";
+            } else {
+                let tmp = em_tmp(e);
+                em_line(e, "auto " + tmp + " = " + recv + ";");
+                recv = "&" + tmp;
+            }
+        }
+    } else if (recv_pointer == 1) {
+        recv = "(*" + recv + ")";
+    }
+    let args = em_call_args(e, node.args);
+    if (args == "") {
+        return em_method_cpp_name(e, decl) + "(" + recv + ")";
+    }
+    return em_method_cpp_name(e, decl) + "(" + recv + ", " + args + ")";
 }
 
 fn em_call(e, node) {
@@ -565,9 +647,14 @@ fn em_call(e, node) {
         }
         return em_ident(name) + "(" + em_call_args(e, node.args) + ")";
     }
-    if (fun.kind == "selector" && fun.expr.kind == "ident") {
-        let path = em_import_path(e, fun.expr.name);
-        return em_package_call(e, path, fun.name, node);
+    if (fun.kind == "selector") {
+        if (fun.expr.kind == "ident") {
+            let path = em_import_path(e, fun.expr.name);
+            if (path != "") {
+                return em_package_call(e, path, fun.name, node);
+            }
+        }
+        return em_method_call(e, node);
     }
     return "0 /* unsupported call target */";
 }
@@ -635,6 +722,43 @@ fn em_index(e, node) {
         + index + ", static_cast<std::int64_t>(" + base + ".size())))]";
 }
 
+fn em_struct_literal(e, node, t) {
+    var values = [];
+    var i = 0;
+    while (i < len(t.fields)) {
+        push(values, em_zero(t.fields[i].typ));
+        i += 1;
+    }
+    var positional = 0;
+    i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        if (elem.kind == "keyvalue") {
+            var index = -1;
+            if (elem.key.kind == "ident") {
+                var f = 0;
+                while (f < len(t.fields)) {
+                    if (t.fields[f].name == elem.key.name) {
+                        index = f;
+                        break;
+                    }
+                    f += 1;
+                }
+            }
+            if (index >= 0) {
+                values[index] = em_expr(e, elem.value);
+            }
+        } else {
+            if (positional < len(values)) {
+                values[positional] = em_expr(e, elem);
+            }
+            positional += 1;
+        }
+        i += 1;
+    }
+    return gt_cpp(t) + "{" + join(values, ", ") + "}";
+}
+
 fn em_expr(e, node) {
     if (node == null) {
         return "0";
@@ -692,6 +816,9 @@ fn em_expr(e, node) {
     }
     if (k == "composite") {
         let t = em_sem_type(e, node.typenode);
+        if (t.kind == "struct") {
+            return em_struct_literal(e, node, t);
+        }
         let elems = em_expr_list(e, node.elems);
         if (t.kind == "slice") {
             return "gocpp::slice_lit<" + gt_cpp(t.elem) + ">({" + elems
@@ -1178,13 +1305,173 @@ fn em_result_text(e, decl) {
     return em_type_text(e, decl.results[0]);
 }
 
+fn em_struct_sem(e, name) {
+    if (!has(e.types, name)) {
+        return null;
+    }
+    let t = em_sem_type(e, get(e.types, name));
+    if (t.kind != "struct") {
+        return null;
+    }
+    t.name = name;
+    return t;
+}
+
+fn em_struct_visit(e, name, seen, visiting, order) {
+    if (has(seen, name) || has(visiting, name)) {
+        return null;
+    }
+    let t = em_struct_sem(e, name);
+    if (t == null) {
+        return null;
+    }
+    set(visiting, name, 1);
+    var i = 0;
+    while (i < len(t.fields)) {
+        let ft = t.fields[i].typ;
+        if (ft.kind == "struct" && ft.name != "" && ft.name != name) {
+            em_struct_visit(e, ft.name, seen, visiting, order);
+        }
+        i += 1;
+    }
+    del(visiting, name);
+    set(seen, name, 1);
+    push(order, name);
+    return null;
+}
+
+fn em_struct_order(e) {
+    let seen = map();
+    let visiting = map();
+    let order = [];
+    let names = keys(e.types);
+    var i = 0;
+    while (i < len(names)) {
+        em_struct_visit(e, names[i], seen, visiting, order);
+        i += 1;
+    }
+    return order;
+}
+
+fn em_struct_decl(e, name) {
+    let t = em_struct_sem(e, name);
+    if (t == null) {
+        return null;
+    }
+    em_line(e, "struct " + gt_ident(name) + " {");
+    e.depth += 1;
+    var i = 0;
+    while (i < len(t.fields)) {
+        em_line(e, gt_cpp(t.fields[i].typ) + " "
+            + gt_ident(t.fields[i].name) + ";");
+        i += 1;
+    }
+    e.depth -= 1;
+    em_line(e, "};");
+    return null;
+}
+
+fn em_struct_op_decl(e, name) {
+    em_line(e, "inline std::ostream& operator<<(std::ostream& out, const "
+        + gt_ident(name) + "& v);");
+    return null;
+}
+
+fn em_struct_op_def(e, name) {
+    let t = em_struct_sem(e, name);
+    if (t == null) {
+        return null;
+    }
+    em_line(e, "inline std::ostream& operator<<(std::ostream& out, const "
+        + gt_ident(name) + "& v) {");
+    e.depth += 1;
+    em_line(e, "out << '{';");
+    var i = 0;
+    while (i < len(t.fields)) {
+        let field = gt_ident(t.fields[i].name);
+        if (i > 0) {
+            em_line(e, "out << ' ';");
+        }
+        em_line(e, "gocpp::write_value(out, v." + field + ");");
+        i += 1;
+    }
+    em_line(e, "out << '}';");
+    em_line(e, "return out;");
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_structs(e) {
+    let order = em_struct_order(e);
+    var i = 0;
+    while (i < len(order)) {
+        em_struct_decl(e, order[i]);
+        i += 1;
+    }
+    em_blank(e);
+    i = 0;
+    while (i < len(order)) {
+        em_struct_op_decl(e, order[i]);
+        i += 1;
+    }
+    em_blank(e);
+    i = 0;
+    while (i < len(order)) {
+        em_struct_op_def(e, order[i]);
+        em_blank(e);
+        i += 1;
+    }
+    return null;
+}
+
+fn em_method_cpp_name(e, decl) {
+    if (decl.recv == null) {
+        return em_ident(decl.name);
+    }
+    let recv_name = em_type_base_name(decl.recv.typ);
+    if (recv_name == "") {
+        return em_ident(decl.name);
+    }
+    # rewrite the joined name once; rewriting each part could introduce a
+    # reserved double underscore at the join.
+    return gt_ident(recv_name + "_" + decl.name);
+}
+
+fn em_receiver_param(e, decl, with_names) {
+    if (decl.recv == null) {
+        return "";
+    }
+    let type = em_type_text(e, decl.recv.typ);
+    if (!with_names) {
+        return type;
+    }
+    var name = "goc_recv";
+    if (decl.recv.name != "" && decl.recv.name != "_") {
+        name = decl.recv.name;
+    }
+    return "[[maybe_unused]] " + type + " " + em_ident(name);
+}
+
+fn em_decl_params(e, decl, with_names) {
+    let recv = em_receiver_param(e, decl, with_names);
+    let rest = em_params(e, decl, with_names);
+    if (recv == "") {
+        return rest;
+    }
+    if (rest == "") {
+        return recv;
+    }
+    return recv + ", " + rest;
+}
+
 fn em_forward_decls(e) {
     var i = 0;
     while (i < len(e.file.decls)) {
         let decl = e.file.decls[i];
         if (decl.kind == "func") {
-            em_line(e, em_result_text(e, decl) + " " + em_ident(decl.name) + "("
-                + em_params(e, decl, false) + ");");
+            em_line(e, em_result_text(e, decl) + " " + em_method_cpp_name(e, decl)
+                + "(" + em_decl_params(e, decl, false) + ");");
         }
         i += 1;
     }
@@ -1247,10 +1534,14 @@ fn em_globals(e) {
 
 fn em_function(e, decl) {
     let result = em_result_text(e, decl);
-    em_line(e, result + " " + em_ident(decl.name) + "("
-        + em_params(e, decl, true) + ") {");
+    em_line(e, result + " " + em_method_cpp_name(e, decl) + "("
+        + em_decl_params(e, decl, true) + ") {");
     e.depth += 1;
     em_push_scope(e);
+    if (decl.recv != null && decl.recv.name != ""
+        && decl.recv.name != "_") {
+        em_define(e, decl.recv.name);
+    }
     var i = 0;
     while (i < len(decl.params)) {
         let p = decl.params[i];
@@ -1296,6 +1587,7 @@ fn emit_program(file, path) {
     push(e.lines, "namespace gopkg {");
     e.depth = 1;
     em_blank(e);
+    em_structs(e);
     em_forward_decls(e);
     em_globals(e);
     em_functions(e);

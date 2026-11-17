@@ -24,6 +24,7 @@ type Import {
 type FuncDecl {
     kind,
     name,
+    recv,
     params,
     results,
     body,
@@ -277,6 +278,17 @@ type SliceExpr {
     col,
 }
 
+# keyed composite elements keep the key expression until the checker knows
+# whether the literal describes a struct or a collection.
+type KeyValue {
+    kind,
+    key,
+    value,
+    typ,
+    line,
+    col,
+}
+
 fn ast_file(package_name, imports, decls) {
     return File("file", package_name, imports, decls);
 }
@@ -285,8 +297,8 @@ fn ast_import(path, alias, line, col) {
     return Import("import", path, alias, line, col);
 }
 
-fn ast_func(name, params, results, body, line, col) {
-    return FuncDecl("func", name, params, results, body, line, col);
+fn ast_func(name, recv, params, results, body, line, col) {
+    return FuncDecl("func", name, recv, params, results, body, line, col);
 }
 
 fn ast_param(name, typ, line, col) {
@@ -435,4 +447,8 @@ fn ast_composite(typenode, elems, line, col) {
 
 fn ast_slice_expr(expr, low, high, max, line, col) {
     return SliceExpr("sliceexpr", expr, low, high, max, null, line, col);
+}
+
+fn ast_key_value(key, value, line, col) {
+    return KeyValue("keyvalue", key, value, null, line, col);
 }

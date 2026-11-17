@@ -17,6 +17,17 @@ type Sym {
     decl,
 }
 
+# methods live in their own table because they are called through a receiver
+# and never collide with package level function names.
+type MethodInfo {
+    kind,
+    recv_name,
+    name,
+    pointer,
+    sig,
+    decl,
+}
+
 type Checker {
     file,
     path,
@@ -30,6 +41,7 @@ type Checker {
     type_decls,
     type_values,
     resolving,
+    methods,
 }
 
 type CheckResult {
@@ -191,9 +203,24 @@ fn chk_lookup_type(c, name, line, col) {
     let decl = get(c.type_decls, name);
     let resolved = chk_type(c, decl.typ);
     del(c.resolving, name);
+    if (resolved.kind == "struct") {
+        resolved.name = name;
+    }
     set(c.type_values, name, resolved);
     sym.typ = resolved;
     return resolved;
+}
+
+# resolve every declaration once so field and receiver errors are reported even
+# for types that no function happens to mention.
+fn chk_resolve_types(c) {
+    let names = keys(c.type_decls);
+    var i = 0;
+    while (i < len(names)) {
+        chk_lookup_type(c, names[i], 0, 0);
+        i += 1;
+    }
+    return null;
 }
 
 fn chk_type(c, node) {
@@ -224,7 +251,6 @@ fn chk_type(c, node) {
         return gt_array(n[1], elem);
     }
     if (node.kind == "pointer") {
-        chk_error(c, node.line, node.col, "pointer types are not supported yet");
         return gt_pointer(chk_type(c, node.elem));
     }
     if (node.kind == "map") {
@@ -247,8 +273,24 @@ fn chk_type(c, node) {
         return gt_func(params, results, node.variadic);
     }
     if (node.kind == "struct") {
-        chk_error(c, node.line, node.col, "struct types are not supported yet");
-        return gt_basic("int");
+        let fields = [];
+        let seen = map();
+        var i = 0;
+        while (i < len(node.fields)) {
+            let f = node.fields[i];
+            if (f.name == "_") {
+                chk_error(c, f.line, f.col, "field name cannot be _");
+            } else if (has(seen, f.name)) {
+                chk_error(c, f.line, f.col,
+                    "field " + f.name + " is already declared");
+            } else {
+                set(seen, f.name, 1);
+            }
+            let ft = chk_type(c, f.typ);
+            push(fields, ast_param(f.name, ft, f.line, f.col));
+            i += 1;
+        }
+        return gt_struct("", fields);
     }
     chk_error(c, node.line, node.col, "unsupported type form");
     return gt_basic("int");
@@ -280,10 +322,83 @@ fn chk_register_funcs(c) {
     var i = 0;
     while (i < len(decls)) {
         let decl = decls[i];
-        if (decl.kind == "func") {
+        if (decl.kind == "func" && decl.recv == null) {
             let sig = chk_func_signature(c, decl);
             chk_define(c, chk_sym("func", decl.name, sig, decl),
                 decl.line, decl.col);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_method_key(recv_name, name) {
+    return recv_name + "." + name;
+}
+
+fn chk_recv_base_name(node) {
+    var cur = node;
+    while (cur != null && (cur.kind == "pointer" || cur.kind == "paren")) {
+        if (cur.kind == "pointer") {
+            cur = cur.elem;
+        } else {
+            cur = cur.expr;
+        }
+    }
+    if (cur != null && cur.kind == "named") {
+        return cur.name;
+    }
+    return "";
+}
+
+fn chk_struct_name_of(t) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    if (cur != null && cur.kind == "struct" && cur.name != "") {
+        return cur.name;
+    }
+    return "";
+}
+
+fn chk_register_methods(c) {
+    let decls = c.file.decls;
+    var i = 0;
+    while (i < len(decls)) {
+        let decl = decls[i];
+        if (decl.kind == "func" && decl.recv != null) {
+            let sig = chk_func_signature(c, decl);
+            let raw = decl.recv.typ;
+            var pointer = 0;
+            var elem = raw;
+            if (raw.kind == "pointer") {
+                pointer = 1;
+                elem = raw.elem;
+            }
+            let recv_name = chk_recv_base_name(elem);
+            if (recv_name == "") {
+                chk_error(c, decl.recv.line, decl.recv.col,
+                    "method receiver must be a named struct");
+            } else {
+                let recv_type = chk_lookup_type(c, recv_name,
+                    decl.recv.line, decl.recv.col);
+                if (recv_type.kind != "struct") {
+                    chk_error(c, decl.recv.line, decl.recv.col,
+                        "method receiver must be a struct type");
+                } else {
+                    let key = chk_method_key(recv_name, decl.name);
+                    if (has(c.methods, key)) {
+                        chk_error(c, decl.line, decl.col, "method "
+                            + recv_name + "." + decl.name
+                            + " is already declared");
+                    } else {
+                        set(c.methods, key,
+                            MethodInfo("method", recv_name, decl.name,
+                                pointer, sig, decl));
+                    }
+                }
+            }
         }
         i += 1;
     }
@@ -540,9 +655,45 @@ fn chk_binary(c, node) {
     return chk_binary_op(c, node.op, lt, rt, node.line, node.col);
 }
 
+fn chk_addressable(c, node) {
+    if (node.kind == "ident") {
+        let sym = chk_lookup(c, node.name);
+        return sym != null && sym.kind == "var";
+    }
+    if (node.kind == "paren") {
+        return chk_addressable(c, node.expr);
+    }
+    if (node.kind == "selector") {
+        return chk_addressable(c, node.expr);
+    }
+    if (node.kind == "index" || (node.kind == "unary" && node.op == "*")) {
+        return true;
+    }
+    return false;
+}
+
 fn chk_unary(c, node) {
     let t = chk_expr(c, node.expr);
     let op = node.op;
+    if (op == "&") {
+        if (!chk_addressable(c, node.expr)) {
+            chk_error(c, node.line, node.col,
+                "operand of & must be addressable");
+        }
+        let pt = gt_pointer(t);
+        node.typ = pt;
+        return pt;
+    }
+    if (op == "*") {
+        if (t.kind != "pointer") {
+            chk_error(c, node.line, node.col,
+                "operand of * must be a pointer");
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        node.typ = t.elem;
+        return t.elem;
+    }
     if (op == "+" || op == "-") {
         if (!(gt_is_numeric(t) || t.kind == "untyped")) {
             chk_error(c, node.line, node.col,
@@ -563,7 +714,7 @@ fn chk_unary(c, node) {
         chk_require_bool(c, t, node.line, node.col, "operand of !");
         return gt_basic("bool");
     }
-    if (op == "*" || op == "&" || op == "<-") {
+    if (op == "<-") {
         chk_error(c, node.line, node.col,
             "operator " + op + " is not supported yet");
         return gt_basic("int");
@@ -590,6 +741,35 @@ fn chk_package_constant(c, sel) {
     chk_error(c, sel.line, sel.col,
         "unsupported package value " + sel.name);
     return gt_untyped("int");
+}
+
+fn chk_field_type(c, t, name, line, col) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    if (cur == null || cur.kind != "struct") {
+        chk_error(c, line, col, "cannot select field " + name + " on "
+            + gt_display(t));
+        return gt_untyped("int");
+    }
+    var i = 0;
+    while (i < len(cur.fields)) {
+        if (cur.fields[i].name == name) {
+            return cur.fields[i].typ;
+        }
+        i += 1;
+    }
+    chk_error(c, line, col, "undefined field " + name + " in "
+        + gt_display(cur));
+    return gt_untyped("int");
+}
+
+fn chk_field_selector(c, node) {
+    let base = chk_expr(c, node.expr);
+    let t = chk_field_type(c, base, node.name, node.line, node.col);
+    node.typ = t;
+    return t;
 }
 
 fn chk_any_args(c, args) {
@@ -906,10 +1086,66 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
     return gt_untyped("int");
 }
 
+fn chk_call_signature(c, name, sig, node) {
+    if (node.ellipsis == 1) {
+        chk_error(c, node.line, node.col, "variadic calls are not supported yet");
+    }
+    if (len(node.args) != len(sig.params)) {
+        chk_error(c, node.line, node.col, name + " expects "
+            + str(len(sig.params)) + " arguments, got " + str(len(node.args)));
+    }
+    var i = 0;
+    while (i < len(node.args)) {
+        let t = chk_expr(c, node.args[i]);
+        if (gt_is_tuple(t)) {
+            chk_error(c, node.args[i].line, node.args[i].col,
+                "multiple-result expression cannot be used as an argument");
+        } else if (i < len(sig.params) && !gt_assignable(sig.params[i], t)) {
+            chk_error(c, node.args[i].line, node.args[i].col, "argument "
+                + str(i + 1) + " of " + name + " is " + gt_display(t)
+                + ", want " + gt_display(sig.params[i]));
+        }
+        i += 1;
+    }
+    if (len(sig.results) == 0) {
+        return gt_void();
+    }
+    if (len(sig.results) == 1) {
+        return sig.results[0];
+    }
+    return gt_tuple(sig.results);
+}
+
+fn chk_method_call(c, sel, node) {
+    let recv_type = chk_expr(c, sel.expr);
+    let recv_name = chk_struct_name_of(recv_type);
+    if (recv_name == "") {
+        chk_error(c, sel.line, sel.col,
+            "method call needs a struct receiver");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    let info = null;
+    let key = chk_method_key(recv_name, sel.name);
+    if (has(c.methods, key)) {
+        info = get(c.methods, key);
+    }
+    if (info == null) {
+        chk_error(c, sel.line, sel.col, "undefined method " + sel.name
+            + " on " + recv_name);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    return chk_call_signature(c, recv_name + "." + sel.name, info.sig, node);
+}
+
 fn chk_call(c, node) {
     let fun = node.fun;
     if (fun.kind == "selector") {
-        return chk_package_call(c, fun, node.args, node.line, node.col);
+        if (chk_package_name(c, fun) != "") {
+            return chk_package_call(c, fun, node.args, node.line, node.col);
+        }
+        return chk_method_call(c, fun, node);
     }
     if (fun.kind == "slice" || fun.kind == "array" || fun.kind == "map") {
         return chk_collection_conversion(c, fun, node.args, node.line,
@@ -939,34 +1175,7 @@ fn chk_call(c, node) {
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
-    let sig = sym.typ;
-    if (node.ellipsis == 1) {
-        chk_error(c, node.line, node.col, "variadic calls are not supported yet");
-    }
-    if (len(node.args) != len(sig.params)) {
-        chk_error(c, node.line, node.col, name + " expects "
-            + str(len(sig.params)) + " arguments, got " + str(len(node.args)));
-    }
-    var i = 0;
-    while (i < len(node.args)) {
-        let t = chk_expr(c, node.args[i]);
-        if (gt_is_tuple(t)) {
-            chk_error(c, node.args[i].line, node.args[i].col,
-                "multiple-result expression cannot be used as an argument");
-        } else if (i < len(sig.params) && !gt_assignable(sig.params[i], t)) {
-            chk_error(c, node.args[i].line, node.args[i].col, "argument "
-                + str(i + 1) + " of " + name + " is " + gt_display(t)
-                + ", want " + gt_display(sig.params[i]));
-        }
-        i += 1;
-    }
-    if (len(sig.results) == 0) {
-        return gt_void();
-    }
-    if (len(sig.results) == 1) {
-        return sig.results[0];
-    }
-    return gt_tuple(sig.results);
+    return chk_call_signature(c, name, sym.typ, node);
 }
 
 fn chk_slice_expr(c, node) {
@@ -1033,6 +1242,79 @@ fn chk_collection_conversion(c, typenode, args, line, col) {
     return target;
 }
 
+fn chk_struct_literal(c, node, t) {
+    let seen = map();
+    var positional = 0;
+    var keyed = -1;
+    var i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        var value = null;
+        var index = -1;
+        if (elem.kind == "keyvalue") {
+            if (keyed == 0) {
+                chk_error(c, elem.line, elem.col,
+                    "cannot mix keyed and unkeyed struct elements");
+            }
+            keyed = 1;
+            if (elem.key.kind != "ident") {
+                chk_error(c, elem.key.line, elem.key.col,
+                    "struct literal key must be a field name");
+            } else {
+                var f = 0;
+                while (f < len(t.fields)) {
+                    if (t.fields[f].name == elem.key.name) {
+                        index = f;
+                        break;
+                    }
+                    f += 1;
+                }
+                if (index < 0) {
+                    chk_error(c, elem.key.line, elem.key.col,
+                        "undefined field " + elem.key.name + " in "
+                        + gt_display(t));
+                }
+            }
+            value = elem.value;
+        } else {
+            if (keyed == 1) {
+                chk_error(c, elem.line, elem.col,
+                    "cannot mix keyed and unkeyed struct elements");
+            }
+            keyed = 0;
+            index = positional;
+            positional += 1;
+            if (index >= len(t.fields)) {
+                chk_error(c, elem.line, elem.col,
+                    "too many values in struct literal");
+            }
+            value = elem;
+        }
+        if (index >= 0 && index < len(t.fields)) {
+            let key = str(index);
+            if (has(seen, key)) {
+                chk_error(c, elem.line, elem.col, "field "
+                    + t.fields[index].name + " is set twice");
+            }
+            set(seen, key, 1);
+            let vt = chk_expr(c, value);
+            if (!gt_assignable(t.fields[index].typ, vt)) {
+                chk_error(c, value.line, value.col, "cannot use "
+                    + gt_display(vt) + " as "
+                    + gt_display(t.fields[index].typ));
+            }
+        } else if (value != null) {
+            chk_expr(c, value);
+        }
+        i += 1;
+    }
+    if (keyed == 0 && len(node.elems) > 0
+        && positional < len(t.fields)) {
+        chk_error(c, node.line, node.col, "too few values in struct literal");
+    }
+    return t;
+}
+
 fn chk_expr(c, node) {
     if (node == null) {
         return gt_untyped("int");
@@ -1088,7 +1370,12 @@ fn chk_expr(c, node) {
         return t;
     }
     if (node.kind == "selector") {
-        let t = chk_package_constant(c, node);
+        var t = gt_untyped("int");
+        if (chk_package_name(c, node) != "") {
+            t = chk_package_constant(c, node);
+        } else {
+            t = chk_field_selector(c, node);
+        }
         node.typ = t;
         return t;
     }
@@ -1114,19 +1401,31 @@ fn chk_expr(c, node) {
     }
     if (node.kind == "composite") {
         let t = chk_type(c, node.typenode);
+        if (t.kind == "struct") {
+            node.typ = t;
+            chk_struct_literal(c, node, t);
+            return t;
+        }
         if (t.kind != "slice" && t.kind != "array") {
             chk_error(c, node.line, node.col,
-                "composite literal needs a slice or array type");
+                "composite literal needs a slice, array, or struct type");
             node.typ = gt_untyped("int");
             return node.typ;
         }
         var i = 0;
         while (i < len(node.elems)) {
-            let et = chk_expr(c, node.elems[i]);
-            if (!gt_assignable(t.elem, et)) {
-                chk_error(c, node.elems[i].line, node.elems[i].col,
-                    "cannot use " + gt_display(et) + " as "
-                    + gt_display(t.elem));
+            let elem = node.elems[i];
+            if (elem.kind == "keyvalue") {
+                chk_error(c, elem.line, elem.col,
+                    "collection literal keys are not supported yet");
+                chk_expr(c, elem.value);
+            } else {
+                let et = chk_expr(c, elem);
+                if (!gt_assignable(t.elem, et)) {
+                    chk_error(c, elem.line, elem.col,
+                        "cannot use " + gt_display(et) + " as "
+                        + gt_display(t.elem));
+                }
             }
             i += 1;
         }
@@ -1136,6 +1435,12 @@ fn chk_expr(c, node) {
         }
         node.typ = t;
         return t;
+    }
+    if (node.kind == "keyvalue") {
+        chk_error(c, node.line, node.col,
+            "keyed elements are only valid in composite literals");
+        node.typ = gt_untyped("int");
+        return node.typ;
     }
     if (node.kind == "sliceexpr") {
         let t = chk_slice_expr(c, node);
@@ -1196,6 +1501,12 @@ fn chk_lvalue(c, node) {
             "cannot index " + gt_display(base));
         node.typ = gt_untyped("int");
         return node.typ;
+    }
+    if (node.kind == "selector") {
+        return chk_field_selector(c, node);
+    }
+    if (node.kind == "unary" && node.op == "*") {
+        return chk_unary(c, node);
     }
     chk_error(c, node.line, node.col, "expression is not assignable");
     node.typ = gt_untyped("int");
@@ -1645,6 +1956,12 @@ fn chk_globals(c) {
 fn chk_body(c, decl) {
     let sig = chk_func_signature(c, decl);
     chk_push(c);
+    if (decl.recv != null && decl.recv.name != ""
+        && decl.recv.name != "_") {
+        let recv_type = chk_type(c, decl.recv.typ);
+        chk_define(c, chk_sym("var", decl.recv.name, recv_type, decl),
+            decl.recv.line, decl.recv.col);
+    }
     var i = 0;
     while (i < len(decl.params)) {
         let p = decl.params[i];
@@ -1705,7 +2022,7 @@ fn chk_program_shape(c) {
     var i = 0;
     while (i < len(c.file.decls)) {
         let decl = c.file.decls[i];
-        if (decl.kind == "func") {
+        if (decl.kind == "func" && decl.recv == null) {
             if (decl.name == "init") {
                 chk_error(c, decl.line, decl.col,
                     "func init is not supported yet");
@@ -1735,13 +2052,16 @@ fn chk_program_shape(c) {
 }
 
 fn check_program(file, path) {
-    let c = Checker(file, path, [], [], [], map(), [], "", 0, map(), map(), map());
+    let c = Checker(file, path, [], [], [], map(), [], "", 0, map(), map(),
+        map(), map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);
     chk_imports(c);
     chk_register_types(c);
+    chk_resolve_types(c);
     chk_register_funcs(c);
+    chk_register_methods(c);
     chk_globals(c);
     chk_bodies(c);
     chk_pop(c);

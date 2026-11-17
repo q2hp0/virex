@@ -99,6 +99,40 @@ struct Slice {
     std::size_t size() const { return len; }
 };
 
+// emitted structs provide operator<<, but the print and format templates need
+// a way to select it without competing with the scalar and collection writers.
+// the trait is instantiated at the call site, so later namespace-scope stream
+// operators are visible through argument-dependent lookup.
+template <typename T, typename = void>
+struct is_stream_insertable : std::false_type {};
+
+template <typename T>
+struct is_stream_insertable<T,
+    decltype(void(std::declval<std::ostream&>() << std::declval<const T&>()))>
+    : std::true_type {};
+
+template <typename T>
+struct is_slice_value : std::false_type {};
+
+template <typename T>
+struct is_slice_value<Slice<T>> : std::true_type {};
+
+template <typename T>
+struct is_std_array_value : std::false_type {};
+
+template <typename T, std::size_t N>
+struct is_std_array_value<std::array<T, N>> : std::true_type {};
+
+template <typename T>
+struct is_struct_value : std::integral_constant<bool,
+    is_stream_insertable<T>::value
+        && !std::is_arithmetic<T>::value
+        && !std::is_same<typename std::decay<T>::type, std::string>::value
+        && !std::is_pointer<typename std::decay<T>::type>::value
+        && !std::is_array<typename std::decay<T>::type>::value
+        && !is_slice_value<typename std::decay<T>::type>::value
+        && !is_std_array_value<typename std::decay<T>::type>::value> {};
+
 template <typename T>
 inline std::int64_t len(const Slice<T>& s) {
     return static_cast<std::int64_t>(s.len);
@@ -812,6 +846,12 @@ inline void write_value(std::ostream& out, float v) {
 }
 
 template <typename T>
+inline typename std::enable_if<is_struct_value<T>::value, void>::type
+write_value(std::ostream& out, const T& v) {
+    out << v;
+}
+
+template <typename T>
 inline void write_value(std::ostream& out, const Slice<T>& v) {
     out << '[';
     std::size_t i = 0;
@@ -1160,6 +1200,19 @@ inline std::string format_value(const format_spec& spec, double v) {
 
 inline std::string format_value(const format_spec& spec, float v) {
     return format_double(spec, static_cast<double>(v), true);
+}
+
+template <typename T>
+inline typename std::enable_if<is_struct_value<T>::value, std::string>::type
+format_value(const format_spec& spec, const T& v) {
+    if (spec.verb == 'v') {
+        std::ostringstream out;
+        write_value(out, v);
+        return pad_field(out.str(), spec.left, false, spec.width);
+    }
+    std::ostringstream out;
+    write_value(out, v);
+    return std::string("%!") + spec.verb + "(struct=" + out.str() + ")";
 }
 
 template <typename T>

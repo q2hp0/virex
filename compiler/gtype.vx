@@ -7,6 +7,42 @@
 
 import "ast.vx";
 
+# go identifiers may be c++ keywords or contain a double underscore, which c++
+# reserves. both emitters and type spelling share this rewrite so a name has
+# one stable c++ form everywhere.
+fn gt_ident(name) {
+    if (name == "_") {
+        return "goc_blank";
+    }
+    var out = name;
+    while (index_of(out, "__") >= 0) {
+        out = replace(out, "__", "_u_");
+    }
+    let words = ["alignas", "alignof", "and", "and_eq", "asm", "auto",
+        "bitand", "bitor", "bool", "break", "case", "catch", "char",
+        "char16_t", "char32_t", "char8_t", "class", "co_await", "co_return",
+        "co_yield", "compl", "concept", "const", "const_cast", "consteval",
+        "constexpr", "constinit", "continue", "decltype", "default", "delete",
+        "do", "double", "dynamic_cast", "else", "enum", "explicit", "export",
+        "extern", "false", "float", "for", "friend", "goto", "if", "inline",
+        "int", "long", "mutable", "namespace", "new", "noexcept", "not",
+        "not_eq", "nullptr", "operator", "or", "or_eq", "private",
+        "protected", "public", "register", "reinterpret_cast", "requires",
+        "return", "short", "signed", "sizeof", "static", "static_assert",
+        "static_cast", "struct", "switch", "template", "this", "thread_local",
+        "throw", "true", "try", "typedef", "typeid", "typename", "union",
+        "unsigned", "using", "virtual", "void", "volatile", "wchar_t",
+        "while", "xor", "xor_eq"];
+    var i = 0;
+    while (i < len(words)) {
+        if (words[i] == out) {
+            return out + "_";
+        }
+        i += 1;
+    }
+    return out;
+}
+
 fn gt_make(kind, name, elem, key, length, params, results, variadic) {
     return GoType(kind, name, elem, key, length, params, results, variadic, null, 0, 0);
 }
@@ -49,6 +85,13 @@ fn gt_func(params, results, variadic) {
 
 fn gt_named(name) {
     return gt_make("named", name, null, null, -1, null, null, 0);
+}
+
+# a struct that came from a named declaration keeps that name. anonymous
+# structs use their fields for identity, which matches the go type rules that
+# matter to this subset.
+fn gt_struct(name, fields) {
+    return GoType("struct", name, null, null, -1, null, null, 0, fields, 0, 0);
 }
 
 fn gt_is_basic(t) {
@@ -138,6 +181,19 @@ fn gt_key_join(types) {
     return out;
 }
 
+fn gt_field_key(fields) {
+    var out = "";
+    var i = 0;
+    while (i < len(fields)) {
+        if (i > 0) {
+            out += ";";
+        }
+        out += fields[i].name + " " + gt_key(fields[i].typ);
+        i += 1;
+    }
+    return out;
+}
+
 fn gt_key(t) {
     if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named") {
         return t.kind + ":" + t.name;
@@ -163,6 +219,12 @@ fn gt_key(t) {
     if (t.kind == "func") {
         return "func(" + gt_key_join(t.params) + ")->("
             + gt_key_join(t.results) + ")";
+    }
+    if (t.kind == "struct") {
+        if (t.name != "") {
+            return "struct:" + t.name;
+        }
+        return "struct{" + gt_field_key(t.fields) + "}";
     }
     return t.kind + ":?";
 }
@@ -195,6 +257,12 @@ fn gt_display(t) {
     }
     if (t.kind == "func") {
         return "func(" + gt_key_join(t.params) + ")";
+    }
+    if (t.kind == "struct") {
+        if (t.name != "") {
+            return t.name;
+        }
+        return "struct{" + gt_field_key(t.fields) + "}";
     }
     return t.kind;
 }
@@ -253,6 +321,9 @@ fn gt_cpp(t) {
     }
     if (t.kind == "map") {
         return "gocpp::Map<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem) + ">";
+    }
+    if (t.kind == "struct" && t.name != "") {
+        return gt_ident(t.name);
     }
     return "/* unsupported type " + gt_display(t) + " */";
 }
