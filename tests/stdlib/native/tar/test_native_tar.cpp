@@ -348,8 +348,31 @@ fn main() {
                 "extraction refuses a name outside the destination: " + name);
     }
 
-    const std::string symlink = single_entry("l", "", '2', "target");
-    const std::string hardlink = single_entry("h", "", '1', "target");
+    // a pre-existing symlink inside the destination must not redirect an
+    // extraction. the old path based writer only checked the final component.
+    {
+        const std::string escape = single_entry("link/pwned.txt", "evil");
+        require_str(
+            native_test::eval_output(script(
+                "  let dir = fs_temp_dir() + \"/tar_escape\";\n"
+                "  fs_remove_all(dir);\n"
+                "  fs_mkdir_all(dir + \"/dest\");\n"
+                "  fs_mkdir_all(dir + \"/outside\");\n"
+                "  fs_symlink(\"../outside\", dir + \"/dest/link\");\n"
+                "  let failed = 0;\n"
+                "  try { tar_extract(" + quote_vx(escape) +
+                ", dir + \"/dest\"); }\n"
+                "  catch (e) { failed = 1; }\n"
+                "  let leaked = 0;\n"
+                "  try { fs_stat(dir + \"/outside/pwned.txt\"); leaked = 1; }\n"
+                "  catch (e) { leaked = 0; }\n"
+                "  println(failed);\n"
+                "  println(leaked);\n"
+                "  fs_remove_all(dir);\n")),
+            "1\n0\n", "an intermediate symlink cannot redirect extraction");
+    }
+
+    const std::string symlink = single_entry("l", "", '2', "target");    const std::string hardlink = single_entry("h", "", '1', "target");
     const std::string fifo = single_entry("p", "", '6');
     require_str(native_test::eval_output(script(
                     "  let a = " + quote_vx(symlink) + ";\n"

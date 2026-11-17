@@ -3,6 +3,7 @@
 #include "gc/heap/heap.h"
 #include "interpreter/vm.h"
 #include "lang/lang.h"
+#include "stdlib/native/http/url.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -305,4 +306,26 @@ void test_native_http() {
             "unknown schemes are rejected");
     require(run_fails("fn main() { http_get(\"http://\"); }\n"),
             "a url without a host is rejected");
+
+    // request lines and headers are assembled from the url, so a control byte
+    // in any component would allow header injection or request smuggling.
+    {
+        virex::httpx::url_parts parts;
+        std::string error;
+        require(!virex::httpx::parse_url(
+                    "http://127.0.0.1/a\r\nX-Injected: yes\r\n\r\n"
+                    "GET /smuggled HTTP/1.0\r\nHost: victim\r\n\r\n",
+                    parts, error),
+                "control bytes in the target are rejected");
+        require(error.find("control") != std::string::npos,
+                "the control byte error is explicit");
+        require(!virex::httpx::parse_url(
+                    "http://127.0.0.1\r\nX-Evil: 1/", parts, error),
+                "control bytes in the host are rejected");
+        require(!virex::httpx::parse_url(
+                    "http://127.0.0.1/?q=a\nb", parts, error),
+                "control bytes in the query are rejected");
+        require(virex::httpx::parse_url("http://127.0.0.1/ok?x=1", parts, error),
+                "a normal url still parses");
+    }
 }

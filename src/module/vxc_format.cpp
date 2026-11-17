@@ -15,6 +15,24 @@ namespace {
 const char magic[4] = {'v', 'x', 'c', '0'};
 constexpr std::uint8_t current_version = 6;
 
+// every count in the container is attacker controlled. a count is only ever
+// trusted after it fits in the bytes that are left, so a hostile header
+// cannot turn into a huge allocation before the file is proven too short.
+constexpr std::uint32_t max_globals = 1u << 20;
+constexpr std::uint32_t max_functions = 1u << 20;
+constexpr std::uint32_t max_files = 1u << 20;
+constexpr std::uint32_t max_lines = 1u << 24;
+constexpr std::uint32_t max_members = 1u << 16;
+constexpr std::uint32_t max_structs = 1u << 20;
+constexpr std::uint32_t max_strings = 1u << 24;
+
+bool count_fits(std::uint32_t count, std::uint32_t cap,
+                std::size_t remaining, std::size_t min_bytes) {
+    if (count > cap) return false;
+    if (min_bytes == 0) return true;
+    return static_cast<std::size_t>(count) <= remaining / min_bytes;
+}
+
 void put_u16(std::vector<std::uint8_t>& buf, std::uint16_t v) {
     buf.push_back(static_cast<std::uint8_t>(v & 0xff));
     buf.push_back(static_cast<std::uint8_t>((v >> 8) & 0xff));
@@ -39,6 +57,10 @@ struct reader {
 
     bool need(std::size_t n) const {
         return n <= size && at <= size - n;
+    }
+
+    std::size_t remaining() const {
+        return at <= size ? size - at : 0;
     }
 
     bool u8(std::uint8_t& out) {
@@ -179,6 +201,10 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
     if (version >= 2) {
         std::uint32_t func_count = 0;
         if (!r.u32(out.global_count) || !r.u32(func_count)) return false;
+        if (!count_fits(out.global_count, max_globals, r.remaining(), 0) ||
+            !count_fits(func_count, max_functions, r.remaining(), 22)) {
+            return false;
+        }
         out.functions.reserve(func_count);
         for (std::uint32_t i = 0; i < func_count; ++i) {
             vxc_function f;
@@ -194,6 +220,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
     if (version >= 5) {
         std::uint32_t file_count = 0;
         if (!r.u32(file_count)) return false;
+        if (!count_fits(file_count, max_files, r.remaining(), 4)) {
+            return false;
+        }
         out.files.reserve(file_count);
         for (std::uint32_t i = 0; i < file_count; ++i) {
             std::string s;
@@ -205,6 +234,10 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
     if (version >= 3) {
         std::uint32_t line_count = 0;
         if (!r.u32(line_count)) return false;
+        if (!count_fits(line_count, max_lines, r.remaining(),
+                        version >= 5 ? 12 : 8)) {
+            return false;
+        }
         out.lines.reserve(line_count);
         for (std::uint32_t i = 0; i < line_count; ++i) {
             line_info e;
@@ -221,6 +254,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
             member_count > std::numeric_limits<std::uint16_t>::max()) {
             return false;
         }
+        if (!count_fits(member_count, max_members, r.remaining(), 4)) {
+            return false;
+        }
         out.members.reserve(member_count);
         std::unordered_map<std::string, std::uint16_t> ids;
         for (std::uint32_t i = 0; i < member_count; ++i) {
@@ -232,6 +268,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
 
         std::uint32_t struct_count = 0;
         if (!r.u32(struct_count)) return false;
+        if (!count_fits(struct_count, max_structs, r.remaining(), 8)) {
+            return false;
+        }
         out.structs.reserve(struct_count);
         for (std::uint32_t i = 0; i < struct_count; ++i) {
             struct_info s;
@@ -239,6 +278,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
             std::uint32_t field_count = 0;
             if (!r.u32(field_count) ||
                 field_count > std::numeric_limits<std::uint16_t>::max()) {
+                return false;
+            }
+            if (!count_fits(field_count, max_members, r.remaining(), 4)) {
                 return false;
             }
             s.fields.reserve(field_count);
@@ -287,6 +329,9 @@ bool decode_vxc(const std::uint8_t* data, std::size_t size, vxc_module& out) {
 
     std::uint32_t str_count = 0;
     if (!r.u32(str_count)) return false;
+    if (!count_fits(str_count, max_strings, r.remaining(), 4)) {
+        return false;
+    }
     out.strings.clear();
     out.strings.reserve(str_count);
     for (std::uint32_t i = 0; i < str_count; ++i) {

@@ -107,6 +107,26 @@ void test_format() {
         require(!decode_vxc(partial.data(), partial.size(), bad), "truncated rejected");
     }
 
+    // counts are attacker controlled. a huge count must be rejected before it
+    // can drive a reserve, and must never escape the bounds of the buffer.
+    {
+        std::vector<std::uint8_t> huge_globals = bytes;
+        const std::uint32_t max = 0xffffffffu;
+        for (int i = 0; i < 4; ++i) {
+            huge_globals[14 + i] = static_cast<std::uint8_t>((max >> (8 * i)) & 0xff);
+        }
+        vxc_module bad;
+        require(!decode_vxc(huge_globals.data(), huge_globals.size(), bad),
+                "an unbounded global count is rejected");
+
+        std::vector<std::uint8_t> huge_funcs = bytes;
+        for (int i = 0; i < 4; ++i) {
+            huge_funcs[18 + i] = static_cast<std::uint8_t>((max >> (8 * i)) & 0xff);
+        }
+        require(!decode_vxc(huge_funcs.data(), huge_funcs.size(), bad),
+                "an unbounded function count is rejected");
+    }
+
     std::vector<std::uint8_t> wrong_magic = bytes;
     wrong_magic[0] = 'x';
     vxc_module bad;

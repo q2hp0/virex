@@ -68,6 +68,20 @@ int hex_digit(unsigned char c) {
     return -1;
 }
 
+// request lines and headers are built by concatenation, so any control byte
+// in a url component would let a caller inject extra headers or a second
+// request. reject them at parse time, which also covers redirect targets
+// because resolve_location is reparsed through parse_url.
+bool has_control_byte(const std::string& text) {
+    for (char ch : text) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7f) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::string url_parts::authority() const {
@@ -152,6 +166,12 @@ bool parse_url(const std::string& url, url_parts& out, std::string& error) {
     out.target = out.path;
     if (out.has_query) {
         out.target += "?" + out.query;
+    }
+    if (has_control_byte(out.host) || has_control_byte(out.path)
+        || has_control_byte(out.query) || has_control_byte(out.fragment)
+        || has_control_byte(out.target)) {
+        error = "url contains control characters";
+        return false;
     }
     out.canonical = "http://" + out.authority() + out.target;
     return true;

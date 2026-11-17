@@ -1,6 +1,5 @@
 #include "stdlib/native/tar/tar_native.h"
 
-#include "stdlib/native/fs/fs_io.h"
 #include "stdlib/native/fs/fs_ops.h"
 #include "stdlib/native/native_util.h"
 
@@ -331,28 +330,131 @@ bool normalize_relative(const std::string& raw, std::string& out) {
     return true;
 }
 
-std::string parent_of(const std::string& path) {
-    const std::size_t slash = path.rfind('/');
-    if (slash == std::string::npos) {
-        return std::string();
+struct fd_holder {
+    int fd = -1;
+    fd_holder() = default;
+    explicit fd_holder(int f) : fd(f) {}
+    fd_holder(const fd_holder&) = delete;
+    fd_holder& operator=(const fd_holder&) = delete;
+    ~fd_holder() {
+        if (fd >= 0) ::close(fd);
     }
-    return path.substr(0, slash);
+    int get() const { return fd; }
+    int release() {
+        const int f = fd;
+        fd = -1;
+        return f;
+    }
+    void reset(int f) {
+        if (fd >= 0) ::close(fd);
+        fd = f;
+    }
+};
+
+bool split_path(const std::string& path, std::vector<std::string>& out) {
+    out.clear();
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const std::size_t slash = path.find('/', start);
+        std::string part =
+            path.substr(start, slash == std::string::npos
+                                   ? std::string::npos
+                                   : slash - start);
+        if (!part.empty()) {
+            out.push_back(std::move(part));
+        }
+        if (slash == std::string::npos) {
+            break;
+        }
+        start = slash + 1;
+    }
+    return !out.empty();
 }
 
-void set_times(native_context& ctx, const char* what, const std::string& path,
-               std::int64_t mtime) {
+// open `name` under `dir` as a real directory. O_NOFOLLOW turns a symlink
+// planted at any component into an error instead of a path out of the tree.
+int open_dir_component(int dir, const std::string& name) {
+    return ::openat(dir, name.c_str(),
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+}
+
+// walk `path` from `root`, creating missing directories when asked. every
+// component is opened with O_NOFOLLOW, so a pre-existing symlink cannot
+// redirect the walk. the returned fd refers to the directory named by path.
+bool open_path_dir(int root, const std::string& path, bool create, int& out,
+                   std::error_code& ec) {
+    std::vector<std::string> parts;
+    if (!split_path(path, parts)) {
+        ec = std::error_code(EINVAL, std::generic_category());
+        return false;
+    }
+    fd_holder current(::openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (current.get() < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    for (const std::string& part : parts) {
+        int next = open_dir_component(current.get(), part);
+        if (next < 0 && create && errno == ENOENT) {
+            if (::mkdirat(current.get(), part.c_str(), 0755) != 0 &&
+                errno != EEXIST) {
+                ec = std::error_code(errno, std::generic_category());
+                return false;
+            }
+            next = open_dir_component(current.get(), part);
+        }
+        if (next < 0) {
+            ec = std::error_code(errno, std::generic_category());
+            return false;
+        }
+        current.reset(next);
+    }
+    out = current.release();
+    return true;
+}
+
+// open the directory that holds the final component of `path`, creating the
+// chain if needed. the final component is intentionally left untouched.
+bool open_parent_dir(int root, const std::string& path, int& out,
+                     std::string& leaf, std::error_code& ec) {
+    std::vector<std::string> parts;
+    if (!split_path(path, parts) || parts.size() < 1) {
+        ec = std::error_code(EINVAL, std::generic_category());
+        return false;
+    }
+    leaf = parts.back();
+    if (parts.size() == 1) {
+        out = ::openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (out < 0) {
+            ec = std::error_code(errno, std::generic_category());
+            return false;
+        }
+        return true;
+    }
+    std::string parent;
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        if (!parent.empty()) {
+            parent += '/';
+        }
+        parent += parts[i];
+    }
+    return open_path_dir(root, parent, true, out, ec);
+}
+
+void apply_fd_times(native_context& ctx, const char* what, int fd,
+                    std::int64_t mtime) {
     const timespec times[2] = {
         {static_cast<time_t>(mtime), 0},
         {static_cast<time_t>(mtime), 0},
     };
-    if (::utimensat(AT_FDCWD, path.c_str(), times, 0) != 0) {
+    if (::futimens(fd, times) != 0) {
         fail_code(ctx, what, std::error_code(errno, std::generic_category()));
     }
 }
 
-void set_mode(native_context& ctx, const char* what, const std::string& path,
-              std::uint32_t mode) {
-    if (::chmod(path.c_str(), static_cast<mode_t>(mode & 0777)) != 0) {
+void apply_fd_mode(native_context& ctx, const char* what, int fd,
+                   std::uint32_t mode) {
+    if (::fchmod(fd, static_cast<mode_t>(mode & 0777)) != 0) {
         fail_code(ctx, what, std::error_code(errno, std::generic_category()));
     }
 }
@@ -399,50 +501,88 @@ value n_extract(native_context& ctx, const value* args, std::size_t) {
     if (!fsx::make_dirs(destination, ec)) {
         fail_code(ctx, "tar_extract", ec);
     }
+    fd_holder root(::open(destination.c_str(),
+                          O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (root.get() < 0) {
+        fail_code(ctx, "tar_extract",
+                  std::error_code(errno, std::generic_category()));
+    }
 
     std::vector<std::string> extracted;
     std::vector<const extract_target*> dirs;
     for (const extract_target& target : plan) {
-        const std::string full = destination + "/" + target.path;
         if (target.entry->type == '5') {
-            if (!fsx::make_dirs(full, ec)) {
+            int dir_fd = -1;
+            if (!open_path_dir(root.get(), target.path, true, dir_fd, ec)) {
                 fail_code(ctx, "tar_extract", ec);
             }
+            ::close(dir_fd);
             dirs.push_back(&target);
             extracted.push_back(target.path);
             continue;
         }
 
-        const std::string parent = parent_of(full);
-        if (!parent.empty() && !fsx::make_dirs(parent, ec)) {
+        int parent_fd = -1;
+        std::string leaf;
+        if (!open_parent_dir(root.get(), target.path, parent_fd, leaf, ec)) {
             fail_code(ctx, "tar_extract", ec);
         }
-        struct stat link_check {};
-        if (::lstat(full.c_str(), &link_check) == 0 &&
-            S_ISLNK(link_check.st_mode)) {
-            fail(ctx, "tar_extract",
-                 "refusing to write through a link: " + target.path);
+        fd_holder parent(parent_fd);
+        const std::uint64_t offset = target.entry->data_offset;
+        const std::uint64_t size = target.entry->size;
+        if (offset > source.size() || size > source.size() - offset) {
+            fail(ctx, "tar_extract", "entry data is out of range");
         }
-        if (!fsx::write_file(
-                full,
-                source.substr(target.entry->data_offset,
-                              static_cast<std::size_t>(target.entry->size)),
-                false, ec)) {
-            fail_code(ctx, "tar_extract", ec);
+        // O_NOFOLLOW refuses to follow a symlink in the final position, so the
+        // write lands in a fresh regular file inside the destination.
+        fd_holder file(::openat(parent.get(), leaf.c_str(),
+                                O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC |
+                                    O_NOFOLLOW,
+                                0644));
+        if (file.get() < 0) {
+            if (errno == ELOOP) {
+                fail(ctx, "tar_extract",
+                     "refusing to write through a link: " + target.path);
+            }
+            fail_code(ctx, "tar_extract",
+                      std::error_code(errno, std::generic_category()));
         }
-        set_mode(ctx, "tar_extract", full,
-                 target.entry->mode == 0 ? 0644 : target.entry->mode);
-        set_times(ctx, "tar_extract", full, target.entry->mtime);
+        const char* data = source.data() + offset;
+        std::size_t left = static_cast<std::size_t>(size);
+        while (left > 0) {
+            const ssize_t wrote = ::write(file.get(), data, left);
+            if (wrote < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                fail_code(ctx, "tar_extract",
+                          std::error_code(errno, std::generic_category()));
+            }
+            if (wrote == 0) {
+                fail(ctx, "tar_extract", "short write: " + target.path);
+            }
+            data += wrote;
+            left -= static_cast<std::size_t>(wrote);
+        }
+        apply_fd_mode(ctx, "tar_extract", file.get(),
+                      target.entry->mode == 0 ? 0644 : target.entry->mode);
+        apply_fd_times(ctx, "tar_extract", file.get(), target.entry->mtime);
         extracted.push_back(target.path);
     }
 
     // directory permissions are applied last, deepest first, so a directory
     // with restrictive permissions cannot stop its own children from landing.
+    // each path is reopened component by component with O_NOFOLLOW, so the
+    // final chmod can never be redirected by a planted symlink.
     for (auto it = dirs.rbegin(); it != dirs.rend(); ++it) {
-        const std::string full = destination + "/" + (*it)->path;
-        set_mode(ctx, "tar_extract", full,
-                 (*it)->entry->mode == 0 ? 0755 : (*it)->entry->mode);
-        set_times(ctx, "tar_extract", full, (*it)->entry->mtime);
+        int dir_fd = -1;
+        if (!open_path_dir(root.get(), (*it)->path, false, dir_fd, ec)) {
+            fail_code(ctx, "tar_extract", ec);
+        }
+        fd_holder dir(dir_fd);
+        apply_fd_mode(ctx, "tar_extract", dir.get(),
+                      (*it)->entry->mode == 0 ? 0755 : (*it)->entry->mode);
+        apply_fd_times(ctx, "tar_extract", dir.get(), (*it)->entry->mtime);
     }
     return list_of_text(ctx, extracted);
 }
