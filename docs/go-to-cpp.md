@@ -169,13 +169,16 @@ the first versions are deliberately concrete.
   `error` and multiple assignment exist together
 - `os.Args` is not part of m1 because it needs slices
 
-### m2: slices and arrays
+### m2: slices and arrays (implemented)
 
 - `[]T`, `[N]T`, composite literals, indexing, slicing, `len`, `cap`
-- `append`, `copy`, `make`
-- `for ... range` over slices and arrays
-- `[]byte` and `string` conversions
+- `append`, `copy`, `make`, including `append(s, other...)`
+- `for ... range` over slices, arrays, and strings
+- `[]byte` and `[]rune` conversions in both directions
 - bounds checks with go style panic messages
+- slice headers share storage, so sub-slices and `append` follow go aliasing;
+  slicing an array copies because the emitted array is a stack value, which is
+  the one honest deviation in this milestone
 
 ### m3: structs, methods, interfaces
 
@@ -272,6 +275,14 @@ run the harness from the repository root after building virex:
 ./build/virex tests/gocpp/run.vx
 ```
 
+`tests/gocpp/check.vx` covers the reject path with the same shape. it writes
+small invalid programs, runs the compiler, and checks the exit status and one
+expected message per case:
+
+```sh
+./build/virex tests/gocpp/check.vx
+```
+
 ## known gaps in virex
 
 these came up while building goc and are useful feedback for the language:
@@ -290,11 +301,21 @@ these came up while building goc and are useful feedback for the language:
   become functions when another module needs them.
 - there is no `match` expression, so small tag dispatches use `if` chains.
 
-## acceptance criteria for m1
+## acceptance criteria by milestone
 
 - `./build/virex_tests` and `ctest` stay green.
 - the compiler builds itself into a binary that runs on the virex vm.
-- at least fifteen differential cases pass against go 1.24.- emitted c++ builds with `g++ -std=c++17 -O2 -Wall -Wextra` without warnings.
+- at least fifteen differential cases pass against go 1.24 for each milestone.
+- emitted c++ builds with `g++ -std=c++17 -O2 -Wall -Wextra -Werror -fwrapv`
+  without warnings.
 - diagnostics cover undefined names, wrong arity, wrong argument types, missing
   returns, and syntax errors.
 - `--no-jit`, `--opt`, and default execution produce identical compiler output.
+
+m2 adds these checks on top of m1:
+
+- slice capacity after append follows go's size classes, not just a doubling
+- `nil` slices print as `[]`, compare equal to `nil`, and can be appended to
+- range variables are scoped to the loop and can use `=` or `:=`
+- arrays keep value semantics when passed to a function
+- string ranges decode utf-8 and yield byte offsets with rune values

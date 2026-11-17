@@ -1757,9 +1757,11 @@ byte for byte tests.
 
 m1 covers one `package main` file, scalar types, functions with zero or one
 result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
-of `fmt`, `strconv`, `math`, and `os`. slices, structs, maps, interfaces,
-defer, packages, concurrency, and generics follow in later milestones. the
-design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+of `fmt`, `strconv`, `math`, and `os`. m2 adds slices, arrays, composite
+literals, `append`/`copy`/`make`, slicing, and `for range`. structs, maps,
+interfaces, defer, packages, concurrency, and generics follow in later
+milestones. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
