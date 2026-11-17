@@ -190,6 +190,12 @@ fn chk_lookup_type(c, name, line, col) {
         chk_error(c, line, col, name + " is not a type");
         return gt_basic("int");
     }
+    # a resolved definition is cached on the symbol. the wrapper keeps the
+    # declared name while its underlying type carries the operations.
+    if ((sym.typ.kind == "named" || sym.typ.kind == "defined")
+        && sym.typ.elem != null) {
+        return sym.typ;
+    }
     if (sym.typ.kind != "named" || sym.typ.name != name) {
         return sym.typ;
     }
@@ -210,21 +216,127 @@ fn chk_lookup_type(c, name, line, col) {
     let decl = get(c.type_decls, name);
     let resolved = chk_type(c, decl.typ);
     del(c.resolving, name);
+    var out = resolved;
     if (resolved.kind == "struct") {
-        resolved.name = name;
+        if (resolved.name == "" || resolved.name == name) {
+            # an inline struct literal takes this name.
+            resolved.name = name;
+            out = resolved;
+        } else {
+            # type a b where b is another struct: a is a distinct named type
+            # over b, so keep b intact instead of renaming the shared record.
+            out = gt_named_under(name, resolved);
+        }
+    } else if (resolved.kind != "named" && resolved.kind != "defined") {
+        out = gt_named_under(name, resolved);
+    } else {
+        out = gt_named_under(name, gt_under(resolved));
     }
-    set(c.type_values, name, resolved);
-    sym.typ = resolved;
-    return resolved;
+    if (out.kind == "named" && gt_has_unresolved(out.elem, name)) {
+        # a recursive non-struct type needs a nominal c++ wrapper. closing the
+        # self references first lets indexing and printing unwrap it normally.
+        let closed = gt_defined(name, out.elem);
+        gt_close_defined(out.elem, name, closed);
+        out = closed;
+    }
+    set(c.type_values, name, out);
+    sym.typ = out;
+    return out;
 }
 
 # resolve every declaration once so field and receiver errors are reported even
 # for types that no function happens to mention.
+fn chk_collect_type_refs(node, out) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "named") {
+        set(out, node.name, 1);
+        return null;
+    }
+    if (node.kind == "slice" || node.kind == "array"
+        || node.kind == "pointer") {
+        chk_collect_type_refs(node.elem, out);
+        return null;
+    }
+    if (node.kind == "map") {
+        chk_collect_type_refs(node.key, out);
+        chk_collect_type_refs(node.elem, out);
+        return null;
+    }
+    if (node.kind == "func") {
+        var i = 0;
+        while (i < len(node.params)) {
+            chk_collect_type_refs(node.params[i].typ, out);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(node.results)) {
+            chk_collect_type_refs(node.results[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    if (node.kind == "struct") {
+        var i = 0;
+        while (i < len(node.fields)) {
+            chk_collect_type_refs(node.fields[i].typ, out);
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+fn chk_type_reaches(c, cur, target, seen) {
+    if (has(seen, cur)) {
+        return false;
+    }
+    set(seen, cur, 1);
+    if (!has(c.type_decls, cur)) {
+        return false;
+    }
+    let refs = map();
+    chk_collect_type_refs(get(c.type_decls, cur).typ, refs);
+    let names = keys(refs);
+    var i = 0;
+    while (i < len(names)) {
+        let r = names[i];
+        if (r == target) {
+            return true;
+        }
+        if (has(c.type_decls, r) && chk_type_reaches(c, r, target, seen)) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn chk_resolve_types(c) {
     let names = keys(c.type_decls);
     var i = 0;
     while (i < len(names)) {
         chk_lookup_type(c, names[i], 0, 0);
+        i += 1;
+    }
+    # a cycle can close on one member of a group of definitions, leaving the
+    # others as plain aliases even though they are part of the same recursion.
+    # promote every member of such a cycle so checker and emitter agree on
+    # which names are nominal c++ wrappers.
+    i = 0;
+    while (i < len(names)) {
+        let name = names[i];
+        let decl = get(c.type_decls, name);
+        if (decl.typ.kind != "struct"
+            && chk_type_reaches(c, name, name, map())) {
+            let sym = chk_lookup(c, name);
+            if (sym != null && sym.kind == "type"
+                && sym.typ.kind == "named" && sym.typ.elem != null) {
+                sym.typ.kind = "defined";
+                set(c.type_values, name, sym.typ);
+            }
+        }
         i += 1;
     }
     return null;
@@ -381,6 +493,12 @@ fn chk_struct_name_of(t) {
     if (cur != null && cur.kind == "struct" && cur.name != "") {
         return cur.name;
     }
+    # a defined non-struct type keeps its name for method lookup even though
+    # its operations use the underlying type.
+    if (cur != null && (cur.kind == "named" || cur.kind == "defined")
+        && cur.name != "") {
+        return cur.name;
+    }
     return "";
 }
 
@@ -405,9 +523,11 @@ fn chk_register_methods(c) {
             } else {
                 let recv_type = chk_lookup_type(c, recv_name,
                     decl.recv.line, decl.recv.col);
-                if (recv_type.kind != "struct") {
+                if (recv_type.kind != "struct"
+                    && recv_type.kind != "named"
+                    && recv_type.kind != "defined") {
                     chk_error(c, decl.recv.line, decl.recv.col,
-                        "method receiver must be a struct type");
+                        "method receiver must be a defined type");
                 } else {
                     let key = chk_method_key(recv_name, decl.name);
                     if (has(c.methods, key)) {
@@ -712,14 +832,15 @@ fn chk_unary(c, node) {
         return pt;
     }
     if (op == "*") {
-        if (t.kind != "pointer") {
+        let u = gt_under(t);
+        if (u.kind != "pointer") {
             chk_error(c, node.line, node.col,
                 "operand of * must be a pointer");
             node.typ = gt_untyped("int");
             return node.typ;
         }
-        node.typ = t.elem;
-        return t.elem;
+        node.typ = u.elem;
+        return u.elem;
     }
     if (op == "+" || op == "-") {
         if (!(gt_is_numeric(t) || t.kind == "untyped")) {
@@ -775,6 +896,7 @@ fn chk_field_type(c, t, name, line, col) {
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
     }
+    cur = gt_under(cur);
     if (cur == null || cur.kind != "struct") {
         chk_error(c, line, col, "cannot select field " + name + " on "
             + gt_display(t));
@@ -1148,9 +1270,10 @@ fn chk_type_conversion(c, name, args, line, col) {
         if (chk_is_intish(t)) {
             return target;
         }
-        if (t.kind == "slice" && (t.elem.name == "byte"
-            || t.elem.name == "uint8" || t.elem.name == "rune"
-            || t.elem.name == "int32")) {
+        let u = gt_under(t);
+        if (u.kind == "slice" && (u.elem.name == "byte"
+            || u.elem.name == "uint8" || u.elem.name == "rune"
+            || u.elem.name == "int32")) {
             return target;
         }
         chk_error(c, args[0].line, args[0].col,
@@ -1164,6 +1287,11 @@ fn chk_type_conversion(c, name, args, line, col) {
         }
         return target;
     }
+    # go converts between types with identical underlying types, which is the
+    # usual way to move between a defined type and its base type.
+    if (gt_same(gt_under(target), gt_under(t))) {
+        return target;
+    }
     chk_error(c, line, col, "conversion to " + name + " is not supported yet");
     return target;
 }
@@ -1175,22 +1303,32 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_basic("int");
         }
         let t = chk_expr(c, args[0]);
-        if (!chk_is_stringish(t) && t.kind != "slice" && t.kind != "array"
-            && t.kind != "map") {
+        let u = gt_under(t);
+        if (!chk_is_stringish(t) && u.kind != "slice" && u.kind != "array"
+            && u.kind != "map") {
             chk_error(c, args[0].line, args[0].col,
                 "len does not accept " + gt_display(t));
         }
         return gt_basic("int");
     }
     if (name == "make") {
+        # make takes a type: either a type literal, or the name of a declared
+        # type such as type Set map[string]bool.
         if (len(args) < 1 || args[0].kind != "slice"
-            && args[0].kind != "array" && args[0].kind != "map") {
+            && args[0].kind != "array" && args[0].kind != "map"
+            && args[0].kind != "ident") {
             chk_error(c, line, col, "make needs a slice or map type");
             chk_any_args(c, args);
             return gt_untyped("int");
         }
-        let t = chk_type(c, args[0]);
-        if (t.kind == "map") {
+        var t = null;
+        if (args[0].kind == "ident") {
+            t = chk_lookup_type(c, args[0].name, args[0].line, args[0].col);
+        } else {
+            t = chk_type(c, args[0]);
+        }
+        let u = gt_under(t);
+        if (u.kind == "map") {
             if (len(args) != 1) {
                 chk_error(c, line, col, "make of map takes only a type");
             }
@@ -1201,7 +1339,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             }
             return t;
         }
-        if (t.kind != "slice") {
+        if (u.kind != "slice") {
             chk_error(c, line, col, "make of " + gt_display(t)
                 + " is not supported yet");
             chk_any_args(c, args);
@@ -1227,7 +1365,8 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_untyped("int");
         }
         let t = chk_expr(c, args[0]);
-        if (t.kind != "slice") {
+        let u = gt_under(t);
+        if (u.kind != "slice") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to append must be a slice");
             chk_any_args(c, args);
@@ -1251,10 +1390,10 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         var i = 1;
         while (i < len(args)) {
-            let u = chk_expr(c, args[i]);
-            if (!gt_assignable(t.elem, u)) {
+            let item = chk_expr(c, args[i]);
+            if (!gt_assignable(u.elem, item)) {
                 chk_error(c, args[i].line, args[i].col,
-                    "cannot append " + gt_display(u) + " to "
+                    "cannot append " + gt_display(item) + " to "
                     + gt_display(t));
             }
             i += 1;
@@ -1269,17 +1408,19 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         let dst = chk_expr(c, args[0]);
         let src = chk_expr(c, args[1]);
-        if (dst.kind != "slice") {
+        let d = gt_under(dst);
+        let s = gt_under(src);
+        if (d.kind != "slice") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to copy must be a slice");
-        } else if (src.kind == "slice") {
-            if (!gt_assignable(dst.elem, src.elem)) {
+        } else if (s.kind == "slice") {
+            if (!gt_assignable(d.elem, s.elem)) {
                 chk_error(c, args[1].line, args[1].col,
                     "cannot copy " + gt_display(src) + " into "
                     + gt_display(dst));
             }
         } else if (chk_is_stringish(src)
-            && (dst.elem.name == "byte" || dst.elem.name == "uint8")) {
+            && (d.elem.name == "byte" || d.elem.name == "uint8")) {
             # copying string bytes into a byte slice is the common case.
         } else {
             chk_error(c, args[1].line, args[1].col,
@@ -1294,7 +1435,8 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_basic("int");
         }
         let t = chk_expr(c, args[0]);
-        if (t.kind != "slice" && t.kind != "array") {
+        let u = gt_under(t);
+        if (u.kind != "slice" && u.kind != "array") {
             chk_error(c, args[0].line, args[0].col,
                 "cap does not accept " + gt_display(t));
         }
@@ -1308,12 +1450,13 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         let m = chk_expr(c, args[0]);
         let k = chk_expr(c, args[1]);
-        if (m.kind != "map") {
+        let mu = gt_under(m);
+        if (mu.kind != "map") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to delete must be a map");
-        } else if (!gt_assignable(m.key, k)) {
+        } else if (!gt_assignable(mu.key, k)) {
             chk_error(c, args[1].line, args[1].col, "map key is "
-                + gt_display(k) + ", want " + gt_display(m.key));
+                + gt_display(k) + ", want " + gt_display(mu.key));
         }
         return gt_void();
     }
@@ -1468,15 +1611,21 @@ fn chk_slice_expr(c, node) {
         }
         return gt_basic("string");
     }
-    if (base.kind == "slice" || base.kind == "array") {
-        if (node.max != null && base.kind == "array") {
+    let u = gt_under(base);
+    if (u.kind == "slice" || u.kind == "array") {
+        if (node.max != null && u.kind == "array") {
             let m = chk_const_int(node.max);
-            if (m[0] == 1 && m[1] > base.length) {
+            if (m[0] == 1 && m[1] > u.length) {
                 chk_error(c, node.max.line, node.max.col,
                     "slice capacity exceeds array length");
             }
         }
-        return gt_slice(base.elem);
+        # slicing a defined slice type yields that same type in go.
+        if (u.kind == "slice"
+            && (base.kind == "named" || base.kind == "defined")) {
+            return base;
+        }
+        return gt_slice(u.elem);
     }
     chk_error(c, node.line, node.col, "cannot slice " + gt_display(base));
     return gt_untyped("int");
@@ -1489,13 +1638,17 @@ fn chk_collection_conversion(c, typenode, args, line, col) {
         return target;
     }
     let t = chk_expr(c, args[0]);
-    if (target.kind == "slice" && chk_is_stringish(t)) {
-        let e = target.elem;
+    let u = gt_under(target);
+    if (u.kind == "slice" && chk_is_stringish(t)) {
+        let e = u.elem;
         let ok = e.name == "byte" || e.name == "uint8" || e.name == "rune"
             || e.name == "int32";
         if (ok) {
             return target;
         }
+    }
+    if (gt_same(u, gt_under(t))) {
+        return target;
     }
     chk_error(c, line, col,
         "conversion to " + gt_display(target) + " is not supported yet");
@@ -1671,12 +1824,13 @@ fn chk_expr(c, node) {
     if (node.kind == "index") {
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
-        if (base.kind == "map") {
-            if (!gt_assignable(base.key, idx)) {
+        let bu = gt_under(base);
+        if (bu.kind == "map") {
+            if (!gt_assignable(bu.key, idx)) {
                 chk_error(c, node.index.line, node.index.col, "map key is "
-                    + gt_display(idx) + ", want " + gt_display(base.key));
+                    + gt_display(idx) + ", want " + gt_display(bu.key));
             }
-            node.typ = base.elem;
+            node.typ = bu.elem;
             return node.typ;
         }
         if (!chk_is_intish(idx)) {
@@ -1687,8 +1841,8 @@ fn chk_expr(c, node) {
             node.typ = gt_basic("byte");
             return node.typ;
         }
-        if (base.kind == "array" || base.kind == "slice") {
-            node.typ = base.elem;
+        if (bu.kind == "array" || bu.kind == "slice") {
+            node.typ = bu.elem;
             return node.typ;
         }
         chk_error(c, node.line, node.col,
@@ -1698,23 +1852,24 @@ fn chk_expr(c, node) {
     }
     if (node.kind == "composite") {
         let t = chk_type(c, node.typenode);
-        if (t.kind == "pointer" && t.elem.kind == "struct") {
+        let u = gt_under(t);
+        if (u.kind == "pointer" && gt_under(u.elem).kind == "struct") {
             # inside []*T or map[K]*T an element may elide &T{...}.
             node.typ = t;
-            chk_struct_literal(c, node, t.elem);
+            chk_struct_literal(c, node, gt_under(u.elem));
             return t;
         }
-        if (t.kind == "struct") {
+        if (u.kind == "struct") {
             node.typ = t;
-            chk_struct_literal(c, node, t);
+            chk_struct_literal(c, node, u);
             return t;
         }
-        if (t.kind == "map") {
+        if (u.kind == "map") {
             node.typ = t;
-            chk_map_literal(c, node, t);
+            chk_map_literal(c, node, u);
             return t;
         }
-        if (t.kind != "slice" && t.kind != "array") {
+        if (u.kind != "slice" && u.kind != "array") {
             chk_error(c, node.line, node.col,
                 "composite literal needs a slice, array, or struct type");
             node.typ = gt_untyped("int");
@@ -1729,15 +1884,15 @@ fn chk_expr(c, node) {
                 chk_expr(c, elem.value);
             } else {
                 let et = chk_expr(c, elem);
-                if (!gt_assignable(t.elem, et)) {
+                if (!gt_assignable(u.elem, et)) {
                     chk_error(c, elem.line, elem.col,
                         "cannot use " + gt_display(et) + " as "
-                        + gt_display(t.elem));
+                        + gt_display(u.elem));
                 }
             }
             i += 1;
         }
-        if (t.kind == "array" && len(node.elems) > t.length) {
+        if (u.kind == "array" && len(node.elems) > u.length) {
             chk_error(c, node.line, node.col,
                 "too many elements in array literal");
         }
@@ -1791,12 +1946,13 @@ fn chk_lvalue(c, node) {
     if (node.kind == "index") {
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
-        if (base.kind == "map") {
-            if (!gt_assignable(base.key, idx)) {
+        let bu = gt_under(base);
+        if (bu.kind == "map") {
+            if (!gt_assignable(bu.key, idx)) {
                 chk_error(c, node.index.line, node.index.col, "map key is "
-                    + gt_display(idx) + ", want " + gt_display(base.key));
+                    + gt_display(idx) + ", want " + gt_display(bu.key));
             }
-            node.typ = base.elem;
+            node.typ = bu.elem;
             return node.typ;
         }
         if (!chk_is_intish(idx)) {
@@ -1809,8 +1965,8 @@ fn chk_lvalue(c, node) {
             node.typ = gt_basic("byte");
             return node.typ;
         }
-        if (base.kind == "array" || base.kind == "slice") {
-            node.typ = base.elem;
+        if (bu.kind == "array" || bu.kind == "slice") {
+            node.typ = bu.elem;
             return node.typ;
         }
         chk_error(c, node.line, node.col,
@@ -1964,7 +2120,16 @@ fn chk_incdec(c, node) {
 
 fn chk_decl_local(c, decl) {
     if (decl.kind == "type") {
-        let t = chk_type(c, decl.typ);
+        var t = chk_type(c, decl.typ);
+        if (t.kind == "struct") {
+            if (t.name == "") {
+                t.name = decl.name;
+            }
+        } else if (t.kind != "named") {
+            t = gt_named_under(decl.name, t);
+        } else {
+            t = gt_named_under(decl.name, gt_under(t));
+        }
         chk_define(c, chk_sym("type", decl.name, t, decl),
             decl.line, decl.col);
         return null;
@@ -2105,10 +2270,14 @@ fn chk_range_var(c, node, typ, define, line, col) {
 
 fn chk_range_for(c, stmt) {
     let t = chk_expr(c, stmt.expr);
+    let u = gt_under(t);
     var key_type = gt_basic("int");
     var value_type = null;
-    if (t.kind == "slice" || t.kind == "array") {
-        value_type = t.elem;
+    if (u.kind == "slice" || u.kind == "array") {
+        value_type = u.elem;
+    } else if (u.kind == "map") {
+        key_type = u.key;
+        value_type = u.elem;
     } else if (chk_is_stringish(t)) {
         value_type = gt_basic("rune");
     } else {

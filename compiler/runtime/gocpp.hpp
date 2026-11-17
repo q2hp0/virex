@@ -135,6 +135,39 @@ struct is_struct_value : std::integral_constant<bool,
         && !is_slice_value<typename std::decay<T>::type>::value
         && !is_std_array_value<typename std::decay<T>::type>::value> {};
 
+// go types control how fmt prints them by defining String() string, or
+// Error() string for errors. the emitter declares one virex_go_string overload
+// in the package namespace for each such nominal type, and the writers below
+// pick it up through argument dependent lookup. that keeps the method working
+// even when the value sits inside a slice or map.
+template <typename T, typename = void>
+struct has_go_string : std::false_type {};
+
+template <typename T>
+struct has_go_string<
+    T, std::void_t<decltype(virex_go_string(std::declval<const T&>()))>>
+    : std::true_type {};
+
+// pointer receivers need their own probe: fmt takes the address only when the
+// operand already is a pointer, and the method then takes a non-const pointer.
+template <typename T, typename = void>
+struct has_go_string_ptr : std::false_type {};
+
+template <typename T>
+struct has_go_string_ptr<
+    T, std::void_t<decltype(virex_go_string(std::declval<T*>()))>>
+    : std::true_type {};
+
+// fmt applies a String method only to the verbs v, s, q, x and X, and prints
+// the underlying value for numeric verbs. a named basic type has no distinct
+// c++ representation, so the emitter wraps it in this holder and keeps both
+// choices available to the format engine.
+template <typename T>
+struct stringer_value {
+    T raw;
+    std::string text;
+};
+
 template <typename T>
 inline std::int64_t len(const Slice<T>& s) {
     return static_cast<std::int64_t>(s.len);
@@ -882,7 +915,18 @@ inline void write_value(std::ostream& out, float v) {
 template <typename T>
 inline typename std::enable_if<is_struct_value<T>::value, void>::type
 write_value(std::ostream& out, const T& v) {
-    out << v;
+    if constexpr (has_go_string<T>::value) {
+        out << virex_go_string(v);
+    } else {
+        out << v;
+    }
+}
+
+// a wrapped named basic value prints its String() text, matching the verb v
+// path that fmt uses for Print and Println.
+template <typename T>
+inline void write_value(std::ostream& out, const stringer_value<T>& v) {
+    out << v.text;
 }
 
 template <typename T>
@@ -913,6 +957,29 @@ inline void write_value(std::ostream& out, const std::array<T, N>& v) {
     out << ']';
 }
 
+// fmt prints a nil pointer as <nil>. a pointer to a struct, slice, or array
+// prints with a leading & before the pointee, other pointers print their
+// address. a String or Error method on the pointee wins over both rules.
+template <typename T>
+inline void write_value(std::ostream& out, T* v) {
+    if (v == nullptr) {
+        out << "<nil>";
+        return;
+    }
+    if constexpr (has_go_string_ptr<T>::value) {
+        out << virex_go_string(v);
+    } else if constexpr (has_go_string<T>::value) {
+        out << virex_go_string(*v);
+    } else if constexpr (is_struct_value<T>::value
+                         || is_slice_value<T>::value
+                         || is_std_array_value<T>::value) {
+        out << '&';
+        write_value(out, *v);
+    } else {
+        out << static_cast<const void*>(v);
+    }
+}
+
 inline bool is_string_operand(const std::string&) {
     return true;
 }
@@ -929,6 +996,13 @@ inline bool is_string_operand(const char (&)[N]) {
 template <typename T>
 inline bool is_string_operand(const T&) {
     return false;
+}
+
+// Print inserts a space between two operands only when neither is a go string.
+// a Stringer over a named string still has string kind, so report that.
+template <typename T>
+inline bool is_string_operand(const stringer_value<T>&) {
+    return std::is_same<typename std::decay<T>::type, std::string>::value;
 }
 
 // fmt.Print adds a space between two operands only when neither is a string.
@@ -1313,14 +1387,62 @@ inline std::string format_value(const format_spec& spec, float v) {
 template <typename T>
 inline typename std::enable_if<is_struct_value<T>::value, std::string>::type
 format_value(const format_spec& spec, const T& v) {
+    if constexpr (has_go_string<T>::value) {
+        if (!spec.alt && (spec.verb == 'v' || spec.verb == 's'
+                          || spec.verb == 'q' || spec.verb == 'x'
+                          || spec.verb == 'X')) {
+            return format_string(spec, virex_go_string(v));
+        }
+    }
+    std::ostringstream out;
+    out << v;
     if (spec.verb == 'v') {
-        std::ostringstream out;
-        write_value(out, v);
         return pad_field(out.str(), spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(struct=" + out.str() + ")";
+}
+
+// a wrapped named basic value defers to its String() text for the string
+// verbs and to the raw value for numeric verbs, which is exactly what fmt
+// does when it checks for a Stringer before formatting.
+template <typename T>
+inline std::string format_value(const format_spec& spec,
+                                const stringer_value<T>& v) {
+    if (!spec.alt && (spec.verb == 'v' || spec.verb == 's'
+                      || spec.verb == 'q' || spec.verb == 'x'
+                      || spec.verb == 'X')) {
+        return format_string(spec, v.text);
+    }
+    return format_value(spec, v.raw);
+}
+
+// %p always prints the address, even when the pointee has a String method.
+// the string verbs use that method, and %v falls back to the value writer.
+template <typename T>
+inline std::string format_value(const format_spec& spec, T* v) {
+    if (v == nullptr) {
+        return pad_field("<nil>", spec.left, false, spec.width);
+    }
+    if (spec.verb == 'p') {
+        std::ostringstream out;
+        out << static_cast<const void*>(v);
+        return pad_field(out.str(), spec.left, false, spec.width);
+    }
+    if (!spec.alt && (spec.verb == 'v' || spec.verb == 's'
+                      || spec.verb == 'q' || spec.verb == 'x'
+                      || spec.verb == 'X')) {
+        if constexpr (has_go_string_ptr<T>::value) {
+            return format_string(spec, virex_go_string(v));
+        } else if constexpr (has_go_string<T>::value) {
+            return format_string(spec, virex_go_string(*v));
+        }
     }
     std::ostringstream out;
     write_value(out, v);
-    return std::string("%!") + spec.verb + "(struct=" + out.str() + ")";
+    if (spec.verb == 'v') {
+        return pad_field(out.str(), spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(*" + out.str() + ")";
 }
 
 template <typename T>

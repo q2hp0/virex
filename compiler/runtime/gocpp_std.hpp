@@ -29,16 +29,32 @@ struct type_identity { using type = T; };
 
 // go maps wrap std::unordered_map. reads and writes stay separate so a lookup
 // of a missing key returns the zero value without growing the map, matching go.
+// the storage is shared because a go map is a reference type: copying a map
+// variable, or passing it to a value receiver, must observe the same entries.
 template <typename K, typename V>
 struct Map {
-    std::unordered_map<K, V> data;
+    std::shared_ptr<std::unordered_map<K, V>> data;
 
     Map() = default;
 
     Map(std::initializer_list<std::pair<K, V>> xs) {
+        data = std::make_shared<std::unordered_map<K, V>>();
         for (const auto& item : xs) {
-            data.insert(item);
+            data->insert(item);
         }
+    }
+
+    // a zero map is a nil map. writes through a copy of the map header reach
+    // the same storage, which is what go code relies on.
+    std::unordered_map<K, V>& ensure() {
+        if (!data) {
+            data = std::make_shared<std::unordered_map<K, V>>();
+        }
+        return *data;
+    }
+
+    std::int64_t size() const {
+        return data ? static_cast<std::int64_t>(data->size()) : 0;
     }
 };
 
@@ -47,9 +63,18 @@ inline Map<K, V> map_lit(std::initializer_list<std::pair<K, V>> xs) {
     return Map<K, V>(xs);
 }
 
+// make(map[K]V) yields a usable, non-nil map in go. a plain Map{} is the nil
+// zero value, so allocation has to be explicit here.
+template <typename K, typename V>
+inline Map<K, V> make_map() {
+    Map<K, V> m;
+    m.ensure();
+    return m;
+}
+
 template <typename K, typename V>
 inline std::int64_t map_len(const Map<K, V>& m) {
-    return static_cast<std::int64_t>(m.data.size());
+    return m.size();
 }
 
 template <typename K, typename V>
@@ -60,14 +85,20 @@ inline std::int64_t len(const Map<K, V>& m) {
 template <typename K, typename V>
 inline bool map_has(const Map<K, V>& m,
                     const typename type_identity<K>::type& key) {
-    return m.data.find(key) != m.data.end();
+    if (!m.data) {
+        return false;
+    }
+    return m.data->find(key) != m.data->end();
 }
 
 template <typename K, typename V>
 inline V map_get(const Map<K, V>& m,
                  const typename type_identity<K>::type& key) {
-    const auto it = m.data.find(key);
-    if (it == m.data.end()) {
+    if (!m.data) {
+        return V{};
+    }
+    const auto it = m.data->find(key);
+    if (it == m.data->end()) {
         return V{};
     }
     return it->second;
@@ -77,27 +108,53 @@ template <typename K, typename V>
 inline void map_set(Map<K, V>& m,
                     const typename type_identity<K>::type& key,
                     const typename type_identity<V>::type& value) {
-    m.data[key] = value;
+    // writing through a nil map is a panic in go, not an implicit allocation.
+    if (!m.data) {
+        panic("assignment to entry in nil map");
+    }
+    (*m.data)[key] = value;
 }
 
 template <typename K, typename V>
 inline void map_delete(Map<K, V>& m,
                        const typename type_identity<K>::type& key) {
-    m.data.erase(key);
+    if (m.data) {
+        m.data->erase(key);
+    }
+}
+
+// go leaves map iteration order unspecified. the emitter walks this sorted
+// snapshot so generated programs stay deterministic across runs.
+template <typename K, typename V>
+inline std::vector<K> map_sorted_keys(const Map<K, V>& m) {
+    std::vector<K> keys;
+    if (!m.data) {
+        return keys;
+    }
+    keys.reserve(m.data->size());
+    for (const auto& item : *m.data) {
+        keys.push_back(item.first);
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
 }
 
 // fmt prints map keys in sorted order. keeping that rule in the writer means
 // differential tests never depend on hash layout.
 template <typename K, typename V>
 inline void write_value(std::ostream& out, const Map<K, V>& m) {
+    out << "map[";
+    if (!m.data) {
+        out << ']';
+        return;
+    }
     std::vector<const K*> keys;
-    keys.reserve(m.data.size());
-    for (const auto& item : m.data) {
+    keys.reserve(m.data->size());
+    for (const auto& item : *m.data) {
         keys.push_back(&item.first);
     }
     std::sort(keys.begin(), keys.end(),
               [](const K* a, const K* b) { return *a < *b; });
-    out << "map[";
     bool first = true;
     for (const K* key : keys) {
         if (!first) {
@@ -106,7 +163,7 @@ inline void write_value(std::ostream& out, const Map<K, V>& m) {
         first = false;
         write_value(out, *key);
         out << ':';
-        write_value(out, m.data.at(*key));
+        write_value(out, m.data->at(*key));
     }
     out << ']';
 }
@@ -119,6 +176,17 @@ inline std::string format_value(const format_spec& spec, const Map<K, V>& m) {
         return pad_field(out.str(), spec.left, false, spec.width);
     }
     return std::string("%!") + spec.verb + "(map=" + out.str() + ")";
+}
+
+// a pointer to a map prints like the map with a leading &, matching fmt.
+template <typename K, typename V>
+inline void write_value(std::ostream& out, Map<K, V>* m) {
+    if (m == nullptr) {
+        out << "<nil>";
+        return;
+    }
+    out << '&';
+    write_value(out, *m);
 }
 
 // strings package, backed by std::string and its algorithms.

@@ -87,6 +87,133 @@ fn gt_named(name) {
     return gt_make("named", name, null, null, -1, null, null, 0);
 }
 
+# a defined type keeps its go name and the type it was defined from. the name
+# drives method lookup and assignability, while the underlying type drives
+# operations such as indexing and the c++ spelling.
+fn gt_named_under(name, under) {
+    return gt_make("named", name, under, null, -1, null, null, 0);
+}
+
+# a recursive defined type cannot be a c++ alias because the alias would refer
+# to itself. it is emitted as a small wrapper struct instead, so its c++ name
+# is nominal and its underlying type stays available for operations.
+fn gt_defined(name, under) {
+    return gt_make("defined", name, under, null, -1, null, null, 0);
+}
+
+# strips a resolved named or defined wrapper. unresolved references keep their
+# name so a recursive struct field can still be spelled in c++.
+fn gt_under(t) {
+    if (t != null && (t.kind == "named" || t.kind == "defined")
+        && t.elem != null) {
+        return t.elem;
+    }
+    return t;
+}
+
+# replaces every unresolved reference to name inside a resolved type with a
+# defined wrapper, so a recursive named type has one nominal c++ identity.
+fn gt_close_defined(t, name, wrapper) {
+    if (t == null) {
+        return null;
+    }
+    if (t.kind == "named") {
+        if (t.elem == null && t.name == name) {
+            t.kind = "defined";
+            t.elem = wrapper.elem;
+        } else if (t.elem != null) {
+            gt_close_defined(t.elem, name, wrapper);
+        }
+        return null;
+    }
+    if (t.kind == "slice" || t.kind == "array" || t.kind == "pointer") {
+        gt_close_defined(t.elem, name, wrapper);
+        return null;
+    }
+    if (t.kind == "map") {
+        gt_close_defined(t.key, name, wrapper);
+        gt_close_defined(t.elem, name, wrapper);
+        return null;
+    }
+    if (t.kind == "func") {
+        var i = 0;
+        while (i < len(t.params)) {
+            gt_close_defined(t.params[i], name, wrapper);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(t.results)) {
+            gt_close_defined(t.results[i], name, wrapper);
+            i += 1;
+        }
+        return null;
+    }
+    if (t.kind == "struct") {
+        var i = 0;
+        while (i < len(t.fields)) {
+            gt_close_defined(t.fields[i].typ, name, wrapper);
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+# reports whether a resolved type still refers to itself without a c++
+# definition that could close the cycle. structs can, because the emitter
+# forward declares them; a plain alias such as type graph map[string]graph
+# cannot, so the checker reports it instead of emitting invalid c++.
+fn gt_has_unresolved(t, name) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "defined") {
+        # a defined wrapper closes its own cycle through its c++ name.
+        return false;
+    }
+    if (t.kind == "named") {
+        if (t.elem == null) {
+            return t.name == name;
+        }
+        return gt_has_unresolved(t.elem, name);
+    }
+    if (t.kind == "slice" || t.kind == "array" || t.kind == "pointer") {
+        return gt_has_unresolved(t.elem, name);
+    }
+    if (t.kind == "map") {
+        return gt_has_unresolved(t.key, name)
+            || gt_has_unresolved(t.elem, name);
+    }
+    if (t.kind == "func") {
+        var i = 0;
+        while (i < len(t.params)) {
+            if (gt_has_unresolved(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        i = 0;
+        while (i < len(t.results)) {
+            if (gt_has_unresolved(t.results[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if (t.kind == "struct") {
+        var i = 0;
+        while (i < len(t.fields)) {
+            if (gt_has_unresolved(t.fields[i].typ, name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    return false;
+}
+
 # a struct that came from a named declaration keeps that name. anonymous
 # structs use their fields for identity, which matches the go type rules that
 # matter to this subset.
@@ -114,15 +241,22 @@ fn gt_is_named(t) {
     return t.kind == "named";
 }
 
+# named and defined types are both nominal in go: two of them are the same
+# type only when they were declared under the same name.
+fn gt_is_nominal(t) {
+    return t.kind == "named" || t.kind == "defined";
+}
+
 fn gt_is_slice(t) {
-    return t.kind == "slice";
+    return gt_under(t).kind == "slice";
 }
 
 fn gt_is_integer(t) {
-    if (t.kind != "basic") {
+    let u = gt_under(t);
+    if (u.kind != "basic") {
         return false;
     }
-    let n = t.name;
+    let n = u.name;
     return n == "int" || n == "int8" || n == "int16" || n == "int32"
         || n == "int64" || n == "uint" || n == "uint8" || n == "uint16"
         || n == "uint32" || n == "uint64" || n == "uintptr"
@@ -130,19 +264,21 @@ fn gt_is_integer(t) {
 }
 
 fn gt_is_signed_integer(t) {
-    if (t.kind != "basic") {
+    let u = gt_under(t);
+    if (u.kind != "basic") {
         return false;
     }
-    let n = t.name;
+    let n = u.name;
     return n == "int" || n == "int8" || n == "int16" || n == "int32"
         || n == "int64" || n == "rune";
 }
 
 fn gt_is_float(t) {
-    if (t.kind != "basic") {
+    let u = gt_under(t);
+    if (u.kind != "basic") {
         return false;
     }
-    return t.name == "float32" || t.name == "float64";
+    return u.name == "float32" || u.name == "float64";
 }
 
 fn gt_is_numeric(t) {
@@ -150,19 +286,22 @@ fn gt_is_numeric(t) {
 }
 
 fn gt_is_string(t) {
-    return t.kind == "basic" && t.name == "string";
+    let u = gt_under(t);
+    return u.kind == "basic" && u.name == "string";
 }
 
 fn gt_is_bool(t) {
-    return t.kind == "basic" && t.name == "bool";
+    let u = gt_under(t);
+    return u.kind == "basic" && u.name == "bool";
 }
 
 fn gt_is_nilable(t) {
     if (t.kind == "untyped" && t.name == "nil") {
         return true;
     }
-    if (t.kind == "slice" || t.kind == "map" || t.kind == "pointer"
-        || t.kind == "func") {
+    let u = gt_under(t);
+    if (u.kind == "slice" || u.kind == "map" || u.kind == "pointer"
+        || u.kind == "func") {
         return true;
     }
     return false;
@@ -172,7 +311,8 @@ fn gt_is_nilable(t) {
 # basic scalars and pointers satisfy both today; composite keys need a
 # std::hash specialisation and stay outside this subset.
 fn gt_is_comparable(t) {
-    if (t.kind == "basic" || t.kind == "pointer") {
+    let u = gt_under(t);
+    if (u.kind == "basic" || u.kind == "pointer") {
         return true;
     }
     return false;
@@ -205,7 +345,8 @@ fn gt_field_key(fields) {
 }
 
 fn gt_key(t) {
-    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named") {
+    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named"
+        || t.kind == "defined") {
         return t.kind + ":" + t.name;
     }
     if (t.kind == "void") {
@@ -246,7 +387,8 @@ fn gt_same(a, b) {
 }
 
 fn gt_display(t) {
-    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named") {
+    if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named"
+        || t.kind == "defined") {
         return t.name;
     }
     if (t.kind == "void") {
@@ -331,7 +473,13 @@ fn gt_cpp(t) {
     if (t.kind == "pointer") {
         return gt_cpp(t.elem) + "*";
     }
+    if (t.kind == "defined") {
+        return gt_ident(t.name);
+    }
     if (t.kind == "named") {
+        if (t.elem != null) {
+            return gt_cpp(t.elem);
+        }
         return gt_ident(t.name);
     }
     if (t.kind == "map") {
@@ -373,6 +521,9 @@ fn gt_untyped_assignable(dst, src) {
     if (src.kind != "untyped") {
         return false;
     }
+    # an untyped constant can initialise a defined type, so the checks below
+    # look at the type the name was defined from.
+    dst = gt_under(dst);
     if (src.name == "nil") {
         return gt_is_nilable(dst);
     }
@@ -404,6 +555,17 @@ fn gt_assignable(dst, src) {
     }
     if (dst.kind == "untyped") {
         return gt_untyped_assignable(dst, src);
+    }
+    # go allows assignment when the underlying types are identical and at
+    # least one side is unnamed. this is what lets a plain map or slice
+    # literal initialise a defined type, and the reverse.
+    if (gt_is_nominal(dst) && !gt_is_nominal(src)
+        && gt_same(gt_under(dst), src)) {
+        return true;
+    }
+    if (gt_is_nominal(src) && !gt_is_nominal(dst)
+        && gt_same(dst, gt_under(src))) {
+        return true;
     }
     return false;
 }

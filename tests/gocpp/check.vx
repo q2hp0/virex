@@ -116,9 +116,9 @@ fn main() {
         "field X is already declared");
 
     check_case("struct_invalid_receiver",
-        "package main\ntype N int\n"
-        + "func (n N) Bad() {}\nfunc main() {}\n",
-        "method receiver must be a struct type");
+        "package main\n"
+        + "func (n Missing) Bad() {}\nfunc main() {}\n",
+        "undefined type: Missing");
 
     check_case("struct_literal_key",
         "package main\ntype P struct { X int }\n"
