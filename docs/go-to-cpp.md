@@ -280,8 +280,33 @@ the first versions are deliberately concrete.
 - comma-ok map reads: `v, ok := m[k]` and `v, ok = m[k]`
 - `fmt.Print`, `fmt.Println`, and `fmt.Printf` return `(int, error)` with the
   byte count actually written
-- named results, bare `return`, `defer`, and `recover` are rejected or remain
-  for m4c
+- named results, bare `return`, `defer`, and `recover` arrive in m4c below
+
+#### m4c: named results, defer, and recover (implemented)
+
+- named results behave like parameters: they start at the zero value, may be
+  assigned in the body, and are returned by a bare `return`
+- a blank named result `(_ int)` still enables a bare `return` without
+  introducing a variable
+- `return` with values assigns the result variables before the deferred calls
+  run, so a deferred pointer can still change what the caller sees
+- `defer` accepts function, method, package, and builtin calls. the receiver and
+  arguments are evaluated immediately; the call runs at function exit in last in
+  first out order
+- value receivers capture a copy and pointer receivers capture the address. a
+  local whose address a deferred call keeps is heap allocated, so the pointer
+  stays valid after its block and after the body lambda returns
+- `panic` unwinds through deferred calls in every frame and exits with status 2
+  and `panic: text` on standard error when nothing recovers
+- `recover()` reports the active panic as an `error` and returns `nil` when no
+  panic is being handled, when it is called outside a deferred call, or on a
+  second call in the same panic
+- `defer recover()` does not recover, matching Go: recover must be called by the
+  deferred function, not be the deferred function itself
+- calls that are illegal in statement position, such as `len`, `cap`, `append`,
+  `make`, `new`, `min`, `max`, `real`, `imag`, `complex`, conversions,
+  parenthesized calls, and function values, are rejected in `defer` before
+  emission
 
 ### m5: packages and multiple files
 
@@ -366,6 +391,19 @@ clean, so a broken program never produces c++.
 - a numeric verb on an `error` formats the message as a string, so `%d` yields
   `%!d(string=boom)` where Go wraps the dynamic value as `&{%!d(string=boom)}`.
   The message verbs `%v`, `%s`, `%q`, and `%x` match exactly.
+- `recover` returns `error` instead of `any`, because the subset has no general
+  interfaces. the panic text becomes the message, and `nil` compares to `nil`
+  exactly as in Go. formatting a recovered value with `%v` or `fmt.Sprint`
+  matches the Go output for string panics.
+- `defer` is limited to named function, method, package, and builtin calls.
+  function literals and function values are not supported, so deferred cleanup
+  that would close over local state has to call a named helper.
+- a local whose address escapes into a deferred call is heap allocated. this
+  keeps the pointer valid, but its numeric address differs from Go and matches
+  the existing pointer-address deviation. locals that are not address-taken
+  keep ordinary value semantics.
+- an uncaught panic writes `panic: text` to standard error and exits with
+  status 2, but the Go goroutine stack trace is not reproduced.
 
 ## differential testing
 
@@ -484,5 +522,20 @@ m4b adds these checks on top of m4:
 - comma-ok map reads yield the zero value and `false` for a missing key without
   inserting it
 - `fmt.Print`, `fmt.Println`, and `fmt.Printf` return the written byte count
-- named results, bare `return`, `defer`, and `recover` are rejected with a
-  clear message rather than compiled with different semantics
+- named results, bare `return`, `defer`, and `recover` are covered by m4c below
+
+m4c adds these checks on top of m4b:
+
+- named results start at zero, a bare return works, and `_` results are accepted
+- deferred calls run in last in first out order after the result variables are
+  assigned, so a deferred pointer can still change a named result
+- a defer in a loop captures each argument value at the defer statement
+- value receivers capture a copy while pointer receivers keep the address, and
+  a local declared in an inner block survives until the deferred call runs
+- a panic unwinds through deferred calls in every frame and reports once at the
+  top level with status 2
+- recover returns the panic text through `error`, a second recover in the same
+  panic returns nil, and `defer recover()` does not stop the panic
+- bare return without named results, mixed named and unnamed results, deferred
+  non-calls, parenthesized calls, conversions, blocked builtins, and deferred
+  function values are rejected with clear messages

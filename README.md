@@ -1769,9 +1769,12 @@ for `strings`, `sort`, `bytes`, `path/filepath`, `path`, `strconv`,
 `unicode/utf8`, `math/bits`, and `math/rand`. m4b adds multiple results,
 `error` with `errors.New` and `fmt.Errorf`, user error types, `strconv.Atoi`
 error values, comma-ok map reads, and the byte counts returned by `fmt.Print*`.
-emitted code is compiled with `-Werror`. interfaces, embedded field promotion,
-`defer`/`recover`, named results, packages, concurrency, and generics follow in
-later milestones. the design, scope matrix, and honest gaps are in
+m4c adds named results with bare `return`, `defer` with eager argument capture
+and last-in-first-out execution, panic unwinding through every frame, and
+`recover` as an `error`. address-taken locals are heap allocated so a deferred
+pointer stays valid. emitted code is compiled with `-Werror`. interfaces,
+embedded field promotion, packages, concurrency, and generics follow in later
+milestones. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
