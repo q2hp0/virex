@@ -142,7 +142,8 @@ the first versions are deliberately concrete.
   go does not matter for calls.
 - package globals are emitted before the function bodies in source order. a
   global initializer may call a function because of the forward declarations.
-  dependency ordered global initialization is a later milestone.
+  across packages the linker emits dependencies first, so their globals are
+  initialized before the importer's (see m5).
 - the checker annotates expression nodes with their go types. the emitter uses
   those annotations for zero values, conversions, and printing.
 
@@ -177,6 +178,8 @@ the first versions are deliberately concrete.
 ### m2: slices and arrays (implemented)
 
 - `[]T`, `[N]T`, composite literals, indexing, slicing, `len`, `cap`
+- a nested literal may elide its type: `[][]int{{1}}`, and for a map element
+  `map[string]Point{"a": {1, 2}}`
 - `append`, `copy`, `make`, including `append(s, other...)`
 - `for ... range` over slices, arrays, and strings
 - `[]byte` and `[]rune` conversions in both directions
@@ -308,12 +311,56 @@ the first versions are deliberately concrete.
   parenthesized calls, and function values, are rejected in `defer` before
   emission
 
-### m5: packages and multiple files
+#### m5: packages and multiple files (implemented)
 
-- several files in one package
-- several packages from directories, import paths, aliases
-- package initialization order
-- exported and unexported names
+- the driver accepts several `.go` files, one or more package directories, or a
+  mix of both. `--root DIR` names the module root; without it the driver walks
+  up from the first input looking for `go.mod`
+- import resolution: `./x` and `../x` always resolve relative to the importing
+  package. a module path is resolved through the `module` line of `go.mod`, so
+  `example.com/app/util` maps to `<root>/util`. without a `go.mod` an import is
+  tried as `<root>/<path>` when that directory exists. anything else is treated
+  as a standard library package
+- the linker parses every reachable package, flattens the program into one
+  synthetic file, and renames each dependency's package level declarations with
+  a `p<idx>_<pkg>_` prefix. the entry package keeps its names, including
+  `main`. methods keep their own names because the receiver type is already
+  unique
+- qualified selectors and type names are rewritten to the flat names:
+  `util.Point` becomes `p0_util_Point`, and `util.New(1, 2)` becomes
+  `p0_util_New(1, 2)`. lexical scopes are tracked, so a local variable that
+  shadows an import alias wins
+- composite literals of imported types work, including keyed struct literals
+  and maps whose values are imported structs
+- local imports disappear from the merged file. standard library imports are
+  canonicalized to one alias per path, deduplicated, and sorted, so two files
+  that import `fmt`, or import one path under two aliases, still produce one
+  import
+- `func init` is supported. every init function is renamed to a unique name and
+  a per package guard variable, appended after that package's other globals,
+  calls the package's init functions. C++ static initialization then runs them
+  in dependency order, after the package's own variable initializers, which is
+  the order Go uses
+- packages are merged in dependency order, computed by a depth first walk that
+  reports `import cycle involving <pkg>`
+- importing `package main` is rejected, as is a program without a `main`
+  function
+- a program with one package, one file, and no `init` bypasses linking
+  entirely, so the single file behaviour is unchanged
+
+deviations in this milestone:
+
+- package level variable initialization inside one package follows declaration
+  and file order rather than Go's dependency analysis. cross package order is
+  exact
+- package visibility is not enforced: an unexported name from another package is
+  reachable when it is spelled through the import alias
+- dot imports are rejected, and a blank import of a standard library package is
+  rejected. a blank import of a local package is supported and still runs that
+  package's initialization
+- `_test.go` files and build constraints are ignored
+- diagnostics for a merged program are labelled with the first input path, so a
+  reported line number may belong to a different file
 
 ### m6: concurrency
 
@@ -402,6 +449,17 @@ clean, so a broken program never produces c++.
   keeps the pointer valid, but its numeric address differs from Go and matches
   the existing pointer-address deviation. locals that are not address-taken
   keep ordinary value semantics.
+- package level variable initialization inside one package follows declaration
+  and file order, while Go orders it by dependency analysis. cross package order
+  matches Go exactly. a package that depends on a variable declared later in the
+  same file for its initializer can therefore differ.
+- package visibility is not enforced. an unexported name in another package is
+  reachable when it is spelled through the import alias, where Go would reject
+  it.
+- dot imports, blank imports of standard library packages, `_test.go` files, and
+  build constraints are not supported.
+- diagnostics for a program that spans files are labelled with the first input
+  path, so a reported line number may belong to another file.
 - an uncaught panic writes `panic: text` to standard error and exits with
   status 2, but the Go goroutine stack trace is not reproduced.
 
@@ -437,6 +495,17 @@ expected message per case:
 
 ```sh
 ./build/virex tests/gocpp/check.vx
+```
+
+`tests/gocpp/pkg.vx` covers programs that span files and packages. each
+directory under `tests/gocpp/pkgs` is a small module with a `go.mod`; the
+harness builds it with `go build` and with `./build/virex ... --root`, then
+compares the exit status and standard output. directories under
+`tests/gocpp/pkgfail` must be rejected, and the harness checks the diagnostic
+text:
+
+```sh
+./build/virex tests/gocpp/pkg.vx
 ```
 
 ## known gaps in virex
@@ -539,3 +608,23 @@ m4c adds these checks on top of m4b:
 - bare return without named results, mixed named and unnamed results, deferred
   non-calls, parenthesized calls, conversions, blocked builtins, and deferred
   function values are rejected with clear messages
+
+m5 adds these checks on top of m4c:
+
+- several files of one package see each other's functions, types, and globals
+  regardless of file order
+- a package directory given on the command line is compiled as a whole, and its
+  `main` becomes the program entry point
+- importing a package through the `go.mod` module path, a relative path, and an
+  alias all resolve to the same directory
+- an imported struct type, its methods, and a pointer receiver call behave like
+  local ones, including inside a map value
+- assigning to an imported package variable is visible to the importing package
+- package initialization runs dependencies first: a dependency's `init` sees its
+  own variables initialized, and the importer's variable initializers observe
+  the dependency's post-`init` values
+- a blank import of a local package still runs that package's `init`
+- an import cycle, importing `package main`, and a program without `main` are
+  rejected with a clear diagnostic
+- the single file path is untouched: every m1 to m4c case still compiles to the
+  same c++ as before

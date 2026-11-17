@@ -1747,13 +1747,16 @@ that g++ builds against the header-only runtime in `compiler/runtime/gocpp.hpp`.
 ```sh
 ./build/virex compiler/main.vx -- hello.go -o hello.cpp
 ./build/virex compiler/main.vx -- hello.go --build hello --run
+./build/virex compiler/main.vx -- ./mypkg --build hello --run
+./build/virex compiler/main.vx -- main.go helper.go --root . --build hello
 ```
 
 flags are `-o PATH`, `--build PATH`, `--run`, `--keep`, `--runtime DIR`,
-`--dump-tokens`, and `--dump-ast`. emitted code lives in `namespace gopkg`,
-uses `std::int64_t` for `int`, builds with `-fwrapv`, and prints through a
-runtime that follows go's `fmt` spacing and float formatting closely enough for
-byte for byte tests.
+`--root DIR`, `--dump-tokens`, and `--dump-ast`. the positional arguments may be
+one file, several files, a package directory, or a mix. emitted code lives in
+`namespace gopkg`, uses `std::int64_t` for `int`, builds with `-fwrapv`, and
+prints through a runtime that follows go's `fmt` spacing and float formatting
+closely enough for byte for byte tests.
 
 m1 covers one `package main` file, scalar types, functions with zero or one
 result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
@@ -1773,14 +1776,22 @@ m4c adds named results with bare `return`, `defer` with eager argument capture
 and last-in-first-out execution, panic unwinding through every frame, and
 `recover` as an `error`. address-taken locals are heap allocated so a deferred
 pointer stays valid. emitted code is compiled with `-Werror`. interfaces,
-embedded field promotion, packages, concurrency, and generics follow in later
-milestones. the design, scope matrix, and honest gaps are in
+embedded field promotion, concurrency, and generics follow in later milestones.
+m5 adds packages and multiple files. `compiler/link.vx` discovers every package
+reachable from the inputs, resolves `./x`, `../x`, and `go.mod` module paths,
+flattens the program into one synthetic file with per-package name prefixes,
+rewrites qualified selectors and type names, deduplicates standard library
+imports, and orders packages by dependency. `func init` runs through a per
+package guard variable so C++ static initialization reproduces go's
+dependencies-first order. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
 ```sh
-./build/virex tests/gocpp/run.vx
+./build/virex tests/gocpp/run.vx     # single file cases
+./build/virex tests/gocpp/pkg.vx     # multi file and multi package modules
+./build/virex tests/gocpp/check.vx   # rejected programs
 ```
 
 ## module format
