@@ -382,6 +382,32 @@ fn p_parse_decl_group(p, kind) {
     return out;
 }
 
+# reports whether the "[" at the cursor starts a type parameter list rather
+# than the element type of a slice or array. a slice has "]" right after the
+# bracket, an array starts with a number or a constant expression, while a
+# parameter list starts with a name followed by its constraint. without this
+# check `type IDs []ID` was mistaken for a generic declaration.
+fn p_is_generic_params(p) {
+    if (!p_check_op(p, "[")) {
+        return false;
+    }
+    let first = p_peek_at(p, 1);
+    if (first.kind != "ident") {
+        return false;
+    }
+    let second = p_peek_at(p, 2);
+    if (token_is_op(second, "]")) {
+        return false;
+    }
+    if (second.kind == "ident" || token_is_kw(second, "interface")) {
+        return true;
+    }
+    if (token_is_op(second, "~") || token_is_op(second, ",")) {
+        return true;
+    }
+    return false;
+}
+
 fn p_parse_type_decl(p) {
     let start = p_expect_kw(p, "type");
     let out = [];
@@ -389,7 +415,7 @@ fn p_parse_type_decl(p) {
         p_skip_semis(p);
         while (!p_check_op(p, ")")) {
             let name = p_expect_ident(p);
-            if (p_check_op(p, "[")) {
+            if (p_is_generic_params(p)) {
                 p_error(p, p_cur(p), "generic type parameters are not supported yet");
             }
             p_match_op(p, "=");
@@ -401,7 +427,7 @@ fn p_parse_type_decl(p) {
         return out;
     }
     let name = p_expect_ident(p);
-    if (p_check_op(p, "[")) {
+    if (p_is_generic_params(p)) {
         p_error(p, p_cur(p), "generic type parameters are not supported yet");
     }
     p_match_op(p, "=");
