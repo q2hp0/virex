@@ -207,8 +207,21 @@ fn chk_type(c, node) {
         return gt_slice(chk_type(c, node.elem));
     }
     if (node.kind == "array") {
-        chk_error(c, node.line, node.col, "array types are not supported yet");
-        return gt_slice(chk_type(c, node.elem));
+        let elem = chk_type(c, node.elem);
+        let n = chk_const_int(node.length);
+        if (n[0] == 0) {
+            chk_error(c, node.line, node.col,
+                "array length must be a constant");
+            return gt_array(0, elem);
+        }
+        if (n[1] < 0) {
+            chk_error(c, node.line, node.col,
+                "array length must not be negative");
+            return gt_array(0, elem);
+        }
+        # the semantic type keeps the folded length; the ast stays untouched so
+        # the checker can run over the same type node more than once.
+        return gt_array(n[1], elem);
     }
     if (node.kind == "pointer") {
         chk_error(c, node.line, node.col, "pointer types are not supported yet");
@@ -723,6 +736,11 @@ fn chk_type_conversion(c, name, args, line, col) {
         if (chk_is_intish(t)) {
             return target;
         }
+        if (t.kind == "slice" && (t.elem.name == "byte"
+            || t.elem.name == "uint8" || t.elem.name == "rune"
+            || t.elem.name == "int32")) {
+            return target;
+        }
         chk_error(c, args[0].line, args[0].col,
             "cannot convert " + gt_display(t) + " to string");
         return target;
@@ -738,7 +756,7 @@ fn chk_type_conversion(c, name, args, line, col) {
     return target;
 }
 
-fn chk_builtin_call(c, name, args, line, col) {
+fn chk_builtin_call(c, name, args, ellipsis, line, col) {
     if (name == "len") {
         if (len(args) != 1) {
             chk_error(c, line, col, "len expects one argument");
@@ -749,6 +767,101 @@ fn chk_builtin_call(c, name, args, line, col) {
             && t.kind != "map") {
             chk_error(c, args[0].line, args[0].col,
                 "len does not accept " + gt_display(t));
+        }
+        return gt_basic("int");
+    }
+    if (name == "make") {
+        if (len(args) < 1 || args[0].kind != "slice"
+            && args[0].kind != "array" && args[0].kind != "map") {
+            chk_error(c, line, col, "make needs a slice or map type");
+            chk_any_args(c, args);
+            return gt_untyped("int");
+        }
+        let t = chk_type(c, args[0]);
+        if (t.kind != "slice") {
+            chk_error(c, line, col, "make of " + gt_display(t)
+                + " is not supported yet");
+            chk_any_args(c, args);
+            return t;
+        }
+        if (len(args) < 2 || len(args) > 3) {
+            chk_error(c, line, col, "make needs a length and optional capacity");
+        }
+        var i = 1;
+        while (i < len(args)) {
+            let n = chk_expr(c, args[i]);
+            if (!chk_is_intish(n)) {
+                chk_error(c, args[i].line, args[i].col,
+                    "make size must be an integer");
+            }
+            i += 1;
+        }
+        return t;
+    }
+    if (name == "append") {
+        if (len(args) < 1) {
+            chk_error(c, line, col, "append needs a slice");
+            return gt_untyped("int");
+        }
+        let t = chk_expr(c, args[0]);
+        if (t.kind != "slice") {
+            chk_error(c, args[0].line, args[0].col,
+                "first argument to append must be a slice");
+            chk_any_args(c, args);
+            return gt_slice(gt_basic("int"));
+        }
+        if (ellipsis == 1) {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "append with ... needs two arguments");
+            }
+            var i = 1;
+            while (i < len(args)) {
+                let u = chk_expr(c, args[i]);
+                if (!gt_assignable(t, u)) {
+                    chk_error(c, args[i].line, args[i].col,
+                        "cannot append " + gt_display(u) + " to "
+                        + gt_display(t));
+                }
+                i += 1;
+            }
+            return t;
+        }
+        var i = 1;
+        while (i < len(args)) {
+            let u = chk_expr(c, args[i]);
+            if (!gt_assignable(t.elem, u)) {
+                chk_error(c, args[i].line, args[i].col,
+                    "cannot append " + gt_display(u) + " to "
+                    + gt_display(t));
+            }
+            i += 1;
+        }
+        return t;
+    }
+    if (name == "copy") {
+        if (len(args) != 2) {
+            chk_error(c, line, col, "copy expects two arguments");
+            chk_any_args(c, args);
+            return gt_basic("int");
+        }
+        let dst = chk_expr(c, args[0]);
+        let src = chk_expr(c, args[1]);
+        if (dst.kind != "slice") {
+            chk_error(c, args[0].line, args[0].col,
+                "first argument to copy must be a slice");
+        } else if (src.kind == "slice") {
+            if (!gt_assignable(dst.elem, src.elem)) {
+                chk_error(c, args[1].line, args[1].col,
+                    "cannot copy " + gt_display(src) + " into "
+                    + gt_display(dst));
+            }
+        } else if (chk_is_stringish(src)
+            && (dst.elem.name == "byte" || dst.elem.name == "uint8")) {
+            # copying string bytes into a byte slice is the common case.
+        } else {
+            chk_error(c, args[1].line, args[1].col,
+                "cannot copy " + gt_display(src) + " into "
+                + gt_display(dst));
         }
         return gt_basic("int");
     }
@@ -798,6 +911,10 @@ fn chk_call(c, node) {
     if (fun.kind == "selector") {
         return chk_package_call(c, fun, node.args, node.line, node.col);
     }
+    if (fun.kind == "slice" || fun.kind == "array" || fun.kind == "map") {
+        return chk_collection_conversion(c, fun, node.args, node.line,
+            node.col);
+    }
     if (fun.kind != "ident") {
         chk_error(c, node.line, node.col,
             "only named functions and conversions can be called");
@@ -809,7 +926,8 @@ fn chk_call(c, node) {
         return chk_type_conversion(c, name, node.args, node.line, node.col);
     }
     if (sym != null && sym.kind == "builtin") {
-        return chk_builtin_call(c, name, node.args, node.line, node.col);
+        return chk_builtin_call(c, name, node.args, node.ellipsis, node.line,
+            node.col);
     }
     if (sym == null) {
         chk_error(c, node.line, node.col, "undefined function: " + name);
@@ -849,6 +967,70 @@ fn chk_call(c, node) {
         return sig.results[0];
     }
     return gt_tuple(sig.results);
+}
+
+fn chk_slice_expr(c, node) {
+    let base = chk_expr(c, node.expr);
+    if (node.low != null) {
+        let t = chk_expr(c, node.low);
+        if (!chk_is_intish(t)) {
+            chk_error(c, node.low.line, node.low.col,
+                "slice index must be an integer");
+        }
+    }
+    if (node.high != null) {
+        let t = chk_expr(c, node.high);
+        if (!chk_is_intish(t)) {
+            chk_error(c, node.high.line, node.high.col,
+                "slice index must be an integer");
+        }
+    }
+    if (node.max != null) {
+        let t = chk_expr(c, node.max);
+        if (!chk_is_intish(t)) {
+            chk_error(c, node.max.line, node.max.col,
+                "slice capacity must be an integer");
+        }
+    }
+    if (chk_is_stringish(base)) {
+        if (node.max != null) {
+            chk_error(c, node.max.line, node.max.col,
+                "strings only take two index slices");
+        }
+        return gt_basic("string");
+    }
+    if (base.kind == "slice" || base.kind == "array") {
+        if (node.max != null && base.kind == "array") {
+            let m = chk_const_int(node.max);
+            if (m[0] == 1 && m[1] > base.length) {
+                chk_error(c, node.max.line, node.max.col,
+                    "slice capacity exceeds array length");
+            }
+        }
+        return gt_slice(base.elem);
+    }
+    chk_error(c, node.line, node.col, "cannot slice " + gt_display(base));
+    return gt_untyped("int");
+}
+
+fn chk_collection_conversion(c, typenode, args, line, col) {
+    let target = chk_type(c, typenode);
+    if (len(args) != 1) {
+        chk_error(c, line, col, "conversion needs one argument");
+        return target;
+    }
+    let t = chk_expr(c, args[0]);
+    if (target.kind == "slice" && chk_is_stringish(t)) {
+        let e = target.elem;
+        let ok = e.name == "byte" || e.name == "uint8" || e.name == "rune"
+            || e.name == "int32";
+        if (ok) {
+            return target;
+        }
+    }
+    chk_error(c, line, col,
+        "conversion to " + gt_display(target) + " is not supported yet");
+    return target;
 }
 
 fn chk_expr(c, node) {
@@ -931,16 +1113,34 @@ fn chk_expr(c, node) {
         return node.typ;
     }
     if (node.kind == "composite") {
-        chk_error(c, node.line, node.col,
-            "composite literals are not supported yet");
-        node.typ = gt_untyped("int");
-        return node.typ;
+        let t = chk_type(c, node.typenode);
+        if (t.kind != "slice" && t.kind != "array") {
+            chk_error(c, node.line, node.col,
+                "composite literal needs a slice or array type");
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        var i = 0;
+        while (i < len(node.elems)) {
+            let et = chk_expr(c, node.elems[i]);
+            if (!gt_assignable(t.elem, et)) {
+                chk_error(c, node.elems[i].line, node.elems[i].col,
+                    "cannot use " + gt_display(et) + " as "
+                    + gt_display(t.elem));
+            }
+            i += 1;
+        }
+        if (t.kind == "array" && len(node.elems) > t.length) {
+            chk_error(c, node.line, node.col,
+                "too many elements in array literal");
+        }
+        node.typ = t;
+        return t;
     }
     if (node.kind == "sliceexpr") {
-        chk_error(c, node.line, node.col,
-            "slice expressions are not supported yet");
-        node.typ = gt_untyped("int");
-        return node.typ;
+        let t = chk_slice_expr(c, node);
+        node.typ = t;
+        return t;
     }
     chk_error(c, node.line, node.col, "unsupported expression");
     node.typ = gt_untyped("int");
@@ -1254,6 +1454,57 @@ fn chk_terminates(stmt) {
     return false;
 }
 
+fn chk_range_var(c, node, typ, define, line, col) {
+    if (node == null || node.name == "_") {
+        return null;
+    }
+    if (node.kind != "ident") {
+        chk_error(c, node.line, node.col,
+            "range variable must be an identifier");
+        return null;
+    }
+    if (define == 1) {
+        node.typ = typ;
+        chk_define(c, chk_sym("var", node.name, typ, node), line, col);
+        return null;
+    }
+    let t = chk_lvalue(c, node);
+    if (!gt_assignable(t, typ)) {
+        chk_error(c, node.line, node.col, "cannot assign " + gt_display(typ)
+            + " to " + gt_display(t));
+    }
+    return null;
+}
+
+fn chk_range_for(c, stmt) {
+    let t = chk_expr(c, stmt.expr);
+    var key_type = gt_basic("int");
+    var value_type = null;
+    if (t.kind == "slice" || t.kind == "array") {
+        value_type = t.elem;
+    } else if (chk_is_stringish(t)) {
+        value_type = gt_basic("rune");
+    } else {
+        chk_error(c, stmt.expr.line, stmt.expr.col,
+            "cannot range over " + gt_display(t));
+    }
+    chk_push(c);
+    if (value_type == null && stmt.value != null) {
+        chk_error(c, stmt.value.line, stmt.value.col,
+            "range yields no second value");
+    }
+    chk_range_var(c, stmt.key, key_type, stmt.define, stmt.line, stmt.col);
+    if (stmt.value != null && value_type != null) {
+        chk_range_var(c, stmt.value, value_type, stmt.define, stmt.line,
+            stmt.col);
+    }
+    c.loop_depth += 1;
+    chk_block(c, stmt.body);
+    c.loop_depth -= 1;
+    chk_pop(c);
+    return null;
+}
+
 fn chk_stmt(c, stmt) {
     if (stmt.kind == "empty") {
         return null;
@@ -1320,6 +1571,9 @@ fn chk_stmt(c, stmt) {
         c.loop_depth -= 1;
         chk_pop(c);
         return null;
+    }
+    if (stmt.kind == "rangefor") {
+        return chk_range_for(c, stmt);
     }
     if (stmt.kind == "return") {
         if (len(c.result_types) == 0) {

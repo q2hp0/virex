@@ -130,6 +130,39 @@ fn em_is_basic_name(name) {
     return false;
 }
 
+fn em_const_int(node) {
+    if (node == null) {
+        return 0;
+    }
+    if (node.kind == "intlit") {
+        let parsed = text_parse_int(node.text);
+        if (parsed[0] == 1) {
+            return parsed[1];
+        }
+        return 0;
+    }
+    if (node.kind == "paren") {
+        return em_const_int(node.expr);
+    }
+    if (node.kind == "unary" && node.op == "-") {
+        return 0 - em_const_int(node.expr);
+    }
+    if (node.kind == "binary") {
+        let a = em_const_int(node.left);
+        let b = em_const_int(node.right);
+        if (node.op == "+") {
+            return a + b;
+        }
+        if (node.op == "-") {
+            return a - b;
+        }
+        if (node.op == "*") {
+            return a * b;
+        }
+    }
+    return 0;
+}
+
 fn em_sem_type(e, node) {
     if (node == null) {
         return gt_basic("int");
@@ -154,7 +187,7 @@ fn em_sem_type(e, node) {
         return gt_slice(em_sem_type(e, node.elem));
     }
     if (node.kind == "array") {
-        return gt_array(node.length, em_sem_type(e, node.elem));
+        return gt_array(em_const_int(node.length), em_sem_type(e, node.elem));
     }
     if (node.kind == "pointer") {
         return gt_pointer(em_sem_type(e, node.elem));
@@ -204,8 +237,8 @@ fn em_zero(t) {
     if (gt_is_bool(t)) {
         return "false";
     }
-    if (t.kind == "slice" || t.kind == "map" || t.kind == "pointer"
-        || t.kind == "func") {
+    if (t.kind == "slice" || t.kind == "array" || t.kind == "map"
+        || t.kind == "pointer" || t.kind == "func") {
         return "{}";
     }
     return "0";
@@ -299,6 +332,12 @@ fn em_conversion(e, name, node) {
     let arg = node.args[0];
     let inner = em_expr(e, arg);
     if (gt_is_string(target)) {
+        if (arg.typ != null && arg.typ.kind == "slice") {
+            if (arg.typ.elem.name == "rune" || arg.typ.elem.name == "int32") {
+                return "gocpp::string_from_runes(" + inner + ")";
+            }
+            return "gocpp::string_from_bytes(" + inner + ")";
+        }
         if (em_is_int_type(arg.typ)) {
             return "gocpp::string_from_rune(" + inner + ")";
         }
@@ -330,9 +369,44 @@ fn em_min_max(e, name, args) {
     return out;
 }
 
-fn em_builtin(e, name, args) {
+fn em_is_stringish_node(node) {
+    if (node == null || node.typ == null) {
+        return false;
+    }
+    return gt_is_string(node.typ)
+        || (node.typ.kind == "untyped" && node.typ.name == "string");
+}
+
+fn em_builtin(e, name, node) {
+    let args = node.args;
     if (name == "len") {
         return "gocpp::len(" + em_call_args(e, args) + ")";
+    }
+    if (name == "cap") {
+        return "gocpp::cap(" + em_call_args(e, args) + ")";
+    }
+    if (name == "make") {
+        let elem = gt_cpp(em_sem_type(e, args[0]).elem);
+        if (len(args) == 2) {
+            return "gocpp::make_slice<" + elem + ">(" + em_expr(e, args[1])
+                + ")";
+        }
+        return "gocpp::make_slice_cap<" + elem + ">(" + em_expr(e, args[1])
+            + ", " + em_expr(e, args[2]) + ")";
+    }
+    if (name == "append") {
+        if (node.ellipsis == 1 && len(args) > 1) {
+            return "gocpp::append_slice(" + em_expr(e, args[0]) + ", "
+                + em_expr(e, args[1]) + ")";
+        }
+        return "gocpp::append(" + em_call_args(e, args) + ")";
+    }
+    if (name == "copy") {
+        if (len(args) == 2 && em_is_stringish_node(args[1])) {
+            return "gocpp::copy_bytes(" + em_expr(e, args[0]) + ", "
+                + em_expr(e, args[1]) + ")";
+        }
+        return "gocpp::copy_slice(" + em_call_args(e, args) + ")";
     }
     if (name == "panic") {
         return "gocpp::panic(" + em_call_args(e, args) + ")";
@@ -452,8 +526,28 @@ fn em_selector(e, node) {
     return "0 /* unsupported selector */";
 }
 
+fn em_collection_conversion(e, node) {
+    if (len(node.args) != 1) {
+        return "0 /* conversion arity */";
+    }
+    let target = em_sem_type(e, node.fun);
+    let inner = em_expr(e, node.args[0]);
+    if (target.kind == "slice") {
+        if (target.elem.name == "rune" || target.elem.name == "int32") {
+            return "gocpp::runes_from_string(" + inner + ")";
+        }
+        if (target.elem.name == "byte" || target.elem.name == "uint8") {
+            return "gocpp::bytes_from_string(" + inner + ")";
+        }
+    }
+    return "static_cast<" + gt_cpp(target) + ">(" + inner + ")";
+}
+
 fn em_call(e, node) {
     let fun = node.fun;
+    if (fun.kind == "slice" || fun.kind == "array" || fun.kind == "map") {
+        return em_collection_conversion(e, node);
+    }
     if (fun.kind == "ident") {
         let name = fun.name;
         if (em_is_basic_name(name) || has(e.types, name)) {
@@ -465,7 +559,7 @@ fn em_call(e, node) {
         var i = 0;
         while (i < len(builtins)) {
             if (builtins[i] == name) {
-                return em_builtin(e, name, node.args);
+                return em_builtin(e, name, node);
             }
             i += 1;
         }
@@ -480,6 +574,21 @@ fn em_call(e, node) {
 
 fn em_binary(e, node) {
     let op = node.op;
+    if (op == "==" || op == "!=") {
+        var other = null;
+        if (node.left.kind == "nillit") {
+            other = node.right;
+        } else if (node.right.kind == "nillit") {
+            other = node.left;
+        }
+        if (other != null && other.typ != null && other.typ.kind == "slice") {
+            let value = em_expr(e, other);
+            if (op == "!=") {
+                return "(" + value + ".buf != nullptr)";
+            }
+            return "(" + value + ".buf == nullptr)";
+        }
+    }
     let left = em_expr(e, node.left);
     let right = em_expr(e, node.right);
     if (op == "&^") {
@@ -569,6 +678,26 @@ fn em_expr(e, node) {
     }
     if (k == "selector") {
         return em_selector(e, node);
+    }
+    if (k == "sliceexpr") {
+        let base = em_expr(e, node.expr);
+        let low = node.low == null ? "-1" : em_expr(e, node.low);
+        let high = node.high == null ? "-1" : em_expr(e, node.high);
+        if (em_is_stringish_node(node.expr)) {
+            return "gocpp::substr(" + base + ", " + low + ", " + high + ")";
+        }
+        let max = node.max == null ? "-1" : em_expr(e, node.max);
+        return "gocpp::slice_of(" + base + ", " + low + ", " + high + ", "
+            + max + ")";
+    }
+    if (k == "composite") {
+        let t = em_sem_type(e, node.typenode);
+        let elems = em_expr_list(e, node.elems);
+        if (t.kind == "slice") {
+            return "gocpp::slice_lit<" + gt_cpp(t.elem) + ">({" + elems
+                + "})";
+        }
+        return gt_cpp(t) + "{" + elems + "}";
     }
     if (k == "index") {
         return em_index(e, node);
@@ -888,6 +1017,77 @@ fn em_for(e, stmt) {
     return null;
 }
 
+fn em_range_bind(e, node, type_text, value_text, define) {
+    if (node == null || node.name == "_") {
+        return null;
+    }
+    let name = em_expr(e, node);
+    if (define == 1) {
+        em_line(e, type_text + " " + name + " = " + value_text + ";");
+    } else {
+        em_line(e, name + " = " + value_text + ";");
+    }
+    return null;
+}
+
+fn em_range_for(e, stmt) {
+    let range_name = em_tmp(e);
+    let count_name = em_tmp(e);
+    let index_name = em_tmp(e);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    em_line(e, "auto&& " + range_name + " = " + em_expr(e, stmt.expr) + ";");
+    em_line(e, "const std::int64_t " + count_name + " = gocpp::len("
+        + range_name + ");");
+    if (em_is_stringish_node(stmt.expr)) {
+        let pos_name = em_tmp(e);
+        em_line(e, "std::int64_t " + pos_name + " = 0;");
+        em_line(e, "while (" + pos_name + " < " + count_name + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, "std::int64_t", pos_name, stmt.define);
+        if (stmt.value != null && stmt.value.name != "_") {
+            let cp_name = em_tmp(e);
+            em_line(e, "std::int64_t " + cp_name + " = 0;");
+            em_line(e, pos_name + " = gocpp::next_rune(" + range_name + ", "
+                + pos_name + ", " + cp_name + ");");
+            em_range_bind(e, stmt.value, "std::int32_t",
+                "static_cast<std::int32_t>(" + cp_name + ")", stmt.define);
+        } else {
+            em_line(e, pos_name + " = gocpp::skip_rune(" + range_name + ", "
+                + pos_name + ");");
+        }
+        em_block(e, stmt.body);
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else {
+        em_line(e, "for (std::int64_t " + index_name + " = 0; " + index_name
+            + " < " + count_name + "; ++" + index_name + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, "std::int64_t", index_name, stmt.define);
+        if (stmt.value != null && stmt.value.name != "_") {
+            let value_text = range_name + "[static_cast<std::size_t>("
+                + index_name + ")]";
+            var value_type = "auto";
+            if (stmt.value.typ != null) {
+                value_type = gt_cpp(stmt.value.typ);
+            }
+            em_range_bind(e, stmt.value, value_type, value_text, stmt.define);
+        }
+        em_block(e, stmt.body);
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
 fn em_stmt(e, stmt) {
     if (stmt == null || stmt.kind == "empty") {
         return null;
@@ -922,6 +1122,10 @@ fn em_stmt(e, stmt) {
     }
     if (stmt.kind == "for") {
         em_for(e, stmt);
+        return null;
+    }
+    if (stmt.kind == "rangefor") {
+        em_range_for(e, stmt);
         return null;
     }
     if (stmt.kind == "return") {

@@ -130,6 +130,19 @@ type ReturnStmt {
     col,
 }
 
+# a range loop keeps its own node because the two loop variables live in the
+# statement scope, not in the init and post slots of a three clause for.
+type RangeStmt {
+    kind,
+    key,
+    value,
+    define,
+    expr,
+    body,
+    line,
+    col,
+}
+
 type BranchStmt {
     kind,
     label,
@@ -322,6 +335,10 @@ fn ast_for(init, cond, post, body, line, col) {
 
 fn ast_return(results, line, col) {
     return ReturnStmt("return", results, line, col);
+}
+
+fn ast_range_for(key, value, define, expr, body, line, col) {
+    return RangeStmt("rangefor", key, value, define, expr, body, line, col);
 }
 
 fn ast_branch(kind, label, line, col) {

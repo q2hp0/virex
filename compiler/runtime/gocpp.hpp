@@ -11,17 +11,22 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace gocpp {
 
@@ -67,6 +72,215 @@ inline void check_slice_bounds(std::int64_t low, std::int64_t high,
     }
 }
 
+// a go slice is a header over shared storage: copying the header shares the
+// elements, while append may replace the storage when capacity runs out. the
+// buffer is a vector so element construction and destruction stay in the
+// standard library, and the offset keeps two index slices alias the same data.
+template <typename T>
+struct Slice {
+    std::shared_ptr<std::vector<T>> buf;
+    std::size_t off = 0;
+    std::size_t len = 0;
+    std::size_t cap = 0;
+
+    Slice() = default;
+
+    // nil is the zero slice: no buffer, length zero. comparisons and append
+    // both have to treat it as a normal empty value.
+    Slice(std::nullptr_t) {}
+
+    Slice(std::shared_ptr<std::vector<T>> b, std::size_t o, std::size_t n,
+          std::size_t c)
+        : buf(std::move(b)), off(o), len(n), cap(c) {}
+
+    T& operator[](std::size_t i) { return (*buf)[off + i]; }
+    const T& operator[](std::size_t i) const { return (*buf)[off + i]; }
+
+    std::size_t size() const { return len; }
+};
+
+template <typename T>
+inline std::int64_t len(const Slice<T>& s) {
+    return static_cast<std::int64_t>(s.len);
+}
+
+template <typename T>
+inline std::int64_t cap(const Slice<T>& s) {
+    return static_cast<std::int64_t>(s.cap);
+}
+
+template <typename T, std::size_t N>
+inline std::int64_t len(const std::array<T, N>&) {
+    return static_cast<std::int64_t>(N);
+}
+
+template <typename T, std::size_t N>
+inline std::int64_t cap(const std::array<T, N>&) {
+    return static_cast<std::int64_t>(N);
+}
+
+template <typename T>
+inline Slice<T> make_slice_cap(std::int64_t n, std::int64_t c) {
+    if (n < 0 || c < n) {
+        panic("makeslice: len out of range");
+    }
+    auto buf = std::make_shared<std::vector<T>>(static_cast<std::size_t>(c));
+    return Slice<T>(buf, 0, static_cast<std::size_t>(n),
+                    static_cast<std::size_t>(c));
+}
+
+template <typename T>
+inline Slice<T> make_slice(std::int64_t n) {
+    return make_slice_cap<T>(n, n);
+}
+
+template <typename T>
+inline Slice<T> slice_lit(std::initializer_list<T> xs) {
+    auto buf = std::make_shared<std::vector<T>>(xs);
+    return Slice<T>(buf, 0, xs.size(), xs.size());
+}
+
+// grows the receiver in place when the header owns spare capacity. the copy
+// makes the shared buffer stable before the caller reads the old elements.
+// go's allocator rounds allocation sizes to a small set of classes, which is
+// observable through cap after append. the common classes below cover the
+// small and medium sizes that this subset can reach in practice.
+inline std::size_t size_class(std::size_t bytes) {
+    static const std::size_t classes[] = {
+        8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256,
+        320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792,
+        2048, 2560, 3072, 3584, 4096,
+    };
+    for (std::size_t c : classes) {
+        if (bytes <= c) {
+            return c;
+        }
+    }
+    return ((bytes + 4095) / 4096) * 4096;
+}
+
+template <typename T>
+inline void slice_grow(Slice<T>& s, std::size_t extra) {
+    if (s.len + extra <= s.cap) {
+        return;
+    }
+    std::size_t next = s.cap * 2;
+    if (next < s.len + extra) {
+        next = s.len + extra;
+    }
+    next = ((size_class(next * sizeof(T)) + sizeof(T) - 1) / sizeof(T));
+    auto buf = std::make_shared<std::vector<T>>(next);
+    if (s.buf != nullptr) {
+        std::copy(s.buf->begin() + static_cast<std::ptrdiff_t>(s.off),
+                  s.buf->begin() + static_cast<std::ptrdiff_t>(s.off + s.len),
+                  buf->begin());
+    }
+    s.buf = buf;
+    s.off = 0;
+    s.cap = next;
+}
+
+template <typename T>
+inline void append_unchecked(Slice<T>& s, const T& v) {
+    (*s.buf)[s.off + s.len] = v;
+    s.len += 1;
+}
+
+// go grows once for the whole append, not once per element, so capacity is
+// observable after appending several values at the same time.
+template <typename T, typename... U>
+inline Slice<T> append(const Slice<T>& s, const U&... xs) {
+    Slice<T> out = s;
+    slice_grow(out, sizeof...(xs));
+    (append_unchecked(out, static_cast<T>(xs)), ...);
+    return out;
+}
+
+template <typename T>
+inline Slice<T> append_slice(const Slice<T>& s, const Slice<T>& other) {
+    Slice<T> out = s;
+    slice_grow(out, other.len);
+    std::size_t i = 0;
+    while (i < other.len) {
+        (*out.buf)[out.off + out.len + i] = other[i];
+        i += 1;
+    }
+    out.len += other.len;
+    return out;
+}
+
+template <typename T>
+inline std::int64_t copy_slice(Slice<T> dst, const Slice<T>& src) {
+    const std::size_t n = dst.len < src.len ? dst.len : src.len;
+    std::size_t i = 0;
+    while (i < n) {
+        dst[i] = src[i];
+        i += 1;
+    }
+    return static_cast<std::int64_t>(n);
+}
+
+template <typename T>
+inline Slice<T> slice_of(const Slice<T>& s, std::int64_t low,
+                         std::int64_t high, std::int64_t max) {
+    if (low < 0) {
+        low = 0;
+    }
+    if (high < 0) {
+        high = static_cast<std::int64_t>(s.len);
+    }
+    if (max < 0) {
+        max = static_cast<std::int64_t>(s.cap);
+    }
+    check_slice_bounds(low, high, max);
+    if (static_cast<std::uint64_t>(max) > s.cap) {
+        panic("slice bounds out of range");
+    }
+    return Slice<T>(s.buf, s.off + static_cast<std::size_t>(low),
+                    static_cast<std::size_t>(high - low),
+                    static_cast<std::size_t>(max - low));
+}
+
+// slicing an array copies into fresh storage. go aliases the original array,
+// but the emitted array is a value on the stack, so a copy is the only safe
+// choice until arrays get an addressable representation.
+template <typename T, std::size_t N>
+inline Slice<T> slice_of(const std::array<T, N>& a, std::int64_t low,
+                         std::int64_t high, std::int64_t max) {
+    if (low < 0) {
+        low = 0;
+    }
+    if (high < 0) {
+        high = static_cast<std::int64_t>(N);
+    }
+    if (max < 0) {
+        max = static_cast<std::int64_t>(N);
+    }
+    check_slice_bounds(low, high, max);
+    auto buf = std::make_shared<std::vector<T>>(
+        static_cast<std::size_t>(max - low));
+    std::size_t i = 0;
+    while (i < static_cast<std::size_t>(high - low)) {
+        (*buf)[i] = a[static_cast<std::size_t>(low) + i];
+        i += 1;
+    }
+    return Slice<T>(buf, 0, static_cast<std::size_t>(high - low),
+                    static_cast<std::size_t>(max - low));
+}
+
+inline std::string substr(const std::string& s, std::int64_t low,
+                          std::int64_t high) {
+    if (low < 0) {
+        low = 0;
+    }
+    if (high < 0) {
+        high = static_cast<std::int64_t>(s.size());
+    }
+    check_slice_bounds(low, high, static_cast<std::int64_t>(s.size()));
+    return s.substr(static_cast<std::size_t>(low),
+                    static_cast<std::size_t>(high - low));
+}
+
 // appends one code point as utf-8. invalid code points become the replacement
 // character, which is what go does for string(rune) and for %c.
 inline void append_rune(std::string& out, std::int64_t cp) {
@@ -95,6 +309,76 @@ inline std::string string_from_rune(std::int64_t cp) {
     std::string out;
     append_rune(out, cp);
     return out;
+}
+
+inline std::size_t decode_rune(const std::string& s, std::size_t pos,
+                               std::int64_t& cp);
+
+inline Slice<std::int32_t> runes_from_string(const std::string& s) {
+    std::size_t count = 0;
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        at += w == 0 ? 1 : w;
+        count += 1;
+    }
+    auto buf = std::make_shared<std::vector<std::int32_t>>(count);
+    at = 0;
+    std::size_t i = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        (*buf)[i] = static_cast<std::int32_t>(cp);
+        at += w;
+        i += 1;
+    }
+    return Slice<std::int32_t>(buf, 0, i, i);
+}
+
+inline Slice<std::uint8_t> bytes_from_string(const std::string& s) {
+    auto buf = std::make_shared<std::vector<std::uint8_t>>(s.size());
+    std::size_t i = 0;
+    while (i < s.size()) {
+        (*buf)[i] = static_cast<std::uint8_t>(s[i]);
+        i += 1;
+    }
+    return Slice<std::uint8_t>(buf, 0, s.size(), s.size());
+}
+
+inline std::string string_from_bytes(const Slice<std::uint8_t>& s) {
+    std::string out(s.len, '\0');
+    std::size_t i = 0;
+    while (i < s.len) {
+        out[i] = static_cast<char>(s[i]);
+        i += 1;
+    }
+    return out;
+}
+
+inline std::string string_from_runes(const Slice<std::int32_t>& s) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < s.len) {
+        append_rune(out, static_cast<std::int64_t>(s[i]));
+        i += 1;
+    }
+    return out;
+}
+
+inline std::int64_t copy_bytes(Slice<std::uint8_t> dst,
+                               const std::string& src) {
+    const std::size_t n = dst.len < src.size() ? dst.len : src.size();
+    std::size_t i = 0;
+    while (i < n) {
+        dst[i] = static_cast<std::uint8_t>(src[i]);
+        i += 1;
+    }
+    return static_cast<std::int64_t>(n);
 }
 
 // decodes one rune from s at pos. returns the byte width, or zero when the
@@ -135,6 +419,25 @@ inline std::size_t decode_rune(const std::string& s, std::size_t pos,
     }
     cp = value;
     return need + 1;
+}
+
+// returns the byte position after the next rune. invalid bytes consume one
+// byte and produce the replacement rune, which is what a go range loop does.
+inline std::int64_t next_rune(const std::string& s, std::int64_t pos,
+                              std::int64_t& cp) {
+    std::int64_t value = 0;
+    const std::size_t w = decode_rune(s, static_cast<std::size_t>(pos), value);
+    if (w == 0) {
+        cp = 0xfffd;
+        return pos + 1;
+    }
+    cp = value;
+    return pos + static_cast<std::int64_t>(w);
+}
+
+inline std::int64_t skip_rune(const std::string& s, std::int64_t pos) {
+    std::int64_t value = 0;
+    return next_rune(s, pos, value);
 }
 
 inline std::string itoa(std::int64_t v) {
@@ -508,6 +811,34 @@ inline void write_value(std::ostream& out, float v) {
     out << format_shortest(v);
 }
 
+template <typename T>
+inline void write_value(std::ostream& out, const Slice<T>& v) {
+    out << '[';
+    std::size_t i = 0;
+    while (i < v.len) {
+        if (i != 0) {
+            out << ' ';
+        }
+        write_value(out, v[i]);
+        i += 1;
+    }
+    out << ']';
+}
+
+template <typename T, std::size_t N>
+inline void write_value(std::ostream& out, const std::array<T, N>& v) {
+    out << '[';
+    std::size_t i = 0;
+    while (i < N) {
+        if (i != 0) {
+            out << ' ';
+        }
+        write_value(out, v[i]);
+        i += 1;
+    }
+    out << ']';
+}
+
 inline bool is_string_operand(const std::string&) {
     return true;
 }
@@ -829,6 +1160,39 @@ inline std::string format_value(const format_spec& spec, double v) {
 
 inline std::string format_value(const format_spec& spec, float v) {
     return format_double(spec, static_cast<double>(v), true);
+}
+
+template <typename T>
+inline std::string collection_text(const Slice<T>& v) {
+    std::ostringstream out;
+    write_value(out, v);
+    return out.str();
+}
+
+template <typename T, std::size_t N>
+inline std::string collection_text(const std::array<T, N>& v) {
+    std::ostringstream out;
+    write_value(out, v);
+    return out.str();
+}
+
+template <typename T>
+inline std::string format_value(const format_spec& spec, const Slice<T>& v) {
+    if (spec.verb == 'v') {
+        return pad_field(collection_text(v), spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(slice=" + collection_text(v)
+        + ")";
+}
+
+template <typename T, std::size_t N>
+inline std::string format_value(const format_spec& spec,
+                                const std::array<T, N>& v) {
+    if (spec.verb == 'v') {
+        return pad_field(collection_text(v), spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(array=" + collection_text(v)
+        + ")";
 }
 
 inline std::string format_unsigned_integer(const format_spec& spec,

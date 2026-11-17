@@ -533,13 +533,51 @@ fn p_parse_for(p) {
         return ast_for(null, null, null, body, start.line, start.col);
     }
     if (p_check_kw(p, "range")) {
-        p_error(p, p_cur(p), "range loops are not supported yet");
+        p_advance(p);
+        let expr = p_parse_expr(p);
+        let body = p_parse_block(p);
+        return ast_range_for(null, null, 0, expr, body, start.line, start.col);
     }
     var head = null;
     if (p_check_kind(p, "semi")) {
         head = ast_empty(p_cur(p).line, p_cur(p).col);
     } else {
-        head = p_parse_simple_stmt(p);
+        # the head is either a range clause or a simple statement. both start
+        # with an expression list, so it is parsed once and then classified.
+        let lhs = p_parse_expr_list(p);
+        let t = p_cur(p);
+        if (t.kind == "op" && (t.text == ":=" || t.text == "=")
+            && len(lhs) <= 2) {
+            p_advance(p);
+            if (p_check_kw(p, "range")) {
+                p_advance(p);
+                var define = 0;
+                if (t.text == ":=") {
+                    define = 1;
+                }
+                var value = null;
+                if (len(lhs) > 1) {
+                    value = lhs[1];
+                }
+                let expr = p_parse_expr(p);
+                let body = p_parse_block(p);
+                return ast_range_for(lhs[0], value, define, expr, body,
+                    start.line, start.col);
+            }
+            let rhs = p_parse_expr_list(p);
+            head = ast_assign(lhs, t.text, rhs, start.line, start.col);
+        } else if (token_is_op(t, "++") || token_is_op(t, "--")) {
+            p_advance(p);
+            if (len(lhs) != 1) {
+                p_error(p, t, "increment needs one operand");
+            }
+            head = ast_incdec(lhs[0], t.text, t.line, t.col);
+        } else {
+            if (len(lhs) != 1) {
+                p_error(p, t, "expected assignment after expression list");
+            }
+            head = ast_expr_stmt(lhs[0], start.line, start.col);
+        }
     }
     if (p_check_kind(p, "semi")) {
         p_advance(p);
@@ -687,7 +725,25 @@ fn p_parse_operand(p) {
         return ast_paren(inner, t.line, t.col);
     }
     if (token_is_op(t, "[")) {
-        p_error(p, t, "composite literals are not supported yet");
+        # a leading bracket in expression position starts a slice or array
+        # composite literal. p_parse_type consumes the element type, then the
+        # braces hold the element list.
+        let typ = p_parse_type(p);
+        if (!p_check_op(p, "{")) {
+            # make and conversions take a type where an expression usually
+            # goes; keep the type node so the checker can read it directly.
+            return typ;
+        }
+        p_expect_op(p, "{");
+        let elems = [];
+        while (!p_check_op(p, "}")) {
+            push(elems, p_parse_expr(p));
+            if (!p_match_op(p, ",")) {
+                break;
+            }
+        }
+        p_expect_op(p, "}");
+        return ast_composite(typ, elems, t.line, t.col);
     }
     if (token_is_op(t, "{")) {
         p_error(p, t, "unexpected block in expression");
