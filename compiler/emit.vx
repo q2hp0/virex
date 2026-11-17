@@ -22,10 +22,24 @@ type Emitter {
     methods,
     nominal,
     counter,
+    # frame mode wraps the body in a lambda so a return can assign the result
+    # variables and then let the deferred calls run. frame_vars holds one
+    # storage name per result and defer_var is the local DeferStack.
+    frame,
+    frame_vars,
+    defer_var,
+    # locals whose address a deferred call captures. they are allocated on the
+    # heap so the address stays valid after the declaring block and the body
+    # lambda are gone.
+    heap_locals,
+    # receiver, parameters, and named results. they live outside the body
+    # lambda, so a deferred call may keep their address directly.
+    outer_names,
 }
 
 fn em_make(file, path) {
-    let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0);
+    let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
+        0, [], "", map(), map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -583,6 +597,28 @@ fn em_defined_here(e, name) {
     return has(e.scopes[len(e.scopes) - 1], name);
 }
 
+# a local whose address a deferred call keeps lives on the heap, so the pointer
+# stays valid after the declaring block and after the body lambda returns. the
+# reference alias keeps the rest of the emitter unchanged: reads, writes, and
+# field access all go through the same name.
+fn em_heap_local(e, name, type_text, value_text, prefix) {
+    var text = type_text;
+    if (starts(text, "const ")) {
+        text = slice(text, 6, len(text));
+    }
+    while (len(text) > 0 && text[len(text) - 1] == 38) {
+        text = slice(text, 0, len(text) - 1);
+    }
+    let owner = em_tmp(e);
+    var alloc = "gocpp::heap_new<" + text + ">(" + value_text + ")";
+    if (text == "auto" || text == "") {
+        alloc = "gocpp::heap_new(" + value_text + ")";
+    }
+    em_line(e, "auto " + owner + " = " + alloc + ";");
+    em_line(e, prefix + "auto& " + name + " = *" + owner + ";");
+    return null;
+}
+
 fn em_import_path(e, name) {
     if (has(e.imports, name)) {
         return get(e.imports, name);
@@ -800,6 +836,9 @@ fn em_builtin(e, name, node) {
     }
     if (name == "panic") {
         return "gocpp::panic(" + em_call_args(e, args) + ")";
+    }
+    if (name == "recover") {
+        return "gocpp::recover_panic()";
     }
     if (name == "print") {
         return "gocpp::eprint(" + em_call_args(e, args) + ")";
@@ -1546,8 +1585,12 @@ fn em_short_decl(e, node) {
                     em_line(e, name + " = " + value + ";");
                 } else {
                     let type = gt_cpp(gt_default(lhs.typ));
-                    em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
-                        + value + ";");
+                    if (has(e.heap_locals, lhs.name)) {
+                        em_heap_local(e, name, type, value, "[[maybe_unused]] ");
+                    } else {
+                        em_line(e, "[[maybe_unused]] " + type + " " + name
+                            + " = " + value + ";");
+                    }
                     em_define(e, lhs.name);
                 }
             }
@@ -1567,8 +1610,12 @@ fn em_short_decl(e, node) {
             em_line(e, name + " = " + rhs + ";");
         } else {
             let type = gt_cpp(gt_default(lhs.typ));
-            em_line(e, "[[maybe_unused]] " + type + " " + name + " = " + rhs
-                + ";");
+            if (has(e.heap_locals, lhs.name)) {
+                em_heap_local(e, name, type, rhs, "[[maybe_unused]] ");
+            } else {
+                em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
+                    + rhs + ";");
+            }
             em_define(e, lhs.name);
         }
         return null;
@@ -1590,8 +1637,12 @@ fn em_short_decl(e, node) {
                 em_line(e, name + " = " + temps[i] + ";");
             } else {
                 let type = gt_cpp(gt_default(lhs.typ));
-                em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
-                    + temps[i] + ";");
+                if (has(e.heap_locals, lhs.name)) {
+                    em_heap_local(e, name, type, temps[i], "[[maybe_unused]] ");
+                } else {
+                    em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
+                        + temps[i] + ";");
+                }
                 em_define(e, lhs.name);
             }
         }
@@ -1617,8 +1668,15 @@ fn em_decl_tuple(e, decl, prefix) {
             } else {
                 sem = gt_default(params[i]);
             }
-            em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
-                + em_ident(name) + " = std::get<" + str(i) + ">(" + tmp + ");");
+            if (has(e.heap_locals, name)) {
+                em_heap_local(e, em_ident(name), gt_cpp(sem),
+                    "std::get<" + str(i) + ">(" + tmp + ")",
+                    "[[maybe_unused]] " + prefix);
+            } else {
+                em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
+                    + em_ident(name) + " = std::get<" + str(i) + ">(" + tmp
+                    + ");");
+            }
             em_define(e, name);
         }
         i += 1;
@@ -1661,8 +1719,13 @@ fn em_decl_local(e, decl) {
         if (decl.kind == "const") {
             prefix = "const ";
         }
-        em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
-            + em_ident(name) + " = " + value + ";");
+        if (has(e.heap_locals, name)) {
+            em_heap_local(e, em_ident(name), gt_cpp(sem), value,
+                "[[maybe_unused]] " + prefix);
+        } else {
+            em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
+                + em_ident(name) + " = " + value + ";");
+        }
         em_define(e, name);
         i += 1;
     }
@@ -1844,7 +1907,11 @@ fn em_range_bind(e, node, type_text, value_text, define) {
     }
     let name = em_expr(e, node);
     if (define == 1) {
-        em_line(e, type_text + " " + name + " = " + value_text + ";");
+        if (has(e.heap_locals, node.name)) {
+            em_heap_local(e, name, type_text, value_text, "");
+        } else {
+            em_line(e, type_text + " " + name + " = " + value_text + ";");
+        }
     } else {
         em_line(e, name + " = " + value_text + ";");
     }
@@ -1987,7 +2054,14 @@ fn em_stmt(e, stmt) {
         em_range_for(e, stmt);
         return null;
     }
+    if (stmt.kind == "defer") {
+        em_defer(e, stmt);
+        return null;
+    }
     if (stmt.kind == "return") {
+        if (e.frame == 1) {
+            return em_frame_return(e, stmt);
+        }
         if (len(stmt.results) == 0) {
             em_line(e, "return;");
         } else if (len(stmt.results) == 1) {
@@ -2038,7 +2112,7 @@ fn em_result_text(e, decl) {
         return "void";
     }
     if (len(decl.results) == 1) {
-        return em_type_text(e, decl.results[0]);
+        return em_type_text(e, decl.results[0].typ);
     }
     var out = "std::tuple<";
     var i = 0;
@@ -2046,7 +2120,7 @@ fn em_result_text(e, decl) {
         if (i > 0) {
             out += ", ";
         }
-        out += em_type_text(e, decl.results[i]);
+        out += em_type_text(e, decl.results[i].typ);
         i += 1;
     }
     return out + ">";
@@ -2375,6 +2449,482 @@ fn em_globals(e) {
     return null;
 }
 
+fn em_has_named_results(decl) {
+    var i = 0;
+    while (i < len(decl.results)) {
+        if (decl.results[i].name != "") {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+# a function uses frame mode when it has named results (so a bare return and
+# deferred mutations of the results work) or any defer anywhere in its body.
+fn em_stmt_has_defer(stmt) {
+    if (stmt == null) {
+        return false;
+    }
+    if (stmt.kind == "defer") {
+        return true;
+    }
+    if (stmt.kind == "block") {
+        return em_block_has_defer(stmt);
+    }
+    if (stmt.kind == "if") {
+        if (em_block_has_defer(stmt.then)) {
+            return true;
+        }
+        if (stmt.els == null) {
+            return false;
+        }
+        if (stmt.els.kind == "if") {
+            return em_stmt_has_defer(stmt.els);
+        }
+        return em_block_has_defer(stmt.els);
+    }
+    if (stmt.kind == "for" || stmt.kind == "rangefor") {
+        return em_block_has_defer(stmt.body);
+    }
+    return false;
+}
+
+fn em_block_has_defer(block) {
+    if (block == null) {
+        return false;
+    }
+    var i = 0;
+    while (i < len(block.stmts)) {
+        if (em_stmt_has_defer(block.stmts[i])) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn em_is_package_selector(e, fun) {
+    if (fun == null || fun.kind != "selector" || fun.expr.kind != "ident") {
+        return false;
+    }
+    return em_import_path(e, fun.expr.name) != "";
+}
+
+fn em_root_ident(node) {
+    var cur = node;
+    while (cur != null) {
+        if (cur.kind == "ident") {
+            return cur.name;
+        }
+        if (cur.kind == "selector" || cur.kind == "index"
+            || cur.kind == "paren") {
+            cur = cur.expr;
+        } else {
+            return "";
+        }
+    }
+    return "";
+}
+
+fn em_scope_depth_of(e, name) {
+    var i = len(e.scopes) - 1;
+    while (i >= 0) {
+        if (has(e.scopes[i], name)) {
+            return i;
+        }
+        i -= 1;
+    }
+    return -1;
+}
+
+# a deferred pointer receiver must point at storage that outlives the defer
+# statement. package level variables and the receiver, parameters, and named
+# results live outside the body lambda and are safe. every other local is
+# either heap allocated on purpose or replaced by a heap copy, so the captured
+# pointer never dangles.
+fn em_defer_can_take_address(e, node) {
+    let root = em_root_ident(node);
+    if (root == "") {
+        return false;
+    }
+    if (has(e.heap_locals, root)) {
+        return true;
+    }
+    if (has(e.outer_names, root)) {
+        return true;
+    }
+    return em_scope_depth_of(e, root) < 0;
+}
+
+# walks a defer argument and records the root of every address-of expression,
+# so the declaration can heap allocate a local whose pointer a deferred call
+# keeps. the walk descends into nested calls and literals because &x can hide
+# anywhere in an argument.
+fn em_collect_addr_roots(node, out) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "unary") {
+        if (node.op == "&") {
+            let root = em_root_ident(node.expr);
+            if (root != "" && root != "_") {
+                push(out, root);
+            }
+        }
+        em_collect_addr_roots(node.expr, out);
+        return null;
+    }
+    if (node.kind == "binary") {
+        em_collect_addr_roots(node.left, out);
+        em_collect_addr_roots(node.right, out);
+        return null;
+    }
+    if (node.kind == "call") {
+        em_collect_addr_roots(node.fun, out);
+        var i = 0;
+        while (i < len(node.args)) {
+            em_collect_addr_roots(node.args[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    if (node.kind == "index") {
+        em_collect_addr_roots(node.expr, out);
+        em_collect_addr_roots(node.index, out);
+        return null;
+    }
+    if (node.kind == "sliceexpr") {
+        em_collect_addr_roots(node.expr, out);
+        em_collect_addr_roots(node.low, out);
+        em_collect_addr_roots(node.high, out);
+        em_collect_addr_roots(node.max, out);
+        return null;
+    }
+    if (node.kind == "selector" || node.kind == "paren") {
+        em_collect_addr_roots(node.expr, out);
+        return null;
+    }
+    if (node.kind == "composite") {
+        var i = 0;
+        while (i < len(node.elems)) {
+            let el = node.elems[i];
+            if (el.kind == "keyvalue") {
+                em_collect_addr_roots(el.value, out);
+            } else {
+                em_collect_addr_roots(el, out);
+            }
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+# a pointer receiver method on an addressable value keeps the receiver address.
+# the address is only needed when the method really takes a pointer, because a
+# value receiver is copied at the defer statement.
+fn em_collect_defer_receiver(e, call, out) {
+    let sel = call.fun;
+    let recv_type = sel.expr.typ;
+    let recv_base = gt_under(recv_type);
+    if (recv_base != null && recv_base.kind == "pointer") {
+        return null;
+    }
+    let recv_name = em_struct_name_of(recv_type);
+    if (recv_name == "") {
+        return null;
+    }
+    let key = em_method_key(recv_name, sel.name);
+    if (!has(e.methods, key)) {
+        return null;
+    }
+    let decl = get(e.methods, key);
+    if (decl.recv == null || decl.recv.typ.kind != "pointer") {
+        return null;
+    }
+    let root = em_root_ident(sel.expr);
+    if (root != "" && root != "_") {
+        push(out, root);
+    }
+    return null;
+}
+
+fn em_collect_defer_call_roots(e, call, out) {
+    if (call == null || call.kind != "call") {
+        return null;
+    }
+    var i = 0;
+    while (i < len(call.args)) {
+        em_collect_addr_roots(call.args[i], out);
+        i += 1;
+    }
+    if (call.fun.kind == "selector" && !em_is_package_selector(e, call.fun)) {
+        em_collect_defer_receiver(e, call, out);
+    }
+    return null;
+}
+
+fn em_collect_stmt_roots(e, stmt, out) {
+    if (stmt == null) {
+        return null;
+    }
+    if (stmt.kind == "defer") {
+        em_collect_defer_call_roots(e, stmt.call, out);
+        return null;
+    }
+    if (stmt.kind == "block") {
+        return em_collect_block_roots(e, stmt, out);
+    }
+    if (stmt.kind == "if") {
+        if (stmt.init != null) {
+            em_collect_stmt_roots(e, stmt.init, out);
+        }
+        em_collect_block_roots(e, stmt.then, out);
+        if (stmt.els != null) {
+            if (stmt.els.kind == "if") {
+                em_collect_stmt_roots(e, stmt.els, out);
+            } else {
+                em_collect_block_roots(e, stmt.els, out);
+            }
+        }
+        return null;
+    }
+    if (stmt.kind == "for") {
+        if (stmt.init != null) {
+            em_collect_stmt_roots(e, stmt.init, out);
+        }
+        if (stmt.post != null) {
+            em_collect_stmt_roots(e, stmt.post, out);
+        }
+        em_collect_block_roots(e, stmt.body, out);
+        return null;
+    }
+    if (stmt.kind == "rangefor") {
+        em_collect_block_roots(e, stmt.body, out);
+        return null;
+    }
+    return null;
+}
+
+fn em_collect_block_roots(e, block, out) {
+    if (block == null) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(block.stmts)) {
+        em_collect_stmt_roots(e, block.stmts[i], out);
+        i += 1;
+    }
+    return null;
+}
+
+# evaluates the call arguments left to right at the defer statement and returns
+# a call whose arguments are the captured temporaries.
+fn em_defer_args(e, call) {
+    let args = [];
+    var i = 0;
+    while (i < len(call.args)) {
+        let temp = em_tmp(e);
+        em_line(e, "auto " + temp + " = " + em_expr(e, call.args[i]) + ";");
+        let id = ast_ident(temp, call.args[i].line, call.args[i].col);
+        id.typ = call.args[i].typ;
+        push(args, id);
+        i += 1;
+    }
+    let out = ast_call(call.fun, args, call.ellipsis, call.line, call.col);
+    out.typ = call.typ;
+    return out;
+}
+
+# a method call captures its receiver eagerly: a value receiver is copied, a
+# pointer receiver captures the pointer value, and an addressable value with a
+# pointer method captures its address.
+fn em_defer_method(e, call) {
+    let sel = call.fun;
+    let recv_type = sel.expr.typ;
+    let recv_base = gt_under(recv_type);
+    var recv_temp = em_tmp(e);
+    if (recv_base != null && recv_base.kind == "basic"
+        && (recv_base.name == "error" || recv_base.name == "any")
+        && sel.name == "Error") {
+        em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
+        return "gocpp::error_text(" + recv_temp + ")";
+    }
+    let recv_name = em_struct_name_of(recv_type);
+    var decl = null;
+    if (recv_name != "") {
+        let key = em_method_key(recv_name, sel.name);
+        if (has(e.methods, key)) {
+            decl = get(e.methods, key);
+        }
+    }
+    if (decl == null) {
+        return "";
+    }
+    var recv_pointer = recv_base != null && recv_base.kind == "pointer";
+    let method_pointer = decl.recv.typ.kind == "pointer";
+    var recv_arg = recv_temp;
+    if (recv_pointer == 1) {
+        em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
+        if (method_pointer == 0) {
+            recv_arg = "(*" + recv_temp + ")";
+        }
+    } else if (method_pointer == 1) {
+        if (em_defer_can_take_address(e, sel.expr)) {
+            em_line(e, "auto " + recv_temp + " = &(" + em_expr(e, sel.expr)
+                + ");");
+        } else {
+            em_line(e, "auto " + recv_temp + " = gocpp::heap_new("
+                + em_expr(e, sel.expr) + ");");
+        }
+    } else {
+        em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
+    }
+    var names = [];
+    var i = 0;
+    while (i < len(call.args)) {
+        let temp = em_tmp(e);
+        em_line(e, "auto " + temp + " = " + em_expr(e, call.args[i]) + ";");
+        push(names, temp);
+        i += 1;
+    }
+    let args = join(names, ", ");
+    if (args == "") {
+        return em_method_cpp_name(e, decl) + "(" + recv_arg + ")";
+    }
+    return em_method_cpp_name(e, decl) + "(" + recv_arg + ", " + args + ")";
+}
+
+fn em_defer(e, stmt) {
+    let call = stmt.call;
+    if (call == null || call.kind != "call") {
+        return null;
+    }
+    # recover only reports a panic when a deferred function calls it, not when
+    # recover itself is the deferred call. the checker marks that node, and the
+    # call has no other effect, so it is skipped rather than pushed as a lambda
+    # that would swallow the panic.
+    if (call.ellipsis == 2) {
+        return null;
+    }
+    var text = "";
+    if (call.fun.kind == "selector" && !em_is_package_selector(e, call.fun)) {
+        text = em_defer_method(e, call);
+    } else {
+        text = em_call(e, em_defer_args(e, call));
+    }
+    if (text == "") {
+        return null;
+    }
+    em_line(e, e.defer_var + ".push([=]() mutable { (void)(" + text
+        + "); });");
+    return null;
+}
+
+fn em_frame_return_text(e) {
+    if (len(e.frame_vars) == 0) {
+        return "return;";
+    }
+    if (len(e.frame_vars) == 1) {
+        return "return " + e.frame_vars[0] + ";";
+    }
+    return "return std::make_tuple(" + join(e.frame_vars, ", ") + ");";
+}
+
+fn em_frame_setup(e, decl) {
+    e.frame_vars = [];
+    var i = 0;
+    while (i < len(decl.results)) {
+        let r = decl.results[i];
+        var name = "";
+        if (r.name != "" && r.name != "_") {
+            name = em_ident(r.name);
+        } else {
+            name = em_tmp(e);
+        }
+        push(e.frame_vars, name);
+        let sem = em_sem_type(e, r.typ);
+        em_line(e, "[[maybe_unused]] " + gt_cpp(sem) + " " + name + " = "
+            + em_zero(sem) + ";");
+        if (r.name != "" && r.name != "_") {
+            em_define(e, r.name);
+        }
+        i += 1;
+    }
+    e.defer_var = em_tmp(e);
+    em_line(e, "gocpp::DeferStack " + e.defer_var + ";");
+    em_line(e, "try {");
+    e.depth += 1;
+    em_line(e, "[&]() {");
+    e.depth += 1;
+    return null;
+}
+
+fn em_frame_finish(e) {
+    e.depth -= 1;
+    em_line(e, "}();");
+    e.depth -= 1;
+    em_line(e, "} catch (gocpp::Panic& goc_panic) {");
+    e.depth += 1;
+    em_line(e, e.defer_var + ".run_panic(goc_panic);");
+    em_line(e, em_frame_return_text(e));
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, e.defer_var + ".run();");
+    em_line(e, em_frame_return_text(e));
+    return null;
+}
+
+# assigns the result storage then returns from the body lambda, so the deferred
+# calls still run at function exit.
+fn em_frame_return(e, stmt) {
+    let n = len(e.frame_vars);
+    if (len(stmt.results) == 0) {
+        em_line(e, "return;");
+        return null;
+    }
+    if (len(stmt.results) == 1) {
+        let t = stmt.results[0].typ;
+        if (t != null && gt_is_tuple(t)) {
+            let temp = em_tmp(e);
+            em_line(e, "auto " + temp + " = " + em_expr(e, stmt.results[0])
+                + ";");
+            var i = 0;
+            while (i < n) {
+                em_line(e, e.frame_vars[i] + " = std::get<" + str(i) + ">("
+                    + temp + ");");
+                i += 1;
+            }
+            em_line(e, "return;");
+            return null;
+        }
+        if (n >= 1) {
+            em_line(e, e.frame_vars[0] + " = " + em_expr(e, stmt.results[0])
+                + ";");
+        }
+        em_line(e, "return;");
+        return null;
+    }
+    # go evaluates every result expression before assigning any result, which
+    # matters when one expression reads a named result.
+    var temps = [];
+    var i = 0;
+    while (i < len(stmt.results)) {
+        let temp = em_tmp(e);
+        em_line(e, "auto " + temp + " = " + em_expr(e, stmt.results[i]) + ";");
+        push(temps, temp);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(temps) && i < n) {
+        em_line(e, e.frame_vars[i] + " = " + temps[i] + ";");
+        i += 1;
+    }
+    em_line(e, "return;");
+    return null;
+}
+
 fn em_function(e, decl) {
     let result = em_result_text(e, decl);
     em_line(e, result + " " + em_method_cpp_name(e, decl) + "("
@@ -2393,6 +2943,49 @@ fn em_function(e, decl) {
         }
         i += 1;
     }
+    # parameters, receiver, and named results live outside the body lambda, so a
+    # deferred call may keep their address directly. every other address-taken
+    # local must be heap allocated before the body is emitted.
+    e.heap_locals = map();
+    e.outer_names = map();
+    if (decl.recv != null && decl.recv.name != "" && decl.recv.name != "_") {
+        set(e.outer_names, decl.recv.name, 1);
+    }
+    i = 0;
+    while (i < len(decl.params)) {
+        let p = decl.params[i];
+        if (p.name != "" && p.name != "_") {
+            set(e.outer_names, p.name, 1);
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(decl.results)) {
+        let r = decl.results[i];
+        if (r.name != "" && r.name != "_") {
+            set(e.outer_names, r.name, 1);
+        }
+        i += 1;
+    }
+    if (em_block_has_defer(decl.body)) {
+        let roots = [];
+        em_collect_block_roots(e, decl.body, roots);
+        i = 0;
+        while (i < len(roots)) {
+            if (!has(e.outer_names, roots[i])) {
+                set(e.heap_locals, roots[i], 1);
+            }
+            i += 1;
+        }
+    }
+    var frame = 0;
+    if (em_has_named_results(decl) || em_block_has_defer(decl.body)) {
+        frame = 1;
+    }
+    e.frame = frame;
+    if (frame == 1) {
+        em_frame_setup(e, decl);
+    }
     if (decl.body != null) {
         i = 0;
         while (i < len(decl.body.stmts)) {
@@ -2400,9 +2993,12 @@ fn em_function(e, decl) {
             i += 1;
         }
     }
-    if (result != "void") {
+    if (frame == 1) {
+        em_frame_finish(e);
+    } else if (result != "void") {
         em_line(e, "gocpp::unreachable();");
     }
+    e.frame = 0;
     em_pop_scope(e);
     e.depth -= 1;
     em_line(e, "}");
@@ -2466,6 +3062,11 @@ fn emit_program(file, path) {
     push(e.lines, "// generated by goc from " + em_safe_path(path));
     push(e.lines, "#include \"gocpp.hpp\"");
     em_blank(e);
+    # install the terminate handler before any package level initializer runs,
+    # so a panic raised during global initialisation still reports in go form.
+    push(e.lines, "namespace { [[maybe_unused]] const bool goc_panic_handler =");
+    push(e.lines, "    (gocpp::install_panic_handler(), true); }");
+    em_blank(e);
     push(e.lines, "namespace gopkg {");
     e.depth = 1;
     em_blank(e);
@@ -2479,7 +3080,12 @@ fn emit_program(file, path) {
     push(e.lines, "} // namespace gopkg");
     em_blank(e);
     push(e.lines, "int main() {");
-    push(e.lines, "    gopkg::main();");
+    push(e.lines, "    gocpp::install_panic_handler();");
+    push(e.lines, "    try {");
+    push(e.lines, "        gopkg::main();");
+    push(e.lines, "    } catch (gocpp::Panic& goc_panic) {");
+    push(e.lines, "        gocpp::report_panic(goc_panic);");
+    push(e.lines, "    }");
     push(e.lines, "    return 0;");
     push(e.lines, "}");
     return join(e.lines, "\n") + "\n";

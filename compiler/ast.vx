@@ -131,6 +131,16 @@ type ReturnStmt {
     col,
 }
 
+# a deferred call keeps the whole call expression. the checker validates that
+# the operand is a call and the emitter evaluates receiver and arguments at the
+# defer statement, as go does.
+type DeferStmt {
+    kind,
+    call,
+    line,
+    col,
+}
+
 # a range loop keeps its own node because the two loop variables live in the
 # statement scope, not in the init and post slots of a three clause for.
 type RangeStmt {
@@ -347,6 +357,10 @@ fn ast_for(init, cond, post, body, line, col) {
 
 fn ast_return(results, line, col) {
     return ReturnStmt("return", results, line, col);
+}
+
+fn ast_defer(call, line, col) {
+    return DeferStmt("defer", call, line, col);
 }
 
 fn ast_range_for(key, value, define, expr, body, line, col) {

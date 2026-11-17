@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
@@ -32,14 +33,100 @@
 
 namespace gocpp {
 
-// a panic writes one line to standard error and exits with status two, which
-// is the status the go runtime uses. stack traces are not reproduced, so
-// callers that compare stderr must treat that difference as expected.
+// a panic unwinds with a c++ exception so deferred calls and recover can run.
+// the top level wrapper turns an uncaught panic into one line on standard
+// error and exit status two, which is what the go runtime does. stack traces
+// are not reproduced, so callers that compare stderr must treat that
+// difference as expected.
+struct Panic {
+    std::string text;
+    bool recovered = false;
+};
+
+// the panic currently being handled by a deferred call. recover only reports
+// a value while a deferred call runs under an active panic.
+inline thread_local Panic* active_panic = nullptr;
+
 [[noreturn]] inline void panic(const std::string& text) {
-    std::cerr << "panic: " << text << '\n';
+    throw Panic{text, false};
+}
+
+[[noreturn]] inline void panic(std::nullptr_t) {
+    panic(std::string("nil"));
+}
+
+[[noreturn]] inline void report_panic(const Panic& p) {
+    std::cerr << "panic: " << p.text << '\n';
     std::cerr.flush();
     std::exit(2);
 }
+
+// a panic can escape from a global initializer before main runs. installing a
+// terminate handler keeps that case on the same one line, status two path
+// instead of letting the c++ runtime abort with its own message.
+[[noreturn]] inline void panic_terminate() {
+    try {
+        if (std::current_exception() != nullptr) {
+            std::rethrow_exception(std::current_exception());
+        }
+    } catch (const Panic& p) {
+        report_panic(p);
+    } catch (...) {
+    }
+    std::cerr << "panic: unknown panic\n";
+    std::cerr.flush();
+    std::exit(2);
+}
+
+inline void install_panic_handler() {
+    std::set_terminate(panic_terminate);
+}
+
+// deferred calls run last in first out. a panic that escapes one deferred
+// call replaces the active panic and the remaining calls still run, matching
+// go's unwinding rules closely enough for the subset.
+class DeferStack {
+public:
+    using task = std::function<void()>;
+
+    void push(task f) { items_.push_back(std::move(f)); }
+
+    void run() {
+        while (!items_.empty()) {
+            task f = std::move(items_.back());
+            items_.pop_back();
+            try {
+                f();
+            } catch (Panic& p) {
+                run_panic(p);
+                return;
+            }
+        }
+    }
+
+    void run_panic(Panic& p) {
+        Panic* prev = active_panic;
+        active_panic = &p;
+        while (!items_.empty()) {
+            task f = std::move(items_.back());
+            items_.pop_back();
+            try {
+                f();
+            } catch (Panic& nested) {
+                p.text = nested.text;
+                p.recovered = nested.recovered;
+                active_panic = &p;
+            }
+        }
+        active_panic = prev;
+        if (!p.recovered) {
+            throw p;
+        }
+    }
+
+private:
+    std::vector<task> items_;
+};
 
 // marks the end of a function the checker proved terminating. it keeps the
 // host compiler from warning about a path that cannot happen.
@@ -234,6 +321,18 @@ inline Error new_error(const std::string& text) {
     e.nil = false;
     e.msg = text;
     return e;
+}
+
+// recover reports the panic that is currently being handled by a deferred
+// call, and nil when no panic is active. go returns any, but the subset has no
+// general interfaces, so the panic text is exposed through error instead. a
+// second recover in the same deferred call sees nil, as in go.
+inline Error recover_panic() {
+    if (active_panic == nullptr || active_panic->recovered) {
+        return Error{};
+    }
+    active_panic->recovered = true;
+    return new_error(active_panic->text);
 }
 
 // calling Error() on a nil error dereferences a nil interface in go, which

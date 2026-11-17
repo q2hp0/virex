@@ -266,8 +266,13 @@ fn p_parse_params(p) {
     return out;
 }
 
-fn p_parse_results(p) {
+# parses a result list into Param nodes so a named result keeps its name and
+# can be declared and initialised by the checker. go forbids mixing named and
+# unnamed results in one list.
+fn p_parse_func_results(p) {
     let out = [];
+    var named_count = 0;
+    var unnamed_count = 0;
     if (p_match_op(p, "(")) {
         if (p_match_op(p, ")")) {
             return out;
@@ -276,12 +281,18 @@ fn p_parse_results(p) {
             let start = p_cur(p);
             let named = p_try_named_param(p);
             if (named != null) {
-                # the subset keeps only result types, so a named result would
-                # silently lose its name and its zero initialisation. reject it
-                # instead of compiling something that behaves differently.
-                p_error(p, start, "named results are not supported yet");
+                let names = named[0];
+                let typ = named[1];
+                named_count += 1;
+                var i = 0;
+                while (i < len(names)) {
+                    push(out, ast_param(names[i], typ, start.line, start.col));
+                    i += 1;
+                }
             } else {
-                push(out, p_parse_type(p));
+                let typ = p_parse_type(p);
+                unnamed_count += 1;
+                push(out, ast_param("", typ, typ.line, typ.col));
             }
             if (p_match_op(p, ",")) {
                 if (p_check_op(p, ")")) {
@@ -292,10 +303,26 @@ fn p_parse_results(p) {
             break;
         }
         p_expect_op(p, ")");
-        return out;
+    } else if (p_starts_type(p)) {
+        let start = p_cur(p);
+        push(out, ast_param("", p_parse_type(p), start.line, start.col));
+        unnamed_count += 1;
     }
-    if (p_starts_type(p)) {
-        push(out, p_parse_type(p));
+    if (named_count > 0 && unnamed_count > 0) {
+        p_error(p, p_cur(p), "mixed named and unnamed results");
+    }
+    return out;
+}
+
+# function types keep only the result types: a func type never gives its
+# results names that the subset could use.
+fn p_parse_results(p) {
+    let params = p_parse_func_results(p);
+    let out = [];
+    var i = 0;
+    while (i < len(params)) {
+        push(out, params[i].typ);
+        i += 1;
     }
     return out;
 }
@@ -582,7 +609,7 @@ fn p_parse_func_decl(p) {
         p_error(p, p_cur(p), "generic functions are not supported yet");
     }
     let params = p_parse_params(p);
-    let results = p_parse_results(p);
+    let results = p_parse_func_results(p);
     var body = null;
     if (p_check_op(p, "{")) {
         body = p_parse_block(p);
@@ -640,6 +667,9 @@ fn p_parse_stmt(p) {
     if (token_is_kw(t, "return")) {
         return p_parse_return(p);
     }
+    if (token_is_kw(t, "defer")) {
+        return p_parse_defer(p);
+    }
     if (token_is_kw(t, "break") || token_is_kw(t, "continue")
         || token_is_kw(t, "fallthrough") || token_is_kw(t, "goto")) {
         return p_parse_branch(p);
@@ -650,8 +680,7 @@ fn p_parse_stmt(p) {
         return ast_decl_stmt(decls, t.line, t.col);
     }
     if (token_is_kw(t, "switch") || token_is_kw(t, "select")
-        || token_is_kw(t, "go") || token_is_kw(t, "defer")
-        || token_is_kw(t, "chan")) {
+        || token_is_kw(t, "go") || token_is_kw(t, "chan")) {
         p_error(p, t, token_describe(t) + " statements are not supported yet");
     }
     if (t.kind == "semi") {
@@ -789,6 +818,12 @@ fn p_parse_return(p) {
     }
     let results = p_parse_expr_list(p);
     return ast_return(results, start.line, start.col);
+}
+
+fn p_parse_defer(p) {
+    let start = p_expect_kw(p, "defer");
+    let call = p_parse_expr(p);
+    return ast_defer(call, start.line, start.col);
 }
 
 fn p_parse_branch(p) {

@@ -36,6 +36,7 @@ type Checker {
     funcs,
     imports,
     result_types,
+    result_named,
     func_name,
     loop_depth,
     type_decls,
@@ -440,7 +441,7 @@ fn chk_func_signature(c, decl) {
     let results = [];
     i = 0;
     while (i < len(decl.results)) {
-        push(results, chk_type(c, decl.results[i]));
+        push(results, chk_type(c, decl.results[i].typ));
         i += 1;
     }
     return gt_func(params, results, 0);
@@ -1594,6 +1595,15 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         chk_any_args(c, args);
         return gt_void();
     }
+    # recover reports the active panic through error because the subset has no
+    # general interfaces. it is nil outside a deferred call.
+    if (name == "recover") {
+        if (len(args) != 0) {
+            chk_error(c, line, col, "recover takes no arguments");
+            chk_any_args(c, args);
+        }
+        return gt_basic("error");
+    }
     if (name == "print" || name == "println") {
         chk_any_args(c, args);
         return gt_void();
@@ -2342,6 +2352,87 @@ fn chk_block(c, block) {
     return null;
 }
 
+# go forbids these builtins in statement context because their value would be
+# discarded, and defer inherits that restriction.
+fn chk_defer_builtin_blocked(name) {
+    if (name == "append" || name == "cap" || name == "complex"
+        || name == "imag" || name == "len" || name == "make"
+        || name == "new" || name == "real" || name == "min"
+        || name == "max") {
+        return true;
+    }
+    return false;
+}
+
+# defer evaluates the callee, receiver, and arguments immediately and runs the
+# call when the surrounding function returns. the subset has no function
+# literals, so only named function, method, package, and builtin calls are
+# accepted. go also rejects parenthesized calls and the builtins whose value
+# would be discarded.
+fn chk_defer(c, stmt) {
+    let call = stmt.call;
+    if (call.kind == "paren") {
+        chk_error(c, call.line, call.col,
+            "expression in defer must not be parenthesized");
+        chk_expr(c, call);
+        return null;
+    }
+    if (call.kind != "call") {
+        chk_error(c, stmt.line, stmt.col,
+            "expression in defer must be function call");
+        chk_expr(c, call);
+        return null;
+    }
+    let fun = call.fun;
+    var conversion = 0;
+    var blocked = 0;
+    var value = 0;
+    var direct_recover = 0;
+    if (fun.kind == "slice" || fun.kind == "array" || fun.kind == "map") {
+        conversion = 1;
+    } else if (fun.kind == "ident") {
+        let sym = chk_lookup(c, fun.name);
+        if (sym != null && sym.kind == "type") {
+            conversion = 1;
+        } else if (sym != null && sym.kind == "builtin"
+            && chk_defer_builtin_blocked(fun.name)) {
+            blocked = 1;
+        } else if (sym != null && sym.kind == "builtin"
+            && fun.name == "recover" && len(call.args) == 0) {
+            # recover only reports a panic when a deferred function calls it,
+            # not when recover itself is the deferred callable. mark the node so
+            # the emitter can skip it without guessing from the name.
+            direct_recover = 1;
+        } else if (sym != null && sym.kind == "var"
+            && gt_under(sym.typ).kind == "func") {
+            value = 1;
+        }
+    }
+    if (conversion == 1) {
+        chk_error(c, call.line, call.col,
+            "defer requires function call, not conversion");
+        chk_expr(c, call);
+        return null;
+    }
+    if (blocked == 1) {
+        chk_error(c, call.line, call.col,
+            "defer discards result of " + fun.name);
+        chk_expr(c, call);
+        return null;
+    }
+    if (value == 1) {
+        chk_error(c, call.line, call.col,
+            "defer of a function value is not supported yet");
+        chk_expr(c, call);
+        return null;
+    }
+    if (direct_recover == 1) {
+        call.ellipsis = 2;
+    }
+    chk_expr(c, call);
+    return null;
+}
+
 fn chk_terminates(stmt) {
     if (stmt == null) {
         return false;
@@ -2494,6 +2585,9 @@ fn chk_stmt(c, stmt) {
     if (stmt.kind == "rangefor") {
         return chk_range_for(c, stmt);
     }
+    if (stmt.kind == "defer") {
+        return chk_defer(c, stmt);
+    }
     if (stmt.kind == "return") {
         if (len(c.result_types) == 0) {
             if (len(stmt.results) > 0) {
@@ -2503,8 +2597,10 @@ fn chk_stmt(c, stmt) {
             return null;
         }
         if (len(stmt.results) == 0) {
-            chk_error(c, stmt.line, stmt.col,
-                "return needs a value");
+            if (c.result_named == 0) {
+                chk_error(c, stmt.line, stmt.col,
+                    "not enough return values");
+            }
             return null;
         }
         let types = chk_rhs_types(c, stmt.results, len(c.result_types),
@@ -2582,10 +2678,28 @@ fn chk_body(c, decl) {
         }
         i += 1;
     }
+    # a named result behaves like a parameter declared at the top of the body.
+    # the blank name is a named result for bare return purposes but has no
+    # usable variable.
+    var named = 0;
+    i = 0;
+    while (i < len(decl.results)) {
+        let r = decl.results[i];
+        if (r.name != "") {
+            named = 1;
+        }
+        if (r.name != "" && r.name != "_") {
+            chk_define(c, chk_sym("var", r.name, sig.results[i], decl),
+                r.line, r.col);
+        }
+        i += 1;
+    }
     let old_results = c.result_types;
+    let old_named = c.result_named;
     let old_name = c.func_name;
     let old_depth = c.loop_depth;
     c.result_types = sig.results;
+    c.result_named = named;
     c.func_name = decl.name;
     c.loop_depth = 0;
     i = 0;
@@ -2604,6 +2718,7 @@ fn chk_body(c, decl) {
         }
     }
     c.result_types = old_results;
+    c.result_named = old_named;
     c.func_name = old_name;
     c.loop_depth = old_depth;
     chk_pop(c);
@@ -2659,7 +2774,7 @@ fn chk_program_shape(c) {
 }
 
 fn check_program(file, path) {
-    let c = Checker(file, path, [], [], [], map(), [], "", 0, map(), map(),
+    let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, map(), map(),
         map(), 0, map());
     chk_program_shape(c);
     chk_push(c);
