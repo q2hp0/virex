@@ -202,6 +202,14 @@ fn p_parse_type(p) {
     }
     if (t.kind == "ident") {
         p_advance(p);
+        # a qualified type such as pkg.Name keeps the dot in the name; the
+        # linker rewrites it to the local name of the imported declaration.
+        if (p_check_op(p, ".") && p_peek_at(p, 1).kind == "ident") {
+            p_advance(p);
+            let sel = p_cur(p);
+            p_advance(p);
+            return ast_type_named(t.text + "." + sel.text, t.line, t.col);
+        }
         return ast_type_named(t.text, t.line, t.col);
     }
     p_error(p, t, "expected type, found " + token_describe(t));
@@ -485,9 +493,15 @@ fn p_parse_struct_fields(p) {
             }
         } else {
             let typ = p_parse_type(p);
-            let name = p_type_base_name(typ);
+            var name = p_type_base_name(typ);
             if (name == "") {
                 p_error(p, p_cur(p), "embedded field needs a named type");
+            }
+            # an embedded field of a qualified type takes the unqualified
+            # type name, as go does for pkg.T.
+            let parts = split(name, ".");
+            if (len(parts) > 1) {
+                name = parts[len(parts) - 1];
             }
             push(fields, ast_param(name, typ, typ.line, typ.col));
         }
@@ -513,10 +527,20 @@ fn p_type_base_name(node) {
 }
 
 fn p_literal_elem_type(typ) {
-    if (typ != null && (typ.kind == "slice" || typ.kind == "array")) {
+    if (typ != null && (typ.kind == "slice" || typ.kind == "array"
+        || typ.kind == "map")) {
         return typ.elem;
     }
     return null;
+}
+
+# a map value may elide its type, as in map[string]Point{"a": {1, 2}}.
+fn p_parse_elem_value(p, typ) {
+    if (typ != null && typ.kind == "map" && p_check_op(p, "{")
+        && typ.elem != null) {
+        return p_parse_composite_literal(p, typ.elem, p_cur(p));
+    }
+    return p_parse_expr(p);
 }
 
 fn p_parse_composite_literal(p, typ, start) {
@@ -534,21 +558,21 @@ fn p_parse_composite_literal(p, typ, start) {
         if (t.kind == "ident" && token_is_op(p_peek_at(p, 1), ":")) {
             let key = p_advance(p);
             p_advance(p);
-            let value = p_parse_expr(p);
+            let value = p_parse_elem_value(p, typ);
             push(elems, ast_key_value(
                 ast_ident(key.text, key.line, key.col), value,
                 key.line, key.col));
         } else if (t.kind == "int" && token_is_op(p_peek_at(p, 1), ":")) {
             let key = p_advance(p);
             p_advance(p);
-            let value = p_parse_expr(p);
+            let value = p_parse_elem_value(p, typ);
             push(elems, ast_key_value(
                 ast_int_lit(key.text, key.line, key.col), value,
                 key.line, key.col));
         } else if (t.kind == "string" && token_is_op(p_peek_at(p, 1), ":")) {
             let key = p_advance(p);
             p_advance(p);
-            let value = p_parse_expr(p);
+            let value = p_parse_elem_value(p, typ);
             push(elems, ast_key_value(
                 ast_string_lit(key.text, key.line, key.col), value,
                 key.line, key.col));
@@ -556,7 +580,7 @@ fn p_parse_composite_literal(p, typ, start) {
             || token_is_kw(t, "false") && token_is_op(p_peek_at(p, 1), ":")) {
             let key = p_advance(p);
             p_advance(p);
-            let value = p_parse_expr(p);
+            let value = p_parse_elem_value(p, typ);
             push(elems, ast_key_value(
                 ast_bool_lit(token_is_kw(key, "true") ? 1 : 0, key.line,
                     key.col), value, key.line, key.col));
@@ -919,6 +943,18 @@ fn p_parse_operand(p) {
         return ast_char_lit(t.text, t.num, t.line, t.col);
     }
     if (t.kind == "ident") {
+        # a qualified composite literal such as pkg.T{...} keeps the dotted
+        # type name; the linker resolves it to the imported declaration.
+        if (p.composite_ok == 1 && token_is_op(p_peek_at(p, 1), ".")
+            && p_peek_at(p, 2).kind == "ident"
+            && token_is_op(p_peek_at(p, 3), "{")) {
+            let name = p_advance(p);
+            p_advance(p);
+            let sel = p_advance(p);
+            let typ = ast_type_named(name.text + "." + sel.text, name.line,
+                name.col);
+            return p_parse_composite_literal(p, typ, name);
+        }
         if (p.composite_ok == 1 && t.text != "true" && t.text != "false"
             && t.text != "nil" && token_is_op(p_peek_at(p, 1), "{")) {
             let name = p_advance(p);

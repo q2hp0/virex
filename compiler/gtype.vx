@@ -15,6 +15,11 @@ fn gt_ident(name) {
         return "goc_blank";
     }
     var out = name;
+    # qualified names such as pkg.Type are flattened before the reserved
+    # double underscore rewrite so the result is one c++ identifier.
+    while (index_of(out, ".") >= 0) {
+        out = replace(out, ".", "_");
+    }
     while (index_of(out, "__") >= 0) {
         out = replace(out, "__", "_u_");
     }
