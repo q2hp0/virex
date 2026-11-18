@@ -1918,7 +1918,13 @@ functions for the integer and pointer sized scalars, the typed `Int32`,
 `CompareAndSwap`, `Load`, `Store`, and `Swap`, and `atomic.Value` with its
 first-store type rule. `log` adds the standard logger and `log.New` with the
 usual `Print`, `Fatal`, and `Panic` families, flag constants, prefixes, and
-concrete writer sinks. the design, scope matrix, and honest gaps are in
+concrete writer sinks. `io` gains `CopyN`, `ReadFull`, `ReadAtLeast`, the
+`ErrUnexpectedEOF` and `ErrShortBuffer` sentinels, and `Discard`.
+`container/list` adds the full list and element surface with stable element
+addresses. `flag` adds the package level `String`, `Int`, `Int64`, `Bool`,
+`Float64`, and `Duration` registrations with their `*Var` forms, plus `Parse`,
+`Args`, `NArg`, `Arg`, `NFlag`, `Set`, `PrintDefaults`, and `Usage` with Go's
+parse and exit behaviour. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

@@ -1118,6 +1118,55 @@ m16 log deviations:
   recover the original Go source position at run time
 - `log.Writer` is not supported, since the subset has no `io.Writer` interface
 
+`io` gained the copy and fill helpers:
+
+- `io.CopyN`, `io.ReadFull`, and `io.ReadAtLeast` over the concrete readers and
+  writers the runtime models, plus the `io.ErrUnexpectedEOF` and
+  `io.ErrShortBuffer` sentinels
+- `io.Discard` as a writer that drops every byte
+
+`io.CopyN` copies exactly `n` bytes unless the source ends first. reaching the
+limit exactly reports success; a short copy reports `io.EOF`, matching Go.
+`io.ReadAtLeast` reports `io.ErrShortBuffer` before touching the source when
+the buffer is smaller than `min`, and `io.ErrUnexpectedEOF` when the source
+ends after a partial read. `io.ReadFull` is `io.ReadAtLeast` against the whole
+buffer. `io.Discard` is a lazily opened `/dev/null` handle, so every existing
+writer overload accepts it.
+
+`container/list` covers the whole standard list surface:
+
+- `list.New`, and the `Init`, `Len`, `Front`, `Back`, `PushFront`, `PushBack`,
+  `InsertBefore`, `InsertAfter`, `Remove`, `MoveToFront`, `MoveToBack`,
+  `MoveBefore`, `MoveAfter`, `PushFrontList`, and `PushBackList` methods
+- `list.Element` with `Next`, `Prev`, and the exported `Value` field, which is
+  readable and assignable
+- the list keeps a sentinel root and stable element addresses, so the
+  `*list.Element` handles passed around by generated code stay valid until
+  they are removed
+
+m16 list deviations:
+
+- `l.Remove(nil)` and removing an element that belongs to another list return
+  nil instead of panicking, a safe deviation from Go
+
+`flag` covers the package level API:
+
+- `flag.String`, `Int`, `Int64`, `Bool`, `Float64`, and `Duration`, each
+  returning a pointer to its storage, plus the matching `*Var` forms that
+  write through a caller pointer
+- `flag.Parse`, `Parsed`, `Args`, `NArg`, `Arg`, `NFlag`, `Set`,
+  `PrintDefaults`, and `Usage`
+- `flag.Set` returns Go's `parse error` and `value out of range` sentinels,
+  while a parse failure during `Parse` prints `invalid value ... for flag -x:
+  ...` and the usage, then exits with status 2
+- an undefined `-h` or `-help` prints the usage and exits successfully, and
+  `--` terminates flag parsing, matching Go's `CommandLine`
+
+m16 flag deviations:
+
+- `flag.Lookup`, `Visit`, `VisitAll`, `Var`, `Func`, and `NewFlagSet` are not
+  supported yet, so only the package level `CommandLine` exists
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
