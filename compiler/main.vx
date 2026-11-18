@@ -33,7 +33,7 @@ fn goc_has_slash(path) {
 
 fn goc_build(cpp_path, exe_path, runtime_dir) {
     let argv = ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-        "-fwrapv", "-I", runtime_dir, cpp_path, "-o", exe_path];
+        "-fwrapv", "-pthread", "-I", runtime_dir, cpp_path, "-o", exe_path];
     var result = null;
     try {
         result = process_run(argv, "");

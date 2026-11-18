@@ -15,18 +15,24 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <sstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -896,6 +902,415 @@ inline T* heap_new(T value) {
     return new T(std::move(value));
 }
 
+// ---------------------------------------------------------------------------
+// goroutines
+// ---------------------------------------------------------------------------
+
+// go runs each goroutine on its own os thread here. the thread is detached
+// because go never joins a goroutine: returning from main ends the process
+// whatever the other goroutines are doing. an unrecovered panic inside a
+// goroutine terminates the whole program with status two, which is what the go
+// runtime does, so the panic is reported from the worker instead of unwinding
+// into the spawning function.
+inline void spawn(std::function<void()> fn) {
+    std::function<void()> body = std::move(fn);
+    try {
+        std::thread worker([body = std::move(body)]() mutable {
+            try {
+                body();
+            } catch (const Panic& p) {
+                report_panic(p);
+            } catch (const std::exception& e) {
+                report_panic(Panic{std::string("runtime error: ") + e.what(),
+                                   false});
+            } catch (...) {
+                report_panic(Panic{std::string("runtime error: unknown"),
+                                   false});
+            }
+        });
+        worker.detach();
+    } catch (const std::system_error&) {
+        // go treats an exhausted thread limit as a fatal runtime error rather
+        // than a recoverable panic, and so does this bridge.
+        report_panic(Panic{std::string("runtime: failed to create new OS thread"),
+                           false});
+    }
+}
+
+// ---------------------------------------------------------------------------
+// channels
+// ---------------------------------------------------------------------------
+
+// every channel shares one mutex and one condition variable. that is the
+// simplest way to make select wait on several channels at once: a single
+// version counter is bumped whenever any channel changes state, and a waiter
+// wakes when the counter moves. the trade off is contention between unrelated
+// channels, which the documented limitations accept in exchange for a select
+// that is easy to reason about.
+//
+// the objects are allocated once and never freed. go ends the process as soon
+// as main returns, without waiting for other goroutines, so a detached worker
+// can still be blocked on this condition variable while static destructors
+// run. leaking it avoids destroying a condition variable with live waiters,
+// which would hang the exit.
+inline std::mutex& chan_mutex() {
+    static std::mutex* m = new std::mutex();
+    return *m;
+}
+
+inline std::condition_variable& chan_cv() {
+    static std::condition_variable* cv = new std::condition_variable();
+    return *cv;
+}
+
+inline std::uint64_t& chan_version() {
+    static std::uint64_t* v = new std::uint64_t(0);
+    return *v;
+}
+
+// callers hold chan_mutex(). notifying while the lock is held is allowed and
+// keeps the version bump and the wakeup in one step.
+inline void chan_changed() {
+    ++chan_version();
+    chan_cv().notify_all();
+}
+
+inline std::uint64_t chan_mark() {
+    std::lock_guard<std::mutex> lock(chan_mutex());
+    return chan_version();
+}
+
+// waits until some channel changes state. a spurious wakeup only costs a retry
+// because select re-examines every arm after this returns.
+inline void chan_wait_change(std::uint64_t seen) {
+    std::unique_lock<std::mutex> lock(chan_mutex());
+    chan_cv().wait(lock, [seen] { return chan_version() != seen; });
+}
+
+// blocks forever, which is what an operation on a nil channel does.
+[[noreturn]] inline void chan_block_forever() {
+    std::unique_lock<std::mutex> lock(chan_mutex());
+    for (;;) {
+        chan_cv().wait(lock);
+    }
+}
+
+// one buffered value plus, for an unbuffered send, the flag that tells the
+// sender its value has been taken by a receiver.
+template <typename T>
+struct ChanItem {
+    T value{};
+    bool taken = false;
+};
+
+template <typename T>
+struct ChanState {
+    std::deque<ChanItem<T>> buf;
+    std::size_t cap = 0;
+    bool closed = false;
+    std::size_t recv_waiters = 0;
+    // unbuffered senders waiting for a receiver. buffered channels never use
+    // this queue, so its presence costs nothing for them.
+    std::deque<std::shared_ptr<ChanItem<T>>> pending;
+};
+
+// a go channel. copying the header shares the same channel, exactly like go.
+// the zero value is nil, and every operation on it blocks forever.
+template <typename T>
+struct Chan {
+    std::shared_ptr<ChanState<T>> st;
+
+    Chan() = default;
+
+    Chan(std::nullptr_t) {}
+
+    bool is_nil() const { return st == nullptr; }
+};
+
+template <typename T>
+inline bool operator==(const Chan<T>& a, const Chan<T>& b) {
+    return a.st == b.st;
+}
+
+template <typename T>
+inline bool operator!=(const Chan<T>& a, const Chan<T>& b) {
+    return a.st != b.st;
+}
+
+template <typename T>
+inline Chan<T> make_chan(std::int64_t cap) {
+    if (cap < 0) {
+        panic("makechan: size out of range");
+    }
+    Chan<T> c;
+    c.st = std::make_shared<ChanState<T>>();
+    c.st->cap = static_cast<std::size_t>(cap);
+    return c;
+}
+
+template <typename T>
+inline std::int64_t len(const Chan<T>& c) {
+    if (!c.st) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(chan_mutex());
+    return static_cast<std::int64_t>(c.st->buf.size());
+}
+
+template <typename T>
+inline std::int64_t cap(const Chan<T>& c) {
+    if (!c.st) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(c.st->cap);
+}
+
+// receives one value. the comma ok form uses the int result: 0 means the
+// channel was not ready (only possible through select), 1 means a value was
+// received, and 2 means the channel is closed and the zero value was returned.
+template <typename T>
+inline int chan_try_recv(Chan<T> c, T& out) {
+    if (!c.st) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(chan_mutex());
+    if (!c.st->buf.empty()) {
+        out = std::move(c.st->buf.front().value);
+        c.st->buf.pop_front();
+        chan_changed();
+        return 1;
+    }
+    if (!c.st->pending.empty()) {
+        std::shared_ptr<ChanItem<T>> item = c.st->pending.front();
+        c.st->pending.pop_front();
+        out = std::move(item->value);
+        item->taken = true;
+        chan_changed();
+        return 1;
+    }
+    if (c.st->closed) {
+        out = T{};
+        return 2;
+    }
+    return 0;
+}
+
+template <typename T>
+inline bool chan_recv_ok(Chan<T> c, T& out) {
+    if (!c.st) {
+        chan_block_forever();
+    }
+    std::unique_lock<std::mutex> lock(chan_mutex());
+    for (;;) {
+        if (!c.st->buf.empty()) {
+            out = std::move(c.st->buf.front().value);
+            c.st->buf.pop_front();
+            chan_changed();
+            return true;
+        }
+        if (!c.st->pending.empty()) {
+            std::shared_ptr<ChanItem<T>> item = c.st->pending.front();
+            c.st->pending.pop_front();
+            out = std::move(item->value);
+            item->taken = true;
+            chan_changed();
+            return true;
+        }
+        if (c.st->closed) {
+            out = T{};
+            return false;
+        }
+        c.st->recv_waiters += 1;
+        // tell any select that is waiting for a send partner that a receiver
+        // has arrived. without this bump the sender would sleep through the
+        // rendezvous and both sides would wait forever.
+        chan_changed();
+        chan_cv().wait(lock);
+        c.st->recv_waiters -= 1;
+    }
+}
+
+template <typename T>
+inline T chan_recv(Chan<T> c) {
+    T out{};
+    chan_recv_ok(c, out);
+    return out;
+}
+
+// the comma ok form returns the value and the open flag together so a two
+// value assignment can bind both from one receive.
+template <typename T>
+inline std::tuple<T, bool> chan_recv_pair(Chan<T> c) {
+    T out{};
+    const bool ok = chan_recv_ok(c, out);
+    return std::tuple<T, bool>(out, ok);
+}
+
+// a send on a buffered channel completes once the value is in the buffer. on
+// an unbuffered channel it completes once a receiver has taken the value, so
+// the sender really does rendezvous with a receiver.
+template <typename T>
+inline void chan_send(Chan<T> c, T value) {
+    if (!c.st) {
+        chan_block_forever();
+    }
+    std::unique_lock<std::mutex> lock(chan_mutex());
+    if (c.st->closed) {
+        panic("send on closed channel");
+    }
+    if (c.st->cap == 0) {
+        auto item = std::make_shared<ChanItem<T>>();
+        item->value = std::move(value);
+        c.st->pending.push_back(item);
+        chan_changed();
+        while (!item->taken) {
+            if (c.st->closed) {
+                panic("send on closed channel");
+            }
+            chan_cv().wait(lock);
+        }
+        return;
+    }
+    while (c.st->buf.size() >= c.st->cap) {
+        if (c.st->closed) {
+            panic("send on closed channel");
+        }
+        chan_cv().wait(lock);
+    }
+    if (c.st->closed) {
+        panic("send on closed channel");
+    }
+    ChanItem<T> item;
+    item.value = std::move(value);
+    c.st->buf.push_back(std::move(item));
+    chan_changed();
+}
+
+// the non blocking send used by a select arm. an unbuffered send is only ready
+// when a receiver is already waiting.
+template <typename T>
+inline bool chan_try_send(Chan<T> c, T value) {
+    if (!c.st) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(chan_mutex());
+    if (c.st->closed) {
+        panic("send on closed channel");
+    }
+    if (c.st->cap == 0) {
+        if (c.st->recv_waiters == 0) {
+            return false;
+        }
+        auto item = std::make_shared<ChanItem<T>>();
+        item->value = std::move(value);
+        c.st->pending.push_back(item);
+        chan_changed();
+        return true;
+    }
+    if (c.st->buf.size() >= c.st->cap) {
+        return false;
+    }
+    ChanItem<T> item;
+    item.value = std::move(value);
+    c.st->buf.push_back(std::move(item));
+    chan_changed();
+    return true;
+}
+
+template <typename T>
+inline void chan_close(Chan<T> c) {
+    if (!c.st) {
+        panic("close of nil channel");
+    }
+    std::lock_guard<std::mutex> lock(chan_mutex());
+    if (c.st->closed) {
+        panic("close of closed channel");
+    }
+    c.st->closed = true;
+    chan_changed();
+}
+
+// ---------------------------------------------------------------------------
+// sync
+// ---------------------------------------------------------------------------
+
+// the sync package types map onto the c++ standard primitives. the state lives
+// behind a shared pointer so copying the handle shares the same lock, which is
+// what a goroutine capture needs: a go statement copies its operands, and the
+// copy must still guard the one lock the program uses. sharing is also safer
+// than go's undefined behaviour when a sync value is copied.
+struct GoMutexState {
+    std::mutex mu;
+};
+
+struct GoMutex {
+    std::shared_ptr<GoMutexState> st = std::make_shared<GoMutexState>();
+
+    void Lock() { st->mu.lock(); }
+
+    void Unlock() { st->mu.unlock(); }
+
+    bool TryLock() { return st->mu.try_lock(); }
+};
+
+struct GoRWMutexState {
+    std::shared_mutex mu;
+};
+
+struct GoRWMutex {
+    std::shared_ptr<GoRWMutexState> st = std::make_shared<GoRWMutexState>();
+
+    void Lock() { st->mu.lock(); }
+
+    void Unlock() { st->mu.unlock(); }
+
+    void RLock() { st->mu.lock_shared(); }
+
+    void RUnlock() { st->mu.unlock_shared(); }
+
+    bool TryLock() { return st->mu.try_lock(); }
+
+    bool TryRLock() { return st->mu.try_lock_shared(); }
+};
+
+struct GoWaitGroupState {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::int64_t count = 0;
+};
+
+struct GoWaitGroup {
+    std::shared_ptr<GoWaitGroupState> st = std::make_shared<GoWaitGroupState>();
+
+    void Add(std::int64_t delta) {
+        std::unique_lock<std::mutex> lock(st->mu);
+        if (delta < 0 && st->count + delta < 0) {
+            panic("sync: negative WaitGroup counter");
+        }
+        st->count += delta;
+        if (st->count == 0) {
+            st->cv.notify_all();
+        }
+    }
+
+    void Done() { Add(-1); }
+
+    void Wait() {
+        std::unique_lock<std::mutex> lock(st->mu);
+        st->cv.wait(lock, [this] { return st->count == 0; });
+    }
+};
+
+struct GoOnceState {
+    std::once_flag flag;
+};
+
+struct GoOnce {
+    std::shared_ptr<GoOnceState> st = std::make_shared<GoOnceState>();
+
+    void Do(const std::function<void()>& fn) { std::call_once(st->flag, fn); }
+};
+
 // grows the receiver in place when the header owns spare capacity. the copy
 // makes the shared buffer stable before the caller reads the old elements.
 // go's allocator rounds allocation sizes to a small set of classes, which is
@@ -1633,6 +2048,30 @@ inline void write_value(std::ostream& out, T* v) {
     }
 }
 
+// a channel prints as the address of its shared state, like go prints the
+// channel pointer. the exact value cannot match go, so tests never compare it.
+template <typename T>
+inline void write_value(std::ostream& out, const Chan<T>& c) {
+    if (!c.st) {
+        out << "<nil>";
+        return;
+    }
+    out << "0x" << std::hex
+        << reinterpret_cast<std::uintptr_t>(c.st.get()) << std::dec;
+}
+
+// the sync types have no go visible fields worth reproducing, so printing them
+// only has to stay compilable for a struct that happens to contain one.
+inline void write_value(std::ostream& out, const GoMutex&) { out << "{}"; }
+
+inline void write_value(std::ostream& out, const GoRWMutex&) { out << "{}"; }
+
+inline void write_value(std::ostream& out, const GoWaitGroup& w) {
+    out << '{' << w.st->count << '}';
+}
+
+inline void write_value(std::ostream& out, const GoOnce&) { out << "{}"; }
+
 inline bool is_string_operand(const std::string&) {
     return true;
 }
@@ -2214,6 +2653,39 @@ inline std::string format_value(const format_spec& spec,
     return format_byte_run(spec, v.buf == nullptr ? nullptr
                                                   : v.buf->data() + v.off,
                            v.len);
+}
+
+template <typename T>
+inline std::string format_opaque_value(const format_spec& spec,
+                                       const T& v) {
+    if (spec.verb == 'v') {
+        std::ostringstream out;
+        write_value(out, v);
+        return pad_field(out.str(), spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(value)";
+}
+
+template <typename T>
+inline std::string format_value(const format_spec& spec, const Chan<T>& v) {
+    return format_opaque_value(spec, v);
+}
+
+inline std::string format_value(const format_spec& spec, const GoMutex& v) {
+    return format_opaque_value(spec, v);
+}
+
+inline std::string format_value(const format_spec& spec, const GoRWMutex& v) {
+    return format_opaque_value(spec, v);
+}
+
+inline std::string format_value(const format_spec& spec,
+                                const GoWaitGroup& v) {
+    return format_opaque_value(spec, v);
+}
+
+inline std::string format_value(const format_spec& spec, const GoOnce& v) {
+    return format_opaque_value(spec, v);
 }
 
 template <typename T, std::size_t N>
