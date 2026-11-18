@@ -29,4 +29,15 @@ func main() {
 	fmt.Println("sumf", util.Sum([]float64{0.5, 0.25}))
 	fmt.Println("scaled", util.Transform([]int{1, 2, 3},
 		func(x int) int { return x * 10 }))
+
+	stack := util.NewStack[string]()
+	stack.Push("a")
+	stack.Push("b")
+	fmt.Println("len", stack.Len())
+	top, ok := stack.Pop()
+	fmt.Println("pop", top, ok, stack.Len())
+	empty, ok := stack.Pop()
+	fmt.Println("pop", empty == "", ok, stack.Len())
+	_, ok = stack.Pop()
+	fmt.Println("empty", ok)
 }

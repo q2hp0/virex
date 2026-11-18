@@ -474,11 +474,50 @@ fn main() {
         + "func main() { var f = First[int]; _ = f }\n",
         "generic function First must be called");
 
-    check_case("generic_type_decl",
+    check_case("generic_type_uninstantiated",
         "package main\n"
         + "type Box[T any] struct { v T }\n"
+        + "func main() { var b Box; _ = b }\n",
+        "generic type Box requires type arguments");
+
+    check_case("generic_type_arg_count_decl",
+        "package main\n"
+        + "type Box[T any] struct { v T }\n"
+        + "func main() { _ = Box[int, string]{} }\n",
+        "generic type Box needs 1 type argument(s)");
+
+    check_case("generic_type_constraint",
+        "package main\n"
+        + "type Box[T comparable] struct { v T }\n"
+        + "func main() { _ = Box[[]int]{} }\n",
+        "does not satisfy comparable");
+
+    check_case("generic_method_on_instance",
+        "package main\n"
+        + "type Box[T any] struct { v T }\n"
+        + "func (b Box[int]) Get() int { return b.v }\n"
         + "func main() { _ = Box[int]{} }\n",
-        "generic types are not supported yet");
+        "cannot define a method on instantiated type Box");
+
+    check_case("generic_type_interface",
+        "package main\n"
+        + "type Stringer interface { String() string }\n"
+        + "type Box[T any] struct { v T }\n"
+        + "func (b Box[T]) String() string { return \"box\" }\n"
+        + "func main() { var s Stringer = Box[int]{}; _ = s }\n",
+        "cannot use Box[int] as Stringer");
+
+    check_case("generic_recursive_alias",
+        "package main\n"
+        + "type L[T any] []L[T]\n"
+        + "func main() { var x L[int]; _ = x }\n",
+        "recursive generic type L is not supported yet");
+
+    check_case("generic_recursive_value",
+        "package main\n"
+        + "type T[X any] struct { t T[X] }\n"
+        + "func main() { var x T[int]; _ = x }\n",
+        "invalid recursive type: T");
 
     check_case("generic_method_tparams",
         "package main\n"
@@ -487,6 +526,6 @@ fn main() {
         + "func main() { _ = Box{} }\n",
         "methods cannot have type parameters");
 
-    println("85 diagnostic case(s) passed");
+    println("91 diagnostic case(s) passed");
     exit(0);
 }

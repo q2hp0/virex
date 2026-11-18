@@ -44,3 +44,30 @@ func Transform[T any, R any](xs []T, f func(T) R) []R {
 	return out
 }
 
+// a generic type crosses the package boundary with its methods, which exercises
+// the linker's type parameter scoping and the emitter's template naming.
+
+type Stack[T any] struct {
+	items []T
+}
+
+func NewStack[T any]() *Stack[T] {
+	return &Stack[T]{}
+}
+
+func (s *Stack[T]) Push(v T) {
+	s.items = append(s.items, v)
+}
+
+func (s *Stack[T]) Pop() (T, bool) {
+	var zero T
+	if len(s.items) == 0 {
+		return zero, false
+	}
+	v := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return v, true
+}
+
+func (s *Stack[T]) Len() int { return len(s.items) }
+
