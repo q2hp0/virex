@@ -1062,6 +1062,21 @@ fn gt_cpp(t) {
         if (t.name == "bufio.Writer") {
             return "gocpp::BufWriter";
         }
+        if (t.name == "strings.Builder") {
+            return "gocpp::StrBuilder";
+        }
+        if (t.name == "strings.Reader") {
+            return "gocpp::StrReader";
+        }
+        if (t.name == "strings.Replacer") {
+            return "gocpp::StrReplacer";
+        }
+        if (t.name == "bytes.Buffer") {
+            return "gocpp::ByteBuffer";
+        }
+        if (t.name == "bytes.Reader") {
+            return "gocpp::ByteReader";
+        }
         if (t.name == "time.Time") {
             return "gocpp::GoTime";
         }

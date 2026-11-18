@@ -275,6 +275,12 @@ fn chk_stdlib_type(name) {
         || name == "bufio.Writer") {
         return gt_std(name);
     }
+    # mutable standard library values that own their storage.
+    if (name == "strings.Builder" || name == "strings.Reader"
+        || name == "strings.Replacer" || name == "bytes.Buffer"
+        || name == "bytes.Reader") {
+        return gt_std(name);
+    }
     if (name == "os.FileMode") {
         # FileMode is a uint32 bit set with go's mode bits in the high half.
         # keeping it as a defined integer lets conversions and arithmetic work
@@ -2135,6 +2141,17 @@ fn chk_fixed_call(c, args, params, line, col, what) {
     return null;
 }
 
+# a helper for variadic calls whose every argument has the same type.
+fn chk_repeat_type(t, n) {
+    var out = [];
+    var i = 0;
+    while (i < n) {
+        push(out, t);
+        i += 1;
+    }
+    return out;
+}
+
 # the concrete stream types the io helpers dispatch on. the subset has no
 # io.Reader interface, so a static pointer to one of these handles decides the
 # runtime overload.
@@ -2148,11 +2165,15 @@ fn chk_std_ptr(t, name) {
 }
 
 fn chk_io_readable(t) {
-    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Reader");
+    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Reader")
+        || chk_std_ptr(t, "strings.Reader") || chk_std_ptr(t, "bytes.Reader")
+        || chk_std_ptr(t, "bytes.Buffer");
 }
 
 fn chk_io_writable(t) {
-    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Writer");
+    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Writer")
+        || chk_std_ptr(t, "strings.Builder")
+        || chk_std_ptr(t, "bytes.Buffer");
 }
 
 # the walk callback is func(path string, d os.DirEntry, err error) error.
@@ -2738,6 +2759,10 @@ fn chk_package_call(c, sel, args, line, col) {
                 "strings.EqualFold");
             return gt_basic("bool");
         }
+        if (name == "Title") {
+            chk_fixed_call(c, args, [text], line, col, "strings.Title");
+            return text;
+        }
         if (name == "ToTitle") {
             chk_fixed_call(c, args, [text], line, col, "strings.ToTitle");
             return text;
@@ -2750,6 +2775,44 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [text, text], line, col,
                 "strings." + name);
             return gt_tuple([text, gt_basic("bool")]);
+        }
+        if (name == "NewReader") {
+            chk_fixed_call(c, args, [text], line, col, "strings.NewReader");
+            return gt_pointer(gt_std("strings.Reader"));
+        }
+        if (name == "NewReplacer") {
+            if (len(args) % 2 != 0) {
+                chk_error(c, line, col,
+                    "strings.NewReplacer expects an even number of arguments");
+            }
+            chk_fixed_call(c, args, chk_repeat_type(text, len(args)), line,
+                col, "strings.NewReplacer");
+            return gt_pointer(gt_std("strings.Replacer"));
+        }
+        if (name == "IndexAny" || name == "LastIndexAny") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings." + name);
+            return number;
+        }
+        if (name == "LastIndexFunc") {
+            chk_fixed_call(c, args, [text, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "strings.LastIndexFunc");
+            return number;
+        }
+        if (name == "TrimFunc" || name == "TrimLeftFunc"
+            || name == "TrimRightFunc") {
+            chk_fixed_call(c, args, [text, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "strings." + name);
+            return text;
+        }
+        if (name == "ToValidUTF8") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings.ToValidUTF8");
+            return text;
+        }
+        if (name == "Clone") {
+            chk_fixed_call(c, args, [text], line, col, "strings.Clone");
+            return text;
         }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
         return gt_untyped("int");
@@ -2874,6 +2937,112 @@ fn chk_package_call(c, sel, args, line, col) {
         if (name == "Index") {
             chk_fixed_call(c, args, [raw, raw], line, col, "bytes.Index");
             return number;
+        }
+        if (name == "NewBuffer") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes.NewBuffer");
+            return gt_pointer(gt_std("bytes.Buffer"));
+        }
+        if (name == "NewBufferString") {
+            chk_fixed_call(c, args, [text], line, col,
+                "bytes.NewBufferString");
+            return gt_pointer(gt_std("bytes.Buffer"));
+        }
+        if (name == "NewReader") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes.NewReader");
+            return gt_pointer(gt_std("bytes.Reader"));
+        }
+        if (name == "HasPrefix" || name == "HasSuffix"
+            || name == "EqualFold") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            return gt_basic("bool");
+        }
+        if (name == "ContainsAny") {
+            chk_fixed_call(c, args, [raw, text], line, col,
+                "bytes.ContainsAny");
+            return gt_basic("bool");
+        }
+        if (name == "ContainsRune") {
+            chk_fixed_call(c, args, [raw, gt_basic("rune")], line, col,
+                "bytes.ContainsRune");
+            return gt_basic("bool");
+        }
+        if (name == "IndexByte" || name == "LastIndexByte") {
+            chk_fixed_call(c, args, [raw, gt_basic("byte")], line, col,
+                "bytes." + name);
+            return number;
+        }
+        if (name == "IndexRune") {
+            chk_fixed_call(c, args, [raw, gt_basic("rune")], line, col,
+                "bytes.IndexRune");
+            return number;
+        }
+        if (name == "IndexAny") {
+            chk_fixed_call(c, args, [raw, text], line, col, "bytes.IndexAny");
+            return number;
+        }
+        if (name == "SplitN") {
+            chk_fixed_call(c, args, [raw, raw, number], line, col,
+                "bytes.SplitN");
+            return gt_slice(raw);
+        }
+        if (name == "SplitAfter") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes.SplitAfter");
+            return gt_slice(raw);
+        }
+        if (name == "SplitAfterN") {
+            chk_fixed_call(c, args, [raw, raw, number], line, col,
+                "bytes.SplitAfterN");
+            return gt_slice(raw);
+        }
+        if (name == "Replace") {
+            chk_fixed_call(c, args, [raw, raw, raw, number], line, col,
+                "bytes.Replace");
+            return raw;
+        }
+        if (name == "ReplaceAll") {
+            chk_fixed_call(c, args, [raw, raw, raw], line, col,
+                "bytes.ReplaceAll");
+            return raw;
+        }
+        if (name == "Trim" || name == "TrimLeft" || name == "TrimRight") {
+            chk_fixed_call(c, args, [raw, text], line, col, "bytes." + name);
+            return raw;
+        }
+        if (name == "TrimPrefix" || name == "TrimSuffix") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            return raw;
+        }
+        if (name == "ToLower" || name == "ToUpper" || name == "Title"
+            || name == "ToTitle") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes." + name);
+            return raw;
+        }
+        if (name == "Map") {
+            chk_fixed_call(c, args, [gt_func([gt_basic("rune")],
+                [gt_basic("rune")], 0), raw], line, col, "bytes.Map");
+            return raw;
+        }
+        if (name == "FieldsFunc") {
+            chk_fixed_call(c, args, [raw, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "bytes.FieldsFunc");
+            return gt_slice(raw);
+        }
+        if (name == "IndexFunc") {
+            chk_fixed_call(c, args, [raw, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "bytes.IndexFunc");
+            return number;
+        }
+        if (name == "Cut") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes.Cut");
+            return gt_tuple([raw, raw, gt_basic("bool")]);
+        }
+        if (name == "CutPrefix" || name == "CutSuffix") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            return gt_tuple([raw, gt_basic("bool")]);
+        }
+        if (name == "Runes") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes.Runes");
+            return gt_slice(gt_basic("rune"));
         }
         chk_error(c, line, col, "bytes." + name + " is not supported yet");
         return gt_untyped("int");
@@ -4059,6 +4228,220 @@ fn chk_std_method(c, stdname, sel, node) {
         if (name == "Size") {
             chk_fixed_call(c, node.args, [], node.line, node.col, what);
             return gt_basic("int");
+        }
+    }
+    if (stdname == "strings.Builder") {
+        if (name == "Write" || name == "WriteString") {
+            if (name == "Write") {
+                chk_fixed_call(c, node.args, [bytes], node.line, node.col,
+                    what);
+            } else {
+                chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                    node.col, what);
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "WriteByte") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "WriteRune") {
+            chk_fixed_call(c, node.args, [gt_basic("rune")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Len" || name == "Cap") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Reset") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Grow") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+    }
+    if (stdname == "strings.Reader" || stdname == "bytes.Reader") {
+        let reset_arg = gt_basic("string");
+        if (stdname == "bytes.Reader") {
+            reset_arg = bytes;
+        }
+        if (name == "Read") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "ReadAt") {
+            chk_fixed_call(c, node.args, [bytes, gt_basic("int64")],
+                node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "ReadByte") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("byte"), gt_basic("error")]);
+        }
+        if (name == "ReadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("rune"), gt_basic("int"),
+                gt_basic("error")]);
+        }
+        if (name == "UnreadByte" || name == "UnreadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Seek") {
+            chk_fixed_call(c, node.args, [gt_basic("int64"), gt_basic("int")],
+                node.line, node.col, what);
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "Size") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int64");
+        }
+        if (name == "Len") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Reset") {
+            chk_fixed_call(c, node.args, [reset_arg], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        if (name == "WriteTo") {
+            if (len(node.args) != 1) {
+                chk_error(c, node.line, node.col,
+                    what + " expects 1 argument, got " + str(len(node.args)));
+                chk_any_args(c, node.args);
+            } else {
+                let wt = chk_expr(c, node.args[0]);
+                if (!chk_io_writable(wt)) {
+                    chk_error(c, node.args[0].line, node.args[0].col,
+                        "argument 1 of " + what + " is " + gt_display(wt)
+                        + ", want *os.File or *bufio.Writer");
+                }
+            }
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+    }
+    if (stdname == "strings.Replacer") {
+        if (name == "Replace") {
+            chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "WriteString") {
+            if (len(node.args) != 2) {
+                chk_error(c, node.line, node.col,
+                    what + " expects 2 arguments, got " + str(len(node.args)));
+                chk_any_args(c, node.args);
+            } else {
+                let wt = chk_expr(c, node.args[0]);
+                if (!chk_io_writable(wt)) {
+                    chk_error(c, node.args[0].line, node.args[0].col,
+                        "argument 1 of " + what + " is " + gt_display(wt)
+                        + ", want *os.File or *bufio.Writer");
+                }
+                chk_fixed_call(c, slice(node.args, 1, len(node.args)),
+                    [gt_basic("string")], node.line, node.col, what);
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+    }
+    if (stdname == "bytes.Buffer") {
+        if (name == "Write" || name == "WriteString") {
+            if (name == "Write") {
+                chk_fixed_call(c, node.args, [bytes], node.line, node.col,
+                    what);
+            } else {
+                chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                    node.col, what);
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "WriteByte") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "WriteRune") {
+            chk_fixed_call(c, node.args, [gt_basic("rune")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "WriteTo") {
+            if (len(node.args) != 1) {
+                chk_error(c, node.line, node.col,
+                    what + " expects 1 argument, got " + str(len(node.args)));
+                chk_any_args(c, node.args);
+            } else {
+                let wt = chk_expr(c, node.args[0]);
+                if (!chk_io_writable(wt)) {
+                    chk_error(c, node.args[0].line, node.args[0].col,
+                        "argument 1 of " + what + " is " + gt_display(wt)
+                        + ", want *os.File or *bufio.Writer");
+                }
+            }
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "Read") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "ReadByte") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("byte"), gt_basic("error")]);
+        }
+        if (name == "ReadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("rune"), gt_basic("int"),
+                gt_basic("error")]);
+        }
+        if (name == "UnreadByte" || name == "UnreadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "ReadString") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
+        if (name == "ReadBytes") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        if (name == "Next") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return bytes;
+        }
+        if (name == "Bytes") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return bytes;
+        }
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Len" || name == "Cap" || name == "Available") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Reset") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Grow" || name == "Truncate") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_void();
         }
     }
     if (stdname == "time.Time") {

@@ -611,7 +611,11 @@ fn em_sem_type(e, node) {
             if (name == "os.File" || name == "os.FileInfo"
                 || name == "os.DirEntry" || name == "time.Time"
                 || name == "time.Month" || name == "time.Weekday"
-                || name == "time.Location") {
+                || name == "time.Location" || name == "bufio.Reader"
+                || name == "bufio.Scanner" || name == "bufio.Writer"
+                || name == "strings.Builder" || name == "strings.Reader"
+                || name == "strings.Replacer" || name == "bytes.Buffer"
+                || name == "bytes.Reader") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1903,6 +1907,16 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "strings") {
+        if (name == "NewReader") {
+            return "gocpp::strings_new_reader(" + args + ")";
+        }
+        if (name == "NewReplacer") {
+            return "gocpp::strings_new_replacer(std::vector<std::string>{"
+                + args + "})";
+        }
+        if (name == "ToValidUTF8") {
+            return "gocpp::strings_to_valid_utf8(" + args + ")";
+        }
         let names = ["Contains", "HasPrefix", "HasSuffix", "Index",
             "Compare", "Join", "Split", "Fields", "TrimSpace", "ToUpper",
             "ToLower", "Repeat", "Replace", "Count", "LastIndex", "Trim",
@@ -1910,7 +1924,9 @@ fn em_package_call(e, path, name, node) {
             "IndexFunc", "FieldsFunc", "ContainsRune", "IndexByte",
             "IndexRune", "LastIndexByte", "TrimPrefix", "TrimSuffix",
             "ContainsAny", "SplitAfter", "SplitAfterN", "EqualFold",
-            "ToTitle", "Cut", "CutPrefix", "CutSuffix"];
+            "ToTitle", "Title", "Cut", "CutPrefix", "CutSuffix", "IndexAny",
+            "LastIndexAny", "LastIndexFunc", "TrimFunc", "TrimLeftFunc",
+            "TrimRightFunc", "ToValidUTF8", "Clone"];
         var i = 0;
         while (i < len(names)) {
             if (names[i] == name) {
@@ -1961,38 +1977,30 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "bytes") {
-        if (name == "Equal") {
-            return "gocpp::bytes_equal(" + args + ")";
+        if (name == "NewBuffer") {
+            return "gocpp::bytes_new_buffer(" + args + ")";
         }
-        if (name == "Compare") {
-            return "gocpp::bytes_compare(" + args + ")";
+        if (name == "NewBufferString") {
+            return "gocpp::bytes_new_buffer_string(" + args + ")";
         }
-        if (name == "Contains") {
-            return "gocpp::bytes_contains(" + args + ")";
+        if (name == "NewReader") {
+            return "gocpp::bytes_new_reader(" + args + ")";
         }
-        if (name == "Repeat") {
-            return "gocpp::bytes_repeat(" + args + ")";
-        }
-        if (name == "Count") {
-            return "gocpp::bytes_count(" + args + ")";
-        }
-        if (name == "LastIndex") {
-            return "gocpp::bytes_last_index(" + args + ")";
-        }
-        if (name == "Split") {
-            return "gocpp::bytes_split(" + args + ")";
-        }
-        if (name == "Join") {
-            return "gocpp::bytes_join(" + args + ")";
-        }
-        if (name == "Fields") {
-            return "gocpp::bytes_fields(" + args + ")";
-        }
-        if (name == "TrimSpace") {
-            return "gocpp::bytes_trim_space(" + args + ")";
-        }
-        if (name == "Index") {
-            return "gocpp::bytes_index(" + args + ")";
+        let names = ["Equal", "Compare", "Contains", "Repeat", "Count",
+            "LastIndex", "Split", "Join", "Fields", "TrimSpace", "Index",
+            "HasPrefix", "HasSuffix", "ContainsAny", "ContainsRune",
+            "EqualFold", "IndexByte", "LastIndexByte", "IndexRune",
+            "IndexAny", "SplitN", "SplitAfter", "SplitAfterN", "Replace",
+            "ReplaceAll", "Trim", "TrimLeft", "TrimRight", "TrimPrefix",
+            "TrimSuffix", "ToLower", "ToUpper", "Title", "ToTitle", "Map",
+            "FieldsFunc", "IndexFunc", "Cut", "CutPrefix", "CutSuffix",
+            "Runes"];
+        var i = 0;
+        while (i < len(names)) {
+            if (names[i] == name) {
+                return "gocpp::bytes_" + em_snake(name) + "(" + args + ")";
+            }
+            i += 1;
         }
     }
     if (path == "path/filepath") {
@@ -2407,6 +2415,21 @@ fn em_std_prefix(name) {
     if (name == "bufio.Writer") {
         return "bufio_writer_";
     }
+    if (name == "strings.Builder") {
+        return "strings_builder_";
+    }
+    if (name == "strings.Reader") {
+        return "strings_reader_";
+    }
+    if (name == "strings.Replacer") {
+        return "strings_replacer_";
+    }
+    if (name == "bytes.Buffer") {
+        return "bytes_buffer_";
+    }
+    if (name == "bytes.Reader") {
+        return "bytes_reader_";
+    }
     if (name == "time.Time") {
         return "time_";
     }
@@ -2427,6 +2450,24 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     # the camel case splitter would spell the UTC acronym u_t_c.
     if (method == "UTC") {
         snake = "utc";
+    }
+    # WriteTo dispatches on the concrete sink, so the helper name says which
+    # writer overload the runtime should pick.
+    if (method == "WriteTo" && len(node.args) == 1) {
+        let wt = gt_under(node.args[0].typ);
+        var writer = false;
+        if (wt != null && wt.kind == "pointer") {
+            let inner = gt_under(wt.elem);
+            if (inner != null && inner.kind == "std"
+                && inner.name == "bufio.Writer") {
+                writer = true;
+            }
+        }
+        if (writer) {
+            snake = "write_to_writer";
+        } else {
+            snake = "write_to_file";
+        }
     }
     let args = em_call_args(e, node.args);
     var text = "gocpp::" + prefix + snake + "(" + recv;
