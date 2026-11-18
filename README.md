@@ -1937,7 +1937,9 @@ encodings, `NewEncoding`, `WithPadding`, and `Strict`, with `Encode`,
 `EncodeToString`, `Decode`, `DecodeString`, `EncodedLen`, and `DecodedLen`,
 matching Go's error byte positions and newline tolerance. `time.Parse` and
 `time.ParseInLocation` implement Go's full layout scanner, matching both the
-parsed instants and the error text. the design, scope
+parsed instants and the error text. `encoding/csv` adds a streaming reader and
+writer with Go's exact quoting, delimiter, comment, and field count rules, plus
+the parse error sentinels. the design, scope
 matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

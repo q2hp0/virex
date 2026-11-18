@@ -1244,6 +1244,30 @@ m16 base64 deviations:
   UTC, so formatting shows `Z` instead of the original offset; this is the one
   accepted deviation from Go
 
+`encoding/csv` implements the full streaming reader and writer:
+
+- `csv.NewReader` and `csv.NewWriter` accept the concrete readable and
+  writable handles (`*os.File`, `*bufio.Reader`/`*bufio.Writer`,
+  `*strings.Reader`, `*strings.Builder`, `*bytes.Buffer`); there is no
+  `io.Reader` interface value
+- `Reader.Read` and `ReadAll` follow Go's `readRecord` step for step: quoted
+  fields, doubled quotes, embedded newlines and commas, `
+` normalisation,
+  blank line and comment skipping, `Comma`, `Comment`, `LazyQuotes`,
+  `TrimLeadingSpace`, and `FieldsPerRecord`
+- `Reader.FieldPos` and `InputOffset` report the same line, column, and byte
+  offset Go does
+- `Writer.Write` and `WriteAll` quote exactly the fields Go quotes, honour
+  `Comma` and `UseCRLF`, and buffer through `Flush`; `Writer.Error` returns the
+  stored write error
+- `csv.ErrBareQuote`, `ErrQuote`, `ErrFieldCount`, and `ErrTrailingComma` are
+  sentinels, and a parse failure keeps its sentinel as the cause, so
+  `errors.Is(err, csv.ErrFieldCount)` matches Go
+- `ParseError` is returned as an ordinary `error` carrying Go's formatted text,
+  so `errors.As` to `*csv.ParseError` is not available
+- `ReuseRecord` and `TrailingComma` are accepted but do not change behaviour;
+  records are always freshly allocated
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
