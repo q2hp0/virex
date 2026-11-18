@@ -5,9 +5,10 @@
 // copyable record holding a shared core. copies share the same core, exactly
 // like copying an interface value shares the concrete state behind it.
 //
-// md5 and sha256 are implemented with the fips 180-4 and rfc 1321 compression
-// functions, and crc32 with go's reflected table loop, so the digests match go
-// without any external crypto library.
+// md5, sha1, sha256, sha384, and sha512 are implemented from rfc 1321 and
+// fips 180-4, crc32/crc64 with go's reflected table loop, and fnv from the
+// fowler-noll-vo reference, so every digest matches go without any external
+// crypto library.
 
 #pragma once
 
@@ -132,6 +133,12 @@ enum HashKind {
     hash_kind_fnv64a = 8,
     hash_kind_fnv128 = 9,
     hash_kind_fnv128a = 10,
+    hash_kind_sha1 = 11,
+    hash_kind_sha512 = 12,
+    hash_kind_sha384 = 13,
+    hash_kind_sha512_224 = 14,
+    hash_kind_sha512_256 = 15,
+    hash_kind_adler32 = 16,
 };
 
 struct HashCore {
@@ -141,6 +148,16 @@ struct HashCore {
     std::uint32_t sha_h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u,
                               0xa54ff53au, 0x510e527fu, 0x9b05688cu,
                               0x1f83d9abu, 0x5be0cd19u};
+    std::uint32_t sha1_h[5] = {0x67452301u, 0xefcdab89u, 0x98badcfeu,
+                               0x10325476u, 0xc3d2e1f0u};
+    std::uint64_t sha512_h[8] = {0x6a09e667f3bcc908ull,
+                                 0xbb67ae8584caa73bull,
+                                 0x3c6ef372fe94f82bull,
+                                 0xa54ff53a5f1d36f1ull,
+                                 0x510e527fade682d1ull,
+                                 0x9b05688c2b3e6c1full,
+                                 0x1f83d9abfb41bd6bull,
+                                 0x5be0cd19137e2179ull};
     std::uint32_t crc = 0xffffffffu;
     Crc32Table* crc_table = nullptr;
     std::uint64_t crc64 = 0xffffffffffffffffull;
@@ -149,8 +166,12 @@ struct HashCore {
     // 128 bit variants in fnv_hi/fnv.
     std::uint64_t fnv = 0;
     std::uint64_t fnv_hi = 0;
+    // adler32 keeps the two running sums, which are both below 65521.
+    std::uint32_t adler_a = 1;
+    std::uint32_t adler_b = 0;
     std::uint64_t total = 0;
-    std::uint8_t buf[64] = {};
+    // sha512 works on 128 byte blocks, so the shared buffer is that wide.
+    std::uint8_t buf[128] = {};
     std::size_t buf_len = 0;
 };
 
@@ -307,6 +328,158 @@ inline void sha256_compress(std::uint32_t h[8], const std::uint8_t p[64]) {
     h[7] += hh;
 }
 
+inline std::uint32_t hash_sha1_rotl(std::uint32_t x, unsigned c) {
+    return (x << c) | (x >> (32 - c));
+}
+
+inline void sha1_compress(std::uint32_t h[5], const std::uint8_t p[64]) {
+    std::uint32_t w[80];
+    int t = 0;
+    while (t < 16) {
+        const std::size_t at = static_cast<std::size_t>(t) * 4;
+        w[t] = (static_cast<std::uint32_t>(p[at]) << 24)
+            | (static_cast<std::uint32_t>(p[at + 1]) << 16)
+            | (static_cast<std::uint32_t>(p[at + 2]) << 8)
+            | static_cast<std::uint32_t>(p[at + 3]);
+        t += 1;
+    }
+    while (t < 80) {
+        w[t] = hash_sha1_rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+        t += 1;
+    }
+    std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    t = 0;
+    while (t < 80) {
+        std::uint32_t f = 0;
+        std::uint32_t k = 0;
+        if (t < 20) {
+            f = (b & c) | (~b & d);
+            k = 0x5a827999u;
+        } else if (t < 40) {
+            f = b ^ c ^ d;
+            k = 0x6ed9eba1u;
+        } else if (t < 60) {
+            f = (b & c) | (b & d) | (c & d);
+            k = 0x8f1bbcdcu;
+        } else {
+            f = b ^ c ^ d;
+            k = 0xca62c1d6u;
+        }
+        const std::uint32_t temp = hash_sha1_rotl(a, 5) + f + e + k + w[t];
+        e = d;
+        d = c;
+        c = hash_sha1_rotl(b, 30);
+        b = a;
+        a = temp;
+        t += 1;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+}
+
+inline std::uint64_t hash_sha512_rotr(std::uint64_t x, unsigned n) {
+    return (x >> n) | (x << (64 - n));
+}
+
+inline void sha512_compress(std::uint64_t h[8], const std::uint8_t p[128]) {
+    static const std::uint64_t k[80] = {
+        0x428a2f98d728ae22ull, 0x7137449123ef65cdull,
+        0xb5c0fbcfec4d3b2full, 0xe9b5dba58189dbbcull,
+        0x3956c25bf348b538ull, 0x59f111f1b605d019ull,
+        0x923f82a4af194f9bull, 0xab1c5ed5da6d8118ull,
+        0xd807aa98a3030242ull, 0x12835b0145706fbeull,
+        0x243185be4ee4b28cull, 0x550c7dc3d5ffb4e2ull,
+        0x72be5d74f27b896full, 0x80deb1fe3b1696b1ull,
+        0x9bdc06a725c71235ull, 0xc19bf174cf692694ull,
+        0xe49b69c19ef14ad2ull, 0xefbe4786384f25e3ull,
+        0x0fc19dc68b8cd5b5ull, 0x240ca1cc77ac9c65ull,
+        0x2de92c6f592b0275ull, 0x4a7484aa6ea6e483ull,
+        0x5cb0a9dcbd41fbd4ull, 0x76f988da831153b5ull,
+        0x983e5152ee66dfabull, 0xa831c66d2db43210ull,
+        0xb00327c898fb213full, 0xbf597fc7beef0ee4ull,
+        0xc6e00bf33da88fc2ull, 0xd5a79147930aa725ull,
+        0x06ca6351e003826full, 0x142929670a0e6e70ull,
+        0x27b70a8546d22ffcull, 0x2e1b21385c26c926ull,
+        0x4d2c6dfc5ac42aedull, 0x53380d139d95b3dfull,
+        0x650a73548baf63deull, 0x766a0abb3c77b2a8ull,
+        0x81c2c92e47edaee6ull, 0x92722c851482353bull,
+        0xa2bfe8a14cf10364ull, 0xa81a664bbc423001ull,
+        0xc24b8b70d0f89791ull, 0xc76c51a30654be30ull,
+        0xd192e819d6ef5218ull, 0xd69906245565a910ull,
+        0xf40e35855771202aull, 0x106aa07032bbd1b8ull,
+        0x19a4c116b8d2d0c8ull, 0x1e376c085141ab53ull,
+        0x2748774cdf8eeb99ull, 0x34b0bcb5e19b48a8ull,
+        0x391c0cb3c5c95a63ull, 0x4ed8aa4ae3418acbull,
+        0x5b9cca4f7763e373ull, 0x682e6ff3d6b2b8a3ull,
+        0x748f82ee5defb2fcull, 0x78a5636f43172f60ull,
+        0x84c87814a1f0ab72ull, 0x8cc702081a6439ecull,
+        0x90befffa23631e28ull, 0xa4506cebde82bde9ull,
+        0xbef9a3f7b2c67915ull, 0xc67178f2e372532bull,
+        0xca273eceea26619cull, 0xd186b8c721c0c207ull,
+        0xeada7dd6cde0eb1eull, 0xf57d4f7fee6ed178ull,
+        0x06f067aa72176fbaull, 0x0a637dc5a2c898a6ull,
+        0x113f9804bef90daeull, 0x1b710b35131c471bull,
+        0x28db77f523047d84ull, 0x32caab7b40c72493ull,
+        0x3c9ebe0a15c9bebcull, 0x431d67c49c100d4cull,
+        0x4cc5d4becb3e42b6ull, 0x597f299cfc657e2aull,
+        0x5fcb6fab3ad6faecull, 0x6c44198c4a475817ull};
+    std::uint64_t w[80];
+    int t = 0;
+    while (t < 16) {
+        const std::size_t at = static_cast<std::size_t>(t) * 8;
+        std::uint64_t word = 0;
+        int b = 0;
+        while (b < 8) {
+            word = (word << 8) | static_cast<std::uint64_t>(p[at
+                + static_cast<std::size_t>(b)]);
+            b += 1;
+        }
+        w[t] = word;
+        t += 1;
+    }
+    while (t < 80) {
+        const std::uint64_t s0 = hash_sha512_rotr(w[t - 15], 1)
+            ^ hash_sha512_rotr(w[t - 15], 8) ^ (w[t - 15] >> 7);
+        const std::uint64_t s1 = hash_sha512_rotr(w[t - 2], 19)
+            ^ hash_sha512_rotr(w[t - 2], 61) ^ (w[t - 2] >> 6);
+        w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+        t += 1;
+    }
+    std::uint64_t a = h[0], b = h[1], c = h[2], d = h[3];
+    std::uint64_t e = h[4], f = h[5], g = h[6], hh = h[7];
+    t = 0;
+    while (t < 80) {
+        const std::uint64_t s1 = hash_sha512_rotr(e, 14)
+            ^ hash_sha512_rotr(e, 18) ^ hash_sha512_rotr(e, 41);
+        const std::uint64_t ch = (e & f) ^ (~e & g);
+        const std::uint64_t temp1 = hh + s1 + ch + k[t] + w[t];
+        const std::uint64_t s0 = hash_sha512_rotr(a, 28)
+            ^ hash_sha512_rotr(a, 34) ^ hash_sha512_rotr(a, 39);
+        const std::uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+        const std::uint64_t temp2 = s0 + maj;
+        hh = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+        t += 1;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+    h[5] += f;
+    h[6] += g;
+    h[7] += hh;
+}
+
 // ---------------------------------------------------------------- lifecycle
 
 inline void hash_reset_core(HashCore& c) {
@@ -335,6 +508,59 @@ inline void hash_reset_core(HashCore& c) {
             c.sha_h[i] = iv[i];
             i += 1;
         }
+    } else if (c.kind == hash_kind_sha1) {
+        c.sha1_h[0] = 0x67452301u;
+        c.sha1_h[1] = 0xefcdab89u;
+        c.sha1_h[2] = 0x98badcfeu;
+        c.sha1_h[3] = 0x10325476u;
+        c.sha1_h[4] = 0xc3d2e1f0u;
+    } else if (c.kind == hash_kind_sha512) {
+        static const std::uint64_t iv[8] = {
+            0x6a09e667f3bcc908ull, 0xbb67ae8584caa73bull,
+            0x3c6ef372fe94f82bull, 0xa54ff53a5f1d36f1ull,
+            0x510e527fade682d1ull, 0x9b05688c2b3e6c1full,
+            0x1f83d9abfb41bd6bull, 0x5be0cd19137e2179ull};
+        int i = 0;
+        while (i < 8) {
+            c.sha512_h[i] = iv[i];
+            i += 1;
+        }
+    } else if (c.kind == hash_kind_sha384) {
+        static const std::uint64_t iv[8] = {
+            0xcbbb9d5dc1059ed8ull, 0x629a292a367cd507ull,
+            0x9159015a3070dd17ull, 0x152fecd8f70e5939ull,
+            0x67332667ffc00b31ull, 0x8eb44a8768581511ull,
+            0xdb0c2e0d64f98fa7ull, 0x47b5481dbefa4fa4ull};
+        int i = 0;
+        while (i < 8) {
+            c.sha512_h[i] = iv[i];
+            i += 1;
+        }
+    } else if (c.kind == hash_kind_sha512_224) {
+        static const std::uint64_t iv[8] = {
+            0x8c3d37c819544da2ull, 0x73e1996689dcd4d6ull,
+            0x1dfab7ae32ff9c82ull, 0x679dd514582f9fcfull,
+            0x0f6d2b697bd44da8ull, 0x77e36f7304c48942ull,
+            0x3f9d85a86a1d36c8ull, 0x1112e6ad91d692a1ull};
+        int i = 0;
+        while (i < 8) {
+            c.sha512_h[i] = iv[i];
+            i += 1;
+        }
+    } else if (c.kind == hash_kind_sha512_256) {
+        static const std::uint64_t iv[8] = {
+            0x22312194fc2bf72cull, 0x9f555fa3c84c64c2ull,
+            0x2393b86b6f53b151ull, 0x963877195940eabdull,
+            0x96283ee2a88effe3ull, 0xbe5e1e2553863992ull,
+            0x2b0199fc2c85b8aaull, 0x0eb72ddc81c52ca2ull};
+        int i = 0;
+        while (i < 8) {
+            c.sha512_h[i] = iv[i];
+            i += 1;
+        }
+    } else if (c.kind == hash_kind_adler32) {
+        c.adler_a = 1;
+        c.adler_b = 0;
     } else if (c.kind == hash_kind_fnv32 || c.kind == hash_kind_fnv32a) {
         c.fnv = 2166136261u;
     } else if (c.kind == hash_kind_fnv64 || c.kind == hash_kind_fnv64a) {
@@ -399,6 +625,35 @@ inline void fnv128_step(std::uint64_t& hi, std::uint64_t& lo,
 }
 
 inline HashState fnv_new(int kind) { return hash_new(kind); }
+
+inline HashState sha1_new() { return hash_new(hash_kind_sha1); }
+
+inline HashState sha512_new(int kind) { return hash_new(kind); }
+
+inline HashState adler32_new() { return hash_new(hash_kind_adler32); }
+
+// the sha512 family works on 128 byte blocks; every other block based hash
+// uses 64. crc and fnv update byte by byte and never reach this path.
+inline bool hash_is_sha512_kind(int kind) {
+    return kind == hash_kind_sha512 || kind == hash_kind_sha384
+        || kind == hash_kind_sha512_224 || kind == hash_kind_sha512_256;
+}
+
+inline std::size_t hash_block_bytes(int kind) {
+    return hash_is_sha512_kind(kind) ? 128 : 64;
+}
+
+inline void hash_compress_block(HashCore& c) {
+    if (c.kind == hash_kind_md5) {
+        md5_compress(c.md5_h, c.buf);
+    } else if (c.kind == hash_kind_sha1) {
+        sha1_compress(c.sha1_h, c.buf);
+    } else if (hash_is_sha512_kind(c.kind)) {
+        sha512_compress(c.sha512_h, c.buf);
+    } else {
+        sha256_compress(c.sha_h, c.buf);
+    }
+}
 
 inline void hash_reset(HashState h) {
     hash_check(h);
@@ -536,22 +791,33 @@ inline void hash_update(HashCore& c, const std::uint8_t* p, std::size_t n) {
         c.total += n;
         return;
     }
+    if (c.kind == hash_kind_adler32) {
+        std::uint32_t a = c.adler_a;
+        std::uint32_t b = c.adler_b;
+        std::size_t i = 0;
+        while (i < n) {
+            a = (a + static_cast<std::uint32_t>(p[i])) % 65521u;
+            b = (b + a) % 65521u;
+            i += 1;
+        }
+        c.adler_a = a;
+        c.adler_b = b;
+        c.total += n;
+        return;
+    }
     c.total += n;
+    const std::size_t block = hash_block_bytes(c.kind);
     std::size_t at = 0;
     while (at < n) {
-        std::size_t take = 64 - c.buf_len;
+        std::size_t take = block - c.buf_len;
         if (take > n - at) {
             take = n - at;
         }
         std::memcpy(c.buf + c.buf_len, p + at, take);
         c.buf_len += take;
         at += take;
-        if (c.buf_len == 64) {
-            if (c.kind == hash_kind_md5) {
-                md5_compress(c.md5_h, c.buf);
-            } else {
-                sha256_compress(c.sha_h, c.buf);
-            }
+        if (c.buf_len == block) {
+            hash_compress_block(c);
             c.buf_len = 0;
         }
     }
@@ -631,6 +897,76 @@ inline void sha_finalize(HashCore& c) {
     sha256_compress(c.sha_h, c.buf);
 }
 
+inline void sha1_finalize(HashCore& c) {
+    const std::uint64_t bit_len = c.total * 8u;
+    c.buf[c.buf_len] = 0x80;
+    c.buf_len += 1;
+    if (c.buf_len > 56) {
+        while (c.buf_len < 64) {
+            c.buf[c.buf_len] = 0;
+            c.buf_len += 1;
+        }
+        sha1_compress(c.sha1_h, c.buf);
+        c.buf_len = 0;
+    }
+    while (c.buf_len < 56) {
+        c.buf[c.buf_len] = 0;
+        c.buf_len += 1;
+    }
+    int i = 0;
+    while (i < 8) {
+        c.buf[56 + i] = static_cast<std::uint8_t>(
+            (bit_len >> static_cast<unsigned>((7 - i) * 8)) & 0xffu);
+        i += 1;
+    }
+    sha1_compress(c.sha1_h, c.buf);
+}
+
+// sha512 pads to 112 bytes, then writes a 16 byte big-endian bit count. the
+// high half is always zero for the sizes this runtime can reach.
+inline void sha512_finalize(HashCore& c) {
+    const std::uint64_t bit_len = c.total * 8u;
+    c.buf[c.buf_len] = 0x80;
+    c.buf_len += 1;
+    if (c.buf_len > 112) {
+        while (c.buf_len < 128) {
+            c.buf[c.buf_len] = 0;
+            c.buf_len += 1;
+        }
+        sha512_compress(c.sha512_h, c.buf);
+        c.buf_len = 0;
+    }
+    while (c.buf_len < 120) {
+        c.buf[c.buf_len] = 0;
+        c.buf_len += 1;
+    }
+    int i = 0;
+    while (i < 8) {
+        c.buf[120 + i] = static_cast<std::uint8_t>(
+            (bit_len >> static_cast<unsigned>((7 - i) * 8)) & 0xffu);
+        i += 1;
+    }
+    sha512_compress(c.sha512_h, c.buf);
+}
+
+inline void hash_push_be32(std::vector<std::uint8_t>& out,
+                           std::uint32_t v) {
+    out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xffu));
+    out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xffu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xffu));
+    out.push_back(static_cast<std::uint8_t>(v & 0xffu));
+}
+
+inline void hash_push_be64(std::vector<std::uint8_t>& out,
+                           std::uint64_t v) {
+    int shift = 56;
+    while (shift >= 0) {
+        out.push_back(static_cast<std::uint8_t>(
+            (v >> static_cast<unsigned>(shift)) & 0xffu));
+        shift -= 8;
+    }
+}
+
 inline Slice<std::uint8_t> hash_sum(HashState h,
                                     const Slice<std::uint8_t>& prefix) {
     hash_check(h);
@@ -658,6 +994,36 @@ inline Slice<std::uint8_t> hash_sum(HashState h,
             out.push_back(static_cast<std::uint8_t>(c.sha_h[j] & 0xffu));
             j += 1;
         }
+    } else if (c.kind == hash_kind_sha1) {
+        sha1_finalize(c);
+        int j = 0;
+        while (j < 5) {
+            hash_push_be32(out, c.sha1_h[j]);
+            j += 1;
+        }
+    } else if (hash_is_sha512_kind(c.kind)) {
+        sha512_finalize(c);
+        int words = 8;
+        if (c.kind == hash_kind_sha384) {
+            words = 6;
+        } else if (c.kind == hash_kind_sha512_224) {
+            // sha512/224 is 28 bytes, the first three and a half words.
+            words = 4;
+        } else if (c.kind == hash_kind_sha512_256) {
+            words = 4;
+        }
+        const std::size_t before = out.size();
+        int j = 0;
+        while (j < words) {
+            hash_push_be64(out, c.sha512_h[j]);
+            j += 1;
+        }
+        if (c.kind == hash_kind_sha512_224) {
+            out.resize(before + 28);
+        }
+    } else if (c.kind == hash_kind_adler32) {
+        const std::uint32_t v = (c.adler_b << 16) | c.adler_a;
+        hash_push_be32(out, v);
     } else if (c.kind == hash_kind_crc64) {
         const std::uint64_t v = ~c.crc64;
         int shift = 56;
@@ -714,6 +1080,21 @@ inline std::int64_t hash_size(HashState h) {
     if (h.core->kind == hash_kind_sha256) {
         return 32;
     }
+    if (h.core->kind == hash_kind_sha1) {
+        return 20;
+    }
+    if (h.core->kind == hash_kind_sha512) {
+        return 64;
+    }
+    if (h.core->kind == hash_kind_sha384) {
+        return 48;
+    }
+    if (h.core->kind == hash_kind_sha512_224) {
+        return 28;
+    }
+    if (h.core->kind == hash_kind_sha512_256) {
+        return 32;
+    }
     if (h.core->kind == hash_kind_crc64 || h.core->kind == hash_kind_fnv64
         || h.core->kind == hash_kind_fnv64a) {
         return 8;
@@ -734,6 +1115,9 @@ inline std::uint32_t hash_sum32(HashState h) {
     if (h.core->kind == hash_kind_fnv32 || h.core->kind == hash_kind_fnv32a) {
         return static_cast<std::uint32_t>(h.core->fnv);
     }
+    if (h.core->kind == hash_kind_adler32) {
+        return (h.core->adler_b << 16) | h.core->adler_a;
+    }
     panic(std::string("runtime error: Sum32 on a non 32-bit hash"));
 }
 
@@ -750,6 +1134,9 @@ inline std::uint64_t hash_sum64(HashState h) {
 
 inline std::int64_t hash_block_size(HashState h) {
     hash_check(h);
+    if (h.core->kind == hash_kind_adler32) {
+        return 4;
+    }
     if (h.core->kind == hash_kind_crc32 || h.core->kind == hash_kind_crc64
         || h.core->kind == hash_kind_fnv32
         || h.core->kind == hash_kind_fnv32a
@@ -758,6 +1145,9 @@ inline std::int64_t hash_block_size(HashState h) {
         || h.core->kind == hash_kind_fnv128
         || h.core->kind == hash_kind_fnv128a) {
         return 1;
+    }
+    if (hash_is_sha512_kind(h.core->kind)) {
+        return 128;
     }
     return 64;
 }
@@ -784,6 +1174,111 @@ inline std::array<std::uint8_t, 28> sha256_sum224(const Slice<std::uint8_t>& dat
         j += 1;
     }
     return out;
+}
+
+// one-shot helpers for the package level Sum functions. they run the same
+// streaming core so a one-shot digest always agrees with New().Write().Sum().
+inline std::array<std::uint8_t, 20> sha1_sum(const Slice<std::uint8_t>& data) {
+    HashState h = sha1_new();
+    if (data.len > 0 && data.buf != nullptr) {
+        hash_update(*h.core, data.buf->data() + data.off, data.len);
+    }
+    HashCore c = *h.core;
+    sha1_finalize(c);
+    std::array<std::uint8_t, 20> out{};
+    int j = 0;
+    while (j < 5) {
+        out[static_cast<std::size_t>(j) * 4] =
+            static_cast<std::uint8_t>((c.sha1_h[j] >> 24) & 0xffu);
+        out[static_cast<std::size_t>(j) * 4 + 1] =
+            static_cast<std::uint8_t>((c.sha1_h[j] >> 16) & 0xffu);
+        out[static_cast<std::size_t>(j) * 4 + 2] =
+            static_cast<std::uint8_t>((c.sha1_h[j] >> 8) & 0xffu);
+        out[static_cast<std::size_t>(j) * 4 + 3] =
+            static_cast<std::uint8_t>(c.sha1_h[j] & 0xffu);
+        j += 1;
+    }
+    return out;
+}
+
+// returns the first `words` big-endian words of the sha512 family digest,
+// which is how the truncated variants are defined.
+inline std::vector<std::uint8_t> sha512_sum_words(
+    const Slice<std::uint8_t>& data, int kind, int words) {
+    HashState h = sha512_new(kind);
+    if (data.len > 0 && data.buf != nullptr) {
+        hash_update(*h.core, data.buf->data() + data.off, data.len);
+    }
+    HashCore c = *h.core;
+    sha512_finalize(c);
+    std::vector<std::uint8_t> out;
+    out.reserve(static_cast<std::size_t>(words) * 8);
+    int j = 0;
+    while (j < words) {
+        hash_push_be64(out, c.sha512_h[j]);
+        j += 1;
+    }
+    return out;
+}
+
+inline std::array<std::uint8_t, 64> sha512_sum512(
+    const Slice<std::uint8_t>& data) {
+    const std::vector<std::uint8_t> v = sha512_sum_words(
+        data, hash_kind_sha512, 8);
+    std::array<std::uint8_t, 64> out{};
+    std::size_t i = 0;
+    while (i < out.size()) {
+        out[i] = v[i];
+        i += 1;
+    }
+    return out;
+}
+
+inline std::array<std::uint8_t, 48> sha512_sum384(
+    const Slice<std::uint8_t>& data) {
+    const std::vector<std::uint8_t> v = sha512_sum_words(
+        data, hash_kind_sha384, 6);
+    std::array<std::uint8_t, 48> out{};
+    std::size_t i = 0;
+    while (i < out.size()) {
+        out[i] = v[i];
+        i += 1;
+    }
+    return out;
+}
+
+inline std::array<std::uint8_t, 28> sha512_sum224(
+    const Slice<std::uint8_t>& data) {
+    const std::vector<std::uint8_t> v = sha512_sum_words(
+        data, hash_kind_sha512_224, 4);
+    std::array<std::uint8_t, 28> out{};
+    std::size_t i = 0;
+    while (i < out.size()) {
+        out[i] = v[i];
+        i += 1;
+    }
+    return out;
+}
+
+inline std::array<std::uint8_t, 32> sha512_sum256(
+    const Slice<std::uint8_t>& data) {
+    const std::vector<std::uint8_t> v = sha512_sum_words(
+        data, hash_kind_sha512_256, 4);
+    std::array<std::uint8_t, 32> out{};
+    std::size_t i = 0;
+    while (i < out.size()) {
+        out[i] = v[i];
+        i += 1;
+    }
+    return out;
+}
+
+inline std::uint32_t adler32_checksum(const Slice<std::uint8_t>& data) {
+    HashState h = adler32_new();
+    if (data.len > 0 && data.buf != nullptr) {
+        hash_update(*h.core, data.buf->data() + data.off, data.len);
+    }
+    return (h.core->adler_b << 16) | h.core->adler_a;
 }
 
 inline void write_value(std::ostream& out, const HashState&) {
