@@ -872,6 +872,24 @@ fn lk_rename_stmt(ctx, stmt) {
         lk_pop(ctx);
         return null;
     }
+    if (kind == "switch") {
+        lk_push(ctx);
+        lk_rename_stmt(ctx, stmt.init);
+        lk_rename_expr(ctx, stmt.tag);
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let clause = stmt.clauses[i];
+            var k = 0;
+            while (k < len(clause.exprs)) {
+                lk_rename_expr(ctx, clause.exprs[k]);
+                k += 1;
+            }
+            lk_rename_stmt(ctx, clause.body);
+            i += 1;
+        }
+        lk_pop(ctx);
+        return null;
+    }
     if (kind == "rangefor") {
         lk_rename_expr(ctx, stmt.expr);
         lk_push(ctx);

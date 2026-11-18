@@ -703,8 +703,11 @@ fn p_parse_stmt(p) {
         let decls = p_parse_decl(p);
         return ast_decl_stmt(decls, t.line, t.col);
     }
-    if (token_is_kw(t, "switch") || token_is_kw(t, "select")
-        || token_is_kw(t, "go") || token_is_kw(t, "chan")) {
+    if (token_is_kw(t, "switch")) {
+        return p_parse_switch(p);
+    }
+    if (token_is_kw(t, "select") || token_is_kw(t, "go")
+        || token_is_kw(t, "chan")) {
         p_error(p, t, token_describe(t) + " statements are not supported yet");
     }
     if (t.kind == "semi") {
@@ -857,6 +860,82 @@ fn p_parse_branch(p) {
         label = p_advance(p).text;
     }
     return ast_branch(start.text, label, start.line, start.col);
+}
+
+fn p_parse_switch(p) {
+    let start = p_expect_kw(p, "switch");
+    # the head of a switch ends at the opening brace, so a composite literal is
+    # not allowed to start there. this mirrors if and for.
+    let old_composite = p.composite_ok;
+    p.composite_ok = 0;
+    var init = null;
+    var tag = null;
+    if (!p_check_op(p, "{")) {
+        let head = p_parse_simple_stmt(p);
+        if (p_check_kind(p, "semi")) {
+            p_advance(p);
+            init = head;
+            if (!p_check_op(p, "{")) {
+                tag = p_parse_expr(p);
+            }
+        } else {
+            if (head.kind != "exprstmt") {
+                p_error(p, p_cur(p), "switch tag is not an expression");
+            }
+            tag = head.expr;
+        }
+    }
+    p.composite_ok = old_composite;
+    p_expect_op(p, "{");
+    let clauses = [];
+    var seen_default = 0;
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "switch is not closed");
+        }
+        let t = p_cur(p);
+        if (token_is_kw(t, "case")) {
+            p_advance(p);
+            let exprs = p_parse_expr_list(p);
+            p_expect_op(p, ":");
+            let body = p_parse_case_body(p);
+            push(clauses, ast_case_clause(exprs, body, t.line, t.col));
+        } else if (token_is_kw(t, "default")) {
+            p_advance(p);
+            if (seen_default == 1) {
+                p_error(p, t, "multiple default clauses");
+            }
+            seen_default = 1;
+            p_expect_op(p, ":");
+            let body = p_parse_case_body(p);
+            push(clauses, ast_case_clause([], body, t.line, t.col));
+        } else {
+            p_error(p, t, "expected case or default, found "
+                + token_describe(t));
+        }
+        p_skip_semis(p);
+    }
+    p_expect_op(p, "}");
+    return ast_switch(init, tag, clauses, start.line, start.col);
+}
+
+# a case body runs until the next case, the next default, or the closing brace.
+fn p_parse_case_body(p) {
+    let stmts = [];
+    p_skip_semis(p);
+    while (!p_check_op(p, "}") && !p_check_kw(p, "case")
+        && !p_check_kw(p, "default")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "switch is not closed");
+        }
+        let stmt = p_parse_stmt(p);
+        if (stmt != null) {
+            push(stmts, stmt);
+        }
+        p_skip_semis(p);
+    }
+    return ast_block(stmts, 1, 1);
 }
 
 fn p_parse_simple_stmt(p) {

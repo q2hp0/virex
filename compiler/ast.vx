@@ -161,6 +161,28 @@ type BranchStmt {
     col,
 }
 
+# one case clause of an expression switch. an empty expr list is the default
+# clause, which go allows at most once and anywhere in the clause list.
+type CaseClause {
+    kind,
+    exprs,
+    body,
+    line,
+    col,
+}
+
+# an expression switch keeps its optional init statement, its optional tag
+# expression, and the clauses in source order. a missing tag means the case
+# expressions are boolean conditions, as in switch { case x > 0: }.
+type SwitchStmt {
+    kind,
+    init,
+    tag,
+    clauses,
+    line,
+    col,
+}
+
 type EmptyStmt {
     kind,
     line,
@@ -369,6 +391,14 @@ fn ast_range_for(key, value, define, expr, body, line, col) {
 
 fn ast_branch(kind, label, line, col) {
     return BranchStmt(kind, label, line, col);
+}
+
+fn ast_case_clause(exprs, body, line, col) {
+    return CaseClause("case", exprs, body, line, col);
+}
+
+fn ast_switch(init, tag, clauses, line, col) {
+    return SwitchStmt("switch", init, tag, clauses, line, col);
 }
 
 fn ast_empty(line, col) {

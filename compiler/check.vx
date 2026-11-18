@@ -39,6 +39,7 @@ type Checker {
     result_named,
     func_name,
     loop_depth,
+    break_depth,
     type_decls,
     type_values,
     resolving,
@@ -2453,6 +2454,26 @@ fn chk_terminates(stmt) {
     if (stmt.kind == "for") {
         return stmt.cond == null;
     }
+    # a switch only terminates when it has a default clause and every clause
+    # ends in a terminating statement. fallthrough never terminates.
+    if (stmt.kind == "switch") {
+        var has_default = 0;
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let clause = stmt.clauses[i];
+            if (len(clause.exprs) == 0) {
+                has_default = 1;
+            }
+            if (len(clause.body.stmts) == 0) {
+                return false;
+            }
+            if (!chk_terminates(clause.body.stmts[len(clause.body.stmts) - 1])) {
+                return false;
+            }
+            i += 1;
+        }
+        return has_default == 1;
+    }
     if (stmt.kind == "exprstmt" && stmt.expr.kind == "call"
         && stmt.expr.fun.kind == "ident" && stmt.expr.fun.name == "panic") {
         return true;
@@ -2509,8 +2530,86 @@ fn chk_range_for(c, stmt) {
             stmt.col);
     }
     c.loop_depth += 1;
+    c.break_depth += 1;
     chk_block(c, stmt.body);
     c.loop_depth -= 1;
+    c.break_depth -= 1;
+    chk_pop(c);
+    return null;
+}
+
+# a case clause body is an implicit block. fallthrough is validated here rather
+# than in chk_stmt so a nested block cannot smuggle one in: go requires it to be
+# the final statement of a non-final clause.
+fn chk_case_body(c, clause, is_last) {
+    chk_push(c);
+    let stmts = clause.body.stmts;
+    var i = 0;
+    while (i < len(stmts)) {
+        let stmt = stmts[i];
+        if (stmt.kind == "fallthrough") {
+            if (i != len(stmts) - 1) {
+                chk_error(c, stmt.line, stmt.col,
+                    "fallthrough must be the final statement in a case");
+            } else if (is_last == 1) {
+                chk_error(c, stmt.line, stmt.col,
+                    "cannot fallthrough final case in switch");
+            }
+        } else {
+            chk_stmt(c, stmt);
+        }
+        i += 1;
+    }
+    chk_pop(c);
+    return null;
+}
+
+fn chk_switch(c, stmt) {
+    chk_push(c);
+    c.break_depth += 1;
+    if (stmt.init != null) {
+        chk_stmt(c, stmt.init);
+    }
+    var tagt = null;
+    if (stmt.tag != null) {
+        tagt = gt_default(chk_expr(c, stmt.tag));
+        if (!gt_is_comparable(tagt)) {
+            chk_error(c, stmt.tag.line, stmt.tag.col,
+                "switch tag " + gt_display(tagt) + " is not comparable");
+        }
+    }
+    var seen_default = 0;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        if (len(clause.exprs) == 0) {
+            if (seen_default == 1) {
+                chk_error(c, clause.line, clause.col,
+                    "multiple default clauses in switch");
+            }
+            seen_default = 1;
+        }
+        var k = 0;
+        while (k < len(clause.exprs)) {
+            let expr = clause.exprs[k];
+            if (stmt.tag == null) {
+                let et = chk_expr(c, expr);
+                chk_require_bool(c, et, expr.line, expr.col,
+                    "switch case condition");
+            } else {
+                let et = chk_expr(c, expr);
+                if (!chk_assignable(c, tagt, et)) {
+                    chk_error(c, expr.line, expr.col,
+                        "cannot compare switch tag " + gt_display(tagt)
+                        + " with " + gt_display(et));
+                }
+            }
+            k += 1;
+        }
+        chk_case_body(c, clause, i == len(stmt.clauses) - 1);
+        i += 1;
+    }
+    c.break_depth -= 1;
     chk_pop(c);
     return null;
 }
@@ -2563,9 +2662,13 @@ fn chk_stmt(c, stmt) {
         chk_pop(c);
         return null;
     }
+    if (stmt.kind == "switch") {
+        return chk_switch(c, stmt);
+    }
     if (stmt.kind == "for") {
         chk_push(c);
         c.loop_depth += 1;
+        c.break_depth += 1;
         if (stmt.init != null) {
             chk_stmt(c, stmt.init);
         }
@@ -2579,6 +2682,7 @@ fn chk_stmt(c, stmt) {
         }
         chk_block(c, stmt.body);
         c.loop_depth -= 1;
+        c.break_depth -= 1;
         chk_pop(c);
         return null;
     }
@@ -2627,20 +2731,36 @@ fn chk_stmt(c, stmt) {
         }
         return null;
     }
-    if (stmt.kind == "break" || stmt.kind == "continue") {
-        if (c.loop_depth == 0) {
+    if (stmt.kind == "break") {
+        if (c.break_depth == 0) {
             chk_error(c, stmt.line, stmt.col,
-                stmt.kind + " is not inside a loop");
+                "break is not inside a loop or switch");
         }
         if (stmt.label != "") {
             chk_error(c, stmt.line, stmt.col,
-                "labeled " + stmt.kind + " is not supported yet");
+                "labeled break is not supported yet");
         }
         return null;
     }
-    if (stmt.kind == "fallthrough" || stmt.kind == "goto") {
+    if (stmt.kind == "continue") {
+        if (c.loop_depth == 0) {
+            chk_error(c, stmt.line, stmt.col,
+                "continue is not inside a loop");
+        }
+        if (stmt.label != "") {
+            chk_error(c, stmt.line, stmt.col,
+                "labeled continue is not supported yet");
+        }
+        return null;
+    }
+    if (stmt.kind == "fallthrough") {
         chk_error(c, stmt.line, stmt.col,
-            stmt.kind + " is not supported yet");
+            "fallthrough must be the final statement in a case");
+        return null;
+    }
+    if (stmt.kind == "goto") {
+        chk_error(c, stmt.line, stmt.col,
+            "goto is not supported yet");
         return null;
     }
     chk_error(c, stmt.line, stmt.col, "unsupported statement");
@@ -2774,8 +2894,8 @@ fn chk_program_shape(c) {
 }
 
 fn check_program(file, path) {
-    let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, map(), map(),
-        map(), 0, map());
+    let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
+        map(), map(), 0, map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

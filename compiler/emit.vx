@@ -35,11 +35,15 @@ type Emitter {
     # receiver, parameters, and named results. they live outside the body
     # lambda, so a deferred call may keep their address directly.
     outer_names,
+    # one entry per enclosing breakable construct, innermost last. a loop pushes
+    # "loop", a switch pushes its end label. break consults the top entry so a
+    # break in a switch nested in a loop leaves the switch, as go requires.
+    break_targets,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
-        0, [], "", map(), map());
+        0, [], "", map(), map(), []);
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -1900,6 +1904,7 @@ fn em_post_text(e, stmt) {
 }
 
 fn em_for(e, stmt) {
+    push(e.break_targets, "loop");
     if (stmt.init == null && stmt.cond == null && stmt.post == null) {
         em_line(e, "while (true) {");
         e.depth += 1;
@@ -1912,6 +1917,7 @@ fn em_for(e, stmt) {
         em_pop_scope(e);
         e.depth -= 1;
         em_line(e, "}");
+        pop(e.break_targets);
         return null;
     }
     if (stmt.init == null && stmt.post == null) {
@@ -1926,6 +1932,7 @@ fn em_for(e, stmt) {
         em_pop_scope(e);
         e.depth -= 1;
         em_line(e, "}");
+        pop(e.break_targets);
         return null;
     }
     em_line(e, "{");
@@ -1956,6 +1963,7 @@ fn em_for(e, stmt) {
     em_pop_scope(e);
     e.depth -= 1;
     em_line(e, "}");
+    pop(e.break_targets);
     return null;
 }
 
@@ -1977,6 +1985,7 @@ fn em_range_bind(e, node, type_text, value_text, define) {
 }
 
 fn em_range_for(e, stmt) {
+    push(e.break_targets, "loop");
     let range_name = em_tmp(e);
     let count_name = em_tmp(e);
     let index_name = em_tmp(e);
@@ -2064,6 +2073,170 @@ fn em_range_for(e, stmt) {
     em_pop_scope(e);
     e.depth -= 1;
     em_line(e, "}");
+    pop(e.break_targets);
+    return null;
+}
+
+# true when stmt is a break that belongs to the enclosing switch, not to a loop
+# or switch nested inside it. those constructs own their own breaks.
+fn em_stmt_breaks_here(stmt) {
+    if (stmt == null) {
+        return false;
+    }
+    let k = stmt.kind;
+    if (k == "break") {
+        return true;
+    }
+    if (k == "block") {
+        return em_block_breaks_here(stmt);
+    }
+    if (k == "if") {
+        if (em_block_breaks_here(stmt.then)) {
+            return true;
+        }
+        if (stmt.els == null) {
+            return false;
+        }
+        if (stmt.els.kind == "if") {
+            return em_stmt_breaks_here(stmt.els);
+        }
+        return em_block_breaks_here(stmt.els);
+    }
+    return false;
+}
+
+fn em_block_breaks_here(block) {
+    var i = 0;
+    while (i < len(block.stmts)) {
+        if (em_stmt_breaks_here(block.stmts[i])) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn em_switch_has_break(stmt) {
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        if (em_block_breaks_here(stmt.clauses[i].body)) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+# the disjunction of the case expressions. for a tag switch each expression is
+# compared with the tag, for a tagless switch each expression is already bool.
+fn em_case_cond(e, tag_text, exprs) {
+    var text = "";
+    var i = 0;
+    while (i < len(exprs)) {
+        var one = em_expr(e, exprs[i]);
+        if (tag_text != "") {
+            one = "(" + tag_text + " == " + one + ")";
+        }
+        if (i == 0) {
+            text = one;
+        } else {
+            text = text + " || " + one;
+        }
+        i += 1;
+    }
+    return "(" + text + ")";
+}
+
+# go switch is lowered to a case index plus a chain of guarded blocks. the index
+# is computed first so a default clause runs only when no case matched, wherever
+# it appears in the source. the two flags implement fallthrough and make sure a
+# clause that already ran does not run again. break becomes a goto to a label at
+# the end of the switch, so a switch does not have to be a c++ switch statement
+# (which cannot express go's break in a loop nested inside a case).
+fn em_switch(e, stmt) {
+    let n = e.counter;
+    e.counter += 1;
+    let tag_var = "goc_tag_" + str(n);
+    let case_var = "goc_case_" + str(n);
+    let run_var = "goc_run_" + str(n);
+    let fall_var = "goc_fall_" + str(n);
+    let end_label = "goc_switch_end_" + str(n);
+    let need_label = em_switch_has_break(stmt);
+    push(e.break_targets, end_label);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    var tag_text = "";
+    if (stmt.tag != null) {
+        em_line(e, "[[maybe_unused]] auto " + tag_var + " = "
+            + em_expr(e, stmt.tag) + ";");
+        tag_text = tag_var;
+    }
+    em_line(e, "[[maybe_unused]] std::int64_t " + case_var + " = -1;");
+    var first = true;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        if (len(clause.exprs) == 0) {
+            default_index = i;
+        } else {
+            let cond = em_case_cond(e, tag_text, clause.exprs);
+            if (first) {
+                em_line(e, "if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+                first = false;
+            } else {
+                em_line(e, "else if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+            }
+        }
+        i += 1;
+    }
+    if (default_index >= 0) {
+        if (first) {
+            em_line(e, case_var + " = " + str(default_index) + ";");
+        } else {
+            em_line(e, "else { " + case_var + " = " + str(default_index)
+                + "; }");
+        }
+    }
+    em_line(e, "[[maybe_unused]] bool " + run_var + " = false;");
+    em_line(e, "[[maybe_unused]] bool " + fall_var + " = false;");
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        em_line(e, "if (" + fall_var + " || (!" + run_var + " && "
+            + case_var + " == " + str(i) + ")) {");
+        e.depth += 1;
+        em_line(e, run_var + " = true;");
+        em_line(e, fall_var + " = false;");
+        em_push_scope(e);
+        var j = 0;
+        while (j < len(clause.body.stmts)) {
+            let inner = clause.body.stmts[j];
+            if (inner.kind == "fallthrough") {
+                em_line(e, fall_var + " = true;");
+            } else {
+                em_stmt(e, inner);
+            }
+            j += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        i += 1;
+    }
+    if (need_label) {
+        em_line(e, end_label + ":;");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    pop(e.break_targets);
     return null;
 }
 
@@ -2112,6 +2285,10 @@ fn em_stmt(e, stmt) {
         em_range_for(e, stmt);
         return null;
     }
+    if (stmt.kind == "switch") {
+        em_switch(e, stmt);
+        return null;
+    }
     if (stmt.kind == "defer") {
         em_defer(e, stmt);
         return null;
@@ -2131,7 +2308,13 @@ fn em_stmt(e, stmt) {
         return null;
     }
     if (stmt.kind == "break") {
-        em_line(e, "break;");
+        if (len(e.break_targets) > 0
+            && e.break_targets[len(e.break_targets) - 1] != "loop") {
+            em_line(e, "goto " + e.break_targets[len(e.break_targets) - 1]
+                + ";");
+        } else {
+            em_line(e, "break;");
+        }
         return null;
     }
     if (stmt.kind == "continue") {
@@ -2544,6 +2727,16 @@ fn em_stmt_has_defer(stmt) {
     }
     if (stmt.kind == "for" || stmt.kind == "rangefor") {
         return em_block_has_defer(stmt.body);
+    }
+    if (stmt.kind == "switch") {
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            if (em_block_has_defer(stmt.clauses[i].body)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
     }
     return false;
 }
