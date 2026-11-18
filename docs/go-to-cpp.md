@@ -1167,6 +1167,50 @@ m16 flag deviations:
 - `flag.Lookup`, `Visit`, `VisitAll`, `Var`, `Func`, and `NewFlagSet` are not
   supported yet, so only the package level `CommandLine` exists
 
+streaming hashes:
+
+- `hash.Hash` is modelled as a copyable value holding a shared core, so a copy
+  of a hash shares the underlying state exactly like copying an interface value
+  does. `Write`, `Sum`, `Reset`, `Size`, and `BlockSize` are supported
+- `md5.New` and `md5.Sum`; `sha256.New`, `sha256.New224`, `sha256.Sum256`, and
+  `sha256.Sum224`; `crc32.New`, `crc32.NewIEEE`, `crc32.MakeTable`,
+  `crc32.Checksum`, `crc32.ChecksumIEEE`, and `crc32.Update`
+- the `md5.Size`, `md5.BlockSize`, `sha256.Size`, `sha256.Size224`,
+  `sha256.BlockSize`, and `crc32.Size` constants, and the `crc32.IEEE`,
+  `crc32.Castagnoli`, `crc32.Koopman`, and `crc32.IEEETable` values
+- the md5 and sha256 compression functions are written from rfc 1321 and
+  fips 180-4, and crc32 uses go's reflected table loop, so every digest matches
+  go byte for byte without any external crypto library
+
+m16 hash deviations:
+
+- `hash.Hash` is not an interface value, so `h != nil` and type assertions on a
+  hash are not supported; the zero value has no core and panics like a nil hash
+- `crc32.New` takes a `*crc32.Table`; passing nil panics instead of returning a
+  zero hash
+
+`encoding/base64` models the `Encoding` value rather than only the four package
+level encodings:
+
+- `base64.StdEncoding`, `URLEncoding`, `RawStdEncoding`, and `RawURLEncoding`
+  are `*base64.Encoding`, and `base64.NewEncoding`, `WithPadding`, and `Strict`
+  build new ones
+- `Encode`, `EncodeToString`, `Decode`, `DecodeString`, `EncodedLen`, and
+  `DecodedLen` on any encoding
+- `base64.StdPadding` and `base64.NoPadding` as the padding rune constants
+- decoding follows go's `decodeQuantum` step for step, including the byte
+  position in `illegal base64 data at input byte N`, `\r` and `\n` tolerance
+  anywhere in the input, the raw encodings rejecting padding, and strict mode
+  rejecting non-zero trailing bits
+
+m16 base64 deviations:
+
+- `base64.NewEncoder` and `NewDecoder` are not supported, since the subset has
+  no `io.Reader` or `io.Writer` interface values
+- `AppendEncode` and `AppendDecode` are not supported yet
+- `base64.CorruptInputError` is returned as an ordinary `error` with go's
+  message, so `errors.As` to that concrete type is not available
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
