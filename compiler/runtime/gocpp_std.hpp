@@ -5164,6 +5164,9 @@ inline void rand_shuffle(
 // this file stays a readable bridge to the os and time layer.
 #include "gocpp_containers.hpp"
 
+// container/list builds on the dynamic Any value.
+#include "gocpp_list.hpp"
+
 // sync/atomic uses the same Any and panic support, so it comes last.
 #include "gocpp_atomic.hpp"
 
