@@ -1891,6 +1891,13 @@ fn chk_package_constant(c, sel) {
         if (sel.name == "EOF") {
             return gt_basic("error");
         }
+        if (sel.name == "ErrUnexpectedEOF" || sel.name == "ErrShortBuffer") {
+            return gt_basic("error");
+        }
+        if (sel.name == "Discard") {
+            # io.Discard is a writer; the runtime spells it as /dev/null.
+            return gt_pointer(gt_std("os.File"));
+        }
         if (sel.name == "SeekStart" || sel.name == "SeekCurrent"
             || sel.name == "SeekEnd") {
             return gt_basic("int");
@@ -2742,6 +2749,64 @@ fn chk_package_call(c, sel, args, line, col) {
             if (!chk_assignable(c, gt_basic("string"), st)) {
                 chk_error(c, args[1].line, args[1].col, "argument 2 of "
                     + "io.WriteString is " + gt_display(st) + ", want string");
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "CopyN") {
+            if (len(args) != 3) {
+                chk_error(c, line, col, "io.CopyN expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+            }
+            let dst = chk_expr(c, args[0]);
+            let src = chk_expr(c, args[1]);
+            if (!chk_io_writable(dst)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.CopyN is " + gt_display(dst)
+                    + ", want *os.File or *bufio.Writer");
+            }
+            if (!chk_io_readable(src)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "io.CopyN is " + gt_display(src)
+                    + ", want *os.File or *bufio.Reader");
+            }
+            let nt = chk_expr(c, args[2]);
+            if (!chk_assignable(c, gt_basic("int64"), nt)) {
+                chk_error(c, args[2].line, args[2].col, "argument 3 of "
+                    + "io.CopyN is " + gt_display(nt) + ", want int64");
+            }
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "ReadFull" || name == "ReadAtLeast") {
+            let least = 2;
+            if (name == "ReadAtLeast") {
+                least = 3;
+            }
+            if (len(args) != least) {
+                chk_error(c, line, col, "io." + name + " expects "
+                    + str(least) + " arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_basic("int"), gt_basic("error")]);
+            }
+            let src = chk_expr(c, args[0]);
+            if (!chk_io_readable(src)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of io."
+                    + name + " is " + gt_display(src)
+                    + ", want *os.File or *bufio.Reader");
+            }
+            let bt = chk_expr(c, args[1]);
+            if (!chk_assignable(c, gt_slice(gt_basic("byte")), bt)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of io."
+                    + name + " is " + gt_display(bt) + ", want []byte");
+            }
+            if (name == "ReadAtLeast") {
+                let mt = chk_expr(c, args[2]);
+                if (!chk_assignable(c, gt_basic("int"), mt)) {
+                    chk_error(c, args[2].line, args[2].col, "argument 3 of "
+                        + "io.ReadAtLeast is " + gt_display(mt)
+                        + ", want int");
+                }
             }
             return gt_tuple([gt_basic("int"), gt_basic("error")]);
         }

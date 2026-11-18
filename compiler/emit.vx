@@ -1953,6 +1953,15 @@ fn em_package_call(e, path, name, node) {
         if (name == "Copy") {
             return "gocpp::io_copy(" + args + ")";
         }
+        if (name == "CopyN") {
+            return "gocpp::io_copy_n(" + args + ")";
+        }
+        if (name == "ReadFull") {
+            return "gocpp::io_read_full(" + args + ")";
+        }
+        if (name == "ReadAtLeast") {
+            return "gocpp::io_read_at_least(" + args + ")";
+        }
         if (name == "WriteString") {
             return "gocpp::io_write_string(" + args + ")";
         }
@@ -2366,6 +2375,15 @@ fn em_selector(e, node) {
         if (path == "io") {
             if (node.name == "EOF") {
                 return "gocpp::io_eof()";
+            }
+            if (node.name == "ErrUnexpectedEOF") {
+                return "gocpp::io_err_unexpected_eof()";
+            }
+            if (node.name == "ErrShortBuffer") {
+                return "gocpp::io_err_short_buffer()";
+            }
+            if (node.name == "Discard") {
+                return "gocpp::io_discard()";
             }
             if (node.name == "SeekStart") {
                 return "0";
