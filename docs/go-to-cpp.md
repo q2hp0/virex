@@ -628,6 +628,24 @@ deviations in this milestone:
 - general interfaces with method sets are still rejected; only the empty
   interface is a dynamic value today. `error` remains its own concrete value
 
+#### m9e: variadic functions
+
+- `func f(xs ...T)` and `func f(prefix string, xs ...T)` declare a variadic
+  tail. inside the body the parameter is an ordinary `[]T`, so `len`, `range`,
+  indexing, and passing it on all work as in Go
+- calls accept any number of trailing arguments: `f()`, `f(1)`, `f(1, 2, 3)`,
+  and `f(xs...)` forwards an existing slice without copying it
+- variadic methods, function literals, function values, and declared function
+  types all follow the same rules. `func(...int) int` is a real Go type, so a
+  function value and a declared function with the same shape are assignable
+- a variadic parameter of `any` boxes each trailing argument with its Go
+  default type, exactly like a fixed `any` parameter
+- `append(dst, xs...)` and the variadic `fmt` calls keep working through the
+  builtin path
+- the checker rejects a variadic parameter that is not last, `xs...` on a
+  non-variadic function, too few fixed arguments, and a bare slice passed
+  where one element is expected
+
 #### m10: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics

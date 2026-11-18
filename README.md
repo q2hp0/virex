@@ -1840,6 +1840,12 @@ compare with `nil`, other interfaces, and concrete values, and `fmt` prints the
 dynamic value for every verb. call arguments, returns, map values, struct
 fields, composite literals, and `append` all box correctly. the design, scope
 matrix, and honest gaps are in `docs/go-to-cpp.md`.
+m9e adds variadic functions: `func f(xs ...T)`, `f(xs...)`, variadic methods,
+function literals, and function values. the parameter behaves as a `[]T` in
+the body, trailing `any` arguments box with their default type, and the checker
+rejects a non-final variadic parameter, `xs...` on a non-variadic function, and
+too few fixed arguments. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
