@@ -1089,6 +1089,24 @@ fn em_package_call(e, path, name, node) {
         if (name == "Chdir") {
             return "gocpp::os_chdir(" + args + ")";
         }
+        if (name == "Hostname") {
+            return "gocpp::os_hostname()";
+        }
+        if (name == "UserHomeDir") {
+            return "gocpp::os_user_home_dir()";
+        }
+        if (name == "Executable") {
+            return "gocpp::os_executable()";
+        }
+        if (name == "Setenv") {
+            return "gocpp::os_setenv(" + args + ")";
+        }
+        if (name == "Unsetenv") {
+            return "gocpp::os_unsetenv(" + args + ")";
+        }
+        if (name == "Environ") {
+            return "gocpp::os_environ()";
+        }
     }
     if (path == "time") {
         if (name == "Sleep") {
@@ -1136,6 +1154,21 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Search") {
             return "gocpp::sort_search(" + args + ")";
+        }
+        if (name == "IntsAreSorted") {
+            return "gocpp::sort_ints_are_sorted(" + args + ")";
+        }
+        if (name == "StringsAreSorted") {
+            return "gocpp::sort_strings_are_sorted(" + args + ")";
+        }
+        if (name == "Float64sAreSorted") {
+            return "gocpp::sort_float64s_are_sorted(" + args + ")";
+        }
+        if (name == "SearchStrings") {
+            return "gocpp::sort_search_strings(" + args + ")";
+        }
+        if (name == "SearchFloat64s") {
+            return "gocpp::sort_search_float64s(" + args + ")";
         }
     }
     if (path == "bytes") {
@@ -1189,6 +1222,15 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Dir") {
             return "gocpp::filepath_dir(" + args + ")";
+        }
+        if (name == "Split") {
+            return "gocpp::filepath_split(" + args + ")";
+        }
+        if (name == "SplitList") {
+            return "gocpp::filepath_split_list(" + args + ")";
+        }
+        if (name == "Abs") {
+            return "gocpp::filepath_abs(" + args + ")";
         }
     }
     if (path == "path") {
@@ -1281,6 +1323,11 @@ fn em_package_call(e, path, name, node) {
     if (path == "crypto/sha256") {
         if (name == "Sum256") {
             return "gocpp::sha256_sum256(" + args + ")";
+        }
+    }
+    if (path == "crypto/md5") {
+        if (name == "Sum") {
+            return "gocpp::md5_sum(" + args + ")";
         }
     }
     if (path == "hash/crc32") {
@@ -1528,6 +1575,23 @@ fn em_call(e, node) {
                     return "((" + args + ") * 6 / 8)";
                 }
                 return "((" + args + ") / 4 * 3)";
+            }
+        }
+        if (fun.expr.kind == "selector" && fun.expr.expr.kind == "ident"
+            && em_import_path(e, fun.expr.expr.name) == "encoding/binary"
+            && (fun.expr.name == "LittleEndian"
+                || fun.expr.name == "BigEndian")) {
+            let big = fun.expr.name == "BigEndian" ? "true" : "false";
+            let args = em_call_args(e, node.args);
+            if (fun.name == "Uint16" || fun.name == "Uint32"
+                || fun.name == "Uint64") {
+                return "gocpp::binary_" + em_snake(fun.name) + "(" + args + ", "
+                    + big + ")";
+            }
+            if (fun.name == "PutUint16" || fun.name == "PutUint32"
+                || fun.name == "PutUint64") {
+                return "gocpp::binary_" + em_snake(fun.name) + "(" + args
+                    + ", " + big + ")";
             }
         }
         return em_method_call(e, node);

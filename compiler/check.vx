@@ -1428,6 +1428,25 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [], line, col, "os.Getwd");
             return gt_tuple([gt_basic("string"), gt_basic("error")]);
         }
+        if (name == "Hostname" || name == "UserHomeDir"
+            || name == "Executable") {
+            chk_fixed_call(c, args, [], line, col, "os." + name);
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
+        if (name == "Setenv") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "os.Setenv");
+            return gt_basic("error");
+        }
+        if (name == "Unsetenv") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os.Unsetenv");
+            return gt_basic("error");
+        }
+        if (name == "Environ") {
+            chk_fixed_call(c, args, [], line, col, "os.Environ");
+            return gt_slice(gt_basic("string"));
+        }
         chk_error(c, line, col, "os." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -1587,6 +1606,27 @@ fn chk_package_call(c, sel, args, line, col) {
                 "sort.SearchInts");
             return number;
         }
+        if (name == "IntsAreSorted" || name == "StringsAreSorted"
+            || name == "Float64sAreSorted") {
+            let item = gt_slice(text);
+            if (name == "IntsAreSorted") {
+                item = gt_slice(number);
+            } else if (name == "Float64sAreSorted") {
+                item = float_slice;
+            }
+            chk_fixed_call(c, args, [item], line, col, "sort." + name);
+            return gt_basic("bool");
+        }
+        if (name == "SearchStrings") {
+            chk_fixed_call(c, args, [gt_slice(text), text], line, col,
+                "sort.SearchStrings");
+            return number;
+        }
+        if (name == "SearchFloat64s") {
+            chk_fixed_call(c, args, [float_slice, gt_basic("float64")],
+                line, col, "sort.SearchFloat64s");
+            return number;
+        }
         if (name == "Slice" || name == "SliceStable"
             || name == "SliceIsSorted") {
             # the slice element type is whatever the caller passes, so only the
@@ -1693,6 +1733,18 @@ fn chk_package_call(c, sel, args, line, col) {
             || name == "Dir") {
             chk_fixed_call(c, args, [text], line, col, "filepath." + name);
             return text;
+        }
+        if (name == "Split") {
+            chk_fixed_call(c, args, [text], line, col, "filepath.Split");
+            return gt_tuple([text, text]);
+        }
+        if (name == "SplitList") {
+            chk_fixed_call(c, args, [text], line, col, "filepath.SplitList");
+            return gt_slice(text);
+        }
+        if (name == "Abs") {
+            chk_fixed_call(c, args, [text], line, col, "filepath.Abs");
+            return gt_tuple([text, gt_basic("error")]);
         }
         chk_error(c, line, col, "filepath." + name + " is not supported yet");
         return gt_untyped("int");
@@ -1822,6 +1874,15 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_array(32, gt_basic("byte"));
         }
         chk_error(c, line, col, "sha256." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/md5") {
+        if (name == "Sum") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "md5.Sum");
+            return gt_array(16, gt_basic("byte"));
+        }
+        chk_error(c, line, col, "md5." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "hash/crc32") {
@@ -2221,6 +2282,47 @@ fn chk_call(c, node) {
                     return gt_basic("int");
                 }
                 chk_error(c, node.line, node.col, "base64." + enc.name + "."
+                    + fun.name + " is not supported yet");
+                chk_any_args(c, node.args);
+                return gt_untyped("int");
+            }
+            if (chk_package_name(c, enc) == "encoding/binary"
+                && (enc.name == "LittleEndian" || enc.name == "BigEndian")) {
+                let raw_bytes = gt_slice(gt_basic("byte"));
+                if (fun.name == "Uint16") {
+                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
+                        node.col, "binary." + enc.name + ".Uint16");
+                    return gt_basic("uint16");
+                }
+                if (fun.name == "Uint32") {
+                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
+                        node.col, "binary." + enc.name + ".Uint32");
+                    return gt_basic("uint32");
+                }
+                if (fun.name == "Uint64") {
+                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
+                        node.col, "binary." + enc.name + ".Uint64");
+                    return gt_basic("uint64");
+                }
+                if (fun.name == "PutUint16") {
+                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint16")],
+                        node.line, node.col,
+                        "binary." + enc.name + ".PutUint16");
+                    return gt_void();
+                }
+                if (fun.name == "PutUint32") {
+                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint32")],
+                        node.line, node.col,
+                        "binary." + enc.name + ".PutUint32");
+                    return gt_void();
+                }
+                if (fun.name == "PutUint64") {
+                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint64")],
+                        node.line, node.col,
+                        "binary." + enc.name + ".PutUint64");
+                    return gt_void();
+                }
+                chk_error(c, node.line, node.col, "binary." + enc.name + "."
                     + fun.name + " is not supported yet");
                 chk_any_args(c, node.args);
                 return gt_untyped("int");

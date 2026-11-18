@@ -1042,15 +1042,19 @@ inline std::int64_t bytes_index(const Slice<std::uint8_t>& s,
 
 // os package. the subset covers the file and directory calls a command line
 // program needs, all over posix. errors carry go's "op path: reason" shape.
-inline Error os_error(const std::string& op, const std::string& path,
-                      int code) {
+inline std::string os_reason(int code) {
     // go's syscall error text is lower case ("no such file or directory"),
     // while strerror capitalises the first word on glibc.
     std::string reason = std::strerror(code);
     if (!reason.empty() && reason[0] >= 'A' && reason[0] <= 'Z') {
         reason[0] = static_cast<char>(reason[0] - 'A' + 'a');
     }
-    return new_error(op + " " + path + ": " + reason);
+    return reason;
+}
+
+inline Error os_error(const std::string& op, const std::string& path,
+                      int code) {
+    return new_error(op + " " + path + ": " + os_reason(code));
 }
 
 inline std::tuple<Slice<std::uint8_t>, Error> os_read_file(
@@ -1253,6 +1257,72 @@ inline void os_set_args(int argc, char** argv) {
 inline Slice<std::string> os_args() {
     const std::vector<std::string>& args = os_arg_store();
     auto buf = std::make_shared<std::vector<std::string>>(args);
+    return Slice<std::string>(buf, 0, buf->size(), buf->size());
+}
+
+inline std::tuple<std::string, Error> os_hostname() {
+    char buf[256];
+    if (::gethostname(buf, sizeof(buf)) != 0) {
+        return std::make_tuple(std::string(), new_error(os_reason(errno)));
+    }
+    buf[sizeof(buf) - 1] = '\0';
+    return std::make_tuple(std::string(buf), Error{});
+}
+
+inline std::tuple<std::string, Error> os_user_home_dir() {
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || home[0] == '\0') {
+        return std::make_tuple(std::string(),
+                               new_error("$HOME is not defined"));
+    }
+    return std::make_tuple(std::string(home), Error{});
+}
+
+inline std::tuple<std::string, Error> os_executable() {
+    std::vector<char> buf(4096);
+    while (true) {
+        const ssize_t n = ::readlink("/proc/self/exe", buf.data(),
+                                     buf.size() - 1);
+        if (n < 0) {
+            return std::make_tuple(std::string(), new_error(os_reason(errno)));
+        }
+        if (static_cast<std::size_t>(n) < buf.size() - 1) {
+            buf[static_cast<std::size_t>(n)] = '\0';
+            return std::make_tuple(std::string(buf.data()), Error{});
+        }
+        buf.resize(buf.size() * 2);
+    }
+}
+
+inline Error os_setenv(const std::string& key, const std::string& value) {
+    if (key.empty() || key.find('=') != std::string::npos
+        || key.find('\0') != std::string::npos) {
+        return new_error("setenv: invalid argument");
+    }
+    if (::setenv(key.c_str(), value.c_str(), 1) != 0) {
+        return os_error("setenv", key, errno);
+    }
+    return Error{};
+}
+
+inline Error os_unsetenv(const std::string& key) {
+    if (key.empty() || key.find('=') != std::string::npos
+        || key.find('\0') != std::string::npos) {
+        return new_error("unsetenv: invalid argument");
+    }
+    if (::unsetenv(key.c_str()) != 0) {
+        return os_error("unsetenv", key, errno);
+    }
+    return Error{};
+}
+
+inline Slice<std::string> os_environ() {
+    auto buf = std::make_shared<std::vector<std::string>>();
+    char** entry = ::environ;
+    while (entry != nullptr && *entry != nullptr) {
+        buf->push_back(std::string(*entry));
+        entry += 1;
+    }
     return Slice<std::string>(buf, 0, buf->size(), buf->size());
 }
 
@@ -1508,6 +1578,83 @@ inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_url(
     return base64_decode_run(text, true, false);
 }
 
+// encoding/binary. the little and big endian byte orders share one reader and
+// one writer. a slice that is too short panics, matching go's index check.
+inline void binary_need(const Slice<std::uint8_t>& b, std::size_t width) {
+    if (b.buf == nullptr || b.len < width) {
+        panic("runtime error: index out of range");
+    }
+}
+
+inline std::uint16_t binary_uint16(const Slice<std::uint8_t>& b, bool big) {
+    binary_need(b, 2);
+    const std::uint16_t b0 = b[0];
+    const std::uint16_t b1 = b[1];
+    return big ? static_cast<std::uint16_t>((b0 << 8) | b1)
+               : static_cast<std::uint16_t>((b1 << 8) | b0);
+}
+
+inline std::uint32_t binary_uint32(const Slice<std::uint8_t>& b, bool big) {
+    binary_need(b, 4);
+    const std::uint32_t b0 = b[0];
+    const std::uint32_t b1 = b[1];
+    const std::uint32_t b2 = b[2];
+    const std::uint32_t b3 = b[3];
+    if (big) {
+        return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    }
+    return (b3 << 24) | (b2 << 16) | (b1 << 8) | b0;
+}
+
+inline std::uint64_t binary_uint64(const Slice<std::uint8_t>& b, bool big) {
+    binary_need(b, 8);
+    std::uint64_t out = 0;
+    int i = 0;
+    while (i < 8) {
+        const unsigned at = big ? static_cast<unsigned>(i)
+                                : static_cast<unsigned>(7 - i);
+        out = (out << 8) | static_cast<std::uint64_t>(b[at]);
+        i += 1;
+    }
+    return out;
+}
+
+inline void binary_put_uint16(Slice<std::uint8_t> b, std::uint16_t v,
+                              bool big) {
+    binary_need(b, 2);
+    if (big) {
+        b[0] = static_cast<std::uint8_t>(v >> 8);
+        b[1] = static_cast<std::uint8_t>(v);
+    } else {
+        b[0] = static_cast<std::uint8_t>(v);
+        b[1] = static_cast<std::uint8_t>(v >> 8);
+    }
+}
+
+inline void binary_put_uint32(Slice<std::uint8_t> b, std::uint32_t v,
+                              bool big) {
+    binary_need(b, 4);
+    int i = 0;
+    while (i < 4) {
+        const unsigned shift = big ? static_cast<unsigned>(24 - 8 * i)
+                                   : static_cast<unsigned>(8 * i);
+        b[i] = static_cast<std::uint8_t>(v >> shift);
+        i += 1;
+    }
+}
+
+inline void binary_put_uint64(Slice<std::uint8_t> b, std::uint64_t v,
+                              bool big) {
+    binary_need(b, 8);
+    int i = 0;
+    while (i < 8) {
+        const unsigned shift = big ? static_cast<unsigned>(56 - 8 * i)
+                                   : static_cast<unsigned>(8 * i);
+        b[i] = static_cast<std::uint8_t>(v >> shift);
+        i += 1;
+    }
+}
+
 // crypto/sha256. the compression function is the fips 180-4 definition, so
 // Sum256 matches go without depending on an external crypto library.
 inline std::uint32_t sha256_rotr(std::uint32_t x, unsigned n) {
@@ -1610,6 +1757,111 @@ inline std::array<std::uint8_t, 32> sha256_sum256(const Slice<std::uint8_t>& dat
             static_cast<std::uint8_t>(h[j] >> 8);
         out[static_cast<std::size_t>(j) * 4 + 3] =
             static_cast<std::uint8_t>(h[j]);
+        j += 1;
+    }
+    return out;
+}
+
+// crypto/md5. rfc 1321, written out the same way as the sha256 path so the
+// subset needs no external crypto library.
+inline std::uint32_t md5_rotl(std::uint32_t x, unsigned c) {
+    return (x << c) | (x >> (32 - c));
+}
+
+inline std::array<std::uint8_t, 16> md5_sum(const Slice<std::uint8_t>& data) {
+    static const std::uint32_t shift[64] = {
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
+    static const std::uint32_t table[64] = {
+        0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu,
+        0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
+        0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu,
+        0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
+        0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau,
+        0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
+        0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu,
+        0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
+        0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu,
+        0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
+        0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u,
+        0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
+        0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u,
+        0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
+        0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u,
+        0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u};
+    std::uint32_t h[4] = {0x67452301u, 0xefcdab89u, 0x98badcfeu,
+                          0x10325476u};
+    std::vector<std::uint8_t> msg;
+    msg.reserve(data.len + 72);
+    std::size_t i = 0;
+    while (i < data.len) {
+        msg.push_back(data[i]);
+        i += 1;
+    }
+    const std::uint64_t bit_len = static_cast<std::uint64_t>(data.len) * 8u;
+    msg.push_back(0x80);
+    while (msg.size() % 64 != 56) {
+        msg.push_back(0);
+    }
+    int shift_bits = 0;
+    while (shift_bits < 64) {
+        msg.push_back(static_cast<std::uint8_t>(
+            (bit_len >> static_cast<unsigned>(shift_bits)) & 0xffu));
+        shift_bits += 8;
+    }
+    std::size_t block = 0;
+    while (block < msg.size()) {
+        std::uint32_t m[16];
+        int t = 0;
+        while (t < 16) {
+            const std::size_t at = block + static_cast<std::size_t>(t) * 4;
+            m[t] = static_cast<std::uint32_t>(msg[at])
+                | (static_cast<std::uint32_t>(msg[at + 1]) << 8)
+                | (static_cast<std::uint32_t>(msg[at + 2]) << 16)
+                | (static_cast<std::uint32_t>(msg[at + 3]) << 24);
+            t += 1;
+        }
+        std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        t = 0;
+        while (t < 64) {
+            std::uint32_t f = 0;
+            int g = 0;
+            if (t < 16) {
+                f = (b & c) | (~b & d);
+                g = t;
+            } else if (t < 32) {
+                f = (d & b) | (~d & c);
+                g = (5 * t + 1) % 16;
+            } else if (t < 48) {
+                f = b ^ c ^ d;
+                g = (3 * t + 5) % 16;
+            } else {
+                f = c ^ (b | ~d);
+                g = (7 * t) % 16;
+            }
+            const std::uint32_t next = d;
+            d = c;
+            c = b;
+            b = b + md5_rotl(a + f + table[t] + m[g], shift[t]);
+            a = next;
+            t += 1;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        block += 64;
+    }
+    std::array<std::uint8_t, 16> out{};
+    int j = 0;
+    while (j < 4) {
+        out[static_cast<std::size_t>(j) * 4] =
+            static_cast<std::uint8_t>(h[j]);
+        out[static_cast<std::size_t>(j) * 4 + 1] =
+            static_cast<std::uint8_t>(h[j] >> 8);
+        out[static_cast<std::size_t>(j) * 4 + 2] =
+            static_cast<std::uint8_t>(h[j] >> 16);
+        out[static_cast<std::size_t>(j) * 4 + 3] =
+            static_cast<std::uint8_t>(h[j] >> 24);
         j += 1;
     }
     return out;
@@ -1736,6 +1988,47 @@ inline std::string filepath_ext(const std::string& path) {
         return "";
     }
     return base.substr(pos);
+}
+
+inline std::tuple<std::string, std::string> filepath_split(
+    const std::string& path) {
+    const std::size_t pos = path.rfind('/');
+    if (pos == std::string::npos) {
+        return std::make_tuple(std::string(), path);
+    }
+    return std::make_tuple(path.substr(0, pos + 1), path.substr(pos + 1));
+}
+
+inline Slice<std::string> filepath_split_list(const std::string& path) {
+    auto buf = std::make_shared<std::vector<std::string>>();
+    if (!path.empty()) {
+        std::size_t start = 0;
+        while (true) {
+            const std::size_t pos = path.find(':', start);
+            if (pos == std::string::npos) {
+                buf->push_back(path.substr(start));
+                break;
+            }
+            buf->push_back(path.substr(start, pos - start));
+            start = pos + 1;
+        }
+    }
+    return Slice<std::string>(buf, 0, buf->size(), buf->size());
+}
+
+inline std::tuple<std::string, Error> filepath_abs(const std::string& path) {
+    if (!path.empty() && path[0] == '/') {
+        return std::make_tuple(filepath_clean(path), Error{});
+    }
+    std::tuple<std::string, Error> wd = os_getwd();
+    if (!std::get<1>(wd).is_nil()) {
+        return std::make_tuple(std::string(), std::get<1>(wd));
+    }
+    if (path.empty()) {
+        return std::make_tuple(std::get<0>(wd), Error{});
+    }
+    return std::make_tuple(filepath_clean(std::get<0>(wd) + "/" + path),
+                           Error{});
 }
 
 // path package uses the same slash-only lexer as filepath on the host platform.
@@ -2092,6 +2385,73 @@ inline std::int64_t sort_search_ints(const Slice<std::int64_t>& v,
     const std::int64_t* first = v.buf->data() + v.off;
     const std::int64_t* last = first + v.len;
     const std::int64_t* at = std::lower_bound(first, last, value);
+    return static_cast<std::int64_t>(at - first);
+}
+
+inline bool sort_ints_are_sorted(const Slice<std::int64_t>& v) {
+    if (v.buf == nullptr || v.len <= 1) {
+        return true;
+    }
+    std::size_t i = v.off + 1;
+    const std::size_t end = v.off + v.len;
+    while (i < end) {
+        if ((*v.buf)[i] < (*v.buf)[i - 1]) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+inline bool sort_strings_are_sorted(const Slice<std::string>& v) {
+    if (v.buf == nullptr || v.len <= 1) {
+        return true;
+    }
+    std::size_t i = v.off + 1;
+    const std::size_t end = v.off + v.len;
+    while (i < end) {
+        if ((*v.buf)[i] < (*v.buf)[i - 1]) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+inline bool sort_float64s_are_sorted(const Slice<double>& v) {
+    if (v.buf == nullptr || v.len <= 1) {
+        return true;
+    }
+    std::size_t i = v.off + 1;
+    const std::size_t end = v.off + v.len;
+    while (i < end) {
+        if ((*v.buf)[i] < (*v.buf)[i - 1]) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+inline std::int64_t sort_search_strings(const Slice<std::string>& v,
+                                        const std::string& value) {
+    if (v.buf == nullptr || v.len == 0) {
+        return 0;
+    }
+    const std::string* first = v.buf->data() + v.off;
+    const std::string* last = first + v.len;
+    const std::string* at = std::lower_bound(first, last, value);
+    return static_cast<std::int64_t>(at - first);
+}
+
+inline std::int64_t sort_search_float64s(const Slice<double>& v,
+                                         double value) {
+    if (v.buf == nullptr || v.len == 0) {
+        return 0;
+    }
+    const double* first = v.buf->data() + v.off;
+    const double* last = first + v.len;
+    const double* at = std::lower_bound(first, last, value);
     return static_cast<std::int64_t>(at - first);
 }
 

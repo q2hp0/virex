@@ -1828,6 +1828,10 @@ the `unicode` classification and case helpers; `encoding/hex` and
 and `hash/crc32.ChecksumIEEE`; and `strings.EqualFold`, `ToTitle`, `Cut`,
 `CutPrefix`, and `CutSuffix`. `fmt` now formats `[]byte` and `[N]byte` with
 `%x`, `%X`, `%s`, and `%q`, so a checksum prints exactly as it does in Go.
+m9c adds more host helpers: `os.Hostname`, `UserHomeDir`, `Executable`,
+`Setenv`, `Unsetenv`, and `Environ`; `filepath.Split`, `SplitList`, and `Abs`;
+`encoding/binary` little and big endian integers; the `sort` `IsSorted` and
+search helpers for strings and floats; and a from-scratch `crypto/md5.Sum`.
 the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

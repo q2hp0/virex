@@ -570,6 +570,31 @@ flags are `-o PATH`, `--root DIR`, `--runtime DIR`, `--keep`, `--virex PATH`,
 and `--compiler PATH`. keeping the runner in virex means the toolchain has one
 language to build and one place to change.
 
+#### m9c: more host helpers (implemented)
+
+- `os` adds `Hostname`, `UserHomeDir`, `Executable`, `Setenv`, `Unsetenv`, and
+  `Environ`. an invalid environment key returns go's `setenv: invalid argument`
+- `path/filepath` adds `Split`, `SplitList`, and `Abs`. `Split` keeps the
+  trailing separator on the directory part, `SplitList` splits on the host
+  path list separator, and `Abs` joins the working directory before cleaning
+- `encoding/binary` supports `LittleEndian` and `BigEndian` with `Uint16`,
+  `Uint32`, `Uint64`, `PutUint16`, `PutUint32`, and `PutUint64`. a short slice
+  panics with an index error, as go does
+- `sort` adds `IntsAreSorted`, `StringsAreSorted`, `Float64sAreSorted`,
+  `SearchStrings`, and `SearchFloat64s`
+- `crypto/md5.Sum` is a from-scratch rfc 1321 implementation returning
+  `[16]byte`, alongside the existing `crypto/sha256.Sum256`
+
+deviations in this milestone:
+
+- `os.Executable` resolves `/proc/self/exe`, so it follows the linux path. a
+  platform without that link would return the read error
+- `filepath` remains lexical and slash-based. `SplitList` uses `:` as the
+  separator, which is the unix convention
+- `encoding/binary` covers the two standard byte orders and fixed-width
+  integers. the `Read`/`Write` helpers over `io.Reader` and `io.Writer` wait
+  for interfaces
+
 #### m10: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
