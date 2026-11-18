@@ -63,11 +63,22 @@ type Emitter {
     # names of the type parameters in scope for the declaration currently being
     # emitted. a use of T resolves to its c++ template parameter spelling.
     tparams,
+    # resolved generic type bodies, keyed by declaration name. each body uses
+    # the declaration's type parameters, so it is resolved once and then
+    # substituted for every instantiation.
+    generic_bodies,
+    # instantiated generic types, keyed by declaration name and type arguments.
+    inst_cache,
+    # concrete types bound to type parameter names while emitting a call to a
+    # generic method. em_sem_type consults this before the ordinary lookup so a
+    # parameter declared as T is typed as the receiver's argument.
+    type_bindings,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
-        0, [], "", map(), map(), [], map(), map(), map(), map(), [], map());
+        0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
+        map(), map(), map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -82,7 +93,8 @@ fn em_make(file, path) {
     i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
-        if (decl.kind == "type" && decl.typ.kind != "struct") {
+        if (decl.kind == "type" && decl.typ.kind != "struct"
+            && (decl.tparams == null || len(decl.tparams) == 0)) {
             if (em_reaches_type(e, decl.name, decl.name, map())) {
                 set(e.nominal, decl.name, 1);
             }
@@ -244,7 +256,8 @@ fn em_stringers(e) {
     while (i < len(e.file.decls)) {
         let decl = e.file.decls[i];
         if (decl.kind == "func" && decl.recv != null
-            && (decl.name == "String" || decl.name == "Error")) {
+            && (decl.name == "String" || decl.name == "Error")
+            && !em_recv_is_generic(e, decl)) {
             let recv_name = em_type_base_name(decl.recv.typ);
             let sem = em_type_of_name(e, recv_name);
             if (recv_name != "" && sem != null
@@ -353,6 +366,9 @@ fn em_struct_name_of(t) {
     var cur = t;
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
+    }
+    if (cur != null && cur.kind == "inst" && cur.name != "") {
+        return cur.name;
     }
     if (cur != null && cur.kind == "struct" && cur.name != "") {
         return cur.name;
@@ -481,6 +497,11 @@ fn em_sem_type(e, node) {
     }
     if (node.kind == "named") {
         let name = node.name;
+        if (has(e.type_bindings, name)) {
+            # a generic method call binds its receiver's type arguments to the
+            # method's type parameter names.
+            return get(e.type_bindings, name);
+        }
         if (has(e.tparams, name)) {
             return gt_typeparam(name, null);
         }
@@ -506,6 +527,15 @@ fn em_sem_type(e, node) {
                 return gt_named_under("time.Duration", gt_basic("int64"));
             }
             return gt_basic("int");
+        }
+        if (node.typeargs != null && len(node.typeargs) > 0) {
+            var args = [];
+            var a = 0;
+            while (a < len(node.typeargs)) {
+                push(args, em_sem_type(e, node.typeargs[a]));
+                a += 1;
+            }
+            return em_instantiate_sem(e, name, args);
         }
         if (!has(e.types, name)) {
             return gt_basic("int");
@@ -632,12 +662,93 @@ fn em_type_text(e, node) {
     return gt_cpp(em_sem_type(e, node));
 }
 
+# the declaration node of a type by its resolved (linker prefixed) name.
+fn em_find_type_decl(e, name) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "type" && decl.name == name) {
+            return decl;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_is_generic_type(e, name) {
+    let decl = em_find_type_decl(e, name);
+    return decl != null && decl.tparams != null && len(decl.tparams) > 0;
+}
+
+fn em_recv_is_generic(e, decl) {
+    if (decl == null || decl.recv == null) {
+        return false;
+    }
+    let base = em_type_base_name(decl.recv.typ);
+    return em_is_generic_type(e, base);
+}
+
+# resolves the body of a generic type once, with its type parameters in scope.
+# the result still mentions the type parameters and is substituted per use.
+fn em_generic_body(e, name) {
+    if (has(e.generic_bodies, name)) {
+        return get(e.generic_bodies, name);
+    }
+    let decl = em_find_type_decl(e, name);
+    if (decl == null || decl.tparams == null || len(decl.tparams) == 0) {
+        return null;
+    }
+    let saved = e.tparams;
+    em_set_tparams(e, decl);
+    let body = em_sem_type(e, get(e.types, name));
+    e.tparams = saved;
+    set(e.generic_bodies, name, body);
+    return body;
+}
+
+# builds one instantiation of a generic type from already resolved arguments.
+# the record is cached before its underlying type is substituted, so a
+# recursive reference such as Node[T] resolves to the same identity.
+fn em_instantiate_sem(e, name, args) {
+    let key = name + "[" + gt_cpp_join(args) + "]";
+    if (has(e.inst_cache, key)) {
+        return get(e.inst_cache, key);
+    }
+    let t = gt_inst(name, args, null);
+    set(e.inst_cache, key, t);
+    let decl = em_find_type_decl(e, name);
+    if (decl == null || decl.tparams == null
+        || len(decl.tparams) != len(args)) {
+        t.elem = gt_struct("", []);
+        return t;
+    }
+    let body = em_generic_body(e, name);
+    if (body == null) {
+        t.elem = gt_struct("", []);
+        return t;
+    }
+    let bindings = map();
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        set(bindings, decl.tparams[i].name, args[i]);
+        i += 1;
+    }
+    t.elem = gt_flatten_inst(em_subst_type(body, bindings));
+    return t;
+}
+
 fn em_type_of_name(e, name) {
+    if (has(e.type_bindings, name)) {
+        return get(e.type_bindings, name);
+    }
     if (has(e.tparams, name)) {
         return gt_typeparam(name, null);
     }
     if (em_is_basic_name(name)) {
         return gt_basic(name);
+    }
+    if (em_is_generic_type(e, name)) {
+        return gt_named(name);
     }
     if (has(e.types, name)) {
         # resolve through a named reference so the wrapper and recursion rules
@@ -648,7 +759,8 @@ fn em_type_of_name(e, name) {
 }
 
 fn em_zero(t) {
-    if (t != null && (t.kind == "defined" || t.kind == "typeparam")) {
+    if (t != null && (t.kind == "defined" || t.kind == "typeparam"
+        || t.kind == "inst")) {
         return gt_cpp(t) + "{}";
     }
     if (gt_is_numeric(t)) {
@@ -1885,12 +1997,55 @@ fn em_method_call(e, node) {
     } else if (recv_pointer == 1) {
         recv = "(*" + recv + ")";
     }
+    let saved_bindings = e.type_bindings;
+    e.type_bindings = em_method_type_bindings(recv_type, decl);
     let args = em_call_args_typed(e, node.args, decl, node.ellipsis);
-    if (args == "") {
-        return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ")";
+    e.type_bindings = saved_bindings;
+    var callee = em_method_cpp_name(e, decl);
+    let targs = em_method_template_args(recv_type);
+    if (decl.tparams != null && len(decl.tparams) > 0 && targs != "") {
+        callee = callee + "<" + targs + ">";
     }
-    return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ", " + args
-        + ")";
+    if (args == "") {
+        return "gopkg::" + callee + "(" + recv + ")";
+    }
+    return "gopkg::" + callee + "(" + recv + ", " + args + ")";
+}
+
+# the explicit c++ template arguments of a method call through an instantiated
+# generic receiver. passing them explicitly avoids deduction conflicts when an
+# argument is an untyped constant that took its default c++ type.
+fn em_method_template_args(recv_type) {
+    var cur = recv_type;
+    while (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    if (cur == null || cur.kind != "inst") {
+        return "";
+    }
+    return gt_cpp_join(cur.params);
+}
+
+# binds a generic method's type parameter names to the receiver's type
+# arguments, so argument types declared as T are emitted with the concrete
+# type instead of the bare template parameter.
+fn em_method_type_bindings(recv_type, decl) {
+    let bindings = map();
+    if (decl == null || decl.tparams == null || len(decl.tparams) == 0) {
+        return bindings;
+    }
+    var cur = recv_type;
+    while (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    if (cur != null && cur.kind == "inst") {
+        var i = 0;
+        while (i < len(decl.tparams) && i < len(cur.params)) {
+            set(bindings, decl.tparams[i].name, cur.params[i]);
+            i += 1;
+        }
+    }
+    return bindings;
 }
 
 # one interface method call. the receiver is a dynamic value, so the method
@@ -2283,7 +2438,8 @@ fn em_iface_tables(e) {
     var i = 0;
     while (i < len(e.file.decls)) {
         let d = e.file.decls[i];
-        if (d.kind == "type" && !has(seen, d.name)) {
+        if (d.kind == "type" && !has(seen, d.name)
+            && (d.tparams == null || len(d.tparams) == 0)) {
             set(seen, d.name, 1);
             em_iface_table_for_type(e, d.name);
         }
@@ -2301,6 +2457,45 @@ fn em_subst_type(t, bindings) {
             return get(bindings, t.name);
         }
         return t;
+    }
+    if (t.kind == "inst") {
+        let args = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(args, em_subst_type(t.params[i], bindings));
+            i += 1;
+        }
+        var under = null;
+        if (t.elem != null) {
+            under = em_subst_type(t.elem, bindings);
+        }
+        return gt_inst(t.name, args, under);
+    }
+    if (t.kind == "struct") {
+        let fields = [];
+        var i = 0;
+        while (i < len(t.fields)) {
+            let f = t.fields[i];
+            let ft = em_subst_type(f.typ, bindings);
+            if (f.embedded == 1) {
+                push(fields, ast_embedded(f.name, ft, f.line, f.col));
+            } else {
+                push(fields, ast_param(f.name, ft, f.line, f.col));
+            }
+            i += 1;
+        }
+        return gt_struct(t.name, fields);
+    }
+    if (t.kind == "interface") {
+        let methods = [];
+        var i = 0;
+        while (i < len(t.fields)) {
+            let m = t.fields[i];
+            push(methods, ast_param(m.name, em_subst_type(m.typ, bindings),
+                m.line, m.col));
+            i += 1;
+        }
+        return gt_interface(t.name, methods);
     }
     if (t.kind == "slice") {
         return gt_slice(em_subst_type(t.elem, bindings));
@@ -2709,7 +2904,7 @@ fn em_index(e, node) {
         + index + ", static_cast<std::int64_t>(" + base + ".size())))]";
 }
 
-fn em_struct_literal(e, node, t) {
+fn em_struct_literal_as(e, node, t, cpp) {
     var values = [];
     var i = 0;
     while (i < len(t.fields)) {
@@ -2745,7 +2940,11 @@ fn em_struct_literal(e, node, t) {
         }
         i += 1;
     }
-    return gt_cpp(t) + "{" + join(values, ", ") + "}";
+    return cpp + "{" + join(values, ", ") + "}";
+}
+
+fn em_struct_literal(e, node, t) {
+    return em_struct_literal_as(e, node, t, gt_cpp(t));
 }
 
 fn em_expr(e, node) {
@@ -2819,16 +3018,24 @@ fn em_expr(e, node) {
         if (t.kind == "defined") {
             wrapper = gt_cpp(t);
             t = gt_under(t);
+        } else if (t.kind == "inst") {
+            # an instantiated struct is built directly as Box<int>{...}. its
+            # underlying record supplies the fields and the instantiation
+            # supplies the c++ name.
+            if (gt_under(t).kind == "struct") {
+                return em_struct_literal_as(e, node, gt_under(t), gt_cpp(t));
+            }
+            t = gt_under(t);
         } else if (t.kind == "named") {
             # a defined type over a composite shares its base c++ spelling, so
             # the literal is built with the underlying fields or elements.
             t = gt_under(t);
         }
         var built = "";
-        if (t.kind == "pointer" && t.elem.kind == "struct") {
+        if (t.kind == "pointer" && gt_under(t.elem).kind == "struct") {
             # an elided element in []*T or map[K]*T means &T{...}.
-            built = "gocpp::heap_new(" + em_struct_literal(e, node, t.elem)
-                + ")";
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_under(t.elem), gt_cpp(t.elem)) + ")";
         } else if (t.kind == "struct") {
             built = em_struct_literal(e, node, t);
         } else if (t.kind == "slice") {
@@ -4274,37 +4481,105 @@ fn em_struct_sem(e, name) {
     return t;
 }
 
-fn em_struct_visit(e, name, seen, visiting, order) {
-    if (has(seen, name) || has(visiting, name)) {
-        return null;
-    }
-    let t = em_struct_sem(e, name);
+# a definition unit is either an ordinary struct ("p:name") or a generic type
+# declaration ("g:name"). go allows declarations in any order while c++ needs a
+# complete type for every member declared by value, so both kinds are ordered
+# together by their by-value field dependencies. pointers, slices, maps, and
+# channels hold their element indirectly and never force a definition.
+fn em_record_key(kind, name) {
+    return kind + ":" + name;
+}
+
+fn em_record_dep(e, out, t) {
     if (t == null) {
         return null;
     }
-    set(visiting, name, 1);
-    var i = 0;
-    while (i < len(t.fields)) {
-        let ft = t.fields[i].typ;
-        if (ft.kind == "struct" && ft.name != "" && ft.name != name) {
-            em_struct_visit(e, ft.name, seen, visiting, order);
+    if (t.kind == "inst") {
+        set(out, em_record_key("g", t.name), 1);
+        # a generic alias may stand for another generic type, whose template
+        # must be defined before the alias is used as a complete member type.
+        let u = gt_under(t);
+        if (u != null && u != t && u.kind == "inst") {
+            em_record_dep(e, out, u);
+        } else if (u != null && u.kind == "struct" && u.name != ""
+            && u.name != t.name) {
+            set(out, em_record_key("g", u.name), 1);
         }
-        i += 1;
+        return null;
     }
-    del(visiting, name);
-    set(seen, name, 1);
-    push(order, name);
+    if (t.kind == "struct" && t.name != "") {
+        set(out, em_record_key("p", t.name), 1);
+        return null;
+    }
+    if (t.kind == "array") {
+        em_record_dep(e, out, t.elem);
+    }
     return null;
 }
 
-fn em_struct_order(e) {
+fn em_record_visit(e, key, seen, visiting, order) {
+    if (has(seen, key) || has(visiting, key)) {
+        return null;
+    }
+    let kind = slice(key, 0, 1);
+    let name = slice(key, 2, len(key));
+    let deps = map();
+    if (kind == "g") {
+        let body = em_generic_body(e, name);
+        if (body == null) {
+            return null;
+        }
+        if (body.kind == "struct") {
+            var i = 0;
+            while (i < len(body.fields)) {
+                em_record_dep(e, deps, body.fields[i].typ);
+                i += 1;
+            }
+        } else {
+            em_record_dep(e, deps, body);
+        }
+    } else {
+        let t = em_struct_sem(e, name);
+        if (t == null) {
+            return null;
+        }
+        var i = 0;
+        while (i < len(t.fields)) {
+            em_record_dep(e, deps, t.fields[i].typ);
+            i += 1;
+        }
+    }
+    set(visiting, key, 1);
+    let dep_keys = keys(deps);
+    var i = 0;
+    while (i < len(dep_keys)) {
+        if (dep_keys[i] != key) {
+            em_record_visit(e, dep_keys[i], seen, visiting, order);
+        }
+        i += 1;
+    }
+    del(visiting, key);
+    set(seen, key, 1);
+    push(order, key);
+    return null;
+}
+
+fn em_record_order(e) {
     let seen = map();
     let visiting = map();
     let order = [];
-    let names = keys(e.types);
     var i = 0;
-    while (i < len(names)) {
-        em_struct_visit(e, names[i], seen, visiting, order);
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "type") {
+            if (decl.tparams != null && len(decl.tparams) > 0) {
+                em_record_visit(e, em_record_key("g", decl.name), seen,
+                    visiting, order);
+            } else if (em_struct_sem(e, decl.name) != null) {
+                em_record_visit(e, em_record_key("p", decl.name), seen,
+                    visiting, order);
+            }
+        }
         i += 1;
     }
     return order;
@@ -4334,7 +4609,8 @@ fn em_field_decl(field) {
         base = base.elem;
     }
     let u = gt_under(base);
-    if (head == name && u != null && u.kind == "struct") {
+    if (head == name && u != null && u.kind == "struct"
+        && base.kind != "inst") {
         return "struct " + cpp + " " + name + ";";
     }
     return cpp + " " + name + ";";
@@ -4415,7 +4691,8 @@ fn em_defineds(e) {
     while (i < len(e.file.decls)) {
         let decl = e.file.decls[i];
         if (decl.kind == "type" && (has(e.nominal, decl.name)
-            || decl.typ.kind == "struct")) {
+            || decl.typ.kind == "struct")
+            && (decl.tparams == null || len(decl.tparams) == 0)) {
             if (!has(declared, decl.name)) {
                 set(declared, decl.name, 1);
                 em_line(e, "struct " + gt_ident(decl.name) + ";");
@@ -4466,13 +4743,119 @@ fn em_defineds(e) {
     return null;
 }
 
-fn em_structs(e) {
-    let order = em_struct_order(e);
+fn em_tparam_cpp_list(decl) {
+    var out = "";
     var i = 0;
-    # recursive references only need the name to be declared first. emitting all
-    # forward declarations up front keeps dependency order working for values.
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += "goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    return out;
+}
+
+fn em_generic_struct_cpp(decl) {
+    return gt_ident(decl.name) + "<" + em_tparam_cpp_list(decl) + ">";
+}
+
+# generic type declarations become c++ templates. a struct body is a struct
+# template, whose instantiations are ordinary records. any other body is an
+# alias template, so Vec[int] is exactly the underlying slice type and needs no
+# wrapper or conversion. this mirrors how a non-generic defined type shares its
+# base c++ spelling.
+fn em_generic_is_struct(e, name) {
+    let body = em_generic_body(e, name);
+    return body != null && body.kind == "struct";
+}
+
+# one generic struct declaration becomes a c++ struct template. its body uses
+# the declaration's type parameter names, which the instantiation substitutes.
+fn em_generic_struct_def(e, name) {
+    let decl = em_find_type_decl(e, name);
+    let body = em_generic_body(e, name);
+    em_set_tparams(e, decl);
+    em_line(e, em_template_header(decl) + "struct " + gt_ident(name) + " {");
+    e.depth += 1;
+    var f = 0;
+    while (f < len(body.fields)) {
+        em_line(e, em_field_decl(body.fields[f]));
+        f += 1;
+    }
+    e.depth -= 1;
+    em_line(e, "};");
+    e.tparams = map();
+    em_blank(e);
+    return null;
+}
+
+# a generic declaration over a non-struct body is an alias template, so the
+# instantiation is exactly the underlying c++ type and needs no wrapper.
+fn em_generic_alias_def(e, name) {
+    let decl = em_find_type_decl(e, name);
+    let body = em_generic_body(e, name);
+    em_set_tparams(e, decl);
+    em_line(e, em_template_header(decl) + "using " + gt_ident(name) + " = "
+        + gt_cpp(body) + ";");
+    e.tparams = map();
+    em_blank(e);
+    return null;
+}
+
+fn em_generic_struct_op_decl(e, name) {
+    let decl = em_find_type_decl(e, name);
+    em_line(e, em_template_header(decl)
+        + "inline std::ostream& operator<<(std::ostream& out, const "
+        + em_generic_struct_cpp(decl) + "& v);");
+    return null;
+}
+
+fn em_generic_struct_op_def(e, name) {
+    let decl = em_find_type_decl(e, name);
+    let body = em_generic_body(e, name);
+    em_set_tparams(e, decl);
+    em_line(e, em_template_header(decl)
+        + "inline std::ostream& operator<<(std::ostream& out, "
+        + "[[maybe_unused]] const " + em_generic_struct_cpp(decl) + "& v) {");
+    e.depth += 1;
+    em_line(e, "out << '{';");
+    var f = 0;
+    while (f < len(body.fields)) {
+        let field = gt_ident(body.fields[f].name);
+        if (f > 0) {
+            em_line(e, "out << ' ';");
+        }
+        em_line(e, "gocpp::write_value(out, v." + field + ");");
+        f += 1;
+    }
+    em_line(e, "out << '}';");
+    em_line(e, "return out;");
+    e.depth -= 1;
+    em_line(e, "}");
+    e.tparams = map();
+    em_blank(e);
+    return null;
+}
+
+# ordinary structs and generic declarations are emitted in one dependency
+# order, because either kind may hold the other by value.
+fn em_records(e) {
+    let order = em_record_order(e);
+    var i = 0;
     while (i < len(order)) {
-        em_line(e, "struct " + gt_ident(order[i]) + ";");
+        let key = order[i];
+        let kind = slice(key, 0, 1);
+        let name = slice(key, 2, len(key));
+        if (kind == "g") {
+            if (em_generic_is_struct(e, name)) {
+                let decl = em_find_type_decl(e, name);
+                em_line(e, em_template_header(decl) + "struct "
+                    + gt_ident(name) + ";");
+            }
+        } else {
+            em_line(e, "struct " + gt_ident(name) + ";");
+        }
         i += 1;
     }
     if (len(order) > 0) {
@@ -4480,20 +4863,49 @@ fn em_structs(e) {
     }
     i = 0;
     while (i < len(order)) {
-        em_struct_decl(e, order[i]);
+        let key = order[i];
+        let kind = slice(key, 0, 1);
+        let name = slice(key, 2, len(key));
+        if (kind == "g") {
+            if (em_generic_is_struct(e, name)) {
+                em_generic_struct_def(e, name);
+            } else {
+                em_generic_alias_def(e, name);
+            }
+        } else {
+            em_struct_decl(e, name);
+        }
         i += 1;
     }
     em_blank(e);
     i = 0;
     while (i < len(order)) {
-        em_struct_op_decl(e, order[i]);
+        let key = order[i];
+        let kind = slice(key, 0, 1);
+        let name = slice(key, 2, len(key));
+        if (kind == "g") {
+            if (em_generic_is_struct(e, name)) {
+                em_generic_struct_op_decl(e, name);
+            }
+        } else {
+            em_struct_op_decl(e, name);
+        }
         i += 1;
     }
     em_blank(e);
     i = 0;
     while (i < len(order)) {
-        em_struct_op_def(e, order[i]);
-        em_blank(e);
+        let key = order[i];
+        let kind = slice(key, 0, 1);
+        let name = slice(key, 2, len(key));
+        if (kind == "g") {
+            if (em_generic_is_struct(e, name)) {
+                em_generic_struct_op_def(e, name);
+            }
+        } else {
+            em_struct_op_def(e, name);
+            em_blank(e);
+        }
         i += 1;
     }
     return null;
@@ -5915,7 +6327,7 @@ fn emit_program(file, path) {
     e.depth = 1;
     em_blank(e);
     em_defineds(e);
-    em_structs(e);
+    em_records(e);
     em_forward_decls(e);
     em_stringers(e);
     em_iface_tables(e);
