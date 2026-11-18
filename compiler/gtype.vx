@@ -99,6 +99,13 @@ fn gt_sync(name) {
     return gt_make("sync", name, null, null, -1, null, null, 0);
 }
 
+# a standard library value or handle whose c++ spelling the runtime provides,
+# such as os.File, os.FileInfo, or time.Time. the name keeps the package
+# qualifier so method dispatch and diagnostics show the go spelling.
+fn gt_std(name) {
+    return gt_make("std", name, null, null, -1, null, null, 0);
+}
+
 fn gt_func(params, results, variadic) {
     return gt_make("func", "", null, null, -1, params, results, variadic);
 }
@@ -677,6 +684,11 @@ fn gt_is_nilable(t) {
     if (u.kind == "interface") {
         return true;
     }
+    # os.FileInfo is modelled as a handle pointer, so a nil FileInfo is
+    # comparable to nil just like the go interface value it stands for.
+    if (u.kind == "std" && u.name == "os.FileInfo") {
+        return true;
+    }
     return false;
 }
 
@@ -701,6 +713,15 @@ fn gt_is_comparable(t) {
     }
     if (u.kind == "chan") {
         return true;
+    }
+    # only the standard values whose c++ spelling defines equality are
+    # comparable. os.DirEntry is a plain record in the runtime, so comparing
+    # two entries (or using one as a map key) is rejected instead of failing
+    # later in the host compiler.
+    if (u.kind == "std") {
+        return u.name == "time.Time" || u.name == "time.Month"
+            || u.name == "time.Weekday" || u.name == "time.Location"
+            || u.name == "os.FileInfo";
     }
     return false;
 }
@@ -773,6 +794,9 @@ fn gt_key(t) {
     }
     if (t.kind == "sync") {
         return "sync:" + t.name;
+    }
+    if (t.kind == "std") {
+        return "std:" + t.name;
     }
     if (t.kind == "func") {
         var mark = "";
@@ -862,6 +886,9 @@ fn gt_display(t) {
         return "chan " + gt_display(t.elem);
     }
     if (t.kind == "sync") {
+        return t.name;
+    }
+    if (t.kind == "std") {
         return t.name;
     }
     if (t.kind == "func") {
@@ -1011,6 +1038,32 @@ fn gt_cpp(t) {
             return "gocpp::GoOnce";
         }
         return "gocpp::GoMutex";
+    }
+    if (t.kind == "std") {
+        if (t.name == "os.File") {
+            return "gocpp::OsFile";
+        }
+        if (t.name == "os.FileInfo") {
+            # go's FileInfo is an interface whose zero value is nil, so the
+            # runtime spells it as a pointer to the stat result.
+            return "gocpp::OsFileInfo*";
+        }
+        if (t.name == "os.DirEntry") {
+            return "gocpp::OsDirEntry";
+        }
+        if (t.name == "time.Time") {
+            return "gocpp::GoTime";
+        }
+        if (t.name == "time.Month") {
+            return "gocpp::GoMonth";
+        }
+        if (t.name == "time.Weekday") {
+            return "gocpp::GoWeekday";
+        }
+        if (t.name == "time.Location") {
+            return "gocpp::GoLocation";
+        }
+        return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {
         var result = "void";

@@ -267,6 +267,20 @@ fn chk_stdlib_type(name) {
     if (name == "time.Duration") {
         return gt_named_under("time.Duration", gt_basic("int64"));
     }
+    if (name == "os.File" || name == "os.FileInfo"
+        || name == "os.DirEntry") {
+        return gt_std(name);
+    }
+    if (name == "os.FileMode") {
+        # FileMode is a uint32 bit set with go's mode bits in the high half.
+        # keeping it as a defined integer lets conversions and arithmetic work
+        # while method dispatch still recognises the name.
+        return gt_named_under("os.FileMode", gt_basic("uint32"));
+    }
+    if (name == "time.Time" || name == "time.Month"
+        || name == "time.Weekday" || name == "time.Location") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -1806,6 +1820,46 @@ fn chk_package_constant(c, sel) {
     if (path == "os" && sel.name == "Args") {
         return gt_slice(gt_basic("string"));
     }
+    if (path == "os") {
+        let flags = ["O_RDONLY", "O_WRONLY", "O_RDWR", "O_APPEND",
+            "O_CREATE", "O_EXCL", "O_SYNC", "O_TRUNC", "O_DSYNC",
+            "O_RSYNC", "O_NONBLOCK"];
+        var i = 0;
+        while (i < len(flags)) {
+            if (flags[i] == sel.name) {
+                return gt_basic("int");
+            }
+            i += 1;
+        }
+        if (sel.name == "DevNull") {
+            return gt_basic("string");
+        }
+        if (sel.name == "ErrNotExist" || sel.name == "ErrExist"
+            || sel.name == "ErrPermission") {
+            return gt_basic("error");
+        }
+        if (sel.name == "Stdin" || sel.name == "Stdout"
+            || sel.name == "Stderr") {
+            return gt_pointer(gt_std("os.File"));
+        }
+        if (sel.name == "ModeDir" || sel.name == "ModeSymlink"
+            || sel.name == "ModePerm" || sel.name == "ModeNamedPipe"
+            || sel.name == "ModeSocket" || sel.name == "ModeDevice"
+            || sel.name == "ModeCharDevice" || sel.name == "ModeSetuid"
+            || sel.name == "ModeSetgid" || sel.name == "ModeSticky"
+            || sel.name == "ModeIrregular") {
+            return gt_named_under("os.FileMode", gt_basic("uint32"));
+        }
+    }
+    if (path == "io") {
+        if (sel.name == "EOF") {
+            return gt_basic("error");
+        }
+        if (sel.name == "SeekStart" || sel.name == "SeekCurrent"
+            || sel.name == "SeekEnd") {
+            return gt_basic("int");
+        }
+    }
     if (path == "time") {
         let names = ["Nanosecond", "Microsecond", "Millisecond", "Second",
             "Minute", "Hour"];
@@ -1815,6 +1869,38 @@ fn chk_package_constant(c, sel) {
                 # go declares these as typed time.Duration constants, so
                 # arithmetic on them keeps the duration type.
                 return gt_named_under("time.Duration", gt_basic("int64"));
+            }
+            i += 1;
+        }
+        let months = ["January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"];
+        i = 0;
+        while (i < len(months)) {
+            if (months[i] == sel.name) {
+                return gt_std("time.Month");
+            }
+            i += 1;
+        }
+        let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
+            "Friday", "Saturday"];
+        i = 0;
+        while (i < len(weekdays)) {
+            if (weekdays[i] == sel.name) {
+                return gt_std("time.Weekday");
+            }
+            i += 1;
+        }
+        if (sel.name == "UTC" || sel.name == "Local") {
+            return gt_std("time.Location");
+        }
+        let layouts = ["Layout", "ANSIC", "UnixDate", "RubyDate", "RFC822",
+            "RFC822Z", "RFC850", "RFC1123", "RFC1123Z", "RFC3339",
+            "RFC3339Nano", "Kitchen", "Stamp", "StampMilli", "StampMicro",
+            "StampNano", "DateTime", "DateOnly", "TimeOnly"];
+        i = 0;
+        while (i < len(layouts)) {
+            if (layouts[i] == sel.name) {
+                return gt_basic("string");
             }
             i += 1;
         }
@@ -2060,6 +2146,39 @@ fn chk_package_call(c, sel, args, line, col) {
                 "errors.New");
             return gt_basic("error");
         }
+        if (name == "Is") {
+            chk_fixed_call(c, args, [gt_basic("error"), gt_basic("error")],
+                line, col, "errors.Is");
+            return gt_basic("bool");
+        }
+        if (name == "As") {
+            if (len(args) != 2) {
+                chk_error(c, line, col,
+                    "errors.As expects 2 arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("bool");
+            }
+            let first = chk_expr(c, args[0]);
+            if (!chk_is_error_type(first)) {
+                chk_error(c, args[0].line, args[0].col,
+                    "first argument to errors.As is " + gt_display(first)
+                    + ", want error");
+            }
+            let target = chk_expr(c, args[1]);
+            if (args[1].kind != "unary" || args[1].op != "&") {
+                chk_error(c, args[1].line, args[1].col,
+                    "second argument to errors.As must be a pointer");
+            } else if (gt_under(target).kind != "pointer") {
+                chk_error(c, args[1].line, args[1].col,
+                    "second argument to errors.As must be a pointer");
+            }
+            return gt_basic("bool");
+        }
+        if (name == "Unwrap") {
+            chk_fixed_call(c, args, [gt_basic("error")], line, col,
+                "errors.Unwrap");
+            return gt_basic("error");
+        }
         chk_error(c, line, col, "errors." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -2210,6 +2329,44 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [], line, col, "os.Environ");
             return gt_slice(gt_basic("string"));
         }
+        if (name == "Open" || name == "Create") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os." + name);
+            return gt_tuple([gt_pointer(gt_std("os.File")), gt_basic("error")]);
+        }
+        if (name == "OpenFile") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int"),
+                gt_named_under("os.FileMode", gt_basic("uint32"))], line, col,
+                "os.OpenFile");
+            return gt_tuple([gt_pointer(gt_std("os.File")), gt_basic("error")]);
+        }
+        if (name == "ReadDir") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os.ReadDir");
+            return gt_tuple([gt_slice(gt_std("os.DirEntry")),
+                gt_basic("error")]);
+        }
+        if (name == "Stat" || name == "Lstat") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os." + name);
+            return gt_tuple([gt_std("os.FileInfo"), gt_basic("error")]);
+        }
+        if (name == "IsNotExist" || name == "IsExist"
+            || name == "IsPermission") {
+            chk_fixed_call(c, args, [gt_basic("error")], line, col,
+                "os." + name);
+            return gt_basic("bool");
+        }
+        if (name == "MkdirTemp") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "os.MkdirTemp");
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
+        if (name == "CreateTemp") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "os.CreateTemp");
+            return gt_tuple([gt_pointer(gt_std("os.File")), gt_basic("error")]);
+        }
         chk_error(c, line, col, "os." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -2218,6 +2375,48 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [gt_basic("int64")], line, col,
                 "time.Sleep");
             return gt_void();
+        }
+        if (name == "Now") {
+            chk_fixed_call(c, args, [], line, col, "time.Now");
+            return gt_std("time.Time");
+        }
+        if (name == "Unix") {
+            chk_fixed_call(c, args, [gt_basic("int64"), gt_basic("int64")],
+                line, col, "time.Unix");
+            return gt_std("time.Time");
+        }
+        if (name == "UnixMilli") {
+            chk_fixed_call(c, args, [gt_basic("int64")], line, col,
+                "time.UnixMilli");
+            return gt_std("time.Time");
+        }
+        if (name == "UnixMicro") {
+            chk_fixed_call(c, args, [gt_basic("int64")], line, col,
+                "time.UnixMicro");
+            return gt_std("time.Time");
+        }
+        if (name == "Since" || name == "Until") {
+            chk_fixed_call(c, args, [gt_std("time.Time")], line, col,
+                "time." + name);
+            return gt_named_under("time.Duration", gt_basic("int64"));
+        }
+        if (name == "ParseDuration") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "time.ParseDuration");
+            return gt_tuple([gt_named_under("time.Duration",
+                gt_basic("int64")), gt_basic("error")]);
+        }
+        if (name == "Date") {
+            if (len(args) != 8) {
+                chk_error(c, line, col,
+                    "time.Date expects 8 arguments, got " + str(len(args)));
+            }
+            var i = 0;
+            while (i < len(args)) {
+                chk_expr(c, args[i]);
+                i += 1;
+            }
+            return gt_std("time.Time");
         }
         chk_error(c, line, col, "time." + name + " is not supported yet");
         return gt_untyped("int");
@@ -3457,6 +3656,231 @@ fn chk_sync_method(c, kind, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_std_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let what = stdname + "." + name;
+    let bytes = gt_slice(gt_basic("byte"));
+    let duration = gt_named_under("time.Duration", gt_basic("int64"));
+    let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
+    let info = gt_std("os.FileInfo");
+    let gtime = gt_std("time.Time");
+    if (stdname == "os.File") {
+        if (name == "Read" || name == "Write") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "WriteString") {
+            chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Close" || name == "Sync") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Name") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Seek") {
+            chk_fixed_call(c, node.args, [gt_basic("int64"), gt_basic("int")],
+                node.line, node.col, what);
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "Truncate") {
+            chk_fixed_call(c, node.args, [gt_basic("int64")], node.line,
+                node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Stat") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([info, gt_basic("error")]);
+        }
+        if (name == "Chmod") {
+            chk_fixed_call(c, node.args, [filemode], node.line, node.col,
+                what);
+            return gt_basic("error");
+        }
+    }
+    if (stdname == "os.FileInfo") {
+        if (name == "Name") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Size") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int64");
+        }
+        if (name == "Mode") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return filemode;
+        }
+        if (name == "ModTime") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gtime;
+        }
+        if (name == "IsDir") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+    }
+    if (stdname == "os.DirEntry") {
+        if (name == "Name") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "IsDir") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Type") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return filemode;
+        }
+        if (name == "Info") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([info, gt_basic("error")]);
+        }
+    }
+    if (stdname == "time.Time") {
+        if (name == "Unix" || name == "UnixMilli" || name == "UnixMicro"
+            || name == "UnixNano") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int64");
+        }
+        if (name == "IsZero" || name == "Before" || name == "After"
+            || name == "Equal") {
+            var params = [];
+            if (name != "IsZero") {
+                params = [gtime];
+            }
+            chk_fixed_call(c, node.args, params, node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Compare") {
+            chk_fixed_call(c, node.args, [gtime], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Add") {
+            chk_fixed_call(c, node.args, [duration], node.line, node.col,
+                what);
+            return gtime;
+        }
+        if (name == "Sub") {
+            chk_fixed_call(c, node.args, [gtime], node.line, node.col, what);
+            return duration;
+        }
+        if (name == "Round" || name == "Truncate") {
+            chk_fixed_call(c, node.args, [duration], node.line, node.col,
+                what);
+            return gtime;
+        }
+        if (name == "UTC" || name == "Local") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gtime;
+        }
+        if (name == "Format") {
+            chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Year" || name == "YearDay" || name == "Day"
+            || name == "Hour" || name == "Minute" || name == "Second"
+            || name == "Nanosecond") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Month") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_std("time.Month");
+        }
+        if (name == "Weekday") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_std("time.Weekday");
+        }
+        if (name == "Clock") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("int"),
+                gt_basic("int")]);
+        }
+        if (name == "Date") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_std("time.Month"),
+                gt_basic("int")]);
+        }
+    }
+    if (stdname == "time.Month" || stdname == "time.Weekday") {
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
+        + stdname);
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
+fn chk_filemode_method(c, sel, node) {
+    let name = sel.name;
+    let what = "os.FileMode." + name;
+    let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
+    if (name == "IsDir" || name == "IsRegular") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("bool");
+    }
+    if (name == "Perm") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return filemode;
+    }
+    if (name == "String") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on os.FileMode");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
+fn chk_duration_method(c, sel, node) {
+    let name = sel.name;
+    let what = "time.Duration." + name;
+    let duration = gt_named_under("time.Duration", gt_basic("int64"));
+    if (name == "String") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    if (name == "Nanoseconds") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int64");
+    }
+    if (name == "Microseconds" || name == "Milliseconds") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int64");
+    }
+    if (name == "Seconds" || name == "Minutes" || name == "Hours") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("float64");
+    }
+    if (name == "Abs") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return duration;
+    }
+    if (name == "Round" || name == "Truncate") {
+        chk_fixed_call(c, node.args, [duration], node.line, node.col, what);
+        return duration;
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on time.Duration");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_method_call(c, sel, node) {
     let recv_type = chk_expr(c, sel.expr);
     if (chk_is_error_type(recv_type)) {
@@ -3474,6 +3898,9 @@ fn chk_method_call(c, sel, node) {
         return gt_basic("string");
     }
     let recv_under = gt_under(recv_type);
+    if (recv_under != null && recv_under.kind == "std") {
+        return chk_std_method(c, recv_under.name, sel, node);
+    }
     if (recv_under != null && recv_under.kind == "sync") {
         return chk_sync_method(c, recv_under.name, sel, node);
     }
@@ -3482,6 +3909,16 @@ fn chk_method_call(c, sel, node) {
         if (inner != null && inner.kind == "sync") {
             return chk_sync_method(c, inner.name, sel, node);
         }
+        if (inner != null && inner.kind == "std") {
+            return chk_std_method(c, inner.name, sel, node);
+        }
+    }
+    let named = chk_struct_name_of(recv_type);
+    if (named == "os.FileMode") {
+        return chk_filemode_method(c, sel, node);
+    }
+    if (named == "time.Duration") {
+        return chk_duration_method(c, sel, node);
     }
     if (recv_under != null && recv_under.kind == "interface") {
         let mt = chk_iface_method(recv_type, sel.name);

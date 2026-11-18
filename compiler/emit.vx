@@ -223,6 +223,18 @@ fn em_fmt_arg_wrap(e, node, temp) {
                 + ", gocpp::error_text(gocpp::Error(" + temp + "))}";
         }
     }
+    # a duration and a file mode are named integers in c++, so their String
+    # method is invisible to the runtime's adl lookup. capture the text at the
+    # call site, exactly like a named basic type.
+    let named = em_struct_name_of(node.typ);
+    if (named == "time.Duration") {
+        return "gocpp::stringer_value<" + gt_cpp(node.typ) + ">{" + temp
+            + ", gocpp::time_duration_string(" + temp + ")}";
+    }
+    if (named == "os.FileMode") {
+        return "gocpp::stringer_value<" + gt_cpp(node.typ) + ">{" + temp
+            + ", gocpp::os_mode_string(" + temp + ")}";
+    }
     # a pointer to a named basic or collection type has no nominal c++ type
     # for adl to find, so capture its String or Error text at the call site.
     # a nil pointer still prints <nil> without calling the method.
@@ -596,6 +608,15 @@ fn em_sem_type(e, node) {
             if (name == "time.Duration") {
                 return gt_named_under("time.Duration", gt_basic("int64"));
             }
+            if (name == "os.File" || name == "os.FileInfo"
+                || name == "os.DirEntry" || name == "time.Time"
+                || name == "time.Month" || name == "time.Weekday"
+                || name == "time.Location") {
+                return gt_std(name);
+            }
+            if (name == "os.FileMode") {
+                return gt_named_under("os.FileMode", gt_basic("uint32"));
+            }
             return gt_basic("int");
         }
         if (node.typeargs != null && len(node.typeargs) > 0) {
@@ -861,6 +882,14 @@ fn em_zero(t) {
     }
     if (u.kind == "sync") {
         return gt_cpp(u) + "()";
+    }
+    if (u.kind == "std") {
+        # os.FileInfo is a handle pointer; the other standard values are small
+        # structs with a usable default.
+        if (u.name == "os.FileInfo") {
+            return "nullptr";
+        }
+        return gt_cpp(u) + "{}";
     }
     if (u.kind == "struct") {
         return gt_cpp(u) + "{}";
@@ -1567,6 +1596,25 @@ fn em_package_call(e, path, name, node) {
         if (name == "New") {
             return "gocpp::new_error(" + em_call_args(e, node.args) + ")";
         }
+        if (name == "Is") {
+            return "gocpp::errors_is(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "Unwrap") {
+            return "gocpp::errors_unwrap(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "As") {
+            if (len(node.args) != 2) {
+                return "false";
+            }
+            let target = node.args[1].typ;
+            let u = gt_under(target);
+            if (u == null || u.kind != "pointer") {
+                return "false";
+            }
+            return "gocpp::errors_as<" + gt_cpp(u.elem) + ">("
+                + em_expr(e, node.args[0]) + ", "
+                + em_expr(e, node.args[1]) + ")";
+        }
     }
     let args = em_call_args(e, node.args);
     if (path == "strconv") {
@@ -1673,6 +1721,9 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "os") {
+        if (name == "FileMode") {
+            return "static_cast<std::uint32_t>(" + args + ")";
+        }
         if (name == "Exit") {
             return "std::exit(" + args + ")";
         }
@@ -1727,6 +1778,39 @@ fn em_package_call(e, path, name, node) {
         if (name == "Environ") {
             return "gocpp::os_environ()";
         }
+        if (name == "Open") {
+            return "gocpp::os_open(" + args + ")";
+        }
+        if (name == "Create") {
+            return "gocpp::os_create(" + args + ")";
+        }
+        if (name == "OpenFile") {
+            return "gocpp::os_open_file(" + args + ")";
+        }
+        if (name == "ReadDir") {
+            return "gocpp::os_read_dir(" + args + ")";
+        }
+        if (name == "Stat") {
+            return "gocpp::os_stat(" + args + ")";
+        }
+        if (name == "Lstat") {
+            return "gocpp::os_lstat(" + args + ")";
+        }
+        if (name == "IsNotExist") {
+            return "gocpp::os_is_not_exist(" + args + ")";
+        }
+        if (name == "IsExist") {
+            return "gocpp::os_is_exist(" + args + ")";
+        }
+        if (name == "IsPermission") {
+            return "gocpp::os_is_permission(" + args + ")";
+        }
+        if (name == "MkdirTemp") {
+            return "gocpp::os_mkdir_temp(" + args + ")";
+        }
+        if (name == "CreateTemp") {
+            return "gocpp::os_create_temp(" + args + ")";
+        }
     }
     if (path == "time") {
         if (name == "Sleep") {
@@ -1736,6 +1820,30 @@ fn em_package_call(e, path, name, node) {
             # time.Duration is an int64 nanosecond count in this runtime, so a
             # conversion is a plain integer cast.
             return "static_cast<std::int64_t>(" + args + ")";
+        }
+        if (name == "Now") {
+            return "gocpp::time_now()";
+        }
+        if (name == "Unix") {
+            return "gocpp::time_unix(" + args + ")";
+        }
+        if (name == "UnixMilli") {
+            return "gocpp::time_unix_milli(" + args + ")";
+        }
+        if (name == "UnixMicro") {
+            return "gocpp::time_unix_micro(" + args + ")";
+        }
+        if (name == "Since") {
+            return "gocpp::time_since(" + args + ")";
+        }
+        if (name == "Until") {
+            return "gocpp::time_until(" + args + ")";
+        }
+        if (name == "ParseDuration") {
+            return "gocpp::time_parse_duration(" + args + ")";
+        }
+        if (name == "Date") {
+            return "gocpp::time_date_value(" + args + ")";
         }
     }
     if (path == "strings") {
@@ -2026,6 +2134,68 @@ fn em_selector(e, node) {
         if (path == "os" && node.name == "Args") {
             return "gocpp::os_args()";
         }
+        if (path == "os") {
+            let flags = [["O_RDONLY", "0"], ["O_WRONLY", "1"],
+                ["O_RDWR", "2"], ["O_APPEND", "1024"], ["O_CREATE", "64"],
+                ["O_EXCL", "128"], ["O_SYNC", "1052672"], ["O_TRUNC", "512"],
+                ["O_DSYNC", "4096"], ["O_RSYNC", "1052672"],
+                ["O_NONBLOCK", "2048"]];
+            var i = 0;
+            while (i < len(flags)) {
+                if (flags[i][0] == node.name) {
+                    return flags[i][1];
+                }
+                i += 1;
+            }
+            if (node.name == "DevNull") {
+                return "std::string(\"/dev/null\")";
+            }
+            if (node.name == "ErrNotExist") {
+                return "gocpp::os_err_not_exist()";
+            }
+            if (node.name == "ErrExist") {
+                return "gocpp::os_err_exist()";
+            }
+            if (node.name == "ErrPermission") {
+                return "gocpp::os_err_permission()";
+            }
+            if (node.name == "Stdin") {
+                return "gocpp::os_stdin()";
+            }
+            if (node.name == "Stdout") {
+                return "gocpp::os_stdout()";
+            }
+            if (node.name == "Stderr") {
+                return "gocpp::os_stderr()";
+            }
+            let modes = [["ModeDir", "2147483648"], ["ModeSymlink", "134217728"],
+                ["ModeNamedPipe", "33554432"], ["ModeSocket", "16777216"],
+                ["ModeDevice", "67108864"], ["ModeCharDevice", "2097152"],
+                ["ModeSetuid", "8388608"], ["ModeSetgid", "4194304"],
+                ["ModeSticky", "1048576"], ["ModeIrregular", "524288"],
+                ["ModePerm", "511"]];
+            i = 0;
+            while (i < len(modes)) {
+                if (modes[i][0] == node.name) {
+                    return "static_cast<std::uint32_t>(" + modes[i][1] + ")";
+                }
+                i += 1;
+            }
+        }
+        if (path == "io") {
+            if (node.name == "EOF") {
+                return "gocpp::io_eof()";
+            }
+            if (node.name == "SeekStart") {
+                return "0";
+            }
+            if (node.name == "SeekCurrent") {
+                return "1";
+            }
+            if (node.name == "SeekEnd") {
+                return "2";
+            }
+        }
         if (path == "time") {
             if (node.name == "Nanosecond") {
                 return "1LL";
@@ -2044,6 +2214,57 @@ fn em_selector(e, node) {
             }
             if (node.name == "Hour") {
                 return "3600000000000LL";
+            }
+            let months = ["January", "February", "March", "April", "May",
+                "June", "July", "August", "September", "October", "November",
+                "December"];
+            var i = 0;
+            while (i < len(months)) {
+                if (months[i] == node.name) {
+                    return "gocpp::GoMonth{" + str(i + 1) + "}";
+                }
+                i += 1;
+            }
+            let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday",
+                "Thursday", "Friday", "Saturday"];
+            i = 0;
+            while (i < len(weekdays)) {
+                if (weekdays[i] == node.name) {
+                    return "gocpp::GoWeekday{" + str(i) + "}";
+                }
+                i += 1;
+            }
+            if (node.name == "UTC") {
+                return "gocpp::GoLocation{false}";
+            }
+            if (node.name == "Local") {
+                return "gocpp::GoLocation{true}";
+            }
+            let layouts = [["Layout", "01/02 03:04:05PM '06 -0700"],
+                ["ANSIC", "Mon Jan _2 15:04:05 2006"],
+                ["UnixDate", "Mon Jan _2 15:04:05 MST 2006"],
+                ["RubyDate", "Mon Jan 02 15:04:05 -0700 2006"],
+                ["RFC822", "02 Jan 06 15:04 MST"],
+                ["RFC822Z", "02 Jan 06 15:04 -0700"],
+                ["RFC850", "Monday, 02-Jan-06 15:04:05 MST"],
+                ["RFC1123", "Mon, 02 Jan 2006 15:04:05 MST"],
+                ["RFC1123Z", "Mon, 02 Jan 2006 15:04:05 -0700"],
+                ["RFC3339", "2006-01-02T15:04:05Z07:00"],
+                ["RFC3339Nano", "2006-01-02T15:04:05.999999999Z07:00"],
+                ["Kitchen", "3:04PM"],
+                ["Stamp", "Jan _2 15:04:05"],
+                ["StampMilli", "Jan _2 15:04:05.000"],
+                ["StampMicro", "Jan _2 15:04:05.000000"],
+                ["StampNano", "Jan _2 15:04:05.000000000"],
+                ["DateTime", "2006-01-02 15:04:05"],
+                ["DateOnly", "2006-01-02"],
+                ["TimeOnly", "15:04:05"]];
+            i = 0;
+            while (i < len(layouts)) {
+                if (layouts[i][0] == node.name) {
+                    return "std::string(" + text_cpp_quote(layouts[i][1]) + ")";
+                }
+                i += 1;
             }
         }
     }
@@ -2071,6 +2292,45 @@ fn em_collection_conversion(e, node) {
     return "static_cast<" + gt_cpp(target) + ">(" + inner + ")";
 }
 
+fn em_std_prefix(name) {
+    if (name == "os.File") {
+        return "os_file_";
+    }
+    if (name == "os.FileInfo") {
+        return "os_info_";
+    }
+    if (name == "os.DirEntry") {
+        return "os_entry_";
+    }
+    if (name == "time.Time") {
+        return "time_";
+    }
+    if (name == "time.Month") {
+        return "time_month_";
+    }
+    if (name == "time.Weekday") {
+        return "time_weekday_";
+    }
+    return "std_";
+}
+
+# a standard library method maps to one runtime helper. the receiver is always
+# passed first, so a nil *os.File still reaches the helper and panics with the
+# go message instead of dereferencing a null pointer.
+fn em_std_method_call(e, prefix, method, recv, node) {
+    var snake = em_snake(method);
+    # the camel case splitter would spell the UTC acronym u_t_c.
+    if (method == "UTC") {
+        snake = "utc";
+    }
+    let args = em_call_args(e, node.args);
+    var text = "gocpp::" + prefix + snake + "(" + recv;
+    if (args != "") {
+        text += ", " + args;
+    }
+    return text + ")";
+}
+
 fn em_method_call(e, node) {
     let sel = node.fun;
     var recv_type = sel.expr.typ;
@@ -2091,6 +2351,24 @@ fn em_method_call(e, node) {
         if (con != null && con.kind == "basic" && con.name == "error") {
             return "gocpp::error_text(gocpp::Error(" + recv + "))";
         }
+    }
+    if (recv_base != null && recv_base.kind == "std") {
+        return em_std_method_call(e, em_std_prefix(recv_base.name), sel.name,
+            recv, node);
+    }
+    if (recv_base != null && recv_base.kind == "pointer") {
+        let inner = gt_under(recv_base.elem);
+        if (inner != null && inner.kind == "std") {
+            return em_std_method_call(e, em_std_prefix(inner.name), sel.name,
+                recv, node);
+        }
+    }
+    let named_recv = em_struct_name_of(recv_type);
+    if (named_recv == "os.FileMode") {
+        return em_std_method_call(e, "os_mode_", sel.name, recv, node);
+    }
+    if (named_recv == "time.Duration") {
+        return em_std_method_call(e, "time_duration_", sel.name, recv, node);
     }
     if (recv_base != null && recv_base.kind == "sync") {
         # the sync package maps onto runtime handles whose methods have the go
