@@ -1899,8 +1899,15 @@ error text; `os.FileMode` keeps Go's bit layout and prints as `-rw-r--r--`;
 and `time.Time` covers `Now`, `Date`, formatting through the exported layouts,
 arithmetic, rounding, and `Unix*`, while `time.Duration` gained its unit
 accessors, `Round`, `Truncate`, `Abs`, `String`, and a Go-compatible
-`ParseDuration`. the design, scope matrix, and honest gaps are in
-`docs/go-to-cpp.md`.
+`ParseDuration`. m14 adds stream i/o, traversal, and the remaining `os` file
+operations: `bufio.Reader`, `bufio.Scanner`, and `bufio.Writer` over an
+`*os.File` with Go's 4096 byte buffer and 64 KiB token limit, `io.ReadAll`,
+`io.Copy`, and `io.WriteString` over concrete files and buffers, `fmt.Fprint`,
+`Fprintln`, and `Fprintf`, `filepath.WalkDir` and `filepath.Walk` with
+`SkipDir`/`SkipAll`, and `os.Chmod`, `Chtimes`, `Truncate`, `Symlink`,
+`Readlink`, and `Link`. error values now compare with `==` and `!=` by dynamic
+identity, so `err == io.EOF` behaves like Go. the design, scope matrix, and
+honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -899,8 +899,8 @@ remaining generic limits:
   `ModeDir | 0o755` prints as `drwxr-xr-x`
 - `os.FileInfo` exposes `Name`, `Size`, `Mode`, `ModTime`, and `IsDir`;
   `os.DirEntry` exposes `Name`, `IsDir`, `Type`, and `Info`. `DirEntry.Type`
-  returns only the type bits, and `Info` stats the stored path, as Go's
-  directory reader does
+  returns only the type bits, and `Info` lstats the stored path, so a symlink
+  reports the link itself rather than its target, matching Go
 - the `time` package gained `Now`, `Unix`, `UnixMilli`, `UnixMicro`, `Since`,
   and `Until`; `time.Time` gained `Date`, `Clock`, `Year`, `YearDay`, `Month`,
   `Day`, `Weekday`, `Hour`, `Minute`, `Second`, `Nanosecond`, `Unix`,
@@ -936,6 +936,78 @@ m13 adds these checks on top of m12c:
   count
 - `os.IsNotExist` on a wrapped error stays `false` while `errors.Is` on the
   same value is `true`, matching the documented split between the two APIs
+
+#### m14: stream i/o, traversal, and os extras (implemented)
+
+- `bufio.Reader` over an `*os.File`: `ReadString`, `ReadBytes`, `ReadByte`,
+  `ReadRune`, `ReadLine`, `ReadSlice`, `Read`, `Discard`, `Peek`, `Buffered`,
+  `Size`, `UnreadByte`, and `UnreadRune`. the buffer is the same 4096 bytes Go
+  uses, so `Buffered` and `Size` report the same numbers, and `Peek` past the
+  buffer returns `bufio: buffer full`. `ReadSlice` returns a copy rather than a
+  slice into the buffer, which is the stricter of the two behaviours
+- `bufio.Scanner` with `Scan`, `Text`, `Bytes`, `Err`, `Split`, and `Buffer`.
+  the four built-in split functions are modelled as constants, so
+  `bufio.ScanLines`, `ScanWords`, `ScanRunes`, and `ScanBytes` select the same
+  tokens as Go, including the trailing-carriage-return rule for lines. a token
+  past the 64 KiB default fails with `bufio.Scanner: token too long`
+- `bufio.Writer` over an `*os.File`: `Write`, `WriteString`, `Flush`,
+  `Buffered`, `Available`, and `Size`. a failed write is reported through
+  `Flush`, and `Buffered` counts the bytes waiting in the 4096 byte buffer
+- `bufio.ErrBufferFull`, `ErrNegativeCount`, `ErrInvalidUnreadByte`, and
+  `ErrInvalidUnreadRune` are exported sentinels, so a returned error compares
+  equal to the package value, matching Go
+- `fmt.Fprint`, `fmt.Fprintln`, and `fmt.Fprintf` write to an `*os.File` or a
+  `*bufio.Writer` and return the byte count and error, matching Go
+- `io.ReadAll`, `io.Copy`, and `io.WriteString` dispatch on the static type of
+  the source and destination, so they accept any combination of `*os.File`,
+  `*bufio.Reader`, and `*bufio.Writer`. `io.Copy` reads straight into a large
+  destination once the buffer is drained, so `Buffered` stays zero for a bulk
+  copy as it does in Go
+- `filepath.WalkDir` and `filepath.Walk` walk a tree in lexical order and hand
+  each entry to the callback. `WalkDir` passes an `os.DirEntry`; `Walk` passes
+  an `os.FileInfo` through an adapter over the same traversal. a failed `lstat`
+  calls the callback with the error, and `os.WalkDir` is intentionally absent
+  because Go does not define it
+- `filepath.SkipDir` prunes the current subtree and `filepath.SkipAll` stops the
+  whole walk without being reported as an error. returning `SkipDir` for a file
+  ends the parent directory's remaining siblings, as Go documents
+- `os` gained `Chmod`, `Chtimes`, `Truncate`, `Symlink`, `Readlink`, and `Link`.
+  a failed call reports the same `op path: reason` text and errno that `os.Stat`
+  and `os.Open` use, so `os.IsNotExist` recognises a missing link target
+- `error == error` is now supported. two error interfaces compare by dynamic
+  identity, so a sentinel such as `io.EOF`, a `bufio` package error, or an
+  exported `os` error compares equal to itself and to a copy while a separately
+  built error with the same text or errno does not, exactly as Go compares
+  interface values
+
+m14 adds these checks on top of m13:
+
+- `bufio.NewReader`, `NewWriter`, and `NewScanner` require an `*os.File`
+- `io.ReadAll` rejects a source that is not an `*os.File` or `*bufio.Reader`,
+  and `io.Copy`/`io.WriteString` reject a destination that is not an
+  `*os.File` or a `*bufio.Writer`
+- a `filepath.WalkDir` callback must have the `func(string, os.DirEntry,
+  error) error` shape, and `filepath.Walk` requires the `os.FileInfo` variant
+- an unknown method on `bufio.Reader`, `bufio.Scanner`, or `bufio.Writer` is a
+  diagnostic that names the receiver type
+- comparing two `os.DirEntry` values is rejected because the runtime models the
+  entry as a plain record with no identity, which mirrors Go's uncomparable
+  `DirEntry` interface
+
+m14 deviations:
+
+- `bufio.NewReaderSize` and `bufio.NewWriterSize` are not implemented; the
+  buffer is always the default 4096 bytes
+- `Scanner.Buffer` records only the maximum token size and ignores the initial
+  buffer, which is a hint in Go anyway
+- `ScanWords` splits on ASCII whitespace plus the latin-1 no-break space and
+  next-line character. the wider Unicode space categories are not classified
+- `ReadSlice` returns a fresh copy, so it stays valid after the next read
+- a failed `lstat` during a walk passes a zero `os.DirEntry` rather than Go's
+  `nil`, because the runtime models the entry as a value. the error argument is
+  still non-nil and is what a callback tests
+- `io` is not a general `Reader`/`Writer` interface. only the concrete
+  `*os.File`, `*bufio.Reader`, and `*bufio.Writer` handles are accepted
 
 ## printing compatibility
 
@@ -999,8 +1071,10 @@ clean, so a broken program never produces c++.
   nil pointer keeps the `<nil>` text and compares non-nil, matching Go.
 - calling `Error()` on a nil `error` panics in Go. goc panics too, but the
   message is a fixed nil-dereference text rather than the Go stack trace.
-- comparing two non-nil error values with `==` or `!=` is rejected; only the
-  comparison against `nil` is meaningful without interface identity.
+- two error values compare with `==` and `!=` by dynamic identity: the same
+  `errors.New`/`fmt.Errorf`/`os` error compares equal to itself and to a copy,
+  while two separately constructed errors never compare equal. `io.EOF` and the
+  `os` sentinels keep a fixed identity, so `err == io.EOF` behaves like Go.
 - a numeric verb on an `error` formats the message as a string, so `%d` yields
   `%!d(string=boom)` where Go wraps the dynamic value as `&{%!d(string=boom)}`.
   The message verbs `%v`, `%s`, `%q`, and `%x` match exactly.
