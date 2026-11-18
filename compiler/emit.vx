@@ -1083,6 +1083,55 @@ fn em_package_call(e, path, name, node) {
     return "0 /* unsupported call " + path + "." + name + " */";
 }
 
+fn em_direct_field_type(t, name) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    cur = gt_under(cur);
+    if (cur == null || cur.kind != "struct") {
+        return null;
+    }
+    var i = 0;
+    while (i < len(cur.fields)) {
+        if (cur.fields[i].name == name) {
+            return cur.fields[i].typ;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_path_type(t, path) {
+    var cur = t;
+    var i = 0;
+    while (i < len(path)) {
+        cur = em_direct_field_type(cur, path[i]);
+        i += 1;
+    }
+    return cur;
+}
+
+# apply a resolved field path. every link but the first sees the type of the
+# previous field, so a pointer embedded field is dereferenced with -> exactly
+# where go would dereference it.
+fn em_apply_path(e, base, t, path) {
+    var text = base;
+    var cur = t;
+    var i = 0;
+    while (i < len(path)) {
+        let u = gt_under(cur);
+        if (u != null && u.kind == "pointer") {
+            text = "(" + text + ")->" + em_ident(path[i]);
+        } else {
+            text = "(" + text + ")." + em_ident(path[i]);
+        }
+        cur = em_direct_field_type(cur, path[i]);
+        i += 1;
+    }
+    return text;
+}
+
 fn em_selector(e, node) {
     if (node.expr.kind == "ident") {
         let path = em_import_path(e, node.expr.name);
@@ -1095,16 +1144,11 @@ fn em_selector(e, node) {
             }
         }
     }
-    let base = em_expr(e, node.expr);
-    var pointer = 0;
-    let base_type = gt_under(node.expr.typ);
-    if (base_type != null && base_type.kind == "pointer") {
-        pointer = 1;
+    var path = node.path;
+    if (len(path) == 0) {
+        path = [node.name];
     }
-    if (pointer == 1) {
-        return "(" + base + ")->" + em_ident(node.name);
-    }
-    return "(" + base + ")." + em_ident(node.name);
+    return em_apply_path(e, em_expr(e, node.expr), node.expr.typ, path);
 }
 
 fn em_collection_conversion(e, node) {
@@ -1126,12 +1170,17 @@ fn em_collection_conversion(e, node) {
 
 fn em_method_call(e, node) {
     let sel = node.fun;
-    let recv_type = sel.expr.typ;
+    var recv_type = sel.expr.typ;
+    var recv = em_expr(e, sel.expr);
+    if (len(sel.path) > 0) {
+        recv = em_apply_path(e, recv, recv_type, sel.path);
+        recv_type = em_path_type(recv_type, sel.path);
+    }
     let recv_base = gt_under(recv_type);
     if (recv_base != null && recv_base.kind == "basic"
         && (recv_base.name == "error" || recv_base.name == "any")
         && sel.name == "Error") {
-        return "gocpp::error_text(" + em_expr(e, sel.expr) + ")";
+        return "gocpp::error_text(" + recv + ")";
     }
     let recv_name = em_struct_name_of(recv_type);
     var decl = null;
@@ -1144,7 +1193,6 @@ fn em_method_call(e, node) {
     if (decl == null) {
         return "0 /* unsupported method " + sel.name + " */";
     }
-    var recv = em_expr(e, sel.expr);
     let recv_under = gt_under(recv_type);
     var recv_pointer = recv_under != null && recv_under.kind == "pointer";
     var method_pointer = decl.recv.typ.kind == "pointer";
@@ -2415,6 +2463,36 @@ fn em_struct_order(e) {
     return order;
 }
 
+# a field whose name equals the head of its own type, which is the common case
+# for an embedded field such as Base, would make gcc warn that the declaration
+# changes the meaning of the type name. the elaborated form keeps the two
+# namespaces apart without renaming either one.
+fn em_field_decl(field) {
+    let cpp = gt_cpp(field.typ);
+    let name = gt_ident(field.name);
+    var head = "";
+    var i = 0;
+    while (i < len(cpp)) {
+        let ch = slice(cpp, i, i + 1);
+        if (ch == "_" || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")
+            || (ch >= "0" && ch <= "9")) {
+            head = head + ch;
+        } else {
+            i = len(cpp);
+        }
+        i += 1;
+    }
+    var base = field.typ;
+    if (base != null && base.kind == "pointer") {
+        base = base.elem;
+    }
+    let u = gt_under(base);
+    if (head == name && u != null && u.kind == "struct") {
+        return "struct " + cpp + " " + name + ";";
+    }
+    return cpp + " " + name + ";";
+}
+
 fn em_struct_decl(e, name) {
     let t = em_struct_sem(e, name);
     if (t == null) {
@@ -2424,8 +2502,7 @@ fn em_struct_decl(e, name) {
     e.depth += 1;
     var i = 0;
     while (i < len(t.fields)) {
-        em_line(e, gt_cpp(t.fields[i].typ) + " "
-            + gt_ident(t.fields[i].name) + ";");
+        em_line(e, em_field_decl(t.fields[i]));
         i += 1;
     }
     e.depth -= 1;

@@ -38,6 +38,9 @@ type Param {
     typ,
     line,
     col,
+    # 1 when the field was written without a name, so its type name is also its
+    # field name. embedded fields promote their own fields and methods.
+    embedded,
 }
 
 type VarDecl {
@@ -271,6 +274,11 @@ type Selector {
     typ,
     line,
     col,
+    # the field path the checker resolved for a promoted selector. empty means
+    # the selector names a direct field. for a promoted field the path ends
+    # with the field name; for a promoted method it names only the embedded
+    # fields that lead to the receiver.
+    path,
 }
 
 type Index {
@@ -334,7 +342,11 @@ fn ast_func(name, recv, params, results, body, line, col) {
 }
 
 fn ast_param(name, typ, line, col) {
-    return Param("param", name, typ, line, col);
+    return Param("param", name, typ, line, col, 0);
+}
+
+fn ast_embedded(name, typ, line, col) {
+    return Param("embedded", name, typ, line, col, 1);
 }
 
 fn ast_var(names, typ, values, line, col) {
@@ -474,7 +486,7 @@ fn ast_call(fun, args, ellipsis, line, col) {
 }
 
 fn ast_selector(expr, name, line, col) {
-    return Selector("selector", expr, name, null, line, col);
+    return Selector("selector", expr, name, null, line, col, []);
 }
 
 fn ast_index(expr, index, line, col) {

@@ -423,7 +423,11 @@ fn chk_type(c, node) {
                 set(seen, f.name, 1);
             }
             let ft = chk_type(c, f.typ);
-            push(fields, ast_param(f.name, ft, f.line, f.col));
+            if (f.embedded == 1) {
+                push(fields, ast_embedded(f.name, ft, f.line, f.col));
+            } else {
+                push(fields, ast_param(f.name, ft, f.line, f.col));
+            }
             i += 1;
         }
         return gt_struct("", fields);
@@ -1002,34 +1006,150 @@ fn chk_package_constant(c, sel) {
     return gt_untyped("int");
 }
 
-fn chk_field_type(c, t, name, line, col) {
+fn chk_type_key(t) {
+    if (t == null) {
+        return "";
+    }
+    if (t.name != "") {
+        return t.kind + ":" + t.name;
+    }
+    return gt_display(t);
+}
+
+fn chk_list_has(items, want) {
+    var i = 0;
+    while (i < len(items)) {
+        if (items[i] == want) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn chk_path_extend(prefix, name) {
+    let out = [];
+    var i = 0;
+    while (i < len(prefix)) {
+        push(out, prefix[i]);
+        i += 1;
+    }
+    push(out, name);
+    return out;
+}
+
+# keep the shallowest match. two matches at the same depth make the selector
+# ambiguous, which is an error in go even when the values would be equal.
+fn chk_consider(acc, depth, path, value) {
+    if (acc[1] == -1 || depth < acc[1]) {
+        acc[0] = 1;
+        acc[1] = depth;
+        acc[2] = path;
+        acc[3] = value;
+    } else if (depth == acc[1]) {
+        acc[0] += 1;
+    }
+    return null;
+}
+
+fn chk_find_field(t, name, depth, prefix, seen, acc) {
     var cur = t;
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
     }
     cur = gt_under(cur);
     if (cur == null || cur.kind != "struct") {
-        chk_error(c, line, col, "cannot select field " + name + " on "
-            + gt_display(t));
-        return gt_untyped("int");
+        return null;
     }
+    let key = chk_type_key(cur);
+    if (chk_list_has(seen, key)) {
+        return null;
+    }
+    push(seen, key);
     var i = 0;
     while (i < len(cur.fields)) {
-        if (cur.fields[i].name == name) {
-            return cur.fields[i].typ;
+        let f = cur.fields[i];
+        if (f.name == name) {
+            chk_consider(acc, depth, chk_path_extend(prefix, f.name), f.typ);
         }
         i += 1;
     }
-    chk_error(c, line, col, "undefined field " + name + " in "
-        + gt_display(cur));
-    return gt_untyped("int");
+    i = 0;
+    while (i < len(cur.fields)) {
+        let f = cur.fields[i];
+        if (f.embedded == 1) {
+            chk_find_field(f.typ, name, depth + 1,
+                chk_path_extend(prefix, f.name), seen, acc);
+        }
+        i += 1;
+    }
+    remove(seen, len(seen) - 1);
+    return null;
+}
+
+fn chk_find_method(c, t, name, depth, prefix, seen, acc) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    let recv_name = chk_struct_name_of(cur);
+    if (recv_name != "") {
+        let key = chk_method_key(recv_name, name);
+        if (has(c.methods, key)) {
+            chk_consider(acc, depth, prefix, get(c.methods, key));
+        }
+    }
+    let u = gt_under(cur);
+    if (u == null || u.kind != "struct") {
+        return null;
+    }
+    let key = chk_type_key(u);
+    if (chk_list_has(seen, key)) {
+        return null;
+    }
+    push(seen, key);
+    var i = 0;
+    while (i < len(u.fields)) {
+        let f = u.fields[i];
+        if (f.embedded == 1) {
+            chk_find_method(c, f.typ, name, depth + 1,
+                chk_path_extend(prefix, f.name), seen, acc);
+        }
+        i += 1;
+    }
+    remove(seen, len(seen) - 1);
+    return null;
 }
 
 fn chk_field_selector(c, node) {
     let base = chk_expr(c, node.expr);
-    let t = chk_field_type(c, base, node.name, node.line, node.col);
-    node.typ = t;
-    return t;
+    let acc = [0, -1, [], null];
+    chk_find_field(base, node.name, 0, [], [], acc);
+    if (acc[0] == 0) {
+        var cur = base;
+        if (cur != null && cur.kind == "pointer") {
+            cur = cur.elem;
+        }
+        cur = gt_under(cur);
+        if (cur == null || cur.kind != "struct") {
+            chk_error(c, node.line, node.col, "cannot select field "
+                + node.name + " on " + gt_display(base));
+        } else {
+            chk_error(c, node.line, node.col, "undefined field " + node.name
+                + " in " + gt_display(cur));
+        }
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    if (acc[0] > 1) {
+        chk_error(c, node.line, node.col, "ambiguous selector " + node.name
+            + " in " + gt_display(base));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    node.path = acc[2];
+    node.typ = acc[3];
+    return node.typ;
 }
 
 fn chk_any_args(c, args) {
@@ -1681,9 +1801,22 @@ fn chk_method_call(c, sel, node) {
         return gt_untyped("int");
     }
     let info = null;
+    let path = [];
     let key = chk_method_key(recv_name, sel.name);
     if (has(c.methods, key)) {
         info = get(c.methods, key);
+    } else {
+        let acc = [0, -1, [], null];
+        chk_find_method(c, recv_type, sel.name, 0, [], [], acc);
+        if (acc[0] == 1) {
+            info = acc[3];
+            path = acc[2];
+        } else if (acc[0] > 1) {
+            chk_error(c, sel.line, sel.col, "ambiguous selector " + sel.name
+                + " in " + gt_display(recv_type));
+            chk_any_args(c, node.args);
+            return gt_untyped("int");
+        }
     }
     if (info == null) {
         chk_error(c, sel.line, sel.col, "undefined method " + sel.name
@@ -1691,6 +1824,7 @@ fn chk_method_call(c, sel, node) {
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
+    sel.path = path;
     return chk_call_signature(c, recv_name + "." + sel.name, info.sig, node);
 }
 

@@ -503,7 +503,7 @@ fn p_parse_struct_fields(p) {
             if (len(parts) > 1) {
                 name = parts[len(parts) - 1];
             }
-            push(fields, ast_param(name, typ, typ.line, typ.col));
+            push(fields, ast_embedded(name, typ, typ.line, typ.col));
         }
         p_skip_semis(p);
     }
