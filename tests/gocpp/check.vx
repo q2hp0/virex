@@ -152,8 +152,8 @@ fn main() {
 
     check_case("package_call_unsupported",
         "package main\nimport \"strings\"\n"
-        + "func main() { println(strings.Title(\"x\")) }\n",
-        "strings.Title is not supported yet");
+        + "func main() { println(strings.ToUpperSpecial(5, \"x\")) }\n",
+        "strings.ToUpperSpecial is not supported yet");
 
     check_case("map_key_type",
         "package main\nfunc main() { var m map[[]int]int; println(m) }\n",
@@ -645,6 +645,67 @@ fn main() {
         + "func main() { _ = f }\n",
         "error values only support == and !=");
 
-    println("116 diagnostic case(s) passed");
+    check_case("builder_write_arg",
+        "package main\nimport \"strings\"\n"
+        + "func main() { var b strings.Builder; b.WriteString(5) }\n",
+        "argument 1 of strings.Builder.WriteString is int, want string");
+
+    check_case("builder_unknown_method",
+        "package main\nimport \"strings\"\n"
+        + "func main() { var b strings.Builder; b.ReadString('x') }\n",
+        "undefined method ReadString on strings.Builder");
+
+    check_case("reader_reset_arg",
+        "package main\nimport \"strings\"\n"
+        + "func main() { r := strings.NewReader(\"x\"); r.Reset(5) }\n",
+        "argument 1 of strings.Reader.Reset is int, want string");
+
+    check_case("replacer_odd",
+        "package main\nimport \"strings\"\n"
+        + "func main() { strings.NewReplacer(\"a\", \"b\", \"c\") }\n",
+        "strings.NewReplacer expects an even number of arguments");
+
+    check_case("replacer_write_dst",
+        "package main\nimport \"strings\"\n"
+        + "func main() { r := strings.NewReplacer(\"a\", \"b\"); "
+        + "r.WriteString(5, \"a\") }\n",
+        "argument 1 of strings.Replacer.WriteString is int, want *os.File");
+
+    check_case("buffer_unknown_method",
+        "package main\nimport \"bytes\"\n"
+        + "func main() { var b bytes.Buffer; b.ReadRunes() }\n",
+        "undefined method ReadRunes on bytes.Buffer");
+
+    check_case("buffer_truncate_arg",
+        "package main\nimport \"bytes\"\n"
+        + "func main() { var b bytes.Buffer; b.Truncate(\"x\") }\n",
+        "argument 1 of bytes.Buffer.Truncate is string, want int");
+
+    check_case("bytes_reader_reset_arg",
+        "package main\nimport \"bytes\"\n"
+        + "func main() { r := bytes.NewReader(nil); r.Reset(\"x\") }\n",
+        "argument 1 of bytes.Reader.Reset is string, want []byte");
+
+    check_case("io_copy_dst_buffer_only",
+        "package main\nimport \"io\"\n"
+        + "func main() { io.Copy(\"x\", 5) }\n",
+        "argument 1 of io.Copy is string, want *os.File");
+
+    check_case("strings_tovalidutf8_arg",
+        "package main\nimport \"strings\"\n"
+        + "func main() { strings.ToValidUTF8(\"x\", 5) }\n",
+        "argument 2 of strings.ToValidUTF8 is int, want string");
+
+    check_case("bytes_trim_cutset",
+        "package main\nimport \"bytes\"\n"
+        + "func main() { bytes.Trim([]byte(\"x\"), []byte(\"y\")) }\n",
+        "argument 2 of bytes.Trim is []byte, want string");
+
+    check_case("strings_title_arg",
+        "package main\nimport \"strings\"\n"
+        + "func main() { strings.Title(5) }\n",
+        "argument 1 of strings.Title is int, want string");
+
+    println("128 diagnostic case(s) passed");
     exit(0);
 }
