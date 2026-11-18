@@ -1755,6 +1755,16 @@ that g++ builds against the header-only runtime in `compiler/runtime/gocpp.hpp`.
 ./build/virex compiler/main.vx -- main.go helper.go --root . --build hello
 ```
 
+`tools/goc.vx` wraps the same pipeline in a compile-and-run command written in
+virex. it builds into a temporary directory, forwards the program's arguments
+after `--`, passes stdout, stderr, and the exit status through, and cleans up
+unless `-o` or `--keep` keeps the binary:
+
+```sh
+./build/virex tools/goc.vx -- main.go -- arg1 arg2
+./build/virex tools/goc.vx -- ./cmd/tool -o /tmp/tool
+```
+
 flags are `-o PATH`, `--build PATH`, `--run`, `--keep`, `--runtime DIR`,
 `--root DIR`, `--dump-tokens`, and `--dump-ast`. the positional arguments may be
 one file, several files, a package directory, or a mix. emitted code lives in
@@ -1810,8 +1820,15 @@ library bridge: `sort.Slice`, `sort.SliceStable`, `sort.SliceIsSorted`, and
 `ParseUint`, `FormatUint`, `ParseBool`, `ParseFloat`, and `QuoteRune`; more
 `math` functions; `bytes.Split`, `Join`, `Fields`, `TrimSpace`, and `Index`; and
 `rand.Perm` and `rand.Shuffle`. slices of `bool` compile through
-`std::vector<bool>` proxies. the design, scope matrix, and honest gaps are in
-`docs/go-to-cpp.md`.
+`std::vector<bool>` proxies. m9 adds host libraries: `os.ReadFile`,
+`WriteFile`, `Mkdir`, `MkdirAll`, `Remove`, `RemoveAll`, `Rename`, `Getwd`,
+`Chdir`, `TempDir`, and `os.Args`; `time.Sleep` and the duration constants;
+the `unicode` classification and case helpers; `encoding/hex` and
+`encoding/base64` with Go's error text; a from-scratch `crypto/sha256.Sum256`
+and `hash/crc32.ChecksumIEEE`; and `strings.EqualFold`, `ToTitle`, `Cut`,
+`CutPrefix`, and `CutSuffix`. `fmt` now formats `[]byte` and `[N]byte` with
+`%x`, `%X`, `%s`, and `%q`, so a checksum prints exactly as it does in Go.
+the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -1,0 +1,160 @@
+# goc: compile and run a go program through the virex go to c++ compiler.
+#
+# usage:
+#   virex tools/goc.vx -- main.go [more.go ...] [-- program args]
+#
+# flags:
+#   -o PATH        write the executable at PATH and keep it
+#   --root DIR     module root for package resolution
+#   --runtime DIR  compiler runtime include directory
+#   --keep         keep the temporary build directory
+#   --virex PATH   virex executable (default ./build/virex)
+#   --compiler P   compiler entry point (default compiler/main.vx)
+#
+# the runner is written in virex so the whole toolchain stays in one language.
+# it builds into a fresh temporary directory, runs the binary with the caller's
+# arguments, forwards stdout, stderr, and the exit status, then cleans up.
+
+fn usage() {
+    println("usage: virex tools/goc.vx -- file.go [more.go ...] [-- args]");
+    println("  -o PATH        output path, kept after the run");
+    println("  --root DIR     module root");
+    println("  --runtime DIR  runtime include directory");
+    println("  --keep         keep the temporary build directory");
+    println("  --virex PATH   virex executable");
+    println("  --compiler P   compiler entry point");
+    return null;
+}
+
+fn main() {
+    let argv = args();
+    var virex = "./build/virex";
+    var compiler = "compiler/main.vx";
+    var root = "";
+    var runtime = "";
+    var out = "";
+    var keep = false;
+    let inputs = [];
+    let program_args = [];
+    var i = 0;
+    var passthrough = false;
+    while (i < len(argv)) {
+        let a = argv[i];
+        if (passthrough) {
+            push(program_args, a);
+            i += 1;
+            continue;
+        }
+        if (a == "--") {
+            passthrough = true;
+        } else if (a == "-h" || a == "--help") {
+            usage();
+            return null;
+        } else if (a == "-o") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: -o needs a path");
+                exit(2);
+            }
+            out = argv[i + 1];
+            i += 1;
+        } else if (a == "--root") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --root needs a directory");
+                exit(2);
+            }
+            root = argv[i + 1];
+            i += 1;
+        } else if (a == "--runtime") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --runtime needs a directory");
+                exit(2);
+            }
+            runtime = argv[i + 1];
+            i += 1;
+        } else if (a == "--virex") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --virex needs a path");
+                exit(2);
+            }
+            virex = argv[i + 1];
+            i += 1;
+        } else if (a == "--compiler") {
+            if (i + 1 >= len(argv)) {
+                eprintln("goc: --compiler needs a path");
+                exit(2);
+            }
+            compiler = argv[i + 1];
+            i += 1;
+        } else if (a == "--keep") {
+            keep = true;
+        } else if (starts(a, "-")) {
+            eprintln("goc: unknown flag " + a);
+            usage();
+            exit(2);
+        } else {
+            push(inputs, a);
+        }
+        i += 1;
+    }
+
+    if (len(inputs) == 0) {
+        eprintln("goc: no input files");
+        usage();
+        exit(2);
+    }
+
+    let dir = fs_temp_dir();
+    var binary = out;
+    if (binary == "") {
+        binary = path_join(dir, "goc_bin");
+    } else {
+        keep = true;
+    }
+
+    let build = [virex, compiler, "--"];
+    var k = 0;
+    while (k < len(inputs)) {
+        push(build, inputs[k]);
+        k += 1;
+    }
+    push(build, "--build");
+    push(build, binary);
+    if (root != "") {
+        push(build, "--root");
+        push(build, root);
+    }
+    if (runtime != "") {
+        push(build, "--runtime");
+        push(build, runtime);
+    }
+
+    let result = process_run(build, "");
+    if (result[1] != "") {
+        write(result[1]);
+    }
+    if (result[2] != "") {
+        eprint(result[2]);
+    }
+    if (result[0] != 0) {
+        if (!keep) {
+            fs_remove_all(dir);
+        }
+        exit(result[0]);
+    }
+
+    let run = [binary];
+    k = 0;
+    while (k < len(program_args)) {
+        push(run, program_args[k]);
+        k += 1;
+    }
+    let ran = process_run(run, "");
+    write(ran[1]);
+    if (ran[2] != "") {
+        eprint(ran[2]);
+    }
+    if (!keep) {
+        fs_remove_all(dir);
+    }
+    exit(ran[0]);
+}

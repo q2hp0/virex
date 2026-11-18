@@ -516,13 +516,67 @@ deviations in this milestone:
   values the subset accepts but may differ on hexadecimal float syntax, which
   is rejected
 
-#### m9: concurrency (planned)
+#### m9: host i/o, time, and encoding (implemented)
+
+- `os` gains `ReadFile`, `WriteFile`, `Mkdir`, `MkdirAll`, `Remove`,
+  `RemoveAll`, `Rename`, `Getwd`, `Chdir`, `TempDir`, and `os.Args`. the
+  generated `main` records `argc`/`argv` before `gopkg::main` runs
+- syscall errors use go's lower case `op path: reason` text. `MkdirAll`
+  creates missing parents and treats an existing directory as success, while
+  `RemoveAll` returns success for a path that does not exist
+- `time` gains `Sleep` and the duration constants `Nanosecond` through `Hour`.
+  durations are nanoseconds, so `time.Sleep(100 * time.Millisecond)` works
+- `unicode` gains `IsLetter`, `IsDigit`, `IsSpace`, `IsUpper`, `IsLower`,
+  `IsPunct`, `IsControl`, `IsPrint`, `ToUpper`, `ToLower`, and `ToTitle`
+- `encoding/hex` gains `EncodeToString`, `DecodeString`, `EncodedLen`, and
+  `DecodedLen`, with go's `invalid byte` and `odd length` messages
+- `encoding/base64` supports `StdEncoding`, `URLEncoding`, `RawStdEncoding`,
+  and `RawURLEncoding` with `EncodeToString`, `DecodeString`, `EncodedLen`,
+  and `DecodedLen`
+- `crypto/sha256.Sum256` is a from-scratch fips 180-4 implementation and
+  `hash/crc32.ChecksumIEEE` uses the reflected ieee polynomial. neither needs
+  an external library
+- `strings` gains `EqualFold`, `ToTitle`, `Cut`, `CutPrefix`, and `CutSuffix`
+- `fmt` formats `[]byte` and `[N]byte` with `%x`, `%X`, `%s`, and `%q`, so a
+  checksum prints the same way it does in go
+
+deviations in this milestone:
+
+- `os` covers the file and directory calls a command line tool needs, but not
+  `File` handles, `Stat`/`FileInfo`, `WalkDir`, or file modes beyond the create
+  permission passed to `WriteFile` and `Mkdir`
+- `unicode` classifies ascii and latin-1 exactly. a rune outside those ranges
+  is not reported as a letter or digit, where go consults the full unicode
+  tables
+- `time.Now` and a `time.Time` value are not implemented, so only durations
+  and sleeping are in the subset. `time.Duration` is represented as `int64`
+- `encoding/base64` rejects newlines like go's decoder does not: go skips
+  `\r` and `\n`, and so does this implementation, but other whitespace is an
+  error in both
+
+### m9b: the goc runner (implemented)
+
+`tools/goc.vx` is a small runner written in virex. it builds the requested go
+files through `compiler/main.vx`, runs the resulting binary with the caller's
+arguments, forwards stdout, stderr, and the exit status, and removes the
+temporary build directory unless `-o` or `--keep` asks to keep it.
+
+```sh
+./build/virex tools/goc.vx -- main.go -- arg1 arg2
+./build/virex tools/goc.vx -- ./cmd/tool -o /tmp/tool
+```
+
+flags are `-o PATH`, `--root DIR`, `--runtime DIR`, `--keep`, `--virex PATH`,
+and `--compiler PATH`. keeping the runner in virex means the toolchain has one
+language to build and one place to change.
+
+#### m10: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
 - generated code maps goroutines to host threads or a small scheduler,
   whichever the runtime milestone settles on
 
-### m10: interfaces and generics (planned)
+### m11: interfaces and generics (planned)
 
 - general interfaces with a vtable per (type, interface) pair, so a nil
   interface and a typed nil pointer stay distinguishable
