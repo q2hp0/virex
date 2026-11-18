@@ -4890,11 +4890,19 @@ inline std::tuple<double, Error> strconv_parse_float(const std::string& s,
     }
     const char* begin = s.c_str();
     char* end = nullptr;
+    errno = 0;
     const double value = std::strtod(begin, &end);
     if (end != begin + s.size()) {
         return std::make_tuple(0.0, new_error(
             "strconv.ParseFloat: parsing " + quote_bytes(s)
             + ": invalid syntax"));
+    }
+    if (errno == ERANGE) {
+        // go reports overflow and underflow as ErrRange with the saturated
+        // value, which flag turns into "value out of range".
+        return std::make_tuple(value, new_error(
+            "strconv.ParseFloat: parsing " + quote_bytes(s)
+            + ": value out of range"));
     }
     if (bit_size == 32) {
         return std::make_tuple(static_cast<double>(static_cast<float>(value)),
@@ -5172,3 +5180,6 @@ inline void rand_shuffle(
 
 // the log package builds on time, the in-memory writers, and the os handles.
 #include "gocpp_log.hpp"
+
+// the flag package builds on the os argument store and the scalar parsers.
+#include "gocpp_flag.hpp"
