@@ -956,6 +956,46 @@ fn main() {
         + "func main() { fnv.New32().Sum64() }\n",
         "undefined method Sum64 on hash.Hash32");
 
-    println("178 diagnostic case(s) passed");
+    check_case("sha1_sum_arg",
+        "package main\nimport \"crypto/sha1\"\n"
+        + "func main() { sha1.Sum(\"x\") }\n",
+        "argument 1 of sha1.Sum is string, want []byte");
+
+    check_case("sha1_unknown_func",
+        "package main\nimport \"crypto/sha1\"\n"
+        + "func main() { sha1.Flush() }\n",
+        "sha1.Flush is not supported yet");
+
+    check_case("sha512_new_arity",
+        "package main\nimport \"crypto/sha512\"\n"
+        + "func main() { sha512.New(1) }\n",
+        "sha512.New expects 0 arguments, got 1");
+
+    check_case("sha512_sum384_arg",
+        "package main\nimport \"crypto/sha512\"\n"
+        + "func main() { sha512.Sum384(\"x\") }\n",
+        "argument 1 of sha512.Sum384 is string, want []byte");
+
+    check_case("sha512_unknown_func",
+        "package main\nimport \"crypto/sha512\"\n"
+        + "func main() { sha512.New768() }\n",
+        "sha512.New768 is not supported yet");
+
+    check_case("adler32_checksum_arg",
+        "package main\nimport \"hash/adler32\"\n"
+        + "func main() { adler32.Checksum(\"x\") }\n",
+        "argument 1 of adler32.Checksum is string, want []byte");
+
+    check_case("adler32_unknown_func",
+        "package main\nimport \"hash/adler32\"\n"
+        + "func main() { adler32.Update(0, nil) }\n",
+        "adler32.Update is not supported yet");
+
+    check_case("adler32_sum64_on_hash32",
+        "package main\nimport \"hash/adler32\"\n"
+        + "func main() { adler32.New().Sum64() }\n",
+        "undefined method Sum64 on hash.Hash32");
+
+    println("186 diagnostic case(s) passed");
     exit(0);
 }
