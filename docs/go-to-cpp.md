@@ -228,13 +228,13 @@ the first versions are deliberately concrete.
 - pointers print with Go's shape: `<nil>`, `&` before struct/slice/array
   pointees, an address otherwise, and `%p` always prints the address
 
-#### m3b: interfaces and advanced methods (planned)
+#### m3b: interfaces and advanced methods
 
-- interfaces, type assertions, and type switches
-- embedded fields with promoted fields and methods; embedded fields currently
-  emit as ordinary named fields without promotion
-- anonymous struct types used directly as variable or parameter types
-- method values and method expressions
+- general interfaces, type assertions, and type switches: implemented in m11
+- embedded fields with promoted fields and methods: implemented in m6b
+- anonymous struct types used directly as variable or parameter types: still
+  planned
+- method values and method expressions: still planned
 
 ### m4: maps and the standard library bridge (implemented)
 
@@ -405,8 +405,10 @@ deviations in this milestone:
 
 deviations in this milestone:
 
-- promoted methods are found for field promotion but embedded interfaces are
-  still outside the subset, because general interfaces are not implemented
+- promoted methods are found for field promotion, including through embedded
+  pointers, which is what lets an embedded pointer contribute pointer-receiver
+  methods to the outer value's method set. embedded interfaces are supported in
+  m11
 - a promoted selector on a nil embedded pointer panics at the field access,
   matching Go's fault, but the panic text is goc's own
 
@@ -625,8 +627,8 @@ deviations in this milestone:
   uncomparable type", because generated structs do not define `operator==` yet.
   interface values holding strings, numbers, booleans, and pointers compare
   exactly as in Go
-- general interfaces with method sets are still rejected; only the empty
-  interface is a dynamic value today. `error` remains its own concrete value
+- general interfaces with method sets arrived in m11; the empty interface keeps
+  this dynamic-value path, and `error` remains its own concrete adapter value
 
 #### m9e: variadic functions
 
@@ -652,14 +654,56 @@ deviations in this milestone:
 - generated code maps goroutines to host threads or a small scheduler,
   whichever the runtime milestone settles on
 
-### m11: interfaces and generics (planned)
+### m11: interfaces (implemented)
 
-- general interfaces with a vtable per (type, interface) pair, so a nil
-  interface and a typed nil pointer stay distinguishable
-- type assertions, type switches, and `errors.As`/`errors.Is`
+- a non-empty interface is a real dynamic value. `gocpp::Iface` extends the
+  empty interface with a method table pointer, so a nil interface and a typed
+  nil pointer stay distinguishable
+- every declared type gets a method table for its value form and its pointer
+  form. the table lists the method names and an `invoke` thunk that unboxes the
+  arguments, calls the concrete method, and boxes the results
+- the method set follows Go: value receivers are in both forms, pointer
+  receivers only in the pointer form, and a pointer-receiver method promoted
+  through an embedded pointer is in the value form too
+- embedded interfaces merge their method sets; embedding `error` contributes
+  `Error() string`, and embedding `any`/`interface{}` contributes nothing
+- interface values are assignable from any type whose method set covers the
+  interface, are comparable with `nil` and with each other, and print through
+  their dynamic value
+- `x.(T)` for a concrete `T` asserts the dynamic type, `x.(I)` asserts an
+  interface by checking the dynamic method set, and both have `, ok` forms
+- `switch v := x.(type)` accepts concrete types, interface types, `nil`, type
+  lists, and `default`. an interface clause binds an interface value and a
+  concrete clause binds the concrete type
+- a nil receiver passed to a pointer-form interface method panics with Go's
+  nil-dereference text instead of dereferencing null on the host
+- interfaces can appear in slices, arrays, maps, struct fields, parameters,
+  results, and variadic tails, and can be boxed into `any` without losing the
+  dynamic payload
+- assertions from `any` to `error` and type switch cases on `error` work
+  through the dynamic `Error() string` method
+
+deviations in this milestone:
+
+- an assertion panic names the dynamic value as `value` and the target by its
+  short name, so the text is `interface conversion: interface {} is value, not
+  Closer` where Go names both qualified types
+- a dynamic type is still identified by its C++ spelling, so Go types that
+  collapse to one C++ type cannot be told apart by an interface assertion
+- `error` is an adapter that captures the message when a value is assigned. a
+  type assertion whose source is an `error` value is rejected, because the
+  adapter does not keep the concrete payload
+- interface method values (`f := x.Method`) and method expressions are not
+  implemented
+- `io`, `bufio`, `regexp`, and `encoding/*` wrappers that would build on
+  interfaces are still planned
+
+### m12: generics (planned)
+
 - type parameters on functions and types, emitted as C++ templates
-- `io`, `bufio`, `regexp`, and `encoding/*` wrappers once interfaces exist
-- `os` file basics over POSIX and more `time` helpers
+- constraint satisfaction for interfaces used as type bounds
+- `errors.As`/`errors.Is` and `os` file basics over POSIX, with more `time`
+  helpers
 
 ## printing compatibility
 
@@ -712,9 +756,12 @@ clean, so a broken program never produces c++.
   plain pointer have the right shape but not the same digits.
 - a nil pointer whose type has a `String` or `Error` method prints `<nil>`
   rather than calling the method, which avoids dereferencing null on the host.
-- `error` is not a general interface. `errors.Is`, `errors.As`, `errors.Unwrap`,
-  and custom `Unwrap` chains are not implemented, so `%w` records the message
-  only and cannot be traversed later.
+- `error` is not a fully general interface. it can be embedded in a non-empty
+  interface and asserted from `any`, but an assertion whose source is an
+  `error` value is rejected because the adapter keeps the message rather than
+  the concrete payload. `errors.Is`, `errors.As`, `errors.Unwrap`, and custom
+  `Unwrap` chains are not implemented, so `%w` records the message only and
+  cannot be traversed later.
 - an error value stores its message when it is assigned, which is why a typed
   nil pointer keeps the `<nil>` text and compares non-nil, matching Go.
 - calling `Error()` on a nil `error` panics in Go. goc panics too, but the

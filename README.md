@@ -1789,8 +1789,8 @@ error values, comma-ok map reads, and the byte counts returned by `fmt.Print*`.
 m4c adds named results with bare `return`, `defer` with eager argument capture
 and last-in-first-out execution, panic unwinding through every frame, and
 `recover` as an `error`. address-taken locals are heap allocated so a deferred
-pointer stays valid. emitted code is compiled with `-Werror`. interfaces,
-concurrency, and generics follow in later milestones.
+pointer stays valid. emitted code is compiled with `-Werror`. interfaces now
+have their own milestone, and concurrency and generics follow later.
 m5 adds packages and multiple files. `compiler/link.vx` discovers every package
 reachable from the inputs, resolves `./x`, `../x`, and `go.mod` module paths,
 flattens the program into one synthetic file with per-package name prefixes,
@@ -1846,6 +1846,15 @@ the body, trailing `any` arguments box with their default type, and the checker
 rejects a non-final variadic parameter, `xs...` on a non-variadic function, and
 too few fixed arguments. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
+m11 adds general interfaces: a non-empty interface is a dynamic `gocpp::Iface`
+with a per-type method table, so calls dispatch on the concrete value. the
+method set follows Go, including pointer receivers and methods promoted through
+embedded fields and embedded pointers. embedded interfaces merge their method
+sets, embedding `error` contributes `Error() string`, and interfaces work in
+slices, maps, struct fields, parameters, results, and variadic tails. `x.(T)`,
+`x.(I)`, and `switch v := x.(type)` handle concrete and interface clauses, and
+assertions from `any` to `error` dispatch through the dynamic `Error()` method.
+the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
