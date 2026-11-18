@@ -771,6 +771,26 @@ fn main() {
         + "func main() { var b []byte; io.ReadAtLeast(os.Stdin, b, \"x\") }\n",
         "argument 3 of io.ReadAtLeast is string, want int");
 
-    println("141 diagnostic case(s) passed");
+    check_case("list_new_arity",
+        "package main\nimport \"container/list\"\n"
+        + "func main() { list.New(1) }\n",
+        "list.New expects 0 arguments, got 1");
+
+    check_case("list_pushback_arity",
+        "package main\nimport \"container/list\"\n"
+        + "func main() { l := list.New(); l.PushBack() }\n",
+        "list.List.PushBack expects 1 arguments, got 0");
+
+    check_case("list_insert_mark",
+        "package main\nimport \"container/list\"\n"
+        + "func main() { l := list.New(); l.InsertBefore(1, 2) }\n",
+        "argument 2 of list.List.InsertBefore is int, want *list.Element");
+
+    check_case("list_element_unknown",
+        "package main\nimport \"container/list\"\n"
+        + "func main() { l := list.New(); l.Front().Jump() }\n",
+        "undefined method Jump on list.Element");
+
+    println("145 diagnostic case(s) passed");
     exit(0);
 }
