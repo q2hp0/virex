@@ -1987,6 +1987,1114 @@ inline std::ostream& operator<<(std::ostream& out, const GoTime& t) {
     return out;
 }
 
+// ---------------------------------------------------------------- parsing
+
+// time.Parse follows go's layout scanner: the layout is split into literal
+// prefixes and standard value chunks, the literal is matched against the
+// value, and each chunk consumes the shape it describes. the code below
+// mirrors go's format.go step for step so both the parsed instants and the
+// error text agree.
+
+enum {
+    tps_none = 0,
+    tps_long_month,
+    tps_month,
+    tps_num_month,
+    tps_zero_month,
+    tps_long_weekday,
+    tps_weekday,
+    tps_day,
+    tps_under_day,
+    tps_zero_day,
+    tps_under_yday,
+    tps_zero_yday,
+    tps_hour,
+    tps_hour12,
+    tps_zero_hour12,
+    tps_minute,
+    tps_zero_minute,
+    tps_second,
+    tps_zero_second,
+    tps_long_year,
+    tps_year,
+    tps_pm,
+    tps_lower_pm,
+    tps_tz,
+    tps_iso_tz,
+    tps_iso_seconds_tz,
+    tps_iso_short_tz,
+    tps_iso_colon_tz,
+    tps_iso_colon_seconds_tz,
+    tps_num_tz,
+    tps_num_seconds_tz,
+    tps_num_short_tz,
+    tps_num_colon_tz,
+    tps_num_colon_seconds_tz,
+    tps_frac0,
+    tps_frac9
+};
+
+struct TimeChunk {
+    std::string prefix;
+    int std = tps_none;
+    std::string suffix;
+    int arg = 0;
+    char sep = '.';
+};
+
+inline std::size_t time_lit_len(const char* s) {
+    std::size_t n = 0;
+    while (s[n] != '\0') {
+        n += 1;
+    }
+    return n;
+}
+
+inline bool time_at(const std::string& s, std::size_t at, const char* lit) {
+    const std::size_t n = time_lit_len(lit);
+    if (at + n > s.size()) {
+        return false;
+    }
+    return s.compare(at, n, lit) == 0;
+}
+
+inline bool time_starts_lower(const std::string& s, std::size_t at) {
+    return at < s.size() && s[at] >= 'a' && s[at] <= 'z';
+}
+
+inline TimeChunk time_next_chunk(const std::string& layout) {
+    TimeChunk out;
+    std::size_t i = 0;
+    while (i < layout.size()) {
+        const char c = layout[i];
+        if (c == 'J') {
+            if (time_at(layout, i, "Jan")) {
+                if (time_at(layout, i, "January")) {
+                    out.prefix = layout.substr(0, i);
+                    out.std = tps_long_month;
+                    out.suffix = layout.substr(i + 7);
+                    return out;
+                }
+                if (!time_starts_lower(layout, i + 3)) {
+                    out.prefix = layout.substr(0, i);
+                    out.std = tps_month;
+                    out.suffix = layout.substr(i + 3);
+                    return out;
+                }
+            }
+        } else if (c == 'M') {
+            if (time_at(layout, i, "Mon")) {
+                if (time_at(layout, i, "Monday")) {
+                    out.prefix = layout.substr(0, i);
+                    out.std = tps_long_weekday;
+                    out.suffix = layout.substr(i + 6);
+                    return out;
+                }
+                if (!time_starts_lower(layout, i + 3)) {
+                    out.prefix = layout.substr(0, i);
+                    out.std = tps_weekday;
+                    out.suffix = layout.substr(i + 3);
+                    return out;
+                }
+            }
+            if (time_at(layout, i, "MST")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_tz;
+                out.suffix = layout.substr(i + 3);
+                return out;
+            }
+        } else if (c == '0') {
+            if (i + 1 < layout.size() && layout[i + 1] >= '1'
+                && layout[i + 1] <= '6') {
+                static const int map[6] = { tps_zero_month, tps_zero_day,
+                    tps_zero_hour12, tps_zero_minute, tps_zero_second,
+                    tps_year };
+                out.prefix = layout.substr(0, i);
+                out.std = map[static_cast<std::size_t>(layout[i + 1] - '1')];
+                out.suffix = layout.substr(i + 2);
+                return out;
+            }
+            if (time_at(layout, i, "002")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_zero_yday;
+                out.suffix = layout.substr(i + 3);
+                return out;
+            }
+        } else if (c == '1') {
+            if (i + 1 < layout.size() && layout[i + 1] == '5') {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_hour;
+                out.suffix = layout.substr(i + 2);
+                return out;
+            }
+            out.prefix = layout.substr(0, i);
+            out.std = tps_num_month;
+            out.suffix = layout.substr(i + 1);
+            return out;
+        } else if (c == '2') {
+            if (time_at(layout, i, "2006")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_long_year;
+                out.suffix = layout.substr(i + 4);
+                return out;
+            }
+            out.prefix = layout.substr(0, i);
+            out.std = tps_day;
+            out.suffix = layout.substr(i + 1);
+            return out;
+        } else if (c == '_') {
+            if (i + 1 < layout.size() && layout[i + 1] == '2') {
+                if (time_at(layout, i + 1, "2006")) {
+                    out.prefix = layout.substr(0, i + 1);
+                    out.std = tps_long_year;
+                    out.suffix = layout.substr(i + 5);
+                    return out;
+                }
+                out.prefix = layout.substr(0, i);
+                out.std = tps_under_day;
+                out.suffix = layout.substr(i + 2);
+                return out;
+            }
+            if (i + 2 < layout.size() && layout[i + 1] == '_'
+                && layout[i + 2] == '2') {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_under_yday;
+                out.suffix = layout.substr(i + 3);
+                return out;
+            }
+        } else if (c == '3') {
+            out.prefix = layout.substr(0, i);
+            out.std = tps_hour12;
+            out.suffix = layout.substr(i + 1);
+            return out;
+        } else if (c == '4') {
+            out.prefix = layout.substr(0, i);
+            out.std = tps_minute;
+            out.suffix = layout.substr(i + 1);
+            return out;
+        } else if (c == '5') {
+            out.prefix = layout.substr(0, i);
+            out.std = tps_second;
+            out.suffix = layout.substr(i + 1);
+            return out;
+        } else if (c == 'P') {
+            if (time_at(layout, i, "PM")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_pm;
+                out.suffix = layout.substr(i + 2);
+                return out;
+            }
+        } else if (c == 'p') {
+            if (time_at(layout, i, "pm")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_lower_pm;
+                out.suffix = layout.substr(i + 2);
+                return out;
+            }
+        } else if (c == '-') {
+            if (time_at(layout, i, "-070000")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_num_seconds_tz;
+                out.suffix = layout.substr(i + 7);
+                return out;
+            }
+            if (time_at(layout, i, "-07:00:00")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_num_colon_seconds_tz;
+                out.suffix = layout.substr(i + 9);
+                return out;
+            }
+            if (time_at(layout, i, "-0700")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_num_tz;
+                out.suffix = layout.substr(i + 5);
+                return out;
+            }
+            if (time_at(layout, i, "-07:00")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_num_colon_tz;
+                out.suffix = layout.substr(i + 6);
+                return out;
+            }
+            if (time_at(layout, i, "-07")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_num_short_tz;
+                out.suffix = layout.substr(i + 3);
+                return out;
+            }
+        } else if (c == 'Z') {
+            if (time_at(layout, i, "Z070000")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_iso_seconds_tz;
+                out.suffix = layout.substr(i + 7);
+                return out;
+            }
+            if (time_at(layout, i, "Z07:00:00")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_iso_colon_seconds_tz;
+                out.suffix = layout.substr(i + 9);
+                return out;
+            }
+            if (time_at(layout, i, "Z0700")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_iso_tz;
+                out.suffix = layout.substr(i + 5);
+                return out;
+            }
+            if (time_at(layout, i, "Z07:00")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_iso_colon_tz;
+                out.suffix = layout.substr(i + 6);
+                return out;
+            }
+            if (time_at(layout, i, "Z07")) {
+                out.prefix = layout.substr(0, i);
+                out.std = tps_iso_short_tz;
+                out.suffix = layout.substr(i + 3);
+                return out;
+            }
+        } else if (c == '.' || c == ',') {
+            if (i + 1 < layout.size()
+                && (layout[i + 1] == '0' || layout[i + 1] == '9')) {
+                const char ch = layout[i + 1];
+                std::size_t j = i + 1;
+                while (j < layout.size() && layout[j] == ch) {
+                    j += 1;
+                }
+                const bool digit_after = j < layout.size()
+                    && layout[j] >= '0' && layout[j] <= '9';
+                if (!digit_after) {
+                    out.prefix = layout.substr(0, i);
+                    out.std = ch == '9' ? tps_frac9 : tps_frac0;
+                    out.arg = static_cast<int>(j - (i + 1));
+                    out.sep = c;
+                    out.suffix = layout.substr(j);
+                    return out;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.prefix = layout;
+    out.std = tps_none;
+    out.suffix = "";
+    return out;
+}
+
+inline std::string time_cutspace(const std::string& s) {
+    std::size_t i = 0;
+    while (i < s.size() && s[i] == ' ') {
+        i += 1;
+    }
+    return s.substr(i);
+}
+
+inline bool time_skip(const std::string& value_in, const std::string& prefix_in,
+                      std::string& value_out) {
+    std::string value = value_in;
+    std::string prefix = prefix_in;
+    while (!prefix.empty()) {
+        if (prefix[0] == ' ') {
+            if (!value.empty() && value[0] != ' ') {
+                value_out = value;
+                return false;
+            }
+            prefix = time_cutspace(prefix);
+            value = time_cutspace(value);
+            continue;
+        }
+        if (value.empty() || value[0] != prefix[0]) {
+            value_out = value;
+            return false;
+        }
+        prefix = prefix.substr(1);
+        value = value.substr(1);
+    }
+    value_out = value;
+    return true;
+}
+
+inline std::string time_quote(const std::string& s) {
+    static const char* lowerhex = "0123456789abcdef";
+    std::string out;
+    out.push_back('"');
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c >= 0x80 || c < ' ') {
+            out += "\\x";
+            out.push_back(lowerhex[c >> 4]);
+            out.push_back(lowerhex[c & 0xf]);
+            i += 1;
+        } else {
+            if (c == '"' || c == '\\') {
+                out.push_back('\\');
+            }
+            out.push_back(static_cast<char>(c));
+            i += 1;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+inline Error time_parse_error(const std::string& layout,
+                              const std::string& value,
+                              const std::string& layout_elem,
+                              const std::string& value_elem,
+                              const std::string& message) {
+    std::string text;
+    if (message.empty()) {
+        text = "parsing time " + time_quote(value) + " as "
+            + time_quote(layout) + ": cannot parse " + time_quote(value_elem)
+            + " as " + time_quote(layout_elem);
+    } else {
+        text = "parsing time " + time_quote(value) + message;
+    }
+    return error_from_string(text);
+}
+
+inline bool time_match(const std::string& s1, const std::string& s2) {
+    std::size_t i = 0;
+    while (i < s1.size()) {
+        char c1 = s1[i];
+        char c2 = s2[i];
+        if (c1 != c2) {
+            c1 = static_cast<char>(c1 | 32);
+            c2 = static_cast<char>(c2 | 32);
+            if (c1 != c2 || c1 < 'a' || c1 > 'z') {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    return true;
+}
+
+inline bool time_lookup(const char* const* tab, int n,
+                        const std::string& value, int& index,
+                        std::string& rest) {
+    int i = 0;
+    while (i < n) {
+        const std::string v = tab[i];
+        if (value.size() >= v.size()
+            && time_match(value.substr(0, v.size()), v)) {
+            index = i;
+            rest = value.substr(v.size());
+            return true;
+        }
+        i += 1;
+    }
+    index = -1;
+    rest = value;
+    return false;
+}
+
+inline bool time_is_digit(const std::string& s, std::size_t i) {
+    return i < s.size() && s[i] >= '0' && s[i] <= '9';
+}
+
+inline bool time_atoi(const std::string& s, std::int64_t& out) {
+    std::size_t i = 0;
+    bool neg = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) {
+        neg = s[i] == '-';
+        i += 1;
+    }
+    if (i >= s.size()) {
+        return false;
+    }
+    std::int64_t x = 0;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        x = x * 10 + (c - '0');
+        i += 1;
+    }
+    out = neg ? -x : x;
+    return true;
+}
+
+inline bool time_getnum(const std::string& s, bool fixed, int& out,
+                        std::string& rest) {
+    if (!time_is_digit(s, 0)) {
+        out = 0;
+        rest = s;
+        return false;
+    }
+    if (!time_is_digit(s, 1)) {
+        if (fixed) {
+            out = 0;
+            rest = s;
+            return false;
+        }
+        out = s[0] - '0';
+        rest = s.substr(1);
+        return true;
+    }
+    out = (s[0] - '0') * 10 + (s[1] - '0');
+    rest = s.substr(2);
+    return true;
+}
+
+inline bool time_getnum3(const std::string& s, bool fixed, int& out,
+                         std::string& rest) {
+    int n = 0;
+    std::size_t i = 0;
+    while (i < 3 && time_is_digit(s, i)) {
+        n = n * 10 + (s[i] - '0');
+        i += 1;
+    }
+    if (i == 0 || (fixed && i != 3)) {
+        out = 0;
+        rest = s;
+        return false;
+    }
+    out = n;
+    rest = s.substr(i);
+    return true;
+}
+
+inline bool time_parse_nanoseconds(const std::string& value, int nbytes,
+                                   int& ns, std::string& range_err) {
+    if (value.empty() || (value[0] != '.' && value[0] != ',')) {
+        return false;
+    }
+    std::string v = value;
+    if (nbytes > 10) {
+        v = v.substr(0, 10);
+        nbytes = 10;
+    }
+    std::size_t end = static_cast<std::size_t>(nbytes);
+    if (end > v.size()) {
+        end = v.size();
+    }
+    if (end <= 1) {
+        return false;
+    }
+    int x = 0;
+    std::size_t i = 1;
+    while (i < end) {
+        const char c = v[i];
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        x = x * 10 + (c - '0');
+        i += 1;
+    }
+    ns = x;
+    if (ns < 0) {
+        range_err = "fractional second";
+        return true;
+    }
+    int scale = 10 - nbytes;
+    int k = 0;
+    while (k < scale) {
+        ns *= 10;
+        k += 1;
+    }
+    return true;
+}
+
+inline int time_parse_signed_offset(const std::string& value) {
+    if (value.empty()) {
+        return 0;
+    }
+    const char sign = value[0];
+    if (sign != '-' && sign != '+') {
+        return 0;
+    }
+    std::size_t i = 1;
+    std::uint64_t x = 0;
+    while (i < value.size() && value[i] >= '0' && value[i] <= '9') {
+        x = x * 10 + static_cast<std::uint64_t>(value[i] - '0');
+        i += 1;
+    }
+    if (i == 1 || x > 23) {
+        return 0;
+    }
+    return static_cast<int>(i);
+}
+
+inline int time_parse_gmt(const std::string& value) {
+    const std::string rest = value.substr(3);
+    if (rest.empty()) {
+        return 3;
+    }
+    return 3 + time_parse_signed_offset(rest);
+}
+
+inline int time_parse_zone(const std::string& value, bool& ok) {
+    ok = false;
+    if (value.size() < 3) {
+        return 0;
+    }
+    if (value.size() >= 4
+        && (value.compare(0, 4, "ChST") == 0
+            || value.compare(0, 4, "MeST") == 0)) {
+        ok = true;
+        return 4;
+    }
+    if (value.compare(0, 3, "GMT") == 0) {
+        ok = true;
+        return time_parse_gmt(value);
+    }
+    if (value[0] == '+' || value[0] == '-') {
+        const int n = time_parse_signed_offset(value);
+        ok = n > 0;
+        return n;
+    }
+    int n_upper = 0;
+    while (n_upper < 6 && static_cast<std::size_t>(n_upper) < value.size()) {
+        const char c = value[static_cast<std::size_t>(n_upper)];
+        if (c < 'A' || c > 'Z') {
+            break;
+        }
+        n_upper += 1;
+    }
+    if (n_upper == 5) {
+        if (value[4] == 'T') {
+            ok = true;
+            return 5;
+        }
+    } else if (n_upper == 4) {
+        if (value[3] == 'T' || value.compare(0, 4, "WITA") == 0) {
+            ok = true;
+            return 4;
+        }
+    } else if (n_upper == 3) {
+        ok = true;
+        return 3;
+    }
+    return 0;
+}
+
+inline bool time_is_leap(std::int64_t y) {
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+}
+
+inline int time_days_before(int m) {
+    int adj = 0;
+    if (m >= 3) {
+        adj = -2;
+    }
+    return (214 * m - 211) / 7 + adj;
+}
+
+inline int time_days_in(int m, std::int64_t year) {
+    if (m == 2) {
+        return time_is_leap(year) ? 29 : 28;
+    }
+    return 30 + ((m + (m >> 3)) & 1);
+}
+
+inline std::tuple<GoTime, Error> time_parse_value(
+    const std::string& layout_in, const std::string& value_in,
+    bool default_local) {
+    const std::string alayout = layout_in;
+    const std::string avalue = value_in;
+    std::string layout = layout_in;
+    std::string value = value_in;
+    std::string range_err;
+    bool am_set = false;
+    bool pm_set = false;
+
+    std::int64_t year = 0;
+    int month = -1;
+    int day = -1;
+    int yday = -1;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    int nsec = 0;
+    bool have_utc = false;
+    std::string zone_name;
+    int zone_offset = -1;
+
+    while (true) {
+        const TimeChunk ch = time_next_chunk(layout);
+        const std::string stdstr = layout.substr(ch.prefix.size(),
+            layout.size() - ch.prefix.size() - ch.suffix.size());
+        std::string after;
+        if (!time_skip(value, ch.prefix, after)) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, ch.prefix, after, ""));
+        }
+        value = after;
+        if (ch.std == tps_none) {
+            if (!value.empty()) {
+                return std::make_tuple(GoTime{},
+                    time_parse_error(alayout, avalue, "", value,
+                        ": extra text: " + time_quote(value)));
+            }
+            break;
+        }
+        layout = ch.suffix;
+        const std::string hold = value;
+        bool bad = false;
+        const int std = ch.std;
+
+        if (std == tps_year) {
+            if (value.size() < 2) {
+                bad = true;
+            } else {
+                const std::string p = value.substr(0, 2);
+                value = value.substr(2);
+                std::int64_t y = 0;
+                if (!time_atoi(p, y)) {
+                    bad = true;
+                } else {
+                    if (y >= 69) {
+                        y += 1900;
+                    } else {
+                        y += 2000;
+                    }
+                    year = y;
+                }
+            }
+        } else if (std == tps_long_year) {
+            if (value.size() < 4 || !time_is_digit(value, 0)) {
+                bad = true;
+            } else {
+                const std::string p = value.substr(0, 4);
+                value = value.substr(4);
+                std::int64_t y = 0;
+                if (!time_atoi(p, y)) {
+                    bad = true;
+                } else {
+                    year = y;
+                }
+            }
+        } else if (std == tps_month || std == tps_long_month) {
+            static const char* const short_names[12] = {
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+            static const char* const long_names[12] = {
+                "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November",
+                "December"};
+            const char* const* tab = std == tps_month
+                ? short_names : long_names;
+            int idx = 0;
+            std::string rest;
+            if (!time_lookup(tab, 12, value, idx, rest)) {
+                bad = true;
+            } else {
+                month = idx + 1;
+                value = rest;
+            }
+        } else if (std == tps_num_month || std == tps_zero_month) {
+            int m = 0;
+            std::string rest;
+            if (!time_getnum(value, std == tps_zero_month, m, rest)) {
+                bad = true;
+            } else {
+                month = m;
+                value = rest;
+                if (month <= 0 || month > 12) {
+                    range_err = "month";
+                }
+            }
+        } else if (std == tps_weekday || std == tps_long_weekday) {
+            static const char* const short_days[7] = {
+                "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+            static const char* const long_days[7] = {
+                "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
+                "Friday", "Saturday"};
+            const char* const* tab = std == tps_weekday
+                ? short_days : long_days;
+            int idx = 0;
+            std::string rest;
+            if (!time_lookup(tab, 7, value, idx, rest)) {
+                bad = true;
+            } else {
+                value = rest;
+            }
+        } else if (std == tps_day || std == tps_under_day
+            || std == tps_zero_day) {
+            if (std == tps_under_day && !value.empty() && value[0] == ' ') {
+                value = value.substr(1);
+            }
+            int d = 0;
+            std::string rest;
+            if (!time_getnum(value, std == tps_zero_day, d, rest)) {
+                bad = true;
+            } else {
+                day = d;
+                value = rest;
+            }
+        } else if (std == tps_under_yday || std == tps_zero_yday) {
+            int k = 0;
+            while (k < 2) {
+                if (std == tps_under_yday && !value.empty()
+                    && value[0] == ' ') {
+                    value = value.substr(1);
+                }
+                k += 1;
+            }
+            int yd = 0;
+            std::string rest;
+            if (!time_getnum3(value, std == tps_zero_yday, yd, rest)) {
+                bad = true;
+            } else {
+                yday = yd;
+                value = rest;
+            }
+        } else if (std == tps_hour) {
+            int h = 0;
+            std::string rest;
+            if (!time_getnum(value, false, h, rest)) {
+                bad = true;
+            } else {
+                hour = h;
+                value = rest;
+                if (hour < 0 || hour >= 24) {
+                    range_err = "hour";
+                }
+            }
+        } else if (std == tps_hour12 || std == tps_zero_hour12) {
+            int h = 0;
+            std::string rest;
+            if (!time_getnum(value, std == tps_zero_hour12, h, rest)) {
+                bad = true;
+            } else {
+                hour = h;
+                value = rest;
+                if (hour < 0 || hour > 12) {
+                    range_err = "hour";
+                }
+            }
+        } else if (std == tps_minute || std == tps_zero_minute) {
+            int m = 0;
+            std::string rest;
+            if (!time_getnum(value, std == tps_zero_minute, m, rest)) {
+                bad = true;
+            } else {
+                minute = m;
+                value = rest;
+                if (minute < 0 || minute >= 60) {
+                    range_err = "minute";
+                }
+            }
+        } else if (std == tps_second || std == tps_zero_second) {
+            int s = 0;
+            std::string rest;
+            if (!time_getnum(value, std == tps_zero_second, s, rest)) {
+                bad = true;
+            } else {
+                second = s;
+                value = rest;
+                if (second < 0 || second >= 60) {
+                    range_err = "second";
+                } else if (value.size() >= 2
+                    && (value[0] == '.' || value[0] == ',')
+                    && time_is_digit(value, 1)) {
+                    const TimeChunk nch = time_next_chunk(layout);
+                    if (nch.std != tps_frac0 && nch.std != tps_frac9) {
+                        std::size_t n = 2;
+                        while (n < value.size() && time_is_digit(value, n)) {
+                            n += 1;
+                        }
+                        std::string re;
+                        if (!time_parse_nanoseconds(value,
+                            static_cast<int>(n), nsec, re)) {
+                            bad = true;
+                        } else {
+                            if (!re.empty()) {
+                                range_err = re;
+                            }
+                            value = value.substr(n);
+                        }
+                    }
+                }
+            }
+        } else if (std == tps_pm || std == tps_lower_pm) {
+            if (value.size() < 2) {
+                bad = true;
+            } else {
+                const std::string p = value.substr(0, 2);
+                value = value.substr(2);
+                if (std == tps_pm) {
+                    if (p == "PM") {
+                        pm_set = true;
+                    } else if (p == "AM") {
+                        am_set = true;
+                    } else {
+                        bad = true;
+                    }
+                } else {
+                    if (p == "pm") {
+                        pm_set = true;
+                    } else if (p == "am") {
+                        am_set = true;
+                    } else {
+                        bad = true;
+                    }
+                }
+            }
+        } else if (std == tps_tz) {
+            if (value.size() >= 3 && value.compare(0, 3, "UTC") == 0) {
+                have_utc = true;
+                value = value.substr(3);
+            } else {
+                bool ok = false;
+                const int n = time_parse_zone(value, ok);
+                if (!ok) {
+                    bad = true;
+                } else {
+                    zone_name = value.substr(0, static_cast<std::size_t>(n));
+                    value = value.substr(static_cast<std::size_t>(n));
+                }
+            }
+        } else if (std == tps_iso_tz || std == tps_iso_seconds_tz
+            || std == tps_iso_short_tz || std == tps_iso_colon_tz
+            || std == tps_iso_colon_seconds_tz || std == tps_num_tz
+            || std == tps_num_seconds_tz || std == tps_num_short_tz
+            || std == tps_num_colon_tz || std == tps_num_colon_seconds_tz) {
+            const bool is_iso = std == tps_iso_tz || std == tps_iso_seconds_tz
+                || std == tps_iso_short_tz || std == tps_iso_colon_tz
+                || std == tps_iso_colon_seconds_tz;
+            bool handled_z = false;
+            if (is_iso && !value.empty() && value[0] == 'Z') {
+                value = value.substr(1);
+                have_utc = true;
+                handled_z = true;
+            }
+            if (!handled_z) {
+                std::string sign;
+                std::string hh;
+                std::string mi;
+                std::string ss;
+                if (std == tps_iso_colon_tz || std == tps_num_colon_tz) {
+                    if (value.size() < 6) {
+                        bad = true;
+                    } else if (value[3] != ':') {
+                        bad = true;
+                    } else {
+                        sign = value.substr(0, 1);
+                        hh = value.substr(1, 2);
+                        mi = value.substr(4, 2);
+                        ss = "00";
+                        value = value.substr(6);
+                    }
+                } else if (std == tps_num_short_tz
+                    || std == tps_iso_short_tz) {
+                    if (value.size() < 3) {
+                        bad = true;
+                    } else {
+                        sign = value.substr(0, 1);
+                        hh = value.substr(1, 2);
+                        mi = "00";
+                        ss = "00";
+                        value = value.substr(3);
+                    }
+                } else if (std == tps_iso_colon_seconds_tz
+                    || std == tps_num_colon_seconds_tz) {
+                    if (value.size() < 9) {
+                        bad = true;
+                    } else if (value[3] != ':' || value[6] != ':') {
+                        bad = true;
+                    } else {
+                        sign = value.substr(0, 1);
+                        hh = value.substr(1, 2);
+                        mi = value.substr(4, 2);
+                        ss = value.substr(7, 2);
+                        value = value.substr(9);
+                    }
+                } else if (std == tps_iso_seconds_tz
+                    || std == tps_num_seconds_tz) {
+                    if (value.size() < 7) {
+                        bad = true;
+                    } else {
+                        sign = value.substr(0, 1);
+                        hh = value.substr(1, 2);
+                        mi = value.substr(3, 2);
+                        ss = value.substr(5, 2);
+                        value = value.substr(7);
+                    }
+                } else {
+                    if (value.size() < 5) {
+                        bad = true;
+                    } else {
+                        sign = value.substr(0, 1);
+                        hh = value.substr(1, 2);
+                        mi = value.substr(3, 2);
+                        ss = "00";
+                        value = value.substr(5);
+                    }
+                }
+                if (!bad) {
+                    int hr = 0;
+                    int mm = 0;
+                    int se = 0;
+                    std::string rest;
+                    if (!time_getnum(hh, true, hr, rest)) {
+                        bad = true;
+                    } else if (!time_getnum(mi, true, mm, rest)) {
+                        bad = true;
+                    } else if (!time_getnum(ss, true, se, rest)) {
+                        bad = true;
+                    } else {
+                        if (hr > 24) {
+                            range_err = "time zone offset hour";
+                        }
+                        if (mm > 60) {
+                            range_err = "time zone offset minute";
+                        }
+                        if (se > 60) {
+                            range_err = "time zone offset second";
+                        }
+                        zone_offset = (hr * 60 + mm) * 60 + se;
+                        if (sign[0] == '+') {
+                            // positive offset
+                        } else if (sign[0] == '-') {
+                            zone_offset = -zone_offset;
+                        } else {
+                            bad = true;
+                        }
+                    }
+                }
+            }
+        } else if (std == tps_frac0) {
+            const int ndigit = 1 + ch.arg;
+            if (static_cast<int>(value.size()) < ndigit) {
+                bad = true;
+            } else {
+                std::string re;
+                if (!time_parse_nanoseconds(value, ndigit, nsec, re)) {
+                    bad = true;
+                } else {
+                    if (!re.empty()) {
+                        range_err = re;
+                    }
+                    value = value.substr(static_cast<std::size_t>(ndigit));
+                }
+            }
+        } else if (std == tps_frac9) {
+            if (value.size() < 2
+                || (value[0] != '.' && value[0] != ',')
+                || value[1] < '0' || value[1] > '9') {
+                // fractional second omitted
+            } else {
+                std::size_t i = 0;
+                while (i + 1 < value.size() && value[i + 1] >= '0'
+                    && value[i + 1] <= '9') {
+                    i += 1;
+                }
+                std::string re;
+                if (!time_parse_nanoseconds(value,
+                    static_cast<int>(1 + i), nsec, re)) {
+                    bad = true;
+                } else {
+                    if (!re.empty()) {
+                        range_err = re;
+                    }
+                    value = value.substr(1 + i);
+                }
+            }
+        }
+
+        if (!range_err.empty()) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, stdstr, value,
+                    ": " + range_err + " out of range"));
+        }
+        if (bad) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, stdstr, hold, ""));
+        }
+    }
+
+    if (pm_set && hour < 12) {
+        hour += 12;
+    } else if (am_set && hour == 12) {
+        hour = 0;
+    }
+
+    if (yday >= 0) {
+        int d = 0;
+        int m = 0;
+        if (time_is_leap(year)) {
+            if (yday == 31 + 29) {
+                m = 2;
+                d = 29;
+            } else if (yday > 31 + 29) {
+                yday -= 1;
+            }
+        }
+        if (yday < 1 || yday > 365) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, "", value,
+                    ": day-of-year out of range"));
+        }
+        if (m == 0) {
+            m = (yday - 1) / 31 + 1;
+            if (time_days_before(m + 1) < yday) {
+                m += 1;
+            }
+            d = yday - time_days_before(m);
+        }
+        if (month >= 0 && month != m) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, "", value,
+                    ": day-of-year does not match month"));
+        }
+        month = m;
+        if (day >= 0 && day != d) {
+            return std::make_tuple(GoTime{},
+                time_parse_error(alayout, avalue, "", value,
+                    ": day-of-year does not match day"));
+        }
+        day = d;
+    } else {
+        if (month < 0) {
+            month = 1;
+        }
+        if (day < 0) {
+            day = 1;
+        }
+    }
+
+    if (day < 1 || day > time_days_in(month, year)) {
+        return std::make_tuple(GoTime{},
+            time_parse_error(alayout, avalue, "", value, ": day out of range"));
+    }
+
+    const GoLocation utc{false};
+    const GoLocation def{default_local};
+    if (have_utc) {
+        return std::make_tuple(time_date_value(year, month, day, hour, minute,
+            second, nsec, utc), Error{});
+    }
+    if (zone_offset != -1) {
+        GoTime t = time_date_value(year, month, day, hour, minute, second,
+            nsec, utc);
+        t.sec -= static_cast<std::int64_t>(zone_offset);
+        t.local = false;
+        return std::make_tuple(t, Error{});
+    }
+    if (!zone_name.empty()) {
+        GoTime t = time_date_value(year, month, day, hour, minute, second,
+            nsec, utc);
+        t.local = false;
+        return std::make_tuple(t, Error{});
+    }
+    return std::make_tuple(time_date_value(year, month, day, hour, minute,
+        second, nsec, def), Error{});
+}
+
+inline std::tuple<GoTime, Error> time_parse(const std::string& layout,
+                                            const std::string& value) {
+    return time_parse_value(layout, value, false);
+}
+
+inline std::tuple<GoTime, Error> time_parse_in_location(
+    const std::string& layout, const std::string& value, GoLocation loc) {
+    return time_parse_value(layout, value, loc.local);
+}
+
 inline std::int64_t time_year(const GoTime& t) {
     return time_civil(t).year;
 }
