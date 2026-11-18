@@ -532,6 +532,36 @@ fn main() {
         + "func main() { _ = Box{} }\n",
         "methods cannot have type parameters");
 
-    println("94 diagnostic case(s) passed");
+    check_case("errors_as_target",
+        "package main\nimport \"errors\"\n"
+        + "func main() { e := errors.New(\"x\"); errors.As(e, 5) }\n",
+        "second argument to errors.As must be a pointer");
+
+    check_case("errors_as_first",
+        "package main\nimport \"errors\"\n"
+        + "func main() { var e error; errors.As(5, &e) }\n",
+        "first argument to errors.As is int, want error");
+
+    check_case("os_stat_arity",
+        "package main\nimport \"os\"\n"
+        + "func main() { os.Stat() }\n",
+        "os.Stat expects 1 arguments, got 0");
+
+    check_case("time_unknown_method",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.Now().Foo() }\n",
+        "undefined method Foo on time.Time");
+
+    check_case("duration_unknown_method",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.Second.Foo() }\n",
+        "undefined method Foo on time.Duration");
+
+    check_case("os_file_unknown_method",
+        "package main\nimport \"os\"\n"
+        + "func main() { os.Stdin.Foo() }\n",
+        "undefined method Foo on os.File");
+
+    println("100 diagnostic case(s) passed");
     exit(0);
 }
