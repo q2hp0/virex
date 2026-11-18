@@ -44,6 +44,10 @@ func Transform[T any, R any](xs []T, f func(T) R) []R {
 	return out
 }
 
+func MakeAdder[T int | int64](base T) func(T) T {
+	return func(x T) T { return x + base }
+}
+
 // a generic type crosses the package boundary with its methods, which exercises
 // the linker's type parameter scoping and the emitter's template naming.
 

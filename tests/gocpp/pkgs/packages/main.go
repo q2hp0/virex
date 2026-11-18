@@ -29,6 +29,10 @@ func main() {
 	fmt.Println("sumf", util.Sum([]float64{0.5, 0.25}))
 	fmt.Println("scaled", util.Transform([]int{1, 2, 3},
 		func(x int) int { return x * 10 }))
+	sumv := util.Sum[int]
+	fmt.Println("sumv", sumv([]int{7, 8}))
+	add := util.MakeAdder(10)
+	fmt.Println("add", add(5))
 
 	stack := util.NewStack[string]()
 	stack.Push("a")

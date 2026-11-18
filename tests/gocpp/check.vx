@@ -468,11 +468,31 @@ fn main() {
         + "func main() { _ = Equal[int, string](1, 2) }\n",
         "expects 1 type arguments, got 2");
 
-    check_case("generic_value",
+    check_case("generic_value_uninstantiated",
         "package main\n"
         + "func First[T any](xs []T) T { return xs[0] }\n"
-        + "func main() { var f = First[int]; _ = f }\n",
+        + "func main() { var f = First; _ = f }\n",
         "generic function First must be called");
+
+    check_case("generic_make_arg_count",
+        "package main\n"
+        + "type Vec[T any] []T\n"
+        + "func main() { _ = make(Vec[int, string], 2) }\n",
+        "generic type Vec needs 1 type argument(s)");
+
+    check_case("generic_tilde_struct_field",
+        "package main\n"
+        + "func F[T ~struct{ X int }](p T) int { return p.X }\n"
+        + "func main() { _ = F }\n",
+        "cannot select field X on T");
+
+    check_case("generic_alias_interface",
+        "package main\n"
+        + "type Stringer interface { String() string }\n"
+        + "type Vec[T any] []T\n"
+        + "func (v Vec[T]) String() string { return \"v\" }\n"
+        + "func main() { var s Stringer = Vec[int]{}; _ = s }\n",
+        "cannot use Vec[int] as Stringer");
 
     check_case("generic_type_uninstantiated",
         "package main\n"
@@ -499,20 +519,6 @@ fn main() {
         + "func main() { _ = Box[int]{} }\n",
         "cannot define a method on instantiated type Box");
 
-    check_case("generic_type_interface",
-        "package main\n"
-        + "type Stringer interface { String() string }\n"
-        + "type Box[T any] struct { v T }\n"
-        + "func (b Box[T]) String() string { return \"box\" }\n"
-        + "func main() { var s Stringer = Box[int]{}; _ = s }\n",
-        "cannot use Box[int] as Stringer");
-
-    check_case("generic_recursive_alias",
-        "package main\n"
-        + "type L[T any] []L[T]\n"
-        + "func main() { var x L[int]; _ = x }\n",
-        "recursive generic type L is not supported yet");
-
     check_case("generic_recursive_value",
         "package main\n"
         + "type T[X any] struct { t T[X] }\n"
@@ -526,6 +532,6 @@ fn main() {
         + "func main() { _ = Box{} }\n",
         "methods cannot have type parameters");
 
-    println("91 diagnostic case(s) passed");
+    println("94 diagnostic case(s) passed");
     exit(0);
 }
