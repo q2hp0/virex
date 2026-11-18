@@ -146,6 +146,166 @@ fn gt_tilde(t) {
     return gt_make("tilde", "", t, null, -1, null, null, 0);
 }
 
+# one instantiation of a generic type, such as Box[int]. name is the declared
+# generic type, params holds the resolved type arguments, and elem is the
+# underlying type with the parameters substituted. keeping the underlying type
+# lets every operation (fields, indexing, printing) reuse the ordinary paths,
+# while the name and arguments give the type its distinct identity and c++
+# template spelling.
+fn gt_inst(name, args, under) {
+    return GoType("inst", name, under, null, -1, args, null, 0, null, 0, 0,
+        null);
+}
+
+fn gt_is_inst(t) {
+    return t != null && t.kind == "inst";
+}
+
+# an instantiated generic alias may itself stand for another instantiation, as
+# in type Wrapped[T any] Box[T]. operations run on the eventual underlying type
+# while the outer record keeps the go identity and c++ template spelling.
+fn gt_flatten_inst(t) {
+    var cur = t;
+    while (cur != null && cur.kind == "inst" && cur.elem != null) {
+        cur = cur.elem;
+    }
+    return cur;
+}
+
+# reports whether an instantiation of name occurs anywhere in t. recursive
+# generic declarations use it to reject the shapes a c++ alias template cannot
+# represent.
+fn gt_has_inst(t, name) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "inst") {
+        if (t.name == name) {
+            return true;
+        }
+        var i = 0;
+        while (i < len(t.params)) {
+            if (gt_has_inst(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        if (t.elem != null) {
+            return gt_has_inst(t.elem, name);
+        }
+        return false;
+    }
+    if (t.kind == "named" || t.kind == "defined"
+        || t.kind == "typeparam") {
+        if (t.elem == null) {
+            return false;
+        }
+        return gt_has_inst(t.elem, name);
+    }
+    if (t.kind == "slice" || t.kind == "array" || t.kind == "pointer"
+        || t.kind == "chan") {
+        return gt_has_inst(t.elem, name);
+    }
+    if (t.kind == "map") {
+        return gt_has_inst(t.key, name) || gt_has_inst(t.elem, name);
+    }
+    if (t.kind == "func") {
+        var i = 0;
+        while (i < len(t.params)) {
+            if (gt_has_inst(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        i = 0;
+        while (i < len(t.results)) {
+            if (gt_has_inst(t.results[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if (t.kind == "struct" || t.kind == "interface") {
+        var i = 0;
+        while (t.fields != null && i < len(t.fields)) {
+            if (gt_has_inst(t.fields[i].typ, name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if (t.kind == "tuple") {
+        var i = 0;
+        while (t.params != null && i < len(t.params)) {
+            if (gt_has_inst(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    return false;
+}
+
+# reports whether name is reachable from t without crossing an indirection
+# (pointer, slice, map, channel, or function). such a cycle has infinite size
+# in go and must be rejected rather than emitted.
+fn gt_has_direct_inst(t, name) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "inst") {
+        if (t.name == name) {
+            return true;
+        }
+        var i = 0;
+        while (i < len(t.params)) {
+            if (gt_has_direct_inst(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        if (t.elem != null) {
+            return gt_has_direct_inst(t.elem, name);
+        }
+        return false;
+    }
+    if (t.kind == "named" || t.kind == "defined"
+        || t.kind == "typeparam") {
+        if (t.elem == null) {
+            return false;
+        }
+        return gt_has_direct_inst(t.elem, name);
+    }
+    if (t.kind == "array") {
+        return gt_has_direct_inst(t.elem, name);
+    }
+    if (t.kind == "struct" || t.kind == "interface") {
+        var i = 0;
+        while (t.fields != null && i < len(t.fields)) {
+            if (gt_has_direct_inst(t.fields[i].typ, name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if (t.kind == "tuple") {
+        var i = 0;
+        while (t.params != null && i < len(t.params)) {
+            if (gt_has_direct_inst(t.params[i], name)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    # every other composite holds its element indirectly.
+    return false;
+}
+
 fn gt_is_typeparam(t) {
     return t != null && t.kind == "typeparam";
 }
@@ -246,8 +406,8 @@ fn gt_is_typeparam_numeric(t) {
 # strips a resolved named or defined wrapper. unresolved references keep their
 # name so a recursive struct field can still be spelled in c++.
 fn gt_under(t) {
-    if (t != null && (t.kind == "named" || t.kind == "defined")
-        && t.elem != null) {
+    if (t != null && (t.kind == "named" || t.kind == "defined"
+        || t.kind == "inst") && t.elem != null) {
         return t.elem;
     }
     return t;
@@ -406,7 +566,7 @@ fn gt_is_named(t) {
 # named and defined types are both nominal in go: two of them are the same
 # type only when they were declared under the same name.
 fn gt_is_nominal(t) {
-    return t.kind == "named" || t.kind == "defined";
+    return t.kind == "named" || t.kind == "defined" || t.kind == "inst";
 }
 
 fn gt_is_slice(t) {
@@ -548,6 +708,11 @@ fn gt_key(t) {
     if (t.kind == "typeparam") {
         return "typeparam:" + t.name;
     }
+    if (t.kind == "inst") {
+        # an instantiation is a distinct named type: Box[int] and Box[string]
+        # are different go types even though they share one declaration.
+        return "inst:" + t.name + "[" + gt_key_join(t.params) + "]";
+    }
     if (t.kind == "tilde") {
         return "~" + gt_key(t.elem);
     }
@@ -613,6 +778,15 @@ fn gt_same(a, b) {
 fn gt_display(t) {
     if (t.kind == "typeparam") {
         return t.name;
+    }
+    if (t.kind == "inst") {
+        var args = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(args, gt_display(t.params[i]));
+            i += 1;
+        }
+        return t.name + "[" + join(args, ", ") + "]";
     }
     if (t.kind == "tilde") {
         return "~" + gt_display(t.elem);
@@ -702,6 +876,12 @@ fn gt_display(t) {
 fn gt_cpp(t) {
     if (t.kind == "typeparam") {
         return "goc_T_" + gt_ident(t.name);
+    }
+    if (t.kind == "inst") {
+        # every generic declaration is emitted as a c++ template, either a
+        # struct template or an alias template, so the instantiation is just
+        # the template name applied to the c++ spelling of its arguments.
+        return gt_ident(t.name) + "<" + gt_cpp_join(t.params) + ">";
     }
     if (t.kind == "tilde") {
         return gt_cpp(t.elem);

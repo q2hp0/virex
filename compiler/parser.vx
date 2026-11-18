@@ -235,8 +235,8 @@ fn p_parse_type(p) {
         } else {
             node = ast_type_named(t.text, t.line, t.col);
         }
-        # an instantiated generic type carries its type arguments. the syntax
-        # is parsed here even though only generic functions are emitted yet.
+        # an instantiated generic type carries its type arguments. the checker
+        # substitutes them into the declaration's body.
         if (p_check_op(p, "[")) {
             node.typeargs = p_parse_type_args(p);
         }
@@ -838,7 +838,9 @@ fn p_parse_func_decl(p) {
     }
     if (recv != null && recv.typ != null && recv.typ.kind == "named"
         && recv.typ.typeargs != null && len(recv.typ.typeargs) > 0) {
-        p_error(p, p_cur(p), "methods on generic types are not supported yet");
+        # a method on a generic type names the type parameters in its receiver,
+        # as in func (b Box[T]) Get() T. the checker turns those into the
+        # method's template parameters and rejects concrete arguments.
     }
     let params = p_parse_params(p);
     let results = p_parse_func_results(p);

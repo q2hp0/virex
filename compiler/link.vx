@@ -1018,7 +1018,18 @@ fn lk_rename_top_decl(ctx, decl) {
     let pkg = ctx.pkg;
     if (decl.kind == "type") {
         decl.name = pkg.prefix + decl.name;
+        # a generic declaration's type parameters shadow package level types
+        # inside its body, so they must stay unqualified while renaming.
+        lk_push(ctx);
+        if (decl.tparams != null) {
+            var t = 0;
+            while (t < len(decl.tparams)) {
+                lk_define_local(ctx, decl.tparams[t].name);
+                t += 1;
+            }
+        }
         lk_rename_type(ctx, decl.typ);
+        lk_pop(ctx);
         set(lk.bases, decl.name, decl.typ);
         return null;
     }
