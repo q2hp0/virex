@@ -224,15 +224,23 @@ fn p_parse_type(p) {
     }
     if (t.kind == "ident") {
         p_advance(p);
+        var node = null;
         # a qualified type such as pkg.Name keeps the dot in the name; the
         # linker rewrites it to the local name of the imported declaration.
         if (p_check_op(p, ".") && p_peek_at(p, 1).kind == "ident") {
             p_advance(p);
             let sel = p_cur(p);
             p_advance(p);
-            return ast_type_named(t.text + "." + sel.text, t.line, t.col);
+            node = ast_type_named(t.text + "." + sel.text, t.line, t.col);
+        } else {
+            node = ast_type_named(t.text, t.line, t.col);
         }
-        return ast_type_named(t.text, t.line, t.col);
+        # an instantiated generic type carries its type arguments. the syntax
+        # is parsed here even though only generic functions are emitted yet.
+        if (p_check_op(p, "[")) {
+            node.typeargs = p_parse_type_args(p);
+        }
+        return node;
     }
     p_error(p, t, "expected type, found " + token_describe(t));
     return null;
@@ -469,6 +477,109 @@ fn p_parse_decl_group(p, kind) {
 # bracket, an array starts with a number or a constant expression, while a
 # parameter list starts with a name followed by its constraint. without this
 # check `type IDs []ID` was mistaken for a generic declaration.
+# reports whether the "[" at the cursor begins a type argument list. this is the
+# classic go ambiguity between an index expression and an instantiation. a
+# bracket that cannot start an expression is always a type list; a single
+# identifier is only treated as a type when a call or composite literal follows.
+fn p_starts_type_args(p) {
+    if (!p_check_op(p, "[")) {
+        return false;
+    }
+    # a bracket after an identifier is ambiguous with indexing: a[i] and f[int]
+    # share a prefix. parse a type argument list speculatively and keep it only
+    # when a call or composite literal follows, which is the only place an
+    # instantiation can appear. this keeps p.tokens[p.at] an index expression.
+    let save = p.i;
+    var ok = true;
+    try {
+        p_parse_type_args(p);
+    } catch (e) {
+        ok = false;
+    }
+    var starts = false;
+    if (ok) {
+        let after = p_cur(p);
+        starts = token_is_op(after, "(")
+            || (p.composite_ok == 1 && token_is_op(after, "{"));
+    }
+    p.i = save;
+    return starts;
+}
+
+fn p_parse_type_args(p) {
+    let out = [];
+    p_expect_op(p, "[");
+    while (true) {
+        push(out, p_parse_type(p));
+        if (p_match_op(p, ",")) {
+            if (p_check_op(p, "]")) {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    p_expect_op(p, "]");
+    return out;
+}
+
+fn p_parse_constraint_term(p) {
+    let t = p_cur(p);
+    if (token_is_op(t, "~")) {
+        p_advance(p);
+        let inner = p_parse_type(p);
+        return ast_type_tilde(inner, t.line, t.col);
+    }
+    return p_parse_type(p);
+}
+
+fn p_parse_constraint(p) {
+    let start = p_cur(p);
+    let first = p_parse_constraint_term(p);
+    if (!p_check_op(p, "|")) {
+        return first;
+    }
+    let terms = [first];
+    while (p_match_op(p, "|")) {
+        push(terms, p_parse_constraint_term(p));
+    }
+    return ast_type_union(terms, start.line, start.col);
+}
+
+# parses [T any, U ~int | ~string] and the grouped [T, U any] form. a comma
+# right after a name can only start another name, because a constraint is never
+# empty.
+fn p_parse_tparams(p) {
+    let out = [];
+    p_expect_op(p, "[");
+    while (true) {
+        let names = [];
+        while (true) {
+            let id = p_expect_ident(p);
+            push(names, id);
+            if (!p_check_op(p, ",")) {
+                break;
+            }
+            p_advance(p);
+        }
+        let constraint = p_parse_constraint(p);
+        var i = 0;
+        while (i < len(names)) {
+            push(out, ast_param(names[i].text, constraint, names[i].line,
+                names[i].col));
+            i += 1;
+        }
+        if (!p_match_op(p, ",")) {
+            break;
+        }
+        if (p_check_op(p, "]")) {
+            break;
+        }
+    }
+    p_expect_op(p, "]");
+    return out;
+}
+
 fn p_is_generic_params(p) {
     if (!p_check_op(p, "[")) {
         return false;
@@ -484,7 +595,13 @@ fn p_is_generic_params(p) {
     if (second.kind == "ident" || token_is_kw(second, "interface")) {
         return true;
     }
-    if (token_is_op(second, "~") || token_is_op(second, ",")) {
+    if (token_is_op(second, "~") || token_is_op(second, ",")
+        || token_is_op(second, "*") || token_is_op(second, "[")
+        || token_is_op(second, "<-")) {
+        return true;
+    }
+    if (token_is_kw(second, "map") || token_is_kw(second, "chan")
+        || token_is_kw(second, "func") || token_is_kw(second, "struct")) {
         return true;
     }
     return false;
@@ -497,24 +614,30 @@ fn p_parse_type_decl(p) {
         p_skip_semis(p);
         while (!p_check_op(p, ")")) {
             let name = p_expect_ident(p);
+            var tparams = [];
             if (p_is_generic_params(p)) {
-                p_error(p, p_cur(p), "generic type parameters are not supported yet");
+                tparams = p_parse_tparams(p);
             }
             p_match_op(p, "=");
             let typ = p_parse_type(p);
-            push(out, ast_type_decl(name.text, typ, name.line, name.col));
+            let decl = ast_type_decl(name.text, typ, name.line, name.col);
+            decl.tparams = tparams;
+            push(out, decl);
             p_skip_semis(p);
         }
         p_expect_op(p, ")");
         return out;
     }
     let name = p_expect_ident(p);
+    var tparams = [];
     if (p_is_generic_params(p)) {
-        p_error(p, p_cur(p), "generic type parameters are not supported yet");
+        tparams = p_parse_tparams(p);
     }
     p_match_op(p, "=");
     let typ = p_parse_type(p);
-    push(out, ast_type_decl(name.text, typ, name.line, name.col));
+    let decl = ast_type_decl(name.text, typ, name.line, name.col);
+    decl.tparams = tparams;
+    push(out, decl);
     return out;
 }
 
@@ -705,8 +828,17 @@ fn p_parse_func_decl(p) {
     let start = p_expect_kw(p, "func");
     let recv = p_parse_receiver(p);
     let name = p_expect_ident(p);
+    var tparams = [];
     if (p_check_op(p, "[")) {
-        p_error(p, p_cur(p), "generic functions are not supported yet");
+        if (recv != null) {
+            p_error(p, p_cur(p),
+                "methods cannot have type parameters");
+        }
+        tparams = p_parse_tparams(p);
+    }
+    if (recv != null && recv.typ != null && recv.typ.kind == "named"
+        && recv.typ.typeargs != null && len(recv.typ.typeargs) > 0) {
+        p_error(p, p_cur(p), "methods on generic types are not supported yet");
     }
     let params = p_parse_params(p);
     let results = p_parse_func_results(p);
@@ -714,8 +846,10 @@ fn p_parse_func_decl(p) {
     if (p_check_op(p, "{")) {
         body = p_parse_block(p);
     }
-    return ast_func(name.text, recv, params, results, body,
+    let decl = ast_func(name.text, recv, params, results, body,
         start.line, start.col);
+    decl.tparams = tparams;
+    return decl;
 }
 
 fn p_parse_decl(p) {
@@ -1348,6 +1482,19 @@ fn p_parse_index_or_slice(p, base, t) {
     return ast_index(base, low, t.line, t.col);
 }
 
+fn p_inst_type_node(inst) {
+    var name = "";
+    if (inst.expr.kind == "ident") {
+        name = inst.expr.name;
+    } else if (inst.expr.kind == "selector"
+        && inst.expr.expr.kind == "ident") {
+        name = inst.expr.expr.name + "." + inst.expr.name;
+    }
+    let typ = ast_type_named(name, inst.line, inst.col);
+    typ.typeargs = inst.typeargs;
+    return typ;
+}
+
 fn p_parse_primary(p) {
     var expr = p_parse_operand(p);
     while (true) {
@@ -1377,7 +1524,21 @@ fn p_parse_primary(p) {
             continue;
         }
         if (token_is_op(t, "[")) {
+            # X[T](...) and X[T]{...} are generic instantiations. a bracket
+            # whose contents cannot start an expression is unambiguously a type
+            # argument list; the checker disambiguates the identifier case.
+            if (p_starts_type_args(p)
+                && (expr.kind == "ident" || expr.kind == "selector")) {
+                let args = p_parse_type_args(p);
+                expr = ast_inst(expr, args, t.line, t.col);
+                continue;
+            }
             expr = p_parse_index_or_slice(p, expr, t);
+            continue;
+        }
+        if (token_is_op(t, "{") && p.composite_ok == 1
+            && expr.kind == "inst") {
+            expr = p_parse_composite_literal(p, p_inst_type_node(expr), t);
             continue;
         }
         break;

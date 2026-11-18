@@ -49,7 +49,7 @@ fn gt_ident(name) {
 }
 
 fn gt_make(kind, name, elem, key, length, params, results, variadic) {
-    return GoType(kind, name, elem, key, length, params, results, variadic, null, 0, 0);
+    return GoType(kind, name, elem, key, length, params, results, variadic, null, 0, 0, null);
 }
 
 fn gt_basic(name) {
@@ -107,7 +107,7 @@ fn gt_func(params, results, variadic) {
 # is a Param whose name is the method and whose typ is the resolved func type.
 # the empty interface stays a basic any, so the dynamic-value path is unchanged.
 fn gt_interface(name, methods) {
-    return GoType("interface", name, null, null, -1, null, null, 0, methods, 0, 0);
+    return GoType("interface", name, null, null, -1, null, null, 0, methods, 0, 0, null);
 }
 
 fn gt_named(name) {
@@ -126,6 +126,121 @@ fn gt_named_under(name, under) {
 # is nominal and its underlying type stays available for operations.
 fn gt_defined(name, under) {
     return gt_make("defined", name, under, null, -1, null, null, 0);
+}
+
+# a type parameter. name is the go identifier, elem holds the resolved
+# constraint. the c++ spelling is a template parameter name, so every use site
+# of the same type parameter shares one spelling inside its template.
+fn gt_typeparam(name, constraint) {
+    return gt_make("typeparam", name, constraint, null, -1, null, null, 0);
+}
+
+# a resolved constraint. name is "any" or "comparable"; a union keeps its
+# alternative types in params. a "tilde" entry approximates the underlying type
+# of its elem.
+fn gt_constraint(name, terms) {
+    return gt_make("constraint", name, null, null, -1, terms, null, 0);
+}
+
+fn gt_tilde(t) {
+    return gt_make("tilde", "", t, null, -1, null, null, 0);
+}
+
+fn gt_is_typeparam(t) {
+    return t != null && t.kind == "typeparam";
+}
+
+# reports whether every type in a constraint's type set supports a category of
+# operation. the checker uses this to gate operators inside a generic body.
+# categories: integer, float, numeric, string, bool, comparable, plus, ordered,
+# nilable.
+fn gt_constraint_allows(con, cat) {
+    if (con == null) {
+        return false;
+    }
+    if (con.kind == "constraint") {
+        if (con.name == "any") {
+            return false;
+        }
+        if (con.name == "comparable") {
+            return cat == "comparable";
+        }
+        var i = 0;
+        while (i < len(con.params)) {
+            if (!gt_type_allows(con.params[i], cat)) {
+                return false;
+            }
+            i += 1;
+        }
+        return len(con.params) > 0;
+    }
+    return gt_type_allows(con, cat);
+}
+
+fn gt_type_allows(t, cat) {
+    if (t == null) {
+        return false;
+    }
+    if (t.kind == "typeparam") {
+        return gt_constraint_allows(t.elem, cat);
+    }
+    if (t.kind == "tilde") {
+        return gt_type_allows(t.elem, cat);
+    }
+    if (t.kind == "constraint") {
+        return gt_constraint_allows(t, cat);
+    }
+    if (t.kind == "untyped") {
+        if (t.name == "nil") {
+            return cat == "nilable";
+        }
+        if (t.name == "string") {
+            return cat == "string" || cat == "plus" || cat == "ordered"
+                || cat == "comparable";
+        }
+        if (t.name == "bool") {
+            return cat == "bool" || cat == "comparable";
+        }
+        if (t.name == "float") {
+            return cat == "float" || cat == "numeric" || cat == "ordered"
+                || cat == "comparable";
+        }
+        return cat == "integer" || cat == "numeric" || cat == "ordered"
+            || cat == "comparable";
+    }
+    if (cat == "integer") {
+        return gt_is_integer(t);
+    }
+    if (cat == "float") {
+        return gt_is_float(t);
+    }
+    if (cat == "numeric") {
+        return gt_is_numeric(t);
+    }
+    if (cat == "string") {
+        return gt_is_string(t);
+    }
+    if (cat == "bool") {
+        return gt_is_bool(t);
+    }
+    if (cat == "comparable") {
+        return gt_is_comparable(t);
+    }
+    if (cat == "plus") {
+        return gt_is_numeric(t) || gt_is_string(t);
+    }
+    if (cat == "ordered") {
+        return gt_is_numeric(t) || gt_is_string(t);
+    }
+    if (cat == "nilable") {
+        return gt_is_nilable(t);
+    }
+    return false;
+}
+
+fn gt_is_typeparam_numeric(t) {
+    return t != null && t.kind == "typeparam"
+        && gt_constraint_allows(t.elem, "numeric");
 }
 
 # strips a resolved named or defined wrapper. unresolved references keep their
@@ -252,7 +367,7 @@ fn gt_has_unresolved(t, name) {
 # structs use their fields for identity, which matches the go type rules that
 # matter to this subset.
 fn gt_struct(name, fields) {
-    return GoType("struct", name, null, null, -1, null, null, 0, fields, 0, 0);
+    return GoType("struct", name, null, null, -1, null, null, 0, fields, 0, 0, null);
 }
 
 fn gt_cpp_join(types) {
@@ -359,6 +474,9 @@ fn gt_is_nilable(t) {
     if (t.kind == "untyped" && t.name == "nil") {
         return true;
     }
+    if (t.kind == "typeparam") {
+        return gt_constraint_allows(t.elem, "nilable");
+    }
     let u = gt_under(t);
     if (u.kind == "slice" || u.kind == "map" || u.kind == "pointer"
         || u.kind == "func" || u.kind == "chan") {
@@ -379,6 +497,11 @@ fn gt_is_nilable(t) {
 # basic scalars and pointers satisfy both today; composite keys need a
 # std::hash specialisation and stay outside this subset.
 fn gt_is_comparable(t) {
+    # a type parameter is comparable when every type in its constraint's type
+    # set is comparable, which is what the comparable constraint promises.
+    if (t != null && t.kind == "typeparam") {
+        return gt_constraint_allows(t.elem, "comparable");
+    }
     let u = gt_under(t);
     if (u.kind == "basic") {
         # any is comparable in go, but only through a dynamic type that is
@@ -422,6 +545,15 @@ fn gt_field_key(fields) {
 }
 
 fn gt_key(t) {
+    if (t.kind == "typeparam") {
+        return "typeparam:" + t.name;
+    }
+    if (t.kind == "tilde") {
+        return "~" + gt_key(t.elem);
+    }
+    if (t.kind == "constraint") {
+        return "constraint:" + t.name + "(" + gt_key_join(t.params) + ")";
+    }
     if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named"
         || t.kind == "defined") {
         return t.kind + ":" + t.name;
@@ -479,6 +611,24 @@ fn gt_same(a, b) {
 }
 
 fn gt_display(t) {
+    if (t.kind == "typeparam") {
+        return t.name;
+    }
+    if (t.kind == "tilde") {
+        return "~" + gt_display(t.elem);
+    }
+    if (t.kind == "constraint") {
+        if (t.name == "union") {
+            var terms = [];
+            var i = 0;
+            while (i < len(t.params)) {
+                push(terms, gt_display(t.params[i]));
+                i += 1;
+            }
+            return join(terms, " | ");
+        }
+        return t.name;
+    }
     if (t.kind == "basic" || t.kind == "untyped" || t.kind == "named"
         || t.kind == "defined") {
         return t.name;
@@ -514,7 +664,25 @@ fn gt_display(t) {
         return t.name;
     }
     if (t.kind == "func") {
-        return "func(" + gt_key_join(t.params) + ")";
+        var params = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(params, gt_display(t.params[i]));
+            i += 1;
+        }
+        var out = "func(" + join(params, ", ") + ")";
+        if (len(t.results) == 1) {
+            out += " " + gt_display(t.results[0]);
+        } else if (len(t.results) > 1) {
+            var results = [];
+            i = 0;
+            while (i < len(t.results)) {
+                push(results, gt_display(t.results[i]));
+                i += 1;
+            }
+            out += " (" + join(results, ", ") + ")";
+        }
+        return out;
     }
     if (t.kind == "struct") {
         if (t.name != "") {
@@ -532,6 +700,12 @@ fn gt_display(t) {
 }
 
 fn gt_cpp(t) {
+    if (t.kind == "typeparam") {
+        return "goc_T_" + gt_ident(t.name);
+    }
+    if (t.kind == "tilde") {
+        return gt_cpp(t.elem);
+    }
     if (t.kind == "basic") {
         let n = t.name;
         if (n == "int" || n == "int64") {
@@ -679,6 +853,23 @@ fn gt_is_untyped_numeric(name) {
 fn gt_untyped_assignable(dst, src) {
     if (src.kind != "untyped") {
         return false;
+    }
+    # a type parameter accepts an untyped constant only when every type in its
+    # constraint's type set could hold that constant.
+    if (dst.kind == "typeparam") {
+        if (src.name == "nil") {
+            return gt_constraint_allows(dst.elem, "nilable");
+        }
+        if (src.name == "string") {
+            return gt_constraint_allows(dst.elem, "string");
+        }
+        if (src.name == "bool") {
+            return gt_constraint_allows(dst.elem, "bool");
+        }
+        if (src.name == "float") {
+            return gt_constraint_allows(dst.elem, "float");
+        }
+        return gt_constraint_allows(dst.elem, "numeric");
     }
     # an untyped constant can initialise a defined type, so the checks below
     # look at the type the name was defined from.

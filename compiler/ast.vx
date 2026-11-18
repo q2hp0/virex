@@ -30,6 +30,9 @@ type FuncDecl {
     body,
     line,
     col,
+    # type parameter declarations for a generic function. each entry is a Param
+    # whose typ names the constraint. empty for an ordinary function.
+    tparams,
 }
 
 # a function literal. captures holds the names of enclosing local variables the
@@ -84,6 +87,9 @@ type TypeDecl {
     typ,
     line,
     col,
+    # type parameter declarations for a generic type. parsed now so the syntax
+    # is understood, while instantiation waits for the generic type milestone.
+    tparams,
 }
 
 type Block {
@@ -260,6 +266,9 @@ type GoType {
     fields,
     line,
     col,
+    # type arguments of an instantiated generic type, as unresolved type nodes.
+    # empty for an ordinary reference.
+    typeargs,
 }
 
 type Ident {
@@ -318,6 +327,22 @@ type Call {
     fun,
     args,
     ellipsis,
+    typ,
+    line,
+    col,
+    # resolved type arguments of a call to a generic function, in declaration
+    # order. the checker fills this in so the emitter can spell f<...>(...).
+    targs,
+}
+
+# an expression of the form X[T1, T2] where the bracket could be an index or a
+# type argument list. the parser keeps both readings available: the checker
+# turns it into a generic instantiation when X names a generic declaration and
+# otherwise rewrites it into an ordinary index expression.
+type Inst {
+    kind,
+    expr,
+    typeargs,
     typ,
     line,
     col,
@@ -423,7 +448,7 @@ fn ast_import(path, alias, line, col) {
 }
 
 fn ast_func(name, recv, params, results, body, line, col) {
-    return FuncDecl("func", name, recv, params, results, body, line, col);
+    return FuncDecl("func", name, recv, params, results, body, line, col, []);
 }
 
 fn ast_func_lit(params, results, body, line, col) {
@@ -451,7 +476,7 @@ fn ast_const(names, typ, values, line, col) {
 }
 
 fn ast_type_decl(name, typ, line, col) {
-    return TypeDecl("type", name, typ, line, col);
+    return TypeDecl("type", name, typ, line, col, []);
 }
 
 fn ast_block(stmts, line, col) {
@@ -531,39 +556,49 @@ fn ast_select(clauses, line, col) {
 }
 
 fn ast_type_named(name, line, col) {
-    return GoType("named", name, null, null, null, null, null, 0, null, line, col);
+    return GoType("named", name, null, null, null, null, null, 0, null, line, col, null);
 }
 
 fn ast_type_slice(elem, line, col) {
-    return GoType("slice", "", elem, null, null, null, null, 0, null, line, col);
+    return GoType("slice", "", elem, null, null, null, null, 0, null, line, col, null);
 }
 
 fn ast_type_array(length, elem, line, col) {
-    return GoType("array", "", elem, null, length, null, null, 0, null, line, col);
+    return GoType("array", "", elem, null, length, null, null, 0, null, line, col, null);
 }
 
 fn ast_type_pointer(elem, line, col) {
-    return GoType("pointer", "", elem, null, null, null, null, 0, null, line, col);
+    return GoType("pointer", "", elem, null, null, null, null, 0, null, line, col, null);
 }
 
 fn ast_type_map(key, elem, line, col) {
-    return GoType("map", "", elem, key, null, null, null, 0, null, line, col);
+    return GoType("map", "", elem, key, null, null, null, 0, null, line, col, null);
 }
 
 fn ast_type_chan(elem, dir, line, col) {
-    return GoType("chan", "", elem, null, null, null, null, dir, null, line, col);
+    return GoType("chan", "", elem, null, null, null, null, dir, null, line, col, null);
 }
 
 fn ast_type_func(params, results, variadic, line, col) {
-    return GoType("func", "", null, null, null, params, results, variadic, null, line, col);
+    return GoType("func", "", null, null, null, params, results, variadic, null, line, col, null);
 }
 
 fn ast_type_struct(fields, line, col) {
-    return GoType("struct", "", null, null, null, null, null, 0, fields, line, col);
+    return GoType("struct", "", null, null, null, null, null, 0, fields, line, col, null);
 }
 
 fn ast_type_interface(fields, line, col) {
-    return GoType("interface", "", null, null, null, null, null, 0, fields, line, col);
+    return GoType("interface", "", null, null, null, null, null, 0, fields, line, col, null);
+}
+
+# a union or approximation constraint term. "tilde" wraps the approximate type
+# and "union" holds the alternative terms in params.
+fn ast_type_tilde(elem, line, col) {
+    return GoType("tilde", "", elem, null, null, null, null, 0, null, line, col, null);
+}
+
+fn ast_type_union(terms, line, col) {
+    return GoType("union", "", null, null, null, terms, null, 0, null, line, col, null);
 }
 
 fn ast_ident(name, line, col) {
@@ -603,7 +638,11 @@ fn ast_unary(op, expr, line, col) {
 }
 
 fn ast_call(fun, args, ellipsis, line, col) {
-    return Call("call", fun, args, ellipsis, null, line, col);
+    return Call("call", fun, args, ellipsis, null, line, col, []);
+}
+
+fn ast_inst(expr, typeargs, line, col) {
+    return Inst("inst", expr, typeargs, null, line, col);
 }
 
 fn ast_selector(expr, name, line, col) {

@@ -621,10 +621,26 @@ fn lk_rename_type(ctx, t) {
             && has(ctx.pkg.type_names, name)) {
             t.name = ctx.pkg.prefix + name;
         }
+        if (t.typeargs != null) {
+            var j = 0;
+            while (j < len(t.typeargs)) {
+                lk_rename_type(ctx, t.typeargs[j]);
+                j += 1;
+            }
+        }
         return null;
     }
-    if (kind == "slice" || kind == "pointer") {
+    if (kind == "slice" || kind == "pointer" || kind == "chan"
+        || kind == "tilde") {
         lk_rename_type(ctx, t.elem);
+        return null;
+    }
+    if (kind == "union") {
+        var j = 0;
+        while (j < len(t.params)) {
+            lk_rename_type(ctx, t.params[j]);
+            j += 1;
+        }
         return null;
     }
     if (kind == "array") {
@@ -643,14 +659,24 @@ fn lk_rename_type(ctx, t) {
             lk_rename_type(ctx, t.params[i].typ);
             i += 1;
         }
+        # a function type stores its results as plain type nodes, unlike a
+        # declaration whose results carry optional names.
         i = 0;
         while (i < len(t.results)) {
-            lk_rename_type(ctx, t.results[i].typ);
+            lk_rename_type(ctx, t.results[i]);
             i += 1;
         }
         return null;
     }
     if (kind == "struct") {
+        var i = 0;
+        while (i < len(t.fields)) {
+            lk_rename_type(ctx, t.fields[i].typ);
+            i += 1;
+        }
+        return null;
+    }
+    if (kind == "interface") {
         var i = 0;
         while (i < len(t.fields)) {
             lk_rename_type(ctx, t.fields[i].typ);
@@ -792,6 +818,20 @@ fn lk_rename_expr(ctx, node) {
     if (kind == "index") {
         lk_rename_expr(ctx, node.expr);
         lk_rename_expr(ctx, node.index);
+        return null;
+    }
+    if (kind == "inst") {
+        # an explicit instantiation such as pkg.F[T](x) or F[T] as a call
+        # target. the callee is renamed like any other expression and the type
+        # arguments follow the same package rewriting as a type.
+        lk_rename_expr(ctx, node.expr);
+        if (node.typeargs != null) {
+            var j = 0;
+            while (j < len(node.typeargs)) {
+                lk_rename_type(ctx, node.typeargs[j]);
+                j += 1;
+            }
+        }
         return null;
     }
     if (kind == "sliceexpr") {
@@ -998,6 +1038,16 @@ fn lk_rename_top_decl(ctx, decl) {
         if (decl.recv != null) {
             lk_rename_type(ctx, decl.recv.typ);
         }
+        # type parameter names shadow package level types inside the signature
+        # and body, so they must be registered as locals while renaming.
+        lk_push(ctx);
+        if (decl.tparams != null) {
+            var t = 0;
+            while (t < len(decl.tparams)) {
+                lk_define_local(ctx, decl.tparams[t].name);
+                t += 1;
+            }
+        }
         var i = 0;
         while (i < len(decl.params)) {
             lk_rename_type(ctx, decl.params[i].typ);
@@ -1008,6 +1058,7 @@ fn lk_rename_top_decl(ctx, decl) {
             lk_rename_type(ctx, decl.results[i].typ);
             i += 1;
         }
+        lk_pop(ctx);
         return null;
     }
     if (decl.kind == "var" || decl.kind == "const") {
@@ -1090,6 +1141,13 @@ fn lk_rename_decl_body(ctx, decl) {
             return null;
         }
         lk_push(ctx);
+        if (decl.tparams != null) {
+            var t = 0;
+            while (t < len(decl.tparams)) {
+                lk_define_local(ctx, decl.tparams[t].name);
+                t += 1;
+            }
+        }
         if (decl.recv != null && decl.recv.name != ""
             && decl.recv.name != "_") {
             lk_define_local(ctx, decl.recv.name);
