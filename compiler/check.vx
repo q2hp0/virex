@@ -271,6 +271,10 @@ fn chk_stdlib_type(name) {
         || name == "os.DirEntry") {
         return gt_std(name);
     }
+    if (name == "bufio.Reader" || name == "bufio.Scanner"
+        || name == "bufio.Writer") {
+        return gt_std(name);
+    }
     if (name == "os.FileMode") {
         # FileMode is a uint32 bit set with go's mode bits in the high half.
         # keeping it as a defined integer lets conversions and arithmetic work
@@ -1590,6 +1594,14 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
             }
             return gt_basic("bool");
         }
+        # two error interfaces compare by dynamic identity, like any other
+        # interface pair whose dynamic types are comparable.
+        if (chk_is_error_type(lt) && chk_is_error_type(rt)) {
+            if (op != "==" && op != "!=") {
+                chk_error(c, line, col, "error values only support == and !=");
+            }
+            return gt_basic("bool");
+        }
         if (chk_is_numericish(lt) && chk_is_numericish(rt)) {
             chk_unify(c, line, col, lt, rt);
             return gt_basic("bool");
@@ -1860,6 +1872,23 @@ fn chk_package_constant(c, sel) {
             return gt_basic("int");
         }
     }
+    if (path == "bufio") {
+        if (sel.name == "ScanLines" || sel.name == "ScanWords"
+            || sel.name == "ScanRunes" || sel.name == "ScanBytes") {
+            # a split function is modelled as one of four built-in modes.
+            return gt_basic("int");
+        }
+        if (sel.name == "ErrBufferFull" || sel.name == "ErrNegativeCount"
+            || sel.name == "ErrInvalidUnreadByte"
+            || sel.name == "ErrInvalidUnreadRune") {
+            return gt_basic("error");
+        }
+    }
+    if (path == "path/filepath") {
+        if (sel.name == "SkipDir" || sel.name == "SkipAll") {
+            return gt_basic("error");
+        }
+    }
     if (path == "time") {
         let names = ["Nanosecond", "Microsecond", "Millisecond", "Second",
             "Minute", "Hour"];
@@ -2106,6 +2135,38 @@ fn chk_fixed_call(c, args, params, line, col, what) {
     return null;
 }
 
+# the concrete stream types the io helpers dispatch on. the subset has no
+# io.Reader interface, so a static pointer to one of these handles decides the
+# runtime overload.
+fn chk_std_ptr(t, name) {
+    let u = gt_under(t);
+    if (u == null || u.kind != "pointer") {
+        return false;
+    }
+    let inner = gt_under(u.elem);
+    return inner != null && inner.kind == "std" && inner.name == name;
+}
+
+fn chk_io_readable(t) {
+    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Reader");
+}
+
+fn chk_io_writable(t) {
+    return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Writer");
+}
+
+# the walk callback is func(path string, d os.DirEntry, err error) error.
+fn chk_walk_fn_type() {
+    return gt_func([gt_basic("string"), gt_std("os.DirEntry"),
+        gt_basic("error")], [gt_basic("error")], 0);
+}
+
+# the older filepath.Walk callback carries an os.FileInfo instead.
+fn chk_walk_info_fn_type() {
+    return gt_func([gt_basic("string"), gt_std("os.FileInfo"),
+        gt_basic("error")], [gt_basic("error")], 0);
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2126,6 +2187,35 @@ fn chk_package_call(c, sel, args, line, col) {
         if (name == "Sprint" || name == "Sprintln") {
             chk_any_args(c, args);
             return gt_basic("string");
+        }
+        if (name == "Fprint" || name == "Fprintln" || name == "Fprintf") {
+            let least = 1;
+            if (name == "Fprintf") {
+                least = 2;
+            }
+            if (len(args) < least) {
+                chk_error(c, line, col, "fmt." + name + " expects at least "
+                    + str(least) + " arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_basic("int"), gt_basic("error")]);
+            }
+            let wt = chk_expr(c, args[0]);
+            if (!chk_io_writable(wt)) {
+                chk_error(c, args[0].line, args[0].col, "first argument to "
+                    + "fmt." + name + " is " + gt_display(wt)
+                    + ", want *os.File or *bufio.Writer");
+            }
+            if (name == "Fprintf") {
+                let ft = chk_expr(c, args[1]);
+                if (!chk_is_stringish(ft)) {
+                    chk_error(c, args[1].line, args[1].col,
+                        "fmt.Fprintf format must be a string");
+                }
+                chk_any_args(c, slice(args, 2, len(args)));
+            } else {
+                chk_any_args(c, slice(args, 1, len(args)));
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
         }
         if (name == "Sprintf") {
             chk_first_string_arg(c, args, line, col, "fmt.Sprintf");
@@ -2367,7 +2457,120 @@ fn chk_package_call(c, sel, args, line, col) {
                 line, col, "os.CreateTemp");
             return gt_tuple([gt_pointer(gt_std("os.File")), gt_basic("error")]);
         }
+        if (name == "Chmod") {
+            chk_fixed_call(c, args, [gt_basic("string"),
+                gt_named_under("os.FileMode", gt_basic("uint32"))], line, col,
+                "os.Chmod");
+            return gt_basic("error");
+        }
+        if (name == "Chtimes") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_std("time.Time"),
+                gt_std("time.Time")], line, col, "os.Chtimes");
+            return gt_basic("error");
+        }
+        if (name == "Truncate") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int64")],
+                line, col, "os.Truncate");
+            return gt_basic("error");
+        }
+        if (name == "Symlink" || name == "Link") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "os." + name);
+            return gt_basic("error");
+        }
+        if (name == "Readlink") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os.Readlink");
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
         chk_error(c, line, col, "os." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "bufio") {
+        if (name == "NewReader" || name == "NewScanner"
+            || name == "NewWriter") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "bufio." + name
+                    + " expects 1 argument, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_std_ptr(t, "os.File")) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + "bufio." + name + " is " + gt_display(t)
+                        + ", want *os.File");
+                }
+            }
+            if (name == "NewReader") {
+                return gt_pointer(gt_std("bufio.Reader"));
+            }
+            if (name == "NewScanner") {
+                return gt_pointer(gt_std("bufio.Scanner"));
+            }
+            return gt_pointer(gt_std("bufio.Writer"));
+        }
+        chk_error(c, line, col, "bufio." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "io") {
+        if (name == "ReadAll") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "io.ReadAll expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_slice(gt_basic("byte")),
+                    gt_basic("error")]);
+            }
+            let t = chk_expr(c, args[0]);
+            if (!chk_io_readable(t)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.ReadAll is " + gt_display(t)
+                    + ", want *os.File or *bufio.Reader");
+            }
+            return gt_tuple([gt_slice(gt_basic("byte")), gt_basic("error")]);
+        }
+        if (name == "Copy") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "io.Copy expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+            }
+            let dst = chk_expr(c, args[0]);
+            let src = chk_expr(c, args[1]);
+            if (!chk_io_writable(dst)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.Copy is " + gt_display(dst)
+                    + ", want *os.File or *bufio.Writer");
+            }
+            if (!chk_io_readable(src)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "io.Copy is " + gt_display(src)
+                    + ", want *os.File or *bufio.Reader");
+            }
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "WriteString") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "io.WriteString expects 2 arguments, "
+                    + "got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([gt_basic("int"), gt_basic("error")]);
+            }
+            let dst = chk_expr(c, args[0]);
+            if (!chk_io_writable(dst)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.WriteString is " + gt_display(dst)
+                    + ", want *os.File or *bufio.Writer");
+            }
+            let st = chk_expr(c, args[1]);
+            if (!chk_assignable(c, gt_basic("string"), st)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "io.WriteString is " + gt_display(st) + ", want string");
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        chk_error(c, line, col, "io." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "time") {
@@ -2707,6 +2910,16 @@ fn chk_package_call(c, sel, args, line, col) {
         if (name == "Abs") {
             chk_fixed_call(c, args, [text], line, col, "filepath.Abs");
             return gt_tuple([text, gt_basic("error")]);
+        }
+        if (name == "WalkDir") {
+            chk_fixed_call(c, args, [text, chk_walk_fn_type()], line, col,
+                "filepath.WalkDir");
+            return gt_basic("error");
+        }
+        if (name == "Walk") {
+            chk_fixed_call(c, args, [text, chk_walk_info_fn_type()], line,
+                col, "filepath.Walk");
+            return gt_basic("error");
         }
         chk_error(c, line, col, "filepath." + name + " is not supported yet");
         return gt_untyped("int");
@@ -3740,6 +3953,112 @@ fn chk_std_method(c, stdname, sel, node) {
         if (name == "Info") {
             chk_fixed_call(c, node.args, [], node.line, node.col, what);
             return gt_tuple([info, gt_basic("error")]);
+        }
+    }
+    if (stdname == "bufio.Reader") {
+        if (name == "ReadString" || name == "ReadBytes") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            if (name == "ReadString") {
+                return gt_tuple([gt_basic("string"), gt_basic("error")]);
+            }
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        if (name == "ReadByte") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("byte"), gt_basic("error")]);
+        }
+        if (name == "ReadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("rune"), gt_basic("int"),
+                gt_basic("error")]);
+        }
+        if (name == "ReadLine") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([bytes, gt_basic("bool"), gt_basic("error")]);
+        }
+        if (name == "Read") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Peek") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        if (name == "Buffered") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Size") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "ReadSlice") {
+            chk_fixed_call(c, node.args, [gt_basic("byte")], node.line,
+                node.col, what);
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        if (name == "Discard") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "UnreadByte" || name == "UnreadRune") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+    }
+    if (stdname == "bufio.Scanner") {
+        if (name == "Scan") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Text") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Bytes") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return bytes;
+        }
+        if (name == "Err") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Split") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_pointer(gt_std("bufio.Scanner"));
+        }
+        if (name == "Buffer") {
+            chk_fixed_call(c, node.args, [bytes, gt_basic("int")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+    }
+    if (stdname == "bufio.Writer") {
+        if (name == "Write" || name == "WriteString") {
+            if (name == "Write") {
+                chk_fixed_call(c, node.args, [bytes], node.line, node.col,
+                    what);
+            } else {
+                chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                    node.col, what);
+            }
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Flush") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Buffered" || name == "Available") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Size") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
         }
     }
     if (stdname == "time.Time") {

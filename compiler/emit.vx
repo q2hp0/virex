@@ -1154,8 +1154,15 @@ fn em_cell_local(e, go_name, type_text, value_text, prefix) {
         text = slice(text, 6, len(text));
     }
     let cell = em_cell_name(go_name);
+    # a slice, map, or pointer zero is spelled {}, which is not a value a
+    # make_shared argument list can take; the default constructor is the same
+    # zero, so drop the argument in that one case.
+    var init = value_text;
+    if (init == "{}") {
+        init = "";
+    }
     em_line(e, "auto " + cell + " = std::make_shared<" + text + ">("
-        + value_text + ");");
+        + init + ");");
     # the alias is a convenience for ordinary body code; a closure may be the
     # only reader, so mark it unused rather than depend on every call site.
     em_line(e, "[[maybe_unused]] auto& " + em_ident(go_name) + " = *" + cell
@@ -1588,6 +1595,15 @@ fn em_package_call(e, path, name, node) {
         if (name == "Sprintf") {
             return "gocpp::sprintf(" + em_fmt_args(e, node.args, 1) + ")";
         }
+        if (name == "Fprint") {
+            return "gocpp::fmt_fprint(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Fprintln") {
+            return "gocpp::fmt_fprintln(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Fprintf") {
+            return "gocpp::fmt_fprintf(" + em_fmt_args(e, node.args, 2) + ")";
+        }
         if (name == "Errorf") {
             return "gocpp::errorf(" + em_fmt_args(e, node.args, 1) + ")";
         }
@@ -1811,6 +1827,46 @@ fn em_package_call(e, path, name, node) {
         if (name == "CreateTemp") {
             return "gocpp::os_create_temp(" + args + ")";
         }
+        if (name == "Chmod") {
+            return "gocpp::os_chmod(" + args + ")";
+        }
+        if (name == "Chtimes") {
+            return "gocpp::os_chtimes(" + args + ")";
+        }
+        if (name == "Truncate") {
+            return "gocpp::os_truncate(" + args + ")";
+        }
+        if (name == "Symlink") {
+            return "gocpp::os_symlink(" + args + ")";
+        }
+        if (name == "Readlink") {
+            return "gocpp::os_readlink(" + args + ")";
+        }
+        if (name == "Link") {
+            return "gocpp::os_link(" + args + ")";
+        }
+    }
+    if (path == "bufio") {
+        if (name == "NewReader") {
+            return "gocpp::bufio_new_reader(" + args + ")";
+        }
+        if (name == "NewScanner") {
+            return "gocpp::bufio_new_scanner(" + args + ")";
+        }
+        if (name == "NewWriter") {
+            return "gocpp::bufio_new_writer(" + args + ")";
+        }
+    }
+    if (path == "io") {
+        if (name == "ReadAll") {
+            return "gocpp::io_read_all(" + args + ")";
+        }
+        if (name == "Copy") {
+            return "gocpp::io_copy(" + args + ")";
+        }
+        if (name == "WriteString") {
+            return "gocpp::io_write_string(" + args + ")";
+        }
     }
     if (path == "time") {
         if (name == "Sleep") {
@@ -1964,6 +2020,12 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Abs") {
             return "gocpp::filepath_abs(" + args + ")";
+        }
+        if (name == "WalkDir") {
+            return "gocpp::os_walk_dir(" + args + ")";
+        }
+        if (name == "Walk") {
+            return "gocpp::filepath_walk(" + args + ")";
         }
     }
     if (path == "path") {
@@ -2196,6 +2258,40 @@ fn em_selector(e, node) {
                 return "2";
             }
         }
+        if (path == "bufio") {
+            if (node.name == "ScanLines") {
+                return "gocpp::bufio_scan_lines";
+            }
+            if (node.name == "ScanWords") {
+                return "gocpp::bufio_scan_words";
+            }
+            if (node.name == "ScanRunes") {
+                return "gocpp::bufio_scan_runes";
+            }
+            if (node.name == "ScanBytes") {
+                return "gocpp::bufio_scan_bytes";
+            }
+            if (node.name == "ErrBufferFull") {
+                return "gocpp::bufio_err_buffer_full()";
+            }
+            if (node.name == "ErrNegativeCount") {
+                return "gocpp::bufio_err_negative_count()";
+            }
+            if (node.name == "ErrInvalidUnreadByte") {
+                return "gocpp::bufio_err_invalid_unread_byte()";
+            }
+            if (node.name == "ErrInvalidUnreadRune") {
+                return "gocpp::bufio_err_invalid_unread_rune()";
+            }
+        }
+        if (path == "path/filepath") {
+            if (node.name == "SkipDir") {
+                return "gocpp::filepath_skip_dir()";
+            }
+            if (node.name == "SkipAll") {
+                return "gocpp::filepath_skip_all()";
+            }
+        }
         if (path == "time") {
             if (node.name == "Nanosecond") {
                 return "1LL";
@@ -2301,6 +2397,15 @@ fn em_std_prefix(name) {
     }
     if (name == "os.DirEntry") {
         return "os_entry_";
+    }
+    if (name == "bufio.Reader") {
+        return "bufio_reader_";
+    }
+    if (name == "bufio.Scanner") {
+        return "bufio_scanner_";
+    }
+    if (name == "bufio.Writer") {
+        return "bufio_writer_";
     }
     if (name == "time.Time") {
         return "time_";
@@ -3297,6 +3402,16 @@ fn em_binary(e, node) {
             }
             return text;
         }
+    }
+    if ((op == "==" || op == "!=") && em_is_error_type(node.left.typ)
+        && em_is_error_type(node.right.typ)) {
+        let left = em_expr(e, node.left);
+        let right = em_expr(e, node.right);
+        let text = "gocpp::error_equal(" + left + ", " + right + ")";
+        if (op == "!=") {
+            return "(!" + text + ")";
+        }
+        return text;
     }
     # the right operand of && and || is only evaluated when the left side does
     # not decide the result. hoisting its temporaries before the expression

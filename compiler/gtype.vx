@@ -1051,6 +1051,17 @@ fn gt_cpp(t) {
         if (t.name == "os.DirEntry") {
             return "gocpp::OsDirEntry";
         }
+        # the buffered streams are always used through a pointer, so the value
+        # spelling stays the bare handle and *bufio.Reader adds the star.
+        if (t.name == "bufio.Reader") {
+            return "gocpp::BufReader";
+        }
+        if (t.name == "bufio.Scanner") {
+            return "gocpp::Scanner";
+        }
+        if (t.name == "bufio.Writer") {
+            return "gocpp::BufWriter";
+        }
         if (t.name == "time.Time") {
             return "gocpp::GoTime";
         }
