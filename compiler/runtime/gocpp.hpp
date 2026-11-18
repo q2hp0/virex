@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <condition_variable>
@@ -323,9 +324,26 @@ struct is_error_pointer : std::integral_constant<bool,
         && !is_error_value<T>::value
         && is_error_value<typename std::remove_pointer<T>::type>::value> {};
 
+// declared before Error so the templated constructor can record the dynamic
+// type of a custom error for errors.As.
+template <typename T>
+inline const void* any_tag();
+
 struct Error {
     bool nil = true;
     std::string msg;
+    // the errno that produced an os error, so os.IsNotExist and errors.Is with
+    // os.ErrNotExist can recognise it after the message is formatted.
+    int sys = 0;
+    // a unique identity for errors.New and fmt.Errorf, which errors.Is
+    // compares. zero means the error has no identity of its own.
+    std::int64_t ident = 0;
+    // the wrapped error of a fmt.Errorf("%w", err) chain.
+    std::shared_ptr<Error> cause;
+    // the dynamic type and a copy of the original value, used by errors.As to
+    // recover a concrete error type from the chain.
+    const void* tag = nullptr;
+    std::shared_ptr<void> payload;
 
     Error() = default;
 
@@ -339,23 +357,24 @@ struct Error {
                                  typename std::decay<T>::type>::value),
                   int>::type = 0>
     Error(const T& value) : nil(false) {
-        if constexpr (is_error_pointer<
-                          typename std::decay<T>::type>::value) {
+        using U = typename std::decay<T>::type;
+        if constexpr (is_error_pointer<U>::value) {
             if (value == nullptr) {
                 msg = "<nil>";
-                return;
+            } else {
+                msg = virex_go_string(*value);
             }
-            msg = virex_go_string(*value);
-        } else if constexpr (std::is_pointer<
-                                 typename std::decay<T>::type>::value) {
+        } else if constexpr (std::is_pointer<U>::value) {
             if (value == nullptr) {
                 msg = "<nil>";
-                return;
+            } else {
+                msg = virex_go_string(value);
             }
-            msg = virex_go_string(value);
         } else {
             msg = virex_go_string(value);
         }
+        tag = any_tag<U>();
+        payload = std::make_shared<U>(value);
     }
 
     bool is_nil() const { return nil; }
@@ -828,11 +847,88 @@ inline std::tuple<Ts...> iface_calln(const Any& v, const char* method,
     return iface_calln_impl<Ts...>(results, std::index_sequence_for<Ts...>{});
 }
 
+inline std::int64_t next_error_ident() {
+    static std::atomic<std::int64_t> counter{0};
+    return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 inline Error new_error(const std::string& text) {
     Error e;
     e.nil = false;
     e.msg = text;
+    e.ident = next_error_ident();
     return e;
+}
+
+// an os error keeps the errno so os.IsNotExist and errors.Is can classify it
+// after the go style "op path: reason" text has been built.
+inline Error new_sys_error(const std::string& text, int code) {
+    Error e;
+    e.nil = false;
+    e.msg = text;
+    e.sys = code;
+    return e;
+}
+
+inline Error new_wrapped_error(const std::string& text, const Error& cause) {
+    Error e;
+    e.nil = false;
+    e.msg = text;
+    e.ident = next_error_ident();
+    if (!cause.nil) {
+        e.cause = std::make_shared<Error>(cause);
+    }
+    return e;
+}
+
+// errors.Is follows the same rule as the go package: identity first, then the
+// wrapped chain. os errors compare by errno so the exported sentinels work
+// without a distinct payload type.
+inline bool errors_is(const Error& err, const Error& target) {
+    if (target.nil) {
+        return err.nil;
+    }
+    if (err.nil) {
+        return false;
+    }
+    if (err.ident != 0 && err.ident == target.ident) {
+        return true;
+    }
+    if (target.sys != 0 && err.sys == target.sys) {
+        return true;
+    }
+    if (err.cause) {
+        return errors_is(*err.cause, target);
+    }
+    return false;
+}
+
+// errors.As recovers a concrete error value from the chain. the template
+// argument is the pointee of the caller's target variable, which is exactly
+// the dynamic type recorded when the value was assigned to error.
+template <typename T>
+inline bool errors_as(const Error& err, T* target) {
+    const Error* cur = &err;
+    while (cur != nullptr && !cur->nil) {
+        if constexpr (std::is_same<T, Error>::value) {
+            *target = *cur;
+            return true;
+        } else {
+            if (cur->tag == any_tag<T>() && cur->payload) {
+                *target = *static_cast<const T*>(cur->payload.get());
+                return true;
+            }
+        }
+        cur = cur->cause.get();
+    }
+    return false;
+}
+
+inline Error errors_unwrap(const Error& err) {
+    if (err.nil || !err.cause) {
+        return Error{};
+    }
+    return *err.cause;
 }
 
 // recover reports the panic that is currently being handled by a deferred
@@ -881,6 +977,8 @@ inline Error error_from_any(const Any& v) {
         Error e;
         e.nil = false;
         e.msg = iface_call1<std::string>(v, "Error", {});
+        e.tag = v.tag;
+        e.payload = v.data;
         return e;
     }
     panic(std::string("interface conversion: interface {} is ") + v.name
@@ -2794,6 +2892,9 @@ format_value(const format_spec& spec, T v) {
 struct format_arg {
     std::function<std::string(const format_spec&)> format;
     std::function<bool(std::int64_t&)> as_int;
+    // fmt.Errorf uses this to recover the operand of %w without making every
+    // argument carry an error payload.
+    std::function<bool(Error&)> as_error;
 };
 
 template <typename T>
@@ -2802,6 +2903,21 @@ inline format_arg make_format_arg(const T& value) {
     arg.format = [&value](const format_spec& spec) {
         return format_value(spec, value);
     };
+    if constexpr (std::is_same<typename std::decay<T>::type, Error>::value) {
+        arg.as_error = [&value](Error& out) {
+            out = value;
+            return !value.nil;
+        };
+    } else if constexpr (is_error_value<typename std::decay<T>::type>::value
+                         || is_error_pointer<
+                                typename std::decay<T>::type>::value) {
+        arg.as_error = [&value](Error& out) {
+            out = Error(value);
+            return !out.nil;
+        };
+    } else {
+        arg.as_error = [](Error&) { return false; };
+    }
     if constexpr (std::is_integral<T>::value
                   && !std::is_same<T, bool>::value) {
         arg.as_int = [&value](std::int64_t& out) {
@@ -3097,11 +3213,97 @@ inline std::int64_t printf(const std::string& fmt, const Args&... args) {
     return static_cast<std::int64_t>(text.size());
 }
 
-// fmt.Errorf builds an error whose message is the formatted text. %w formats
-// like %v because wrapped error chains are outside the subset.
+// finds the argument consumed by the first %w so fmt.Errorf can keep the
+// wrapped error alongside the formatted text. indexed and star operands are
+// handled because they change which argument the verb refers to.
+inline std::size_t errorf_wrap_index(const std::string& fmt) {
+    std::size_t arg = 0;
+    std::size_t i = 0;
+    while (i < fmt.size()) {
+        if (fmt[i] != '%') {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if (i < fmt.size() && fmt[i] == '%') {
+            i += 1;
+            continue;
+        }
+        bool explicit_index = false;
+        std::size_t explicit_arg = 0;
+        while (i < fmt.size()
+               && (fmt[i] == '-' || fmt[i] == '+' || fmt[i] == '#'
+                   || fmt[i] == '0' || fmt[i] == ' ')) {
+            i += 1;
+        }
+        if (i < fmt.size() && fmt[i] == '[') {
+            std::size_t j = i + 1;
+            std::size_t value = 0;
+            bool any = false;
+            while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') {
+                value = value * 10 + static_cast<std::size_t>(fmt[j] - '0');
+                j += 1;
+                any = true;
+            }
+            if (any && j < fmt.size() && fmt[j] == ']') {
+                explicit_index = true;
+                explicit_arg = value > 0 ? value - 1 : 0;
+                i = j + 1;
+            }
+        }
+        if (i < fmt.size() && fmt[i] == '*') {
+            i += 1;
+            arg += 1;
+        } else {
+            while (i < fmt.size() && fmt[i] >= '0' && fmt[i] <= '9') {
+                i += 1;
+            }
+        }
+        if (i < fmt.size() && fmt[i] == '.') {
+            i += 1;
+            if (i < fmt.size() && fmt[i] == '*') {
+                i += 1;
+                arg += 1;
+            } else {
+                while (i < fmt.size() && fmt[i] >= '0' && fmt[i] <= '9') {
+                    i += 1;
+                }
+            }
+        }
+        if (i >= fmt.size()) {
+            break;
+        }
+        const char verb = fmt[i];
+        i += 1;
+        if (verb == 'w') {
+            return explicit_index ? explicit_arg : arg;
+        }
+        if (explicit_index) {
+            arg = explicit_arg + 1;
+        } else {
+            arg += 1;
+        }
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// fmt.Errorf builds an error whose message is the formatted text. %w also
+// records the operand as the wrapped cause so errors.Is and errors.As can walk
+// the chain.
 template <typename... Args>
 inline Error errorf(const std::string& fmt, const Args&... args) {
-    return new_error(sprintf(fmt, args...));
+    std::vector<format_arg> collected;
+    collect_format_args(collected, args...);
+    const std::size_t wrap = errorf_wrap_index(fmt);
+    Error cause;
+    if (wrap != static_cast<std::size_t>(-1) && wrap < collected.size()) {
+        collected[wrap].as_error(cause);
+    }
+    const std::string text = format_apply(fmt, collected);
+    if (!cause.nil) {
+        return new_wrapped_error(text, cause);
+    }
+    return new_error(text);
 }
 
 // panic accepts any scalar that the printing layer understands. the string

@@ -14,10 +14,12 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
@@ -1054,7 +1056,7 @@ inline std::string os_reason(int code) {
 
 inline Error os_error(const std::string& op, const std::string& path,
                       int code) {
-    return new_error(op + " " + path + ": " + os_reason(code));
+    return new_sys_error(op + " " + path + ": " + os_reason(code), code);
 }
 
 inline std::tuple<Slice<std::uint8_t>, Error> os_read_file(
@@ -1327,11 +1329,1490 @@ inline Slice<std::string> os_environ() {
 }
 
 // time package. durations are nanoseconds, the same unit go stores in a
-// time.Duration. Sleep is the only call that does not need a Time value.
+// time.Duration.
 inline void time_sleep(std::int64_t ns) {
     if (ns > 0) {
         std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
     }
+}
+
+// time.Month and time.Weekday are integer types with a String method. the
+// wrapper keeps the name available to fmt while == still compares the value.
+struct GoMonth {
+    int v = 1;
+};
+
+inline bool operator==(GoMonth a, GoMonth b) { return a.v == b.v; }
+
+inline bool operator!=(GoMonth a, GoMonth b) { return a.v != b.v; }
+
+inline std::string time_month_string(GoMonth m) {
+    static const char* names[12] = { "January", "February", "March", "April",
+        "May", "June", "July", "August", "September", "October", "November",
+        "December" };
+    if (m.v >= 1 && m.v <= 12) {
+        return names[m.v - 1];
+    }
+    return "Month(" + std::to_string(m.v) + ")";
+}
+
+inline std::string virex_go_string(const GoMonth& m) {
+    return time_month_string(m);
+}
+
+inline std::ostream& operator<<(std::ostream& out, const GoMonth& m) {
+    out << time_month_string(m);
+    return out;
+}
+
+struct GoWeekday {
+    int v = 0;
+};
+
+inline bool operator==(GoWeekday a, GoWeekday b) { return a.v == b.v; }
+
+inline bool operator!=(GoWeekday a, GoWeekday b) { return a.v != b.v; }
+
+inline std::string time_weekday_string(GoWeekday w) {
+    static const char* names[7] = { "Sunday", "Monday", "Tuesday",
+        "Wednesday", "Thursday", "Friday", "Saturday" };
+    if (w.v >= 0 && w.v <= 6) {
+        return names[w.v];
+    }
+    return "Weekday(" + std::to_string(w.v) + ")";
+}
+
+inline std::string virex_go_string(const GoWeekday& w) {
+    return time_weekday_string(w);
+}
+
+inline std::ostream& operator<<(std::ostream& out, const GoWeekday& w) {
+    out << time_weekday_string(w);
+    return out;
+}
+
+// 0001-01-01T00:00:00Z, the go zero time. keeping the offset lets Add, Sub,
+// and formatting treat the zero value as a real instant instead of 1970.
+inline constexpr std::int64_t time_zero_unix = -62135596800LL;
+
+struct GoTime {
+    std::int64_t sec = 0;
+    std::int64_t nsec = 0;
+    bool local = true;
+    bool zero = true;
+};
+
+inline bool operator==(const GoTime& a, const GoTime& b) {
+    if (a.zero || b.zero) {
+        return a.zero && b.zero;
+    }
+    return a.sec == b.sec && a.nsec == b.nsec;
+}
+
+inline bool operator!=(const GoTime& a, const GoTime& b) {
+    return !(a == b);
+}
+
+inline void time_normalize(std::int64_t& sec, std::int64_t& nsec) {
+    std::int64_t carry = nsec / 1000000000LL;
+    nsec %= 1000000000LL;
+    if (nsec < 0) {
+        nsec += 1000000000LL;
+        carry -= 1;
+    }
+    sec += carry;
+}
+
+inline GoTime time_make(std::int64_t sec, std::int64_t nsec, bool local) {
+    GoTime t;
+    time_normalize(sec, nsec);
+    t.sec = sec;
+    t.nsec = nsec;
+    t.local = local;
+    t.zero = false;
+    return t;
+}
+
+inline GoTime time_now() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(now);
+    const auto nanos =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now - secs);
+    return time_make(static_cast<std::int64_t>(secs.count()),
+                     static_cast<std::int64_t>(nanos.count()), true);
+}
+
+inline GoTime time_unix(std::int64_t sec, std::int64_t nsec) {
+    return time_make(sec, nsec, true);
+}
+
+inline GoTime time_unix_milli(std::int64_t ms) {
+    std::int64_t sec = ms / 1000;
+    std::int64_t rem = ms % 1000;
+    if (rem < 0) {
+        rem += 1000;
+        sec -= 1;
+    }
+    return time_make(sec, rem * 1000000LL, true);
+}
+
+inline GoTime time_unix_micro(std::int64_t us) {
+    std::int64_t sec = us / 1000000;
+    std::int64_t rem = us % 1000000;
+    if (rem < 0) {
+        rem += 1000000;
+        sec -= 1;
+    }
+    return time_make(sec, rem * 1000LL, true);
+}
+
+inline bool time_is_zero(const GoTime& t) { return t.zero; }
+
+inline std::int64_t time_unix_seconds(const GoTime& t) {
+    return t.zero ? time_zero_unix : t.sec;
+}
+
+inline std::int64_t time_saturate(__int128 value) {
+    const __int128 hi = static_cast<__int128>(
+        std::numeric_limits<std::int64_t>::max());
+    const __int128 lo = static_cast<__int128>(
+        std::numeric_limits<std::int64_t>::min());
+    if (value > hi) {
+        return std::numeric_limits<std::int64_t>::max();
+    }
+    if (value < lo) {
+        return std::numeric_limits<std::int64_t>::min();
+    }
+    return static_cast<std::int64_t>(value);
+}
+
+inline std::int64_t time_unix_nano(const GoTime& t) {
+    const std::int64_t sec = t.zero ? time_zero_unix : t.sec;
+    const std::int64_t nsec = t.zero ? 0 : t.nsec;
+    return time_saturate(static_cast<__int128>(sec) * 1000000000LL + nsec);
+}
+
+inline std::int64_t time_unix_milli_value(const GoTime& t) {
+    const std::int64_t sec = t.zero ? time_zero_unix : t.sec;
+    const std::int64_t nsec = t.zero ? 0 : t.nsec;
+    return time_saturate(static_cast<__int128>(sec) * 1000LL
+                         + nsec / 1000000LL);
+}
+
+inline std::int64_t time_unix_micro_value(const GoTime& t) {
+    const std::int64_t sec = t.zero ? time_zero_unix : t.sec;
+    const std::int64_t nsec = t.zero ? 0 : t.nsec;
+    return time_saturate(static_cast<__int128>(sec) * 1000000LL
+                         + nsec / 1000LL);
+}
+
+inline GoTime time_add(const GoTime& t, std::int64_t d) {
+    const std::int64_t sec = t.zero ? time_zero_unix : t.sec;
+    const std::int64_t nsec = t.zero ? 0 : t.nsec;
+    const std::int64_t total = time_saturate(
+        static_cast<__int128>(sec) * 1000000000LL + nsec + d);
+    std::int64_t out_sec = total / 1000000000LL;
+    std::int64_t out_nsec = total % 1000000000LL;
+    if (out_nsec < 0) {
+        out_nsec += 1000000000LL;
+        out_sec -= 1;
+    }
+    return time_make(out_sec, out_nsec, t.local);
+}
+
+inline std::int64_t time_sub(const GoTime& a, const GoTime& b) {
+    const std::int64_t asec = a.zero ? time_zero_unix : a.sec;
+    const std::int64_t ansec = a.zero ? 0 : a.nsec;
+    const std::int64_t bsec = b.zero ? time_zero_unix : b.sec;
+    const std::int64_t bnsec = b.zero ? 0 : b.nsec;
+    return time_saturate(static_cast<__int128>(asec - bsec) * 1000000000LL
+                         + (ansec - bnsec));
+}
+
+inline int time_compare(const GoTime& a, const GoTime& b) {
+    const std::int64_t asec = a.zero ? time_zero_unix : a.sec;
+    const std::int64_t bsec = b.zero ? time_zero_unix : b.sec;
+    if (asec != bsec) {
+        return asec < bsec ? -1 : 1;
+    }
+    const std::int64_t ansec = a.zero ? 0 : a.nsec;
+    const std::int64_t bnsec = b.zero ? 0 : b.nsec;
+    if (ansec != bnsec) {
+        return ansec < bnsec ? -1 : 1;
+    }
+    return 0;
+}
+
+inline bool time_before(const GoTime& a, const GoTime& b) {
+    return time_compare(a, b) < 0;
+}
+
+inline bool time_after(const GoTime& a, const GoTime& b) {
+    return time_compare(a, b) > 0;
+}
+
+inline bool time_equal(const GoTime& a, const GoTime& b) {
+    return time_compare(a, b) == 0;
+}
+
+inline GoTime time_utc(const GoTime& t) {
+    GoTime out = t;
+    out.local = false;
+    return out;
+}
+
+inline GoTime time_local(const GoTime& t) {
+    GoTime out = t;
+    out.local = true;
+    return out;
+}
+
+// nanoseconds since the zero time (year 1) need 128 bits: the span from year
+// 1 to a modern instant already exceeds the int64 nanosecond range.
+inline __int128 time_abs_wide(const GoTime& t) {
+    const std::int64_t sec = t.zero ? time_zero_unix : t.sec;
+    const std::int64_t nsec = t.zero ? 0 : t.nsec;
+    return (static_cast<__int128>(sec) - time_zero_unix) * 1000000000LL
+        + nsec;
+}
+
+inline GoTime time_from_abs_wide(__int128 abs, bool local) {
+    __int128 sec = abs / 1000000000LL;
+    __int128 nsec = abs % 1000000000LL;
+    if (nsec < 0) {
+        nsec += 1000000000LL;
+        sec -= 1;
+    }
+    return time_make(time_zero_unix + static_cast<std::int64_t>(sec),
+                     static_cast<std::int64_t>(nsec), local);
+}
+
+inline GoTime time_truncate(const GoTime& t, std::int64_t d) {
+    if (d <= 0) {
+        return t;
+    }
+    const __int128 abs = time_abs_wide(t);
+    __int128 r = abs % d;
+    if (r < 0) {
+        r += d;
+    }
+    return time_from_abs_wide(abs - r, t.local);
+}
+
+inline GoTime time_round(const GoTime& t, std::int64_t d) {
+    if (d <= 0) {
+        return t;
+    }
+    const __int128 abs = time_abs_wide(t);
+    __int128 r = abs % d;
+    if (r < 0) {
+        r += d;
+    }
+    __int128 out = abs - r;
+    if (r + r >= d) {
+        out += d;
+    }
+    return time_from_abs_wide(out, t.local);
+}
+
+inline std::int64_t time_since(const GoTime& t) {
+    return time_sub(time_now(), t);
+}
+
+inline std::int64_t time_until(const GoTime& t) {
+    return time_sub(t, time_now());
+}
+
+// method spellings. the package constructors take integers, so these one
+// argument overloads stay unambiguous.
+inline std::int64_t time_unix(const GoTime& t) {
+    return time_unix_seconds(t);
+}
+
+inline std::int64_t time_unix_milli(const GoTime& t) {
+    return time_unix_milli_value(t);
+}
+
+inline std::int64_t time_unix_micro(const GoTime& t) {
+    return time_unix_micro_value(t);
+}
+
+// time.Location is only ever UTC or Local in this runtime. the wrapper keeps
+// time.Date's last argument typed while still comparing with ==.
+struct GoLocation {
+    bool local = false;
+};
+
+inline bool operator==(GoLocation a, GoLocation b) {
+    return a.local == b.local;
+}
+
+inline bool operator!=(GoLocation a, GoLocation b) {
+    return a.local != b.local;
+}
+
+inline std::string time_location_string(GoLocation l) {
+    return l.local ? "Local" : "UTC";
+}
+
+inline std::string virex_go_string(const GoLocation& l) {
+    return time_location_string(l);
+}
+
+inline std::ostream& operator<<(std::ostream& out, const GoLocation& l) {
+    out << time_location_string(l);
+    return out;
+}
+
+inline GoTime time_date_value(std::int64_t year, std::int64_t month,
+                              std::int64_t day, std::int64_t hour,
+                              std::int64_t minute, std::int64_t second,
+                              std::int64_t nsec, GoLocation loc) {
+    std::tm tm{};
+    tm.tm_year = static_cast<int>(year) - 1900;
+    tm.tm_mon = static_cast<int>(month) - 1;
+    tm.tm_mday = static_cast<int>(day);
+    tm.tm_hour = static_cast<int>(hour);
+    tm.tm_min = static_cast<int>(minute);
+    tm.tm_sec = static_cast<int>(second);
+    tm.tm_isdst = -1;
+    std::time_t tt = 0;
+    if (loc.local) {
+        tt = ::mktime(&tm);
+    } else {
+        tt = ::timegm(&tm);
+    }
+    return time_make(static_cast<std::int64_t>(tt), nsec, loc.local);
+}
+
+inline GoTime time_date_value(std::int64_t year, GoMonth month,
+                              std::int64_t day, std::int64_t hour,
+                              std::int64_t minute, std::int64_t second,
+                              std::int64_t nsec, GoLocation loc) {
+    return time_date_value(year, month.v, day, hour, minute, second, nsec,
+                           loc);
+}
+
+struct GoCivil {
+    int year = 1;
+    int month = 1;
+    int day = 1;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    int wday = 0;
+    int yday = 1;
+    long offset = 0;
+    std::string zone = "UTC";
+};
+
+inline GoCivil time_civil(const GoTime& t) {
+    GoCivil c;
+    if (t.zero) {
+        return c;
+    }
+    const std::time_t tt = static_cast<std::time_t>(t.sec);
+    std::tm tm{};
+    if (t.local) {
+        if (::localtime_r(&tt, &tm) == nullptr) {
+            return c;
+        }
+    } else if (::gmtime_r(&tt, &tm) == nullptr) {
+        return c;
+    }
+    c.year = tm.tm_year + 1900;
+    c.month = tm.tm_mon + 1;
+    c.day = tm.tm_mday;
+    c.hour = tm.tm_hour;
+    c.minute = tm.tm_min;
+    c.second = tm.tm_sec;
+    c.wday = tm.tm_wday;
+    c.yday = tm.tm_yday + 1;
+#if defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__)
+    c.offset = tm.tm_gmtoff;
+    if (tm.tm_zone != nullptr && tm.tm_zone[0] != '\0') {
+        c.zone = tm.tm_zone;
+    }
+#endif
+    if (!t.local) {
+        // go names the UTC location "UTC" even though glibc's gmtime reports
+        // the historical abbreviation "GMT".
+        c.offset = 0;
+        c.zone = "UTC";
+    } else if (c.offset == 0) {
+        c.zone = "UTC";
+    }
+    return c;
+}
+
+inline std::string time_pad(std::int64_t v, int width) {
+    std::string s = std::to_string(v);
+    while (static_cast<int>(s.size()) < width) {
+        s.insert(s.begin(), '0');
+    }
+    return s;
+}
+
+inline std::string time_offset_text(long off, bool colon, bool hours_only) {
+    const char sign = off < 0 ? '-' : '+';
+    const long mag = off < 0 ? -off : off;
+    const long hours = mag / 3600;
+    const long minutes = (mag % 3600) / 60;
+    std::string out;
+    out.push_back(sign);
+    out += time_pad(hours, 2);
+    if (!hours_only) {
+        if (colon) {
+            out.push_back(':');
+        }
+        out += time_pad(minutes, 2);
+    }
+    return out;
+}
+
+inline std::string time_format(const GoTime& t, const std::string& layout) {
+    const GoCivil c = time_civil(t);
+    const int hour12 = c.hour % 12 == 0 ? 12 : c.hour % 12;
+    std::string out;
+    std::size_t i = 0;
+    auto at = [&](const char* token) {
+        return layout.compare(i, std::strlen(token), token) == 0;
+    };
+    auto fraction = [&](int digits, bool trim, char sep) {
+        std::string f = time_pad(t.zero ? 0 : t.nsec, 9).substr(0, digits);
+        if (trim) {
+            while (!f.empty() && f.back() == '0') {
+                f.pop_back();
+            }
+        }
+        if (!f.empty()) {
+            out.push_back(sep);
+            out += f;
+        }
+    };
+    while (i < layout.size()) {
+        if (at("2006")) {
+            out += time_pad(c.year, 4);
+            i += 4;
+        } else if (at("06")) {
+            out += time_pad(c.year % 100, 2);
+            i += 2;
+        } else if (at("January")) {
+            out += time_month_string(GoMonth{ c.month });
+            i += 7;
+        } else if (at("Jan")) {
+            out += time_month_string(GoMonth{ c.month }).substr(0, 3);
+            i += 3;
+        } else if (at("Monday")) {
+            out += time_weekday_string(GoWeekday{ c.wday });
+            i += 6;
+        } else if (at("Mon")) {
+            out += time_weekday_string(GoWeekday{ c.wday }).substr(0, 3);
+            i += 3;
+        } else if (at("01")) {
+            out += time_pad(c.month, 2);
+            i += 2;
+        } else if (at("02")) {
+            out += time_pad(c.day, 2);
+            i += 2;
+        } else if (at("_2")) {
+            std::string d = std::to_string(c.day);
+            if (d.size() < 2) {
+                d.insert(d.begin(), ' ');
+            }
+            out += d;
+            i += 2;
+        } else if (at("002")) {
+            out += time_pad(c.yday, 3);
+            i += 3;
+        } else if (at("__2")) {
+            std::string d = std::to_string(c.yday);
+            while (d.size() < 3) {
+                d.insert(d.begin(), ' ');
+            }
+            out += d;
+            i += 3;
+        } else if (at("15")) {
+            out += time_pad(c.hour, 2);
+            i += 2;
+        } else if (at("03")) {
+            out += time_pad(hour12, 2);
+            i += 2;
+        } else if (at("04")) {
+            out += time_pad(c.minute, 2);
+            i += 2;
+        } else if (at("05")) {
+            out += time_pad(c.second, 2);
+            i += 2;
+        } else if (at("PM")) {
+            out += c.hour < 12 ? "AM" : "PM";
+            i += 2;
+        } else if (at("pm")) {
+            out += c.hour < 12 ? "am" : "pm";
+            i += 2;
+        } else if (at(".000000000")) {
+            fraction(9, false, '.');
+            i += 10;
+        } else if (at(".000000")) {
+            fraction(6, false, '.');
+            i += 7;
+        } else if (at(".000")) {
+            fraction(3, false, '.');
+            i += 4;
+        } else if (at(".999999999")) {
+            fraction(9, true, '.');
+            i += 10;
+        } else if (at(".999999")) {
+            fraction(6, true, '.');
+            i += 7;
+        } else if (at(".999")) {
+            fraction(3, true, '.');
+            i += 4;
+        } else if (at(",000000000")) {
+            fraction(9, false, ',');
+            i += 10;
+        } else if (at(",000000")) {
+            fraction(6, false, ',');
+            i += 7;
+        } else if (at(",000")) {
+            fraction(3, false, ',');
+            i += 4;
+        } else if (at(",999999999")) {
+            fraction(9, true, ',');
+            i += 10;
+        } else if (at(",999999")) {
+            fraction(6, true, ',');
+            i += 7;
+        } else if (at(",999")) {
+            fraction(3, true, ',');
+            i += 4;
+        } else if (at("Z07:00")) {
+            out += c.offset == 0 ? "Z"
+                                 : time_offset_text(c.offset, true, false);
+            i += 6;
+        } else if (at("Z0700")) {
+            out += c.offset == 0 ? "Z"
+                                 : time_offset_text(c.offset, false, false);
+            i += 5;
+        } else if (at("Z07")) {
+            out += c.offset == 0 ? "Z"
+                                 : time_offset_text(c.offset, false, true);
+            i += 3;
+        } else if (at("-07:00")) {
+            out += time_offset_text(c.offset, true, false);
+            i += 6;
+        } else if (at("-0700")) {
+            out += time_offset_text(c.offset, false, false);
+            i += 5;
+        } else if (at("-07")) {
+            out += time_offset_text(c.offset, false, true);
+            i += 3;
+        } else if (at("MST")) {
+            out += c.zone;
+            i += 3;
+        } else if (layout[i] == '1') {
+            out += std::to_string(c.month);
+            i += 1;
+        } else if (layout[i] == '2') {
+            out += std::to_string(c.day);
+            i += 1;
+        } else if (layout[i] == '3') {
+            out += std::to_string(hour12);
+            i += 1;
+        } else if (layout[i] == '4') {
+            out += std::to_string(c.minute);
+            i += 1;
+        } else if (layout[i] == '5') {
+            out += std::to_string(c.second);
+            i += 1;
+        } else {
+            out.push_back(layout[i]);
+            i += 1;
+        }
+    }
+    return out;
+}
+
+inline std::string time_string(const GoTime& t) {
+    return time_format(t, "2006-01-02 15:04:05.999999999 -0700 MST");
+}
+
+inline std::string virex_go_string(const GoTime& t) {
+    return time_string(t);
+}
+
+inline std::ostream& operator<<(std::ostream& out, const GoTime& t) {
+    out << time_string(t);
+    return out;
+}
+
+inline std::int64_t time_year(const GoTime& t) {
+    return time_civil(t).year;
+}
+
+inline std::int64_t time_year_day(const GoTime& t) {
+    return time_civil(t).yday;
+}
+
+inline GoMonth time_month(const GoTime& t) {
+    return GoMonth{ time_civil(t).month };
+}
+
+inline std::int64_t time_day(const GoTime& t) {
+    return time_civil(t).day;
+}
+
+inline std::int64_t time_hour(const GoTime& t) {
+    return time_civil(t).hour;
+}
+
+inline std::int64_t time_minute(const GoTime& t) {
+    return time_civil(t).minute;
+}
+
+inline std::int64_t time_second(const GoTime& t) {
+    return time_civil(t).second;
+}
+
+inline std::int64_t time_nanosecond(const GoTime& t) {
+    return t.zero ? 0 : t.nsec;
+}
+
+inline GoWeekday time_weekday(const GoTime& t) {
+    return GoWeekday{ time_civil(t).wday };
+}
+
+inline std::tuple<std::int64_t, std::int64_t, std::int64_t> time_clock(
+    const GoTime& t) {
+    const GoCivil c = time_civil(t);
+    return std::make_tuple(static_cast<std::int64_t>(c.hour),
+                           static_cast<std::int64_t>(c.minute),
+                           static_cast<std::int64_t>(c.second));
+}
+
+inline std::tuple<std::int64_t, GoMonth, std::int64_t> time_date(
+    const GoTime& t) {
+    const GoCivil c = time_civil(t);
+    return std::make_tuple(static_cast<std::int64_t>(c.year),
+                           GoMonth{ c.month },
+                           static_cast<std::int64_t>(c.day));
+}
+
+inline std::string time_scale(std::uint64_t value, std::uint64_t unit,
+                              int digits) {
+    const std::uint64_t whole = value / unit;
+    const std::uint64_t rem = value % unit;
+    std::string out = std::to_string(whole);
+    if (rem != 0) {
+        std::string f = time_pad(static_cast<std::int64_t>(rem), digits);
+        while (!f.empty() && f.back() == '0') {
+            f.pop_back();
+        }
+        if (!f.empty()) {
+            out.push_back('.');
+            out += f;
+        }
+    }
+    return out;
+}
+
+inline std::string time_duration_string(std::int64_t d) {
+    if (d == 0) {
+        return "0s";
+    }
+    const bool neg = d < 0;
+    const std::uint64_t u = neg
+        ? static_cast<std::uint64_t>(-(d + 1)) + 1
+        : static_cast<std::uint64_t>(d);
+    std::string out;
+    if (u < 1000ULL) {
+        out = std::to_string(u) + "ns";
+    } else if (u < 1000000ULL) {
+        out = time_scale(u, 1000ULL, 3) + "\xC2\xB5s";
+    } else if (u < 1000000000ULL) {
+        out = time_scale(u, 1000000ULL, 6) + "ms";
+    } else {
+        const std::uint64_t sec = u / 1000000000ULL;
+        const std::uint64_t nsec = u % 1000000000ULL;
+        const std::uint64_t hours = sec / 3600;
+        const std::uint64_t minutes = (sec % 3600) / 60;
+        const std::uint64_t seconds = sec % 60;
+        if (hours > 0) {
+            out = std::to_string(hours) + "h" + std::to_string(minutes)
+                + "m" + std::to_string(seconds);
+        } else if (minutes > 0) {
+            out = std::to_string(minutes) + "m"
+                + std::to_string(seconds);
+        } else {
+            out = std::to_string(seconds);
+        }
+        if (nsec != 0) {
+            std::string f = time_pad(static_cast<std::int64_t>(nsec), 9);
+            while (!f.empty() && f.back() == '0') {
+                f.pop_back();
+            }
+            out.push_back('.');
+            out += f;
+        }
+        out += "s";
+    }
+    if (neg) {
+        out.insert(out.begin(), '-');
+    }
+    return out;
+}
+
+inline double time_duration_hours(std::int64_t d) {
+    return static_cast<double>(d) / 3600000000000.0;
+}
+
+inline double time_duration_minutes(std::int64_t d) {
+    return static_cast<double>(d) / 60000000000.0;
+}
+
+inline double time_duration_seconds(std::int64_t d) {
+    return static_cast<double>(d) / 1000000000.0;
+}
+
+inline std::int64_t time_duration_milliseconds(std::int64_t d) {
+    return d / 1000000LL;
+}
+
+inline std::int64_t time_duration_microseconds(std::int64_t d) {
+    return d / 1000LL;
+}
+
+inline std::int64_t time_duration_nanoseconds(std::int64_t d) { return d; }
+
+inline std::int64_t time_duration_abs(std::int64_t d) {
+    return d < 0 ? -d : d;
+}
+
+inline std::int64_t time_duration_truncate(std::int64_t d, std::int64_t m) {
+    if (m <= 0) {
+        return d;
+    }
+    return d - d % m;
+}
+
+inline std::int64_t time_duration_round(std::int64_t d, std::int64_t m) {
+    if (m <= 0) {
+        return d;
+    }
+    std::int64_t r = d % m;
+    if (r == 0) {
+        return d;
+    }
+    if (d < 0) {
+        r = -r;
+        if (r < m - r) {
+            return d + r;
+        }
+        return d - m + r;
+    }
+    if (r < m - r) {
+        return d - r;
+    }
+    return d + m - r;
+}
+
+inline std::tuple<std::int64_t, Error> time_parse_duration(
+    const std::string& s) {
+    const std::string orig = s;
+    auto invalid = [&]() {
+        return std::make_tuple(std::int64_t(0),
+                               new_error("time: invalid duration "
+                                         + quote_bytes(orig)));
+    };
+    auto missing_unit = [&]() {
+        return std::make_tuple(
+            std::int64_t(0),
+            new_error("time: missing unit in duration " + quote_bytes(orig)));
+    };
+    if (s.empty()) {
+        return invalid();
+    }
+    std::size_t i = 0;
+    bool neg = false;
+    if (s[i] == '+' || s[i] == '-') {
+        neg = s[i] == '-';
+        i += 1;
+    }
+    if (i == s.size()) {
+        return invalid();
+    }
+    if (s == "0" || s == "+0" || s == "-0") {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    const __int128 limit = static_cast<__int128>(
+        std::numeric_limits<std::int64_t>::max());
+    __int128 total = 0;
+    while (i < s.size()) {
+        const std::size_t start = i;
+        __int128 whole = 0;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+            whole = whole * 10 + static_cast<int>(s[i] - '0');
+            if (whole > limit) {
+                return invalid();
+            }
+            i += 1;
+        }
+        const bool pre = i > start;
+        __int128 frac = 0;
+        __int128 scale = 1;
+        bool post = false;
+        if (i < s.size() && s[i] == '.') {
+            i += 1;
+            const std::size_t fs = i;
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                frac = frac * 10 + static_cast<int>(s[i] - '0');
+                scale *= 10;
+                i += 1;
+            }
+            post = i > fs;
+        }
+        if (!pre && !post) {
+            return invalid();
+        }
+        const std::size_t unit_start = i;
+        while (i < s.size() && !(s[i] >= '0' && s[i] <= '9')
+               && s[i] != '.') {
+            i += 1;
+        }
+        if (i == unit_start) {
+            return missing_unit();
+        }
+        const std::string unit = s.substr(unit_start, i - unit_start);
+        std::int64_t mult = 0;
+        if (unit == "ns") {
+            mult = 1;
+        } else if (unit == "us" || unit == "\xC2\xB5s"
+                   || unit == "\xCE\xBCs") {
+            mult = 1000;
+        } else if (unit == "ms") {
+            mult = 1000000;
+        } else if (unit == "s") {
+            mult = 1000000000LL;
+        } else if (unit == "m") {
+            mult = 60000000000LL;
+        } else if (unit == "h") {
+            mult = 3600000000000LL;
+        } else {
+            return std::make_tuple(
+                std::int64_t(0),
+                new_error("time: unknown unit " + quote_bytes(unit)
+                          + " in duration " + quote_bytes(orig)));
+        }
+        if (whole > limit / mult) {
+            return invalid();
+        }
+        total += whole * mult;
+        total += (frac * mult) / scale;
+        if (total > limit) {
+            return invalid();
+        }
+    }
+    if (neg) {
+        total = -total;
+    }
+    return std::make_tuple(static_cast<std::int64_t>(total), Error{});
+}
+
+// io package sentinels. EOF is compared by identity, so it gets a fixed
+// negative identity that errors.New can never hand out.
+inline Error io_eof() {
+    Error e;
+    e.nil = false;
+    e.msg = "EOF";
+    e.ident = -1;
+    return e;
+}
+
+// os package sentinels. they carry the errno the standard library uses so
+// errors.Is and os.IsNotExist recognise an os error without a second type.
+inline Error os_err_not_exist() {
+    return new_sys_error("file does not exist", ENOENT);
+}
+
+inline Error os_err_exist() {
+    return new_sys_error("file already exists", EEXIST);
+}
+
+inline Error os_err_permission() {
+    return new_sys_error("permission denied", EACCES);
+}
+
+// go's file mode bits. the high half names the kind of file, the low nine
+// bits are the permission triplet, exactly as os.FileMode lays them out.
+inline constexpr std::uint32_t os_mode_dir = 1u << 31;
+inline constexpr std::uint32_t os_mode_symlink = 1u << 27;
+inline constexpr std::uint32_t os_mode_device = 1u << 26;
+inline constexpr std::uint32_t os_mode_named_pipe = 1u << 25;
+inline constexpr std::uint32_t os_mode_socket = 1u << 24;
+inline constexpr std::uint32_t os_mode_setuid = 1u << 23;
+inline constexpr std::uint32_t os_mode_setgid = 1u << 22;
+inline constexpr std::uint32_t os_mode_char_device = 1u << 21;
+inline constexpr std::uint32_t os_mode_sticky = 1u << 20;
+inline constexpr std::uint32_t os_mode_irregular = 1u << 19;
+inline constexpr std::uint32_t os_mode_perm_bits = 0777;
+
+inline std::uint32_t os_mode_from_stat(mode_t m) {
+    std::uint32_t out = static_cast<std::uint32_t>(m & 0777);
+    if (S_ISDIR(m)) {
+        out |= os_mode_dir;
+    }
+    if (S_ISLNK(m)) {
+        out |= os_mode_symlink;
+    }
+    if (S_ISBLK(m) || S_ISCHR(m) || S_ISFIFO(m) || S_ISSOCK(m)) {
+        out |= os_mode_device;
+    }
+    if (S_ISCHR(m)) {
+        out |= os_mode_char_device;
+    }
+    if (S_ISFIFO(m)) {
+        out |= os_mode_named_pipe;
+    }
+    if (S_ISSOCK(m)) {
+        out |= os_mode_socket;
+    }
+    if ((m & S_ISUID) != 0) {
+        out |= os_mode_setuid;
+    }
+    if ((m & S_ISGID) != 0) {
+        out |= os_mode_setgid;
+    }
+    if ((m & S_ISVTX) != 0) {
+        out |= os_mode_sticky;
+    }
+    return out;
+}
+
+inline mode_t os_mode_to_stat(std::uint32_t m) {
+    mode_t out = static_cast<mode_t>(m & os_mode_perm_bits);
+    if ((m & os_mode_setuid) != 0) {
+        out |= S_ISUID;
+    }
+    if ((m & os_mode_setgid) != 0) {
+        out |= S_ISGID;
+    }
+    if ((m & os_mode_sticky) != 0) {
+        out |= S_ISVTX;
+    }
+    return out;
+}
+
+inline bool os_mode_is_dir(std::uint32_t m) {
+    return (m & os_mode_dir) != 0;
+}
+
+inline bool os_mode_is_regular(std::uint32_t m) {
+    const std::uint32_t kind = os_mode_dir | os_mode_symlink | os_mode_device
+        | os_mode_named_pipe | os_mode_socket | os_mode_char_device
+        | os_mode_irregular;
+    return (m & kind) == 0;
+}
+
+inline std::uint32_t os_mode_perm(std::uint32_t m) {
+    return m & os_mode_perm_bits;
+}
+
+// FileMode.String follows go exactly: the type flags in bit order, then the
+// nine permission characters.
+inline std::string os_mode_string(std::uint32_t m) {
+    static const char flags[13] = { 'd', 'a', 'l', 'T', 'L', 'D', 'p', 'S',
+        'u', 'g', 'c', 't', '?' };
+    std::string out;
+    for (int i = 0; i < 13; i += 1) {
+        if ((m & (1u << (31 - i))) != 0) {
+            out.push_back(flags[i]);
+        }
+    }
+    if (out.empty()) {
+        out.push_back('-');
+    }
+    static const char rwx[9] = { 'r', 'w', 'x', 'r', 'w', 'x', 'r', 'w',
+        'x' };
+    for (int i = 0; i < 9; i += 1) {
+        out.push_back((m & (1u << (8 - i))) != 0 ? rwx[i] : '-');
+    }
+    return out;
+}
+
+// path.Base, enough for FileInfo.Name: strip trailing separators and return
+// the last element. an empty path is "." and the root stays "/".
+inline std::string os_base_name(const std::string& path) {
+    if (path.empty()) {
+        return ".";
+    }
+    std::size_t end = path.size();
+    while (end > 1 && path[end - 1] == '/') {
+        end -= 1;
+    }
+    if (end == 1 && path[0] == '/') {
+        return "/";
+    }
+    const std::size_t slash = path.rfind('/', end - 1);
+    if (slash == std::string::npos) {
+        return path.substr(0, end);
+    }
+    return path.substr(slash + 1, end - slash - 1);
+}
+
+struct OsFileInfo {
+    std::string name;
+    std::int64_t size = 0;
+    std::uint32_t mode = 0;
+    std::int64_t mod_sec = 0;
+    std::int64_t mod_nsec = 0;
+    bool dir = false;
+};
+
+inline OsFileInfo* os_info_from_stat(const struct stat& st,
+                                     const std::string& path) {
+    OsFileInfo* info = new OsFileInfo();
+    info->name = os_base_name(path);
+    info->size = static_cast<std::int64_t>(st.st_size);
+    info->mode = os_mode_from_stat(st.st_mode);
+    info->dir = S_ISDIR(st.st_mode);
+#if defined(__APPLE__)
+    info->mod_sec = static_cast<std::int64_t>(st.st_mtimespec.tv_sec);
+    info->mod_nsec = static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+#else
+    info->mod_sec = static_cast<std::int64_t>(st.st_mtim.tv_sec);
+    info->mod_nsec = static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+#endif
+    return info;
+}
+
+inline void os_info_check(const OsFileInfo* info) {
+    if (info == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline std::string os_info_name(const OsFileInfo* info) {
+    os_info_check(info);
+    return info->name;
+}
+
+inline std::int64_t os_info_size(const OsFileInfo* info) {
+    os_info_check(info);
+    return info->size;
+}
+
+inline std::uint32_t os_info_mode(const OsFileInfo* info) {
+    os_info_check(info);
+    return info->mode;
+}
+
+inline bool os_info_is_dir(const OsFileInfo* info) {
+    os_info_check(info);
+    return info->dir;
+}
+
+inline GoTime os_info_mod_time(const OsFileInfo* info) {
+    os_info_check(info);
+    return time_make(info->mod_sec, info->mod_nsec, true);
+}
+
+struct OsDirEntry {
+    std::string name;
+    std::string path;
+    std::uint32_t mode = 0;
+    bool dir = false;
+};
+
+inline void os_entry_check(const OsDirEntry& e) { (void)e; }
+
+inline std::string os_entry_name(const OsDirEntry& e) {
+    return e.name;
+}
+
+inline bool os_entry_is_dir(const OsDirEntry& e) {
+    return e.dir;
+}
+
+inline std::uint32_t os_entry_type(const OsDirEntry& e) {
+    const std::uint32_t kind = os_mode_dir | os_mode_symlink | os_mode_device
+        | os_mode_named_pipe | os_mode_socket | os_mode_char_device
+        | os_mode_irregular;
+    return e.mode & kind;
+}
+
+inline std::tuple<OsFileInfo*, Error> os_entry_info(const OsDirEntry& e) {
+    struct stat st;
+    if (::stat(e.path.c_str(), &st) != 0) {
+        return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
+                               os_error("stat", e.path, errno));
+    }
+    return std::make_tuple(os_info_from_stat(st, e.path), Error{});
+}
+
+// an *os.File in go is a pointer, so the runtime hands out heap handles that
+// alias one descriptor. the standard streams are singletons; closing them is
+// ignored so the printing layer keeps working.
+struct OsFile {
+    int fd = -1;
+    std::string name;
+    bool closed = false;
+    bool standard = false;
+};
+
+inline OsFile* os_file_new(int fd, const std::string& name, bool standard) {
+    OsFile* f = new OsFile();
+    f->fd = fd;
+    f->name = name;
+    f->standard = standard;
+    return f;
+}
+
+inline void os_file_check(const OsFile* f) {
+    if (f == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline Error os_file_closed(const OsFile* f, const std::string& op) {
+    return new_error(op + " " + f->name + ": file already closed");
+}
+
+inline OsFile* os_stdin() {
+    static OsFile* f = os_file_new(0, "/dev/stdin", true);
+    return f;
+}
+
+inline OsFile* os_stdout() {
+    static OsFile* f = os_file_new(1, "/dev/stdout", true);
+    return f;
+}
+
+inline OsFile* os_stderr() {
+    static OsFile* f = os_file_new(2, "/dev/stderr", true);
+    return f;
+}
+
+inline std::tuple<OsFile*, Error> os_open(const std::string& name) {
+    const int fd = ::open(name.c_str(), O_RDONLY);
+    if (fd < 0) {
+        return std::make_tuple(static_cast<OsFile*>(nullptr),
+                               os_error("open", name, errno));
+    }
+    return std::make_tuple(os_file_new(fd, name, false), Error{});
+}
+
+inline std::tuple<OsFile*, Error> os_create(const std::string& name) {
+    const int fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) {
+        return std::make_tuple(static_cast<OsFile*>(nullptr),
+                               os_error("open", name, errno));
+    }
+    return std::make_tuple(os_file_new(fd, name, false), Error{});
+}
+
+inline std::tuple<OsFile*, Error> os_open_file(const std::string& name,
+                                               std::int64_t flag,
+                                               std::uint32_t perm) {
+    const int fd = ::open(name.c_str(), static_cast<int>(flag),
+                          os_mode_to_stat(perm));
+    if (fd < 0) {
+        return std::make_tuple(static_cast<OsFile*>(nullptr),
+                               os_error("open", name, errno));
+    }
+    return std::make_tuple(os_file_new(fd, name, false), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> os_file_read(
+    OsFile* f, const Slice<std::uint8_t>& p) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "read"));
+    }
+    if (p.len == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    const ssize_t n = ::read(f->fd, p.buf->data() + p.off, p.len);
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("read", f->name, errno));
+    }
+    if (n == 0) {
+        return std::make_tuple(std::int64_t(0), io_eof());
+    }
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> os_file_write(
+    OsFile* f, const Slice<std::uint8_t>& p) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "write"));
+    }
+    if (p.len == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    if (f->standard) {
+        // generated code prints through iostreams, so flush them before a
+        // direct write keeps the two output paths in program order.
+        std::cout.flush();
+        std::cerr.flush();
+    }
+    const ssize_t n = ::write(f->fd, p.buf->data() + p.off, p.len);
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("write", f->name, errno));
+    }
+    if (static_cast<std::size_t>(n) < p.len) {
+        return std::make_tuple(static_cast<std::int64_t>(n),
+                               new_error("write " + f->name + ": short "
+                                         "write"));
+    }
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> os_file_write_string(
+    OsFile* f, const std::string& s) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "write"));
+    }
+    if (s.empty()) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    if (f->standard) {
+        std::cout.flush();
+        std::cerr.flush();
+    }
+    const ssize_t n = ::write(f->fd, s.data(), s.size());
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("write", f->name, errno));
+    }
+    if (static_cast<std::size_t>(n) < s.size()) {
+        return std::make_tuple(static_cast<std::int64_t>(n),
+                               new_error("write " + f->name + ": short "
+                                         "write"));
+    }
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
+inline Error os_file_close(OsFile* f) {
+    os_file_check(f);
+    if (f->standard) {
+        return Error{};
+    }
+    if (f->closed) {
+        return os_file_closed(f, "close");
+    }
+    const int rc = ::close(f->fd);
+    f->closed = true;
+    if (rc != 0) {
+        return os_error("close", f->name, errno);
+    }
+    return Error{};
+}
+
+inline std::string os_file_name(const OsFile* f) {
+    os_file_check(f);
+    return f->name;
+}
+
+inline std::tuple<std::int64_t, Error> os_file_seek(OsFile* f,
+                                                    std::int64_t offset,
+                                                    std::int64_t whence) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "seek"));
+    }
+    const off_t pos = ::lseek(f->fd, static_cast<off_t>(offset),
+                              static_cast<int>(whence));
+    if (pos < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("seek", f->name, errno));
+    }
+    return std::make_tuple(static_cast<std::int64_t>(pos), Error{});
+}
+
+inline Error os_file_sync(OsFile* f) {
+    os_file_check(f);
+    if (f->closed) {
+        return os_file_closed(f, "sync");
+    }
+    if (::fsync(f->fd) != 0) {
+        return os_error("sync", f->name, errno);
+    }
+    return Error{};
+}
+
+inline Error os_file_truncate(OsFile* f, std::int64_t size) {
+    os_file_check(f);
+    if (f->closed) {
+        return os_file_closed(f, "truncate");
+    }
+    if (::ftruncate(f->fd, static_cast<off_t>(size)) != 0) {
+        return os_error("truncate", f->name, errno);
+    }
+    return Error{};
+}
+
+inline std::tuple<OsFileInfo*, Error> os_file_stat(OsFile* f) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
+                               os_file_closed(f, "stat"));
+    }
+    struct stat st;
+    if (::fstat(f->fd, &st) != 0) {
+        return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
+                               os_error("stat", f->name, errno));
+    }
+    return std::make_tuple(os_info_from_stat(st, f->name), Error{});
+}
+
+inline Error os_file_chmod(OsFile* f, std::uint32_t mode) {
+    os_file_check(f);
+    if (f->closed) {
+        return os_file_closed(f, "chmod");
+    }
+    if (::fchmod(f->fd, os_mode_to_stat(mode)) != 0) {
+        return os_error("chmod", f->name, errno);
+    }
+    return Error{};
+}
+
+inline std::tuple<OsFileInfo*, Error> os_stat(const std::string& name) {
+    struct stat st;
+    if (::stat(name.c_str(), &st) != 0) {
+        return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
+                               os_error("stat", name, errno));
+    }
+    return std::make_tuple(os_info_from_stat(st, name), Error{});
+}
+
+inline std::tuple<OsFileInfo*, Error> os_lstat(const std::string& name) {
+    struct stat st;
+    if (::lstat(name.c_str(), &st) != 0) {
+        return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
+                               os_error("lstat", name, errno));
+    }
+    return std::make_tuple(os_info_from_stat(st, name), Error{});
+}
+
+// os.ReadDir sorts entries by name, so a directory listing is deterministic.
+inline std::tuple<Slice<OsDirEntry>, Error> os_read_dir(
+    const std::string& name) {
+    DIR* dir = ::opendir(name.c_str());
+    if (dir == nullptr) {
+        return std::make_tuple(Slice<OsDirEntry>(),
+                               os_error("open", name, errno));
+    }
+    auto buf = std::make_shared<std::vector<OsDirEntry>>();
+    struct dirent* ent = nullptr;
+    while ((ent = ::readdir(dir)) != nullptr) {
+        const std::string entry_name = ent->d_name;
+        if (entry_name == "." || entry_name == "..") {
+            continue;
+        }
+        OsDirEntry e;
+        e.name = entry_name;
+        e.path = name + "/" + entry_name;
+        struct stat st;
+        if (::fstatat(::dirfd(dir), ent->d_name, &st,
+                      AT_SYMLINK_NOFOLLOW) == 0) {
+            e.mode = os_mode_from_stat(st.st_mode);
+        }
+        e.dir = (e.mode & os_mode_dir) != 0;
+        buf->push_back(e);
+    }
+    ::closedir(dir);
+    std::sort(buf->begin(), buf->end(),
+              [](const OsDirEntry& a, const OsDirEntry& b) {
+                  return a.name < b.name;
+              });
+    return std::make_tuple(
+        Slice<OsDirEntry>(buf, 0, buf->size(), buf->size()), Error{});
+}
+
+// os.IsNotExist and friends only inspect the error they are given. unlike
+// errors.Is they do not follow a fmt.Errorf %w chain, which matches the go
+// package's documented behaviour.
+inline bool os_is_not_exist(const Error& err) {
+    return err.sys == ENOENT;
+}
+
+inline bool os_is_exist(const Error& err) {
+    return err.sys == EEXIST || err.sys == ENOTEMPTY;
+}
+
+inline bool os_is_permission(const Error& err) {
+    return err.sys == EACCES || err.sys == EPERM;
+}
+
+inline std::string os_random_suffix() {
+    static std::mutex guard;
+    static std::mt19937_64 rng(
+        static_cast<std::uint64_t>(std::random_device{}())
+        ^ static_cast<std::uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    static const char alphabet[36] = { '0', '1', '2', '3', '4', '5', '6',
+        '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j',
+        'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w',
+        'x', 'y', 'z' };
+    std::lock_guard<std::mutex> lock(guard);
+    std::string out;
+    for (int i = 0; i < 9; i += 1) {
+        out.push_back(alphabet[rng() % 36]);
+    }
+    return out;
+}
+
+inline std::string os_temp_pattern(const std::string& pattern) {
+    std::string name = pattern.empty() ? std::string("tmp") : pattern;
+    const std::size_t star = name.rfind('*');
+    const std::string suffix = os_random_suffix();
+    if (star == std::string::npos) {
+        return name + suffix;
+    }
+    return name.substr(0, star) + suffix + name.substr(star + 1);
+}
+
+inline std::tuple<std::string, Error> os_mkdir_temp(
+    const std::string& dir, const std::string& pattern) {
+    const std::string base = dir.empty() ? os_temp_dir() : dir;
+    for (int attempt = 0; attempt < 10000; attempt += 1) {
+        const std::string path = base + "/" + os_temp_pattern(pattern);
+        if (::mkdir(path.c_str(), 0700) == 0) {
+            return std::make_tuple(path, Error{});
+        }
+        if (errno != EEXIST) {
+            return std::make_tuple(std::string(),
+                                   os_error("mkdir", path, errno));
+        }
+    }
+    return std::make_tuple(std::string(),
+                           new_error("mkdirtemp " + base
+                                     + ": too many collisions"));
+}
+
+inline std::tuple<OsFile*, Error> os_create_temp(
+    const std::string& dir, const std::string& pattern) {
+    const std::string base = dir.empty() ? os_temp_dir() : dir;
+    for (int attempt = 0; attempt < 10000; attempt += 1) {
+        const std::string path = base + "/" + os_temp_pattern(pattern);
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) {
+            return std::make_tuple(os_file_new(fd, path, false), Error{});
+        }
+        if (errno != EEXIST) {
+            return std::make_tuple(static_cast<OsFile*>(nullptr),
+                                   os_error("open", path, errno));
+        }
+    }
+    return std::make_tuple(static_cast<OsFile*>(nullptr),
+                           new_error("createtemp " + base
+                                     + ": too many collisions"));
 }
 
 // unicode package. the classification follows go for ascii and the latin-1
