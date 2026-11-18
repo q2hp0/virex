@@ -2269,6 +2269,22 @@ inline Error io_eof() {
     return e;
 }
 
+inline Error io_err_unexpected_eof() {
+    Error e;
+    e.nil = false;
+    e.msg = "unexpected EOF";
+    e.ident = -12;
+    return e;
+}
+
+inline Error io_err_short_buffer() {
+    Error e;
+    e.nil = false;
+    e.msg = "short buffer";
+    e.ident = -13;
+    return e;
+}
+
 // os package sentinels. they carry the errno the standard library uses so
 // errors.Is and os.IsNotExist recognise an os error without a second type.
 // each keeps a fixed identity, so the package value compares equal to itself
@@ -3530,9 +3546,19 @@ inline std::int64_t bufio_writer_size(const BufWriter* w) {
     return 4096;
 }
 
+// io.Discard is a writer that accepts and drops every byte. it is modelled as
+// the /dev/null file handle so every existing writer overload accepts it. the
+// descriptor is opened once and never closed, matching the package value.
+inline OsFile* io_discard() {
+    static OsFile* discard = [] {
+        const int fd = ::open("/dev/null", O_WRONLY);
+        return os_file_new(fd, "/dev/null", false);
+    }();
+    return discard;
+}
+
 // io helpers over the concrete sources and sinks the subset understands.
-inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(OsFile* f) {
-    std::vector<std::uint8_t> data;
+inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(OsFile* f) {    std::vector<std::uint8_t> data;
     std::uint8_t chunk[65536];
     while (true) {
         auto [n, err] = os_file_read_raw(f, chunk, sizeof(chunk));

@@ -1425,6 +1425,129 @@ inline std::tuple<std::int64_t, Error> fmt_fprintf(ByteBuffer* b,
     return bytes_buffer_write_string(b, sprintf(fmt, args...));
 }
 
+// ---------------------------------------------------------------- io extras
+
+// one raw read helper per concrete source. the generic io helpers below pick
+// the right overload from the static type of their argument, just as the
+// existing io.Copy overloads do.
+inline std::tuple<std::int64_t, Error> io_read_raw(OsFile* f, void* data,
+                                                   std::size_t len) {
+    return os_file_read_raw(f, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_read_raw(BufReader* r, void* data,
+                                                   std::size_t len) {
+    return bufio_reader_read_raw(r, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_read_raw(StrReader* r, void* data,
+                                                   std::size_t len) {
+    return strings_reader_read_raw(r, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_read_raw(ByteBuffer* b, void* data,
+                                                   std::size_t len) {
+    return bytes_buffer_read_raw(b, data, len);
+}
+
+// one raw write helper per concrete sink.
+inline std::tuple<std::int64_t, Error> io_write_raw(OsFile* f,
+                                                    const void* data,
+                                                    std::size_t len) {
+    return os_file_write_raw(f, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_write_raw(BufWriter* w,
+                                                    const void* data,
+                                                    std::size_t len) {
+    return bufio_writer_write_raw(w, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_write_raw(StrBuilder* b,
+                                                    const void* data,
+                                                    std::size_t len) {
+    return strings_builder_write_raw(b, data, len);
+}
+
+inline std::tuple<std::int64_t, Error> io_write_raw(ByteBuffer* b,
+                                                    const void* data,
+                                                    std::size_t len) {
+    return bytes_buffer_write_raw(b, data, len);
+}
+
+// io.CopyN copies exactly n bytes unless the source ends first. reaching the
+// limit exactly reports success; a short copy reports io.EOF, matching go.
+template <typename Dst, typename Src>
+inline std::tuple<std::int64_t, Error> io_copy_n(Dst* dst, Src* src,
+                                                 std::int64_t n) {
+    std::int64_t total = 0;
+    std::uint8_t chunk[65536];
+    while (total < n) {
+        std::size_t want = sizeof(chunk);
+        if (n - total < static_cast<std::int64_t>(want)) {
+            want = static_cast<std::size_t>(n - total);
+        }
+        auto [r, rerr] = io_read_raw(src, chunk, want);
+        if (r > 0) {
+            auto [w, werr] = io_write_raw(dst, chunk,
+                                          static_cast<std::size_t>(r));
+            total += w;
+            if (!werr.nil) {
+                return std::make_tuple(total, werr);
+            }
+            if (w != r) {
+                return std::make_tuple(total, new_error("io: short write"));
+            }
+        }
+        if (!rerr.nil) {
+            if (rerr.ident == -1) {
+                break;
+            }
+            return std::make_tuple(total, rerr);
+        }
+        if (r == 0) {
+            break;
+        }
+    }
+    if (total == n) {
+        return std::make_tuple(n, Error{});
+    }
+    return std::make_tuple(total, io_eof());
+}
+
+// io.ReadAtLeast fills buf until it has min bytes. a buffer smaller than min
+// reports io.ErrShortBuffer before touching the source. a source that ends
+// after a partial read reports io.ErrUnexpectedEOF.
+template <typename Src>
+inline std::tuple<std::int64_t, Error> io_read_at_least(
+    Src* src, Slice<std::uint8_t> buf, std::int64_t min) {
+    if (static_cast<std::int64_t>(buf.len) < min) {
+        return std::make_tuple(std::int64_t(0), io_err_short_buffer());
+    }
+    std::int64_t n = 0;
+    Error err;
+    while (n < min && err.nil) {
+        auto [r, rerr] = io_read_raw(
+            src, buf.buf->data() + buf.off + static_cast<std::size_t>(n),
+            buf.len - static_cast<std::size_t>(n));
+        n += r;
+        err = rerr;
+    }
+    if (n >= min) {
+        err = Error{};
+    } else if (n > 0 && err.ident == -1) {
+        err = io_err_unexpected_eof();
+    }
+    return std::make_tuple(n, err);
+}
+
+// io.ReadFull is io.ReadAtLeast against the whole buffer.
+template <typename Src>
+inline std::tuple<std::int64_t, Error> io_read_full(
+    Src* src, Slice<std::uint8_t> buf) {
+    return io_read_at_least(src, buf, static_cast<std::int64_t>(buf.len));
+}
+
 } // namespace gocpp
 
 #endif // GOCPP_CONTAINERS_HPP
