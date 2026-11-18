@@ -1641,6 +1641,72 @@ fn em_package_call(e, path, name, node) {
                 + em_expr(e, node.args[1]) + ")";
         }
     }
+    if (path == "flag") {
+        let a = em_call_args(e, node.args);
+        if (name == "String") {
+            return "gocpp::flag_string(" + a + ")";
+        }
+        if (name == "Int") {
+            return "gocpp::flag_int(" + a + ")";
+        }
+        if (name == "Int64") {
+            return "gocpp::flag_int64(" + a + ")";
+        }
+        if (name == "Bool") {
+            return "gocpp::flag_bool(" + a + ")";
+        }
+        if (name == "Float64") {
+            return "gocpp::flag_float64(" + a + ")";
+        }
+        if (name == "Duration") {
+            return "gocpp::flag_duration(" + a + ")";
+        }
+        if (name == "StringVar") {
+            return "gocpp::flag_string_var(" + a + ")";
+        }
+        if (name == "IntVar") {
+            return "gocpp::flag_int_var(" + a + ")";
+        }
+        if (name == "Int64Var") {
+            return "gocpp::flag_int64_var(" + a + ")";
+        }
+        if (name == "BoolVar") {
+            return "gocpp::flag_bool_var(" + a + ")";
+        }
+        if (name == "Float64Var") {
+            return "gocpp::flag_float64_var(" + a + ")";
+        }
+        if (name == "DurationVar") {
+            return "gocpp::flag_duration_var(" + a + ")";
+        }
+        if (name == "Parse") {
+            return "gocpp::flag_parse()";
+        }
+        if (name == "Parsed") {
+            return "gocpp::flag_parsed()";
+        }
+        if (name == "Args") {
+            return "gocpp::flag_args()";
+        }
+        if (name == "NArg") {
+            return "gocpp::flag_narg()";
+        }
+        if (name == "Arg") {
+            return "gocpp::flag_arg(" + a + ")";
+        }
+        if (name == "NFlag") {
+            return "gocpp::flag_nflag()";
+        }
+        if (name == "Set") {
+            return "gocpp::flag_set(" + a + ")";
+        }
+        if (name == "PrintDefaults") {
+            return "gocpp::flag_print_defaults()";
+        }
+        if (name == "Usage") {
+            return "gocpp::flag_usage()";
+        }
+    }
     if (path == "container/list") {
         if (name == "New") {
             return "gocpp::list_new()";

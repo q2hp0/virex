@@ -2355,6 +2355,108 @@ fn chk_list_package_call(c, name, args, line, col) {
     return null;
 }
 
+fn chk_flag_package_call(c, name, args, line, col) {
+    let str = gt_basic("string");
+    let i64 = gt_basic("int64");
+    let integer = gt_basic("int");
+    let boolean = gt_basic("bool");
+    let float = gt_basic("float64");
+    let dur = gt_named_under("time.Duration", gt_basic("int64"));
+    if (name == "String") {
+        chk_fixed_call(c, args, [str, str, str], line, col, "flag.String");
+        return gt_pointer(str);
+    }
+    if (name == "Int") {
+        chk_fixed_call(c, args, [str, integer, str], line, col, "flag.Int");
+        return gt_pointer(integer);
+    }
+    if (name == "Int64") {
+        chk_fixed_call(c, args, [str, i64, str], line, col, "flag.Int64");
+        return gt_pointer(i64);
+    }
+    if (name == "Bool") {
+        chk_fixed_call(c, args, [str, boolean, str], line, col, "flag.Bool");
+        return gt_pointer(boolean);
+    }
+    if (name == "Float64") {
+        chk_fixed_call(c, args, [str, float, str], line, col,
+            "flag.Float64");
+        return gt_pointer(float);
+    }
+    if (name == "Duration") {
+        chk_fixed_call(c, args, [str, dur, str], line, col,
+            "flag.Duration");
+        return gt_pointer(dur);
+    }
+    if (name == "StringVar") {
+        chk_fixed_call(c, args, [gt_pointer(str), str, str, str], line, col,
+            "flag.StringVar");
+        return gt_void();
+    }
+    if (name == "IntVar") {
+        chk_fixed_call(c, args, [gt_pointer(integer), str, integer, str],
+            line, col, "flag.IntVar");
+        return gt_void();
+    }
+    if (name == "Int64Var") {
+        chk_fixed_call(c, args, [gt_pointer(i64), str, i64, str], line, col,
+            "flag.Int64Var");
+        return gt_void();
+    }
+    if (name == "BoolVar") {
+        chk_fixed_call(c, args, [gt_pointer(boolean), str, boolean, str],
+            line, col, "flag.BoolVar");
+        return gt_void();
+    }
+    if (name == "Float64Var") {
+        chk_fixed_call(c, args, [gt_pointer(float), str, float, str], line,
+            col, "flag.Float64Var");
+        return gt_void();
+    }
+    if (name == "DurationVar") {
+        chk_fixed_call(c, args, [gt_pointer(dur), str, dur, str], line, col,
+            "flag.DurationVar");
+        return gt_void();
+    }
+    if (name == "Parse") {
+        chk_fixed_call(c, args, [], line, col, "flag.Parse");
+        return gt_void();
+    }
+    if (name == "Parsed") {
+        chk_fixed_call(c, args, [], line, col, "flag.Parsed");
+        return gt_basic("bool");
+    }
+    if (name == "Args") {
+        chk_fixed_call(c, args, [], line, col, "flag.Args");
+        return gt_slice(str);
+    }
+    if (name == "NArg") {
+        chk_fixed_call(c, args, [], line, col, "flag.NArg");
+        return gt_basic("int");
+    }
+    if (name == "Arg") {
+        chk_fixed_call(c, args, [integer], line, col, "flag.Arg");
+        return str;
+    }
+    if (name == "NFlag") {
+        chk_fixed_call(c, args, [], line, col, "flag.NFlag");
+        return gt_basic("int");
+    }
+    if (name == "Set") {
+        chk_fixed_call(c, args, [str, str], line, col, "flag.Set");
+        return gt_basic("error");
+    }
+    if (name == "PrintDefaults") {
+        chk_fixed_call(c, args, [], line, col, "flag.PrintDefaults");
+        return gt_void();
+    }
+    if (name == "Usage") {
+        chk_fixed_call(c, args, [], line, col, "flag.Usage");
+        return gt_void();
+    }
+    return null;
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2458,6 +2560,14 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_basic("error");
         }
         chk_error(c, line, col, "errors." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "flag") {
+        let result = chk_flag_package_call(c, name, args, line, col);
+        if (result != null) {
+            return result;
+        }
+        chk_error(c, line, col, "flag." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "container/list") {
