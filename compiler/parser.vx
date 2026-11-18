@@ -153,7 +153,8 @@ fn p_starts_type(p) {
         || token_is_kw(t, "chan")) {
         return true;
     }
-    return token_is_op(t, "*") || token_is_op(t, "[") || token_is_op(t, "(");
+    return token_is_op(t, "*") || token_is_op(t, "[") || token_is_op(t, "(")
+        || token_is_op(t, "<-");
 }
 
 fn p_parse_type(p) {
@@ -180,7 +181,24 @@ fn p_parse_type(p) {
         return p_parse_interface_fields(p);
     }
     if (token_is_kw(t, "chan")) {
-        p_error(p, t, "type " + token_describe(t) + " is not supported yet");
+        p_advance(p);
+        # chan<- T is send only, while chan T stays bidirectional.
+        if (p_check_op(p, "<-")) {
+            p_advance(p);
+            let elem = p_parse_type(p);
+            return ast_type_chan(elem, 1, t.line, t.col);
+        }
+        let elem = p_parse_type(p);
+        return ast_type_chan(elem, 0, t.line, t.col);
+    }
+    if (token_is_op(t, "<-")) {
+        # <-chan T is the receive only form. a bare <- in expression position
+        # is the receive operator, which p_parse_unary already handles, so this
+        # only fires where a type is expected.
+        p_advance(p);
+        p_expect_kw(p, "chan");
+        let elem = p_parse_type(p);
+        return ast_type_chan(elem, 2, t.line, t.col);
     }
     if (token_is_op(t, "*")) {
         p_advance(p);
@@ -764,9 +782,14 @@ fn p_parse_stmt(p) {
     if (token_is_kw(t, "switch")) {
         return p_parse_switch(p);
     }
-    if (token_is_kw(t, "select") || token_is_kw(t, "go")
-        || token_is_kw(t, "chan")) {
-        p_error(p, t, token_describe(t) + " statements are not supported yet");
+    if (token_is_kw(t, "go")) {
+        return p_parse_go(p);
+    }
+    if (token_is_kw(t, "select")) {
+        return p_parse_select(p);
+    }
+    if (token_is_kw(t, "chan")) {
+        p_error(p, t, "chan is a type and cannot start a statement");
     }
     if (t.kind == "semi") {
         p_advance(p);
@@ -911,6 +934,77 @@ fn p_parse_defer(p) {
     return ast_defer(call, start.line, start.col);
 }
 
+fn p_parse_go(p) {
+    let start = p_expect_kw(p, "go");
+    let call = p_parse_expr(p);
+    return ast_go(call, start.line, start.col);
+}
+
+# a select body is a list of communication clauses. each case starts with a
+# simple statement, which the same expression list parse already covers: a
+# receive is an expression, a send adds the arrow, and a binding receive is a
+# short assignment.
+fn p_parse_select(p) {
+    let start = p_expect_kw(p, "select");
+    p_expect_op(p, "{");
+    let clauses = [];
+    var seen_default = 0;
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "select is not closed");
+        }
+        let t = p_cur(p);
+        if (token_is_kw(t, "case")) {
+            p_advance(p);
+            let comm = p_parse_comm_stmt(p);
+            p_expect_op(p, ":");
+            let body = p_parse_case_body(p);
+            push(clauses, ast_comm_clause(comm, body, t.line, t.col));
+        } else if (token_is_kw(t, "default")) {
+            p_advance(p);
+            if (seen_default == 1) {
+                p_error(p, t, "multiple default clauses");
+            }
+            seen_default = 1;
+            p_expect_op(p, ":");
+            let body = p_parse_case_body(p);
+            push(clauses, ast_comm_clause(null, body, t.line, t.col));
+        } else {
+            p_error(p, t, "expected case or default, found "
+                + token_describe(t));
+        }
+        p_skip_semis(p);
+    }
+    p_expect_op(p, "}");
+    return ast_select(clauses, start.line, start.col);
+}
+
+# the communication statement of one select case. the arrow is not a binary
+# operator, so an expression list followed by <- is a send.
+fn p_parse_comm_stmt(p) {
+    let start = p_cur(p);
+    let lhs = p_parse_expr_list(p);
+    let t = p_cur(p);
+    if (t.kind == "op" && (t.text == ":=" || t.text == "=")) {
+        p_advance(p);
+        let rhs = p_parse_expr_list(p);
+        return ast_assign(lhs, t.text, rhs, start.line, start.col);
+    }
+    if (token_is_op(t, "<-")) {
+        p_advance(p);
+        if (len(lhs) != 1) {
+            p_error(p, t, "send needs one channel expression");
+        }
+        let value = p_parse_expr(p);
+        return ast_send(lhs[0], value, start.line, start.col);
+    }
+    if (len(lhs) != 1) {
+        p_error(p, t, "expected assignment or send in select case");
+    }
+    return ast_expr_stmt(lhs[0], start.line, start.col);
+}
+
 fn p_parse_branch(p) {
     let start = p_advance(p);
     var label = "";
@@ -1048,6 +1142,14 @@ fn p_parse_simple_stmt(p) {
         let rhs = p_parse_expr_list(p);
         return ast_assign(lhs, t.text, rhs, start.line, start.col);
     }
+    if (token_is_op(t, "<-")) {
+        p_advance(p);
+        if (len(lhs) != 1) {
+            p_error(p, t, "send needs one channel expression");
+        }
+        let value = p_parse_expr(p);
+        return ast_send(lhs[0], value, start.line, start.col);
+    }
     if (token_is_op(t, "++") || token_is_op(t, "--")) {
         p_advance(p);
         if (len(lhs) != 1) {
@@ -1168,12 +1270,19 @@ fn p_parse_operand(p) {
         }
         return p_parse_composite_literal(p, typ, t);
     }
-    if (token_is_kw(t, "struct") || token_is_kw(t, "map")) {
+    if (token_is_kw(t, "struct") || token_is_kw(t, "map")
+        || token_is_kw(t, "chan")) {
         let typ = p_parse_type(p);
         if (!p_check_op(p, "{")) {
             return typ;
         }
         return p_parse_composite_literal(p, typ, t);
+    }
+    if (token_is_op(t, "<-")) {
+        # <-chan T in expression position only happens inside make, because a
+        # bare <- is the receive operator and p_parse_unary takes that first.
+        let typ = p_parse_type(p);
+        return typ;
     }
     if (token_is_kw(t, "func")) {
         # a func keyword in expression position is always a literal, never a

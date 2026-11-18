@@ -224,7 +224,39 @@ fn chk_register_types(c) {
     return null;
 }
 
+# the standard library types the subset models. the parser keeps the package
+# qualifier on a type name, so the dotted spelling is what arrives here.
+fn chk_stdlib_type(name) {
+    if (name == "sync.Mutex") {
+        return gt_sync("Mutex");
+    }
+    if (name == "sync.RWMutex") {
+        return gt_sync("RWMutex");
+    }
+    if (name == "sync.WaitGroup") {
+        return gt_sync("WaitGroup");
+    }
+    if (name == "sync.Once") {
+        return gt_sync("Once");
+    }
+    # time.Duration is an int64 count of nanoseconds. the runtime spells it as
+    # a plain integer, so arithmetic and time.Sleep accept it directly.
+    if (name == "time.Duration") {
+        return gt_named_under("time.Duration", gt_basic("int64"));
+    }
+    return null;
+}
+
 fn chk_lookup_type(c, name, line, col) {
+    # a standard library type keeps its package qualifier in the parsed name.
+    # the imported packages the subset models expose only a few concrete types,
+    # so they are resolved before the ordinary symbol lookup.
+    if (index_of(name, ".") >= 0) {
+        let std = chk_stdlib_type(name);
+        if (std != null) {
+            return std;
+        }
+    }
     let sym = chk_lookup(c, name);
     if (sym == null) {
         chk_error(c, line, col, "undefined type: " + name);
@@ -299,7 +331,7 @@ fn chk_collect_type_refs(node, out) {
         return null;
     }
     if (node.kind == "slice" || node.kind == "array"
-        || node.kind == "pointer") {
+        || node.kind == "pointer" || node.kind == "chan") {
         chk_collect_type_refs(node.elem, out);
         return null;
     }
@@ -423,6 +455,12 @@ fn chk_type(c, node) {
         let elem = chk_type(c, node.elem);
         c.indirection -= 1;
         return gt_pointer(elem);
+    }
+    if (node.kind == "chan") {
+        c.indirection += 1;
+        let elem = chk_type(c, node.elem);
+        c.indirection -= 1;
+        return gt_chan(elem, node.variadic);
     }
     if (node.kind == "map") {
         let key = chk_type(c, node.key);
@@ -863,6 +901,24 @@ fn chk_map_ok(c, rhs, want) {
     return true;
 }
 
+# v, ok := <-ch turns the receive expression into a pair. the emitter reads the
+# tuple type to pick the runtime helper that reports the closed flag.
+fn chk_recv_ok(c, rhs, want) {
+    if (want != 2 || len(rhs) != 1) {
+        return false;
+    }
+    let node = rhs[0];
+    if (node.kind != "unary" || node.op != "<-") {
+        return false;
+    }
+    let cu = gt_under(node.expr.typ);
+    if (cu == null || cu.kind != "chan") {
+        return false;
+    }
+    node.typ = gt_tuple([cu.elem, gt_basic("bool")]);
+    return true;
+}
+
 # checks the right hand side of an assignment, declaration, or return and
 # flattens a single multiple-result expression into its component types.
 fn chk_rhs_types(c, rhs, want, line, col, allow_map_ok) {
@@ -885,6 +941,16 @@ fn chk_rhs_types(c, rhs, want, line, col, allow_map_ok) {
         return only;
     }
     if (allow_map_ok == 1 && chk_typeassert_ok(c, rhs, want)) {
+        let pair = rhs[0].typ;
+        let only = [];
+        var j = 0;
+        while (j < len(pair.params)) {
+            push(only, pair.params[j]);
+            j += 1;
+        }
+        return only;
+    }
+    if (allow_map_ok == 1 && chk_recv_ok(c, rhs, want)) {
         let pair = rhs[0].typ;
         let only = [];
         var j = 0;
@@ -1109,6 +1175,13 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
             }
             return gt_basic("bool");
         }
+        if (gt_is_chan(lt) && gt_is_chan(rt)) {
+            if (op != "==" && op != "!=") {
+                chk_error(c, line, col,
+                    "channel values only support == and !=");
+            }
+            return gt_basic("bool");
+        }
         if (chk_is_numericish(lt) && chk_is_numericish(rt)) {
             chk_unify(c, line, col, lt, rt);
             return gt_basic("bool");
@@ -1296,9 +1369,17 @@ fn chk_unary(c, node) {
         return gt_basic("bool");
     }
     if (op == "<-") {
-        chk_error(c, node.line, node.col,
-            "operator " + op + " is not supported yet");
-        return gt_basic("int");
+        let u = gt_under(t);
+        if (u.kind != "chan") {
+            chk_error(c, node.line, node.col,
+                "cannot receive from " + gt_display(t));
+            return gt_untyped("int");
+        }
+        if (u.variadic == 1) {
+            chk_error(c, node.line, node.col,
+                "cannot receive from send only channel " + gt_display(t));
+        }
+        return u.elem;
     }
     return t;
 }
@@ -1328,7 +1409,9 @@ fn chk_package_constant(c, sel) {
         var i = 0;
         while (i < len(names)) {
             if (names[i] == sel.name) {
-                return gt_untyped("int");
+                # go declares these as typed time.Duration constants, so
+                # arithmetic on them keeps the duration type.
+                return gt_named_under("time.Duration", gt_basic("int64"));
             }
             i += 1;
         }
@@ -2226,7 +2309,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         let t = chk_expr(c, args[0]);
         let u = gt_under(t);
         if (!chk_is_stringish(t) && u.kind != "slice" && u.kind != "array"
-            && u.kind != "map") {
+            && u.kind != "map" && u.kind != "chan") {
             chk_error(c, args[0].line, args[0].col,
                 "len does not accept " + gt_display(t));
         }
@@ -2237,8 +2320,8 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         # type such as type Set map[string]bool.
         if (len(args) < 1 || args[0].kind != "slice"
             && args[0].kind != "array" && args[0].kind != "map"
-            && args[0].kind != "ident") {
-            chk_error(c, line, col, "make needs a slice or map type");
+            && args[0].kind != "chan" && args[0].kind != "ident") {
+            chk_error(c, line, col, "make needs a slice, map, or channel type");
             chk_any_args(c, args);
             return gt_untyped("int");
         }
@@ -2249,6 +2332,24 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             t = chk_type(c, args[0]);
         }
         let u = gt_under(t);
+        if (u.kind == "chan") {
+            # make(chan T) is unbuffered; the optional second argument sets the
+            # buffer size.
+            if (len(args) > 2) {
+                chk_error(c, line, col,
+                    "make of a channel takes a type and optional capacity");
+            }
+            var j = 1;
+            while (j < len(args)) {
+                let n = chk_expr(c, args[j]);
+                if (!chk_is_intish(n)) {
+                    chk_error(c, args[j].line, args[j].col,
+                        "channel capacity must be an integer");
+                }
+                j += 1;
+            }
+            return t;
+        }
         if (u.kind == "map") {
             if (len(args) != 1) {
                 chk_error(c, line, col, "make of map takes only a type");
@@ -2357,11 +2458,28 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         let t = chk_expr(c, args[0]);
         let u = gt_under(t);
-        if (u.kind != "slice" && u.kind != "array") {
+        if (u.kind != "slice" && u.kind != "array" && u.kind != "chan") {
             chk_error(c, args[0].line, args[0].col,
                 "cap does not accept " + gt_display(t));
         }
         return gt_basic("int");
+    }
+    if (name == "close") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "close expects one channel");
+            chk_any_args(c, args);
+            return gt_void();
+        }
+        let t = chk_expr(c, args[0]);
+        let u = gt_under(t);
+        if (u.kind != "chan") {
+            chk_error(c, args[0].line, args[0].col,
+                "close needs a channel, not " + gt_display(t));
+        } else if (u.variadic == 2) {
+            chk_error(c, args[0].line, args[0].col,
+                "cannot close receive only channel " + gt_display(t));
+        }
+        return gt_void();
     }
     if (name == "delete") {
         if (len(args) != 2) {
@@ -2478,6 +2596,51 @@ fn chk_call_signature(c, name, sig, node) {
     return gt_tuple(sig.results);
 }
 
+fn chk_sync_method(c, kind, sel, node) {
+    let name = sel.name;
+    let what = "sync." + kind + "." + name;
+    if (kind == "Mutex") {
+        if (name == "Lock" || name == "Unlock") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "TryLock") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+    } else if (kind == "RWMutex") {
+        if (name == "Lock" || name == "Unlock" || name == "RLock"
+            || name == "RUnlock") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "TryLock" || name == "TryRLock") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+    } else if (kind == "WaitGroup") {
+        if (name == "Add") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+        if (name == "Done" || name == "Wait") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+    } else if (kind == "Once") {
+        if (name == "Do") {
+            chk_fixed_call(c, node.args, [gt_func([], [], 0)], node.line,
+                node.col, what);
+            return gt_void();
+        }
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name + " on sync."
+        + kind);
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_method_call(c, sel, node) {
     let recv_type = chk_expr(c, sel.expr);
     if (chk_is_error_type(recv_type)) {
@@ -2495,6 +2658,15 @@ fn chk_method_call(c, sel, node) {
         return gt_basic("string");
     }
     let recv_under = gt_under(recv_type);
+    if (recv_under != null && recv_under.kind == "sync") {
+        return chk_sync_method(c, recv_under.name, sel, node);
+    }
+    if (recv_under != null && recv_under.kind == "pointer") {
+        let inner = gt_under(recv_under.elem);
+        if (inner != null && inner.kind == "sync") {
+            return chk_sync_method(c, inner.name, sel, node);
+        }
+    }
     if (recv_under != null && recv_under.kind == "interface") {
         let mt = chk_iface_method(recv_type, sel.name);
         if (mt == null) {
@@ -2565,6 +2737,12 @@ fn chk_call(c, node) {
     let fun = node.fun;
     if (fun.kind == "selector") {
         if (chk_package_name(c, fun) != "") {
+            if (fun.expr.kind == "ident"
+                && chk_stdlib_type(fun.expr.name + "." + fun.name) != null) {
+                return chk_type_conversion(c,
+                    fun.expr.name + "." + fun.name, node.args, node.line,
+                    node.col);
+            }
             return chk_package_call(c, fun, node.args, node.line, node.col);
         }
         if (fun.expr.kind == "selector") {
@@ -3554,6 +3732,15 @@ fn chk_range_for(c, stmt) {
     } else if (u.kind == "map") {
         key_type = u.key;
         value_type = u.elem;
+    } else if (u.kind == "chan") {
+        # a channel range yields only the received value, and stops when the
+        # channel is closed. ranging implies receiving, so a send only channel
+        # is rejected here rather than at emission.
+        if (gt_chan_dir(t) == 1) {
+            chk_error(c, stmt.expr.line, stmt.expr.col,
+                "cannot range over send only channel " + gt_display(t));
+        }
+        key_type = u.elem;
     } else if (chk_is_stringish(t)) {
         value_type = gt_basic("rune");
     } else {
@@ -3726,6 +3913,117 @@ fn chk_type_switch(c, stmt) {
     return null;
 }
 
+fn chk_send(c, stmt) {
+    let ct = chk_expr(c, stmt.chan);
+    let cu = gt_under(ct);
+    if (cu.kind != "chan") {
+        chk_error(c, stmt.chan.line, stmt.chan.col,
+            "cannot send to " + gt_display(ct));
+        chk_expr(c, stmt.value);
+        return null;
+    }
+    if (cu.variadic == 2) {
+        chk_error(c, stmt.chan.line, stmt.chan.col,
+            "cannot send to receive only channel " + gt_display(ct));
+    }
+    let vt = chk_expr(c, stmt.value);
+    if (!chk_assignable(c, cu.elem, vt)) {
+        chk_error(c, stmt.value.line, stmt.value.col, "cannot send "
+            + gt_display(vt) + " on " + gt_display(ct));
+    }
+    return null;
+}
+
+# go's statement form only accepts a call, and it rejects the builtins that
+# exist to produce a value. everything else is checked as a normal call whose
+# results are discarded.
+fn chk_go(c, stmt) {
+    let call = stmt.call;
+    if (call == null || call.kind != "call") {
+        chk_error(c, stmt.line, stmt.col,
+            "go requires a function call");
+        if (call != null) {
+            chk_expr(c, call);
+        }
+        return null;
+    }
+    if (call.fun.kind == "ident") {
+        let found = chk_lookup_at(c, call.fun.name);
+        let sym = found[0];
+        if (sym != null && sym.kind == "type") {
+            chk_error(c, stmt.line, stmt.col,
+                "go requires a function call, not a conversion");
+            chk_expr(c, call);
+            return null;
+        }
+        if (sym != null && sym.kind == "builtin") {
+            let value_only = ["append", "cap", "complex", "imag", "len",
+                "make", "new", "real"];
+            var i = 0;
+            while (i < len(value_only)) {
+                if (value_only[i] == call.fun.name) {
+                    chk_error(c, stmt.line, stmt.col,
+                        "go discards result of " + call.fun.name);
+                    chk_expr(c, call);
+                    return null;
+                }
+                i += 1;
+            }
+        }
+    }
+    chk_expr(c, call);
+    return null;
+}
+
+fn chk_select(c, stmt) {
+    # select {} blocks forever. the emitted program hangs the same way, with no
+    # deadlock detector to turn it into a run time error.
+    if (len(stmt.clauses) == 0) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        let comm = clause.comm;
+        chk_push(c);
+        if (comm != null) {
+            if (comm.kind == "send") {
+                chk_send(c, comm);
+            } else if (comm.kind == "assign") {
+                let rhs = comm.rhs;
+                if (len(rhs) != 1 || rhs[0].kind != "unary"
+                    || rhs[0].op != "<-") {
+                    chk_error(c, comm.line, comm.col,
+                        "select case must be a send or a receive");
+                    chk_assign(c, comm);
+                } else {
+                    chk_assign(c, comm);
+                }
+            } else if (comm.kind == "exprstmt") {
+                let e = comm.expr;
+                if (!(e.kind == "unary" && e.op == "<-")) {
+                    chk_error(c, e.line, e.col,
+                        "select case must be a send or a receive");
+                }
+                chk_expr(c, e);
+            } else {
+                chk_error(c, clause.line, clause.col,
+                    "select case must be a send or a receive");
+            }
+        }
+        c.break_depth += 1;
+        var j = 0;
+        while (j < len(clause.body.stmts)) {
+            chk_stmt(c, clause.body.stmts[j]);
+            j += 1;
+        }
+        c.break_depth -= 1;
+        chk_pop(c);
+        i += 1;
+    }
+    return null;
+}
+
 fn chk_stmt(c, stmt) {
     if (stmt.kind == "empty") {
         return null;
@@ -3806,6 +4104,15 @@ fn chk_stmt(c, stmt) {
     }
     if (stmt.kind == "defer") {
         return chk_defer(c, stmt);
+    }
+    if (stmt.kind == "send") {
+        return chk_send(c, stmt);
+    }
+    if (stmt.kind == "go") {
+        return chk_go(c, stmt);
+    }
+    if (stmt.kind == "select") {
+        return chk_select(c, stmt);
     }
     if (stmt.kind == "return") {
         if (len(c.result_types) == 0) {

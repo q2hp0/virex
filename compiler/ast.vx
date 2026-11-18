@@ -209,6 +209,45 @@ type EmptyStmt {
     col,
 }
 
+# a channel send, ch <- value. the parser only builds one when the left side
+# is a single expression followed by the arrow, so the operands are already
+# unambiguous.
+type SendStmt {
+    kind,
+    chan,
+    value,
+    line,
+    col,
+}
+
+# a go statement. call is the call expression; the checker proves it really is
+# a call, and the emitter evaluates the callee and arguments in the current
+# goroutine before starting a new one.
+type GoStmt {
+    kind,
+    call,
+    line,
+    col,
+}
+
+# one case or default of a select. comm is null for the default clause. a
+# receive-only case holds an ExprStmt, a send holds a SendStmt, and a receive
+# that binds variables holds an AssignStmt.
+type CommClause {
+    kind,
+    comm,
+    body,
+    line,
+    col,
+}
+
+type SelectStmt {
+    kind,
+    clauses,
+    line,
+    col,
+}
+
 type GoType {
     kind,
     name,
@@ -475,6 +514,22 @@ fn ast_empty(line, col) {
     return EmptyStmt("empty", line, col);
 }
 
+fn ast_send(chan_expr, value, line, col) {
+    return SendStmt("send", chan_expr, value, line, col);
+}
+
+fn ast_go(call, line, col) {
+    return GoStmt("go", call, line, col);
+}
+
+fn ast_comm_clause(comm, body, line, col) {
+    return CommClause("comm", comm, body, line, col);
+}
+
+fn ast_select(clauses, line, col) {
+    return SelectStmt("select", clauses, line, col);
+}
+
 fn ast_type_named(name, line, col) {
     return GoType("named", name, null, null, null, null, null, 0, null, line, col);
 }
@@ -493,6 +548,10 @@ fn ast_type_pointer(elem, line, col) {
 
 fn ast_type_map(key, elem, line, col) {
     return GoType("map", "", elem, key, null, null, null, 0, null, line, col);
+}
+
+fn ast_type_chan(elem, dir, line, col) {
+    return GoType("chan", "", elem, null, null, null, null, dir, null, line, col);
 }
 
 fn ast_type_func(params, results, variadic, line, col) {

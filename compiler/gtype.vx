@@ -84,6 +84,21 @@ fn gt_map(key, elem) {
     return gt_make("map", "", elem, key, -1, null, null, 0);
 }
 
+# a channel carries its direction in the variadic slot: 0 is bidirectional, 1
+# is send only (chan<-), and 2 is receive only (<-chan). the direction matters
+# for assignment rules but not for the c++ spelling, because one Chan<T>
+# template serves every direction.
+fn gt_chan(elem, dir) {
+    return gt_make("chan", "", elem, null, -1, null, null, dir);
+}
+
+# the sync package types. they are runtime handles rather than go values, so
+# they keep their own kind and only support the handful of methods the checker
+# knows about.
+fn gt_sync(name) {
+    return gt_make("sync", name, null, null, -1, null, null, 0);
+}
+
 fn gt_func(params, results, variadic) {
     return gt_make("func", "", null, null, -1, params, results, variadic);
 }
@@ -142,6 +157,10 @@ fn gt_close_defined(t, name, wrapper) {
         gt_close_defined(t.elem, name, wrapper);
         return null;
     }
+    if (t.kind == "chan") {
+        gt_close_defined(t.elem, name, wrapper);
+        return null;
+    }
     if (t.kind == "map") {
         gt_close_defined(t.key, name, wrapper);
         gt_close_defined(t.elem, name, wrapper);
@@ -190,6 +209,9 @@ fn gt_has_unresolved(t, name) {
         return gt_has_unresolved(t.elem, name);
     }
     if (t.kind == "slice" || t.kind == "array" || t.kind == "pointer") {
+        return gt_has_unresolved(t.elem, name);
+    }
+    if (t.kind == "chan") {
         return gt_has_unresolved(t.elem, name);
     }
     if (t.kind == "map") {
@@ -276,6 +298,19 @@ fn gt_is_slice(t) {
     return gt_under(t).kind == "slice";
 }
 
+fn gt_is_chan(t) {
+    return gt_under(t).kind == "chan";
+}
+
+# the direction of a channel type, after unwrapping a named definition.
+fn gt_chan_dir(t) {
+    let u = gt_under(t);
+    if (u.kind == "chan") {
+        return u.variadic;
+    }
+    return 0;
+}
+
 fn gt_is_integer(t) {
     let u = gt_under(t);
     if (u.kind != "basic") {
@@ -326,7 +361,7 @@ fn gt_is_nilable(t) {
     }
     let u = gt_under(t);
     if (u.kind == "slice" || u.kind == "map" || u.kind == "pointer"
-        || u.kind == "func") {
+        || u.kind == "func" || u.kind == "chan") {
         return true;
     }
     # error is the one interface the subset models. its zero value is nil and
@@ -352,6 +387,9 @@ fn gt_is_comparable(t) {
         return u.name != "any";
     }
     if (u.kind == "pointer") {
+        return true;
+    }
+    if (u.kind == "chan") {
         return true;
     }
     return false;
@@ -406,6 +444,12 @@ fn gt_key(t) {
     if (t.kind == "map") {
         return "map[" + gt_key(t.key) + "]" + gt_key(t.elem);
     }
+    if (t.kind == "chan") {
+        return "chan" + str(t.variadic) + ":" + gt_key(t.elem);
+    }
+    if (t.kind == "sync") {
+        return "sync:" + t.name;
+    }
     if (t.kind == "func") {
         var mark = "";
         if (t.variadic == 1) {
@@ -456,6 +500,18 @@ fn gt_display(t) {
     }
     if (t.kind == "map") {
         return "map[" + gt_display(t.key) + "]" + gt_display(t.elem);
+    }
+    if (t.kind == "chan") {
+        if (t.variadic == 1) {
+            return "chan<- " + gt_display(t.elem);
+        }
+        if (t.variadic == 2) {
+            return "<-chan " + gt_display(t.elem);
+        }
+        return "chan " + gt_display(t.elem);
+    }
+    if (t.kind == "sync") {
+        return t.name;
     }
     if (t.kind == "func") {
         return "func(" + gt_key_join(t.params) + ")";
@@ -557,6 +613,24 @@ fn gt_cpp(t) {
     if (t.kind == "map") {
         return "gocpp::Map<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem) + ">";
     }
+    if (t.kind == "chan") {
+        return "gocpp::Chan<" + gt_cpp(t.elem) + ">";
+    }
+    if (t.kind == "sync") {
+        if (t.name == "Mutex") {
+            return "gocpp::GoMutex";
+        }
+        if (t.name == "RWMutex") {
+            return "gocpp::GoRWMutex";
+        }
+        if (t.name == "WaitGroup") {
+            return "gocpp::GoWaitGroup";
+        }
+        if (t.name == "Once") {
+            return "gocpp::GoOnce";
+        }
+        return "gocpp::GoMutex";
+    }
     if (t.kind == "func") {
         var result = "void";
         if (len(t.results) == 1) {
@@ -651,6 +725,16 @@ fn gt_assignable(dst, src) {
     if (gt_is_nominal(src) && !gt_is_nominal(dst)
         && gt_same(dst, gt_under(src))) {
         return true;
+    }
+    # a bidirectional channel is assignable to either directional form. the
+    # reverse would grant a capability the value did not have.
+    let d = gt_under(dst);
+    let s = gt_under(src);
+    if (d.kind == "chan" && s.kind == "chan" && gt_same(d.elem, s.elem)) {
+        if (s.variadic == 0) {
+            return true;
+        }
+        return d.variadic == s.variadic;
     }
     return false;
 }
