@@ -751,6 +751,26 @@ fn main() {
         + "func main() { log.Writer() }\n",
         "log.Writer is not supported yet");
 
-    println("137 diagnostic case(s) passed");
+    check_case("io_copyn_count",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.CopyN(os.Stdout, os.Stdin, \"x\") }\n",
+        "argument 3 of io.CopyN is string, want int64");
+
+    check_case("io_copyn_src",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.CopyN(os.Stdout, 5, 1) }\n",
+        "argument 2 of io.CopyN is int, want *os.File or *bufio.Reader");
+
+    check_case("io_readfull_buf",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.ReadFull(os.Stdin, \"x\") }\n",
+        "argument 2 of io.ReadFull is string, want []byte");
+
+    check_case("io_readatleast_min",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { var b []byte; io.ReadAtLeast(os.Stdin, b, \"x\") }\n",
+        "argument 3 of io.ReadAtLeast is string, want int");
+
+    println("141 diagnostic case(s) passed");
     exit(0);
 }
