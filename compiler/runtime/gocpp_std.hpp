@@ -779,6 +779,46 @@ inline std::string strings_to_title(const std::string& s) {
     return out;
 }
 
+// isSeparator mirrors the rule strings.Title uses for ascii: letters, digits,
+// and underscore keep a word going; anything else starts a new one.
+inline bool strings_is_separator(std::int32_t r) {
+    if (r <= 0x7f) {
+        if ((r >= '0' && r <= '9') || (r >= 'a' && r <= 'z')
+            || (r >= 'A' && r <= 'Z') || r == '_') {
+            return false;
+        }
+        return true;
+    }
+    // latin-1 letters are word characters; whitespace separates.
+    if (r >= 0x00c0 && r <= 0x00ff && r != 0x00d7 && r != 0x00f7) {
+        return false;
+    }
+    return r == 0x0085 || r == 0x00a0 || r == ' ' || r == '\t'
+        || r == '\n' || r == '\r' || r == '\v' || r == '\f';
+}
+
+inline std::string strings_title(const std::string& s) {
+    std::string out;
+    std::int32_t prev = ' ';
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        std::int32_t rune = static_cast<std::int32_t>(cp);
+        if (strings_is_separator(prev) && rune >= 'a' && rune <= 'z') {
+            rune -= 32;
+        }
+        prev = static_cast<std::int32_t>(cp);
+        append_rune(out, rune);
+        at += w;
+    }
+    return out;
+}
+
 inline std::tuple<std::string, std::string, bool> strings_cut(
     const std::string& s, const std::string& sep) {
     const std::size_t at = s.find(sep);
@@ -5093,3 +5133,7 @@ inline void rand_shuffle(
 }
 
 } // namespace gocpp
+
+// mutable standard library containers and readers live in their own header so
+// this file stays a readable bridge to the os and time layer.
+#include "gocpp_containers.hpp"
