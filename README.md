@@ -172,7 +172,9 @@ syntax notes:
   needle on a string tests one byte
 - `cond ? a : b` is a conditional expression
 - `{ ... }` blocks open a scope; inner declarations may shadow outer names
-- `xs[i] = v;` and `xs[i] += v;` assign through a list index
+- `xs[i] = v;` and `xs[i] += v;` assign through a list index. field reads and
+  index reads can be chained on either side, so `grid[i][j].point.x += 1;`
+  updates the record the chain selects
 - comments are `#` or `//`
 
 operators, highest to lowest precedence:
@@ -341,8 +343,10 @@ println(json_encode(who));
 
 `true`, `false`, and `null` are literals. list literals are `[a, b, c]` and
 indexing is `xs[i]`. assignment through an index works for the plain and
-compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. the container and
-index expressions are evaluated once before the store.
+compound forms, for example `xs[0] = 9;` or `xs[i] += 1;`. a place may mix
+field reads and index reads to any depth, as in `rows[i].cells[j].count = 0;`
+or `matrix[i][j] += 1;`. every container and index expression in the chain is
+evaluated once, left to right, before the store.
 
 ## networking
 

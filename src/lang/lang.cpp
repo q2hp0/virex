@@ -1816,15 +1816,10 @@ private:
             return;
         }
 
-        // field assignment, p.x = v and the compound forms
-        if (looks_like_field_assignment()) {
-            field_assignment(true);
-            return;
-        }
-
-        // indexed assignment, xs[i] = v and the compound forms
-        if (looks_like_indexed_assignment()) {
-            indexed_assignment(true);
+        // assignment to a field or index chain: p.x = v, xs[i] = v,
+        // xs[i].x = v, and the compound forms
+        if (looks_like_place_assignment()) {
+            place_assignment(true);
             return;
         }
 
@@ -1889,123 +1884,128 @@ private:
         return true;
     }
 
-    bool looks_like_field_assignment() const {
+    // an assignment target is a variable followed by any mix of field reads
+    // and index reads, such as xs[i].point.name. the whole chain is scanned
+    // before anything is emitted so a plain expression statement that merely
+    // starts the same way is never mistaken for an assignment.
+    bool looks_like_place_assignment() const {
         if (peek().kind != tk::ident) {
             return false;
         }
         std::size_t at = pos_ + 1;
-        bool saw_field = false;
-        while (at + 1 < toks_.size() && toks_[at].kind == tk::punct &&
-               toks_[at].text == "." && toks_[at + 1].kind == tk::ident) {
-            saw_field = true;
-            at += 2;
+        bool saw_place = false;
+        while (at < toks_.size()) {
+            if (toks_[at].kind == tk::punct && toks_[at].text == "." &&
+                at + 1 < toks_.size() && toks_[at + 1].kind == tk::ident) {
+                saw_place = true;
+                at += 2;
+                continue;
+            }
+            if (toks_[at].kind == tk::punct && toks_[at].text == "[") {
+                int depth = 0;
+                std::size_t close = at;
+                for (; close < toks_.size(); ++close) {
+                    if (toks_[close].kind != tk::punct) {
+                        continue;
+                    }
+                    if (toks_[close].text == "[") {
+                        ++depth;
+                    } else if (toks_[close].text == "]") {
+                        if (--depth == 0) {
+                            break;
+                        }
+                    }
+                }
+                if (close >= toks_.size()) {
+                    return false;
+                }
+                saw_place = true;
+                at = close + 1;
+                continue;
+            }
+            break;
         }
-        if (!saw_field || at >= toks_.size() || toks_[at].kind != tk::punct) {
+        if (!saw_place || at >= toks_.size() || toks_[at].kind != tk::punct) {
             return false;
         }
         const std::string& op = toks_[at].text;
         return op == "=" || compound_mnemonic(op) != nullptr;
     }
 
-    // a.b.c = v evaluates the receiver path once. compound forms dup the
-    // receiver, load the old field, then store the result back.
-    void field_assignment(bool semicolon) {
+    // every container and index in the chain is evaluated exactly once and
+    // parked in an anonymous local. the value is then written through the
+    // innermost place, which the vm performs as a real store on the record or
+    // list that the earlier links selected.
+    void place_assignment(bool semicolon) {
+        struct step {
+            bool field;
+            std::string name;
+            std::uint16_t index;
+        };
+
         const token& base = peek();
         var_ref base_ref = lookup_var(base.text, base);
-        emit_load_var(base_ref);
         take();
+        std::uint16_t current = temp_slot();
+        emit_load_var(base_ref);
+        emit("store_local " + std::to_string(current));
+
+        std::vector<step> steps;
         while (true) {
-            // every dot but the last is a plain read, because only the final
-            // member is the one being assigned
-            expect(".");
-            const token& member = peek();
-            if (member.kind != tk::ident) {
-                fail("expected field name", member);
-            }
-            std::string name = member.text;
-            take();
             if (peek().kind == tk::punct && peek().text == ".") {
-                emit("load_field " + escape_string(name));
-                continue;
-            }
-            std::string op = peek().text;
-            const char* compound = compound_mnemonic(op);
-            if (op != "=" && compound == nullptr) {
-                fail("expected assignment after field", peek());
-            }
-            take();
-            if (compound != nullptr) {
-                emit("dup");
-                emit("load_field " + escape_string(name));
-                expr();
-                emit(compound);
-            } else {
-                expr();
-            }
-            if (semicolon) {
-                expect(";");
-            }
-            emit("store_field " + escape_string(name));
-            return;
-        }
-    }
-
-    bool looks_like_indexed_assignment() const {
-        if (peek().kind != tk::ident || peek(1).kind != tk::punct ||
-            peek(1).text != "[") {
-            return false;
-        }
-        int depth = 0;
-        for (std::size_t i = pos_ + 1; i < toks_.size(); ++i) {
-            if (toks_[i].kind != tk::punct) {
-                continue;
-            }
-            if (toks_[i].text == "[") {
-                ++depth;
-            } else if (toks_[i].text == "]") {
-                --depth;
-                if (depth == 0) {
-                    if (i + 1 >= toks_.size() || toks_[i + 1].kind != tk::punct) {
-                        return false;
-                    }
-                    const std::string& next = toks_[i + 1].text;
-                    return next == "=" || compound_mnemonic(next) != nullptr;
+                take();
+                const token& member = peek();
+                if (member.kind != tk::ident) {
+                    fail("expected field name", member);
                 }
+                steps.push_back(step{true, member.text, 0});
+                take();
+                continue;
             }
+            if (peek().kind == tk::punct && peek().text == "[") {
+                take();
+                expr();
+                expect("]");
+                std::uint16_t index = temp_slot();
+                emit("store_local " + std::to_string(index));
+                steps.push_back(step{false, "", index});
+                continue;
+            }
+            break;
         }
-        return false;
-    }
 
-    // the container and index are evaluated once and parked in anonymous
-    // locals, so a compound form does not run side effects twice
-    void indexed_assignment(bool semicolon) {
-        const token& name_tok = peek();
-        std::string name = name_tok.text;
-        take();
-        var_ref base_ref = lookup_var(name, name_tok);
-
-        std::uint16_t container = temp_slot();
-        emit_load_var(base_ref);
-        emit("store_local " + std::to_string(container));
-
-        expect("[");
-        expr();
-        expect("]");
-        std::uint16_t index = temp_slot();
-        emit("store_local " + std::to_string(index));
-
-        std::string op = peek().text;
+        const std::string op = peek().text;
         const char* compound = compound_mnemonic(op);
         if (op != "=" && compound == nullptr) {
-            fail("expected assignment after index", peek());
+            fail("expected assignment after place", peek());
         }
         take();
 
-        std::uint16_t item = temp_slot();
+        // walk every link but the last, each time replacing current with the
+        // container that the next link selects
+        for (std::size_t i = 0; i + 1 < steps.size(); ++i) {
+            const step& s = steps[i];
+            emit("load_local " + std::to_string(current));
+            if (s.field) {
+                emit("load_field " + escape_string(s.name));
+            } else {
+                emit("load_local " + std::to_string(s.index));
+                emit("load_index");
+            }
+            std::uint16_t next = temp_slot();
+            emit("store_local " + std::to_string(next));
+            current = next;
+        }
+
+        const step& last = steps.back();
         if (compound != nullptr) {
-            emit("load_local " + std::to_string(container));
-            emit("load_local " + std::to_string(index));
-            emit("load_index");
+            emit("load_local " + std::to_string(current));
+            if (last.field) {
+                emit("load_field " + escape_string(last.name));
+            } else {
+                emit("load_local " + std::to_string(last.index));
+                emit("load_index");
+            }
             expr();
             emit(compound);
         } else {
@@ -2014,12 +2014,17 @@ private:
         if (semicolon) {
             expect(";");
         }
+        std::uint16_t item = temp_slot();
         emit("store_local " + std::to_string(item));
-
-        emit("load_local " + std::to_string(container));
-        emit("load_local " + std::to_string(index));
-        emit("load_local " + std::to_string(item));
-        emit("store_index");
+        emit("load_local " + std::to_string(current));
+        if (last.field) {
+            emit("load_local " + std::to_string(item));
+            emit("store_field " + escape_string(last.name));
+        } else {
+            emit("load_local " + std::to_string(last.index));
+            emit("load_local " + std::to_string(item));
+            emit("store_index");
+        }
     }
 
     // temporaries are never recycled, they just raise the frame size, which is
@@ -2858,8 +2863,8 @@ private:
     }
 
     void for_step() {
-        if (looks_like_indexed_assignment()) {
-            indexed_assignment(false);
+        if (looks_like_place_assignment()) {
+            place_assignment(false);
             return;
         }
         if (simple_assignment(false)) {
