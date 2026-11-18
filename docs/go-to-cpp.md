@@ -1172,9 +1172,12 @@ streaming hashes:
 - `hash.Hash` is modelled as a copyable value holding a shared core, so a copy
   of a hash shares the underlying state exactly like copying an interface value
   does. `Write`, `Sum`, `Reset`, `Size`, and `BlockSize` are supported
-- `md5.New` and `md5.Sum`; `sha256.New`, `sha256.New224`, `sha256.Sum256`, and
-  `sha256.Sum224`; `crc32.New`, `crc32.NewIEEE`, `crc32.MakeTable`,
-  `crc32.Checksum`, `crc32.ChecksumIEEE`, and `crc32.Update`
+- `md5.New` and `md5.Sum`; `sha1.New` and `sha1.Sum`; `sha256.New`,
+  `sha256.New224`, `sha256.Sum256`, and `sha256.Sum224`; `sha512.New`,
+  `sha512.New384`, `sha512.New512_224`, `sha512.New512_256`, and the
+  `Sum512`/`Sum384`/`Sum512_224`/`Sum512_256` one-shots; `crc32.New`,
+  `crc32.NewIEEE`, `crc32.MakeTable`, `crc32.Checksum`, `crc32.ChecksumIEEE`,
+  and `crc32.Update`
 - `crc64.New`, `crc64.MakeTable`, `crc64.Checksum`, and `crc64.Update`, with
   `crc64.ECMA`, `crc64.ISO`, and `crc64.Size`. `crc64.New` returns a
   `hash.Hash64`, which adds `Sum64` and is assignable to `hash.Hash`
@@ -1183,12 +1186,17 @@ streaming hashes:
   32 and 64 bit hashes are `hash.Hash32`/`hash.Hash64` and expose `Sum32` and
   `Sum64`; the 128 bit variants implement `hash.Hash` and emit 16 big-endian
   bytes from `Sum`
-- the `md5.Size`, `md5.BlockSize`, `sha256.Size`, `sha256.Size224`,
-  `sha256.BlockSize`, and `crc32.Size` constants, and the `crc32.IEEE`,
-  `crc32.Castagnoli`, `crc32.Koopman`, and `crc32.IEEETable` values
-- the md5 and sha256 compression functions are written from rfc 1321 and
-  fips 180-4, and crc32 uses go's reflected table loop, so every digest matches
-  go byte for byte without any external crypto library
+- `adler32.New` and `adler32.Checksum`, a `hash.Hash32` whose `Sum` emits the
+  checksum big-endian and whose `Sum32` returns it directly
+- the `md5.Size`, `md5.BlockSize`, `sha1.Size`, `sha1.BlockSize`, `sha256.Size`,
+  `sha256.Size224`, `sha256.BlockSize`, the `sha512.Size`/`Size224`/`Size256`/
+  `Size384`/`BlockSize`, `adler32.Size`, and `crc32.Size` constants, and the
+  `crc32.IEEE`, `crc32.Castagnoli`, `crc32.Koopman`, and `crc32.IEEETable`
+  values
+- the md5, sha1, sha256, sha384, and sha512 compression functions are written
+  from rfc 1321 and fips 180-4, crc32/crc64 use go's reflected table loop, and
+  fnv follows the fowler-noll-vo reference, so every digest matches go byte for
+  byte without any external crypto library
 
 m16 hash deviations:
 
