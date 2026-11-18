@@ -358,6 +358,78 @@ fn main() {
         + "func main() { var a A = T{}; var b B = a; _ = b }\n",
         "cannot use A as B");
 
-    println("61 diagnostic case(s) passed");
+    check_case("chan_send_recv_only",
+        "package main\n"
+        + "func main() { var ch <-chan int; ch <- 1 }\n",
+        "cannot send to receive only channel");
+
+    check_case("chan_recv_send_only",
+        "package main\n"
+        + "func main() { var ch chan<- int; <-ch }\n",
+        "cannot receive from send only channel");
+
+    check_case("chan_close_recv_only",
+        "package main\n"
+        + "func main() { var ch <-chan int; close(ch) }\n",
+        "cannot close receive only channel");
+
+    check_case("chan_send_type_mismatch",
+        "package main\n"
+        + "func main() { ch := make(chan int, 1); ch <- \"x\" }\n",
+        "cannot send string on chan int");
+
+    check_case("chan_range_send_only",
+        "package main\n"
+        + "func main() { var ch chan<- int; for range ch {} }\n",
+        "cannot range over send only channel");
+
+    check_case("chan_cap_not_int",
+        "package main\n"
+        + "func main() { _ = make(chan int, \"x\") }\n",
+        "channel capacity must be an integer");
+
+    check_case("select_not_comm",
+        "package main\n"
+        + "func main() { select { case 1 + 1: } }\n",
+        "select case must be a send or a receive");
+
+    check_case("select_recv_non_chan",
+        "package main\n"
+        + "func main() { select { case <-1: } }\n",
+        "cannot receive from int");
+
+    check_case("go_conversion",
+        "package main\n"
+        + "func main() { go int(1) }\n",
+        "go requires a function call, not a conversion");
+
+    check_case("go_discards_result",
+        "package main\n"
+        + "func main() { go len(\"hi\") }\n",
+        "go discards result of len");
+
+    check_case("go_not_call",
+        "package main\n"
+        + "func main() { go 1 }\n",
+        "go requires a function call");
+
+    check_case("go_not_function",
+        "package main\n"
+        + "func main() { x := 1; go x() }\n",
+        "x is not a function");
+
+    check_case("sync_unknown_method",
+        "package main\n"
+        + "import \"sync\"\n"
+        + "func main() { var mu sync.Mutex; mu.Foo() }\n",
+        "undefined method Foo on sync.Mutex");
+
+    check_case("time_sleep_bad_arg",
+        "package main\n"
+        + "import \"time\"\n"
+        + "func main() { time.Sleep(\"x\") }\n",
+        "argument 1 of time.Sleep is string, want int64");
+
+    println("75 diagnostic case(s) passed");
     exit(0);
 }
