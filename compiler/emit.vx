@@ -1059,6 +1059,41 @@ fn em_package_call(e, path, name, node) {
         if (name == "Getenv") {
             return "gocpp::getenv(" + args + ")";
         }
+        if (name == "TempDir") {
+            return "gocpp::os_temp_dir()";
+        }
+        if (name == "ReadFile") {
+            return "gocpp::os_read_file(" + args + ")";
+        }
+        if (name == "WriteFile") {
+            return "gocpp::os_write_file(" + args + ")";
+        }
+        if (name == "Mkdir") {
+            return "gocpp::os_mkdir(" + args + ")";
+        }
+        if (name == "MkdirAll") {
+            return "gocpp::os_mkdir_all(" + args + ")";
+        }
+        if (name == "Remove") {
+            return "gocpp::os_remove(" + args + ")";
+        }
+        if (name == "RemoveAll") {
+            return "gocpp::os_remove_all(" + args + ")";
+        }
+        if (name == "Rename") {
+            return "gocpp::os_rename(" + args + ")";
+        }
+        if (name == "Getwd") {
+            return "gocpp::os_getwd()";
+        }
+        if (name == "Chdir") {
+            return "gocpp::os_chdir(" + args + ")";
+        }
+    }
+    if (path == "time") {
+        if (name == "Sleep") {
+            return "gocpp::time_sleep(" + args + ")";
+        }
     }
     if (path == "strings") {
         let names = ["Contains", "HasPrefix", "HasSuffix", "Index",
@@ -1067,7 +1102,8 @@ fn em_package_call(e, path, name, node) {
             "TrimLeft", "TrimRight", "SplitN", "ReplaceAll", "Map",
             "IndexFunc", "FieldsFunc", "ContainsRune", "IndexByte",
             "IndexRune", "LastIndexByte", "TrimPrefix", "TrimSuffix",
-            "ContainsAny", "SplitAfter", "SplitAfterN"];
+            "ContainsAny", "SplitAfter", "SplitAfterN", "EqualFold",
+            "ToTitle", "Cut", "CutPrefix", "CutSuffix"];
         var i = 0;
         while (i < len(names)) {
             if (names[i] == name) {
@@ -1218,6 +1254,40 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::rand_shuffle(" + args + ")";
         }
     }
+    if (path == "unicode") {
+        if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
+            || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
+            || name == "IsControl" || name == "IsPrint") {
+            return "gocpp::unicode_" + em_snake(name) + "(" + args + ")";
+        }
+        if (name == "ToUpper" || name == "ToLower" || name == "ToTitle") {
+            return "gocpp::unicode_" + em_snake(name) + "(" + args + ")";
+        }
+    }
+    if (path == "encoding/hex") {
+        if (name == "EncodeToString") {
+            return "gocpp::hex_encode(" + args + ")";
+        }
+        if (name == "DecodeString") {
+            return "gocpp::hex_decode(" + args + ")";
+        }
+        if (name == "EncodedLen") {
+            return "((" + args + ") * 2)";
+        }
+        if (name == "DecodedLen") {
+            return "((" + args + ") / 2)";
+        }
+    }
+    if (path == "crypto/sha256") {
+        if (name == "Sum256") {
+            return "gocpp::sha256_sum256(" + args + ")";
+        }
+    }
+    if (path == "hash/crc32") {
+        if (name == "ChecksumIEEE") {
+            return "gocpp::crc32_ieee(" + args + ")";
+        }
+    }
     return "0 /* unsupported call " + path + "." + name + " */";
 }
 
@@ -1279,6 +1349,29 @@ fn em_selector(e, node) {
             }
             if (node.name == "E") {
                 return "gocpp::math_e";
+            }
+        }
+        if (path == "os" && node.name == "Args") {
+            return "gocpp::os_args()";
+        }
+        if (path == "time") {
+            if (node.name == "Nanosecond") {
+                return "1LL";
+            }
+            if (node.name == "Microsecond") {
+                return "1000LL";
+            }
+            if (node.name == "Millisecond") {
+                return "1000000LL";
+            }
+            if (node.name == "Second") {
+                return "1000000000LL";
+            }
+            if (node.name == "Minute") {
+                return "60000000000LL";
+            }
+            if (node.name == "Hour") {
+                return "3600000000000LL";
             }
         }
     }
@@ -1402,6 +1495,39 @@ fn em_call(e, node) {
             let path = em_import_path(e, fun.expr.name);
             if (path != "") {
                 return em_package_call(e, path, fun.name, node);
+            }
+        }
+        if (fun.expr.kind == "selector" && fun.expr.expr.kind == "ident"
+            && em_import_path(e, fun.expr.expr.name) == "encoding/base64") {
+            let enc = fun.expr.name;
+            let args = em_call_args(e, node.args);
+            var url = "false";
+            var raw = "false";
+            if (enc == "URLEncoding" || enc == "RawURLEncoding") {
+                url = "true";
+            }
+            if (enc == "RawStdEncoding" || enc == "RawURLEncoding") {
+                raw = "true";
+            }
+            if (fun.name == "EncodeToString") {
+                return "gocpp::base64_encode_run(" + args + ", " + url + ", "
+                    + raw + ")";
+            }
+            if (fun.name == "DecodeString") {
+                return "gocpp::base64_decode_run(" + args + ", " + url + ", "
+                    + raw + ")";
+            }
+            if (fun.name == "EncodedLen") {
+                if (raw == "true") {
+                    return "((" + args + ") * 8 + 5) / 6";
+                }
+                return "((" + args + ") + 2) / 3 * 4";
+            }
+            if (fun.name == "DecodedLen") {
+                if (raw == "true") {
+                    return "((" + args + ") * 6 / 8)";
+                }
+                return "((" + args + ") / 4 * 3)";
             }
         }
         return em_method_call(e, node);
@@ -4074,8 +4200,9 @@ fn emit_program(file, path) {
     e.depth = 0;
     push(e.lines, "} // namespace gopkg");
     em_blank(e);
-    push(e.lines, "int main() {");
+    push(e.lines, "int main(int argc, char** argv) {");
     push(e.lines, "    gocpp::install_panic_handler();");
+    push(e.lines, "    gocpp::os_set_args(argc, argv);");
     push(e.lines, "    try {");
     push(e.lines, "        gopkg::main();");
     push(e.lines, "    } catch (gocpp::Panic& goc_panic) {");

@@ -1671,6 +1671,51 @@ inline std::string format_value(const format_spec& spec, const Slice<T>& v) {
         + ")";
 }
 
+// a byte slice formats like a string for the string verbs and like a run of
+// hex digits for %x, which is what go does for []byte.
+inline std::string format_byte_run(const format_spec& spec,
+                                   const std::uint8_t* data,
+                                   std::size_t n) {
+    if (spec.verb == 's' || spec.verb == 'v') {
+        return pad_field(
+            std::string(n == 0 ? "" : reinterpret_cast<const char*>(data), n),
+            spec.left, false, spec.width);
+    }
+    if (spec.verb == 'q') {
+        return pad_field(
+            quote_bytes(std::string(
+                n == 0 ? "" : reinterpret_cast<const char*>(data), n)),
+            spec.left, false, spec.width);
+    }
+    if (spec.verb == 'x' || spec.verb == 'X') {
+        const bool upper = spec.verb == 'X';
+        const char* digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+        std::string out;
+        std::size_t i = 0;
+        while (i < n) {
+            if (spec.space && i != 0) {
+                out.push_back(' ');
+            }
+            out.push_back(digits[data[i] >> 4]);
+            out.push_back(digits[data[i] & 0x0f]);
+            i += 1;
+        }
+        return pad_field(out, spec.left, false, spec.width);
+    }
+    return std::string("%!") + spec.verb + "(slice="
+        + collection_text(Slice<std::uint8_t>(
+              std::make_shared<std::vector<std::uint8_t>>(data, data + n), 0, n,
+              n))
+        + ")";
+}
+
+inline std::string format_value(const format_spec& spec,
+                                const Slice<std::uint8_t>& v) {
+    return format_byte_run(spec, v.buf == nullptr ? nullptr
+                                                  : v.buf->data() + v.off,
+                           v.len);
+}
+
 template <typename T, std::size_t N>
 inline std::string format_value(const format_spec& spec,
                                 const std::array<T, N>& v) {
@@ -1679,6 +1724,12 @@ inline std::string format_value(const format_spec& spec,
     }
     return std::string("%!") + spec.verb + "(array=" + collection_text(v)
         + ")";
+}
+
+template <std::size_t N>
+inline std::string format_value(const format_spec& spec,
+                                const std::array<std::uint8_t, N>& v) {
+    return format_byte_run(spec, v.data(), N);
 }
 
 inline std::string format_unsigned_integer(const format_spec& spec,

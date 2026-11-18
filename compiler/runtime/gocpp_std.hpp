@@ -9,14 +9,23 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cerrno>
+#include <chrono>
 #include <cstdint>
+#include <dirent.h>
+#include <fcntl.h>
 #include <limits>
 #include <memory>
 #include <random>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <thread>
 #include <tuple>
+#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -716,6 +725,84 @@ inline bool strings_contains_any(const std::string& s,
     return false;
 }
 
+inline std::int32_t strings_fold_rune(std::int32_t r) {
+    if (r >= 'A' && r <= 'Z') {
+        return r + 32;
+    }
+    if (r >= 0x00c0 && r <= 0x00de && r != 0x00d7) {
+        return r + 32;
+    }
+    return r;
+}
+
+inline bool strings_equal_fold(const std::string& a, const std::string& b) {
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < a.size() && j < b.size()) {
+        std::int64_t ca = 0;
+        std::int64_t cb = 0;
+        const std::size_t wa = decode_rune(a, i, ca);
+        const std::size_t wb = decode_rune(b, j, cb);
+        if (wa == 0 || wb == 0) {
+            return false;
+        }
+        if (strings_fold_rune(static_cast<std::int32_t>(ca))
+            != strings_fold_rune(static_cast<std::int32_t>(cb))) {
+            return false;
+        }
+        i += wa;
+        j += wb;
+    }
+    return i == a.size() && j == b.size();
+}
+
+inline std::string strings_to_title(const std::string& s) {
+    std::string out;
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        std::int32_t rune = static_cast<std::int32_t>(cp);
+        if (rune >= 'a' && rune <= 'z') {
+            rune -= 32;
+        }
+        append_rune(out, rune);
+        at += w;
+    }
+    return out;
+}
+
+inline std::tuple<std::string, std::string, bool> strings_cut(
+    const std::string& s, const std::string& sep) {
+    const std::size_t at = s.find(sep);
+    if (at == std::string::npos) {
+        return std::make_tuple(s, std::string(), false);
+    }
+    return std::make_tuple(s.substr(0, at), s.substr(at + sep.size()), true);
+}
+
+inline std::tuple<std::string, bool> strings_cut_prefix(
+    const std::string& s, const std::string& prefix) {
+    if (s.size() >= prefix.size()
+        && s.compare(0, prefix.size(), prefix) == 0) {
+        return std::make_tuple(s.substr(prefix.size()), true);
+    }
+    return std::make_tuple(s, false);
+}
+
+inline std::tuple<std::string, bool> strings_cut_suffix(
+    const std::string& s, const std::string& suffix) {
+    if (s.size() >= suffix.size()
+        && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        return std::make_tuple(s.substr(0, s.size() - suffix.size()), true);
+    }
+    return std::make_tuple(s, false);
+}
+
 // strings.SplitAfter keeps the separator attached to the piece before it. an
 // empty separator splits into utf-8 sequences, matching strings.Split.
 inline Slice<std::string> strings_split_after(const std::string& s,
@@ -951,6 +1038,608 @@ inline Slice<std::uint8_t> bytes_trim_space(const Slice<std::uint8_t>& s) {
 inline std::int64_t bytes_index(const Slice<std::uint8_t>& s,
                                 const Slice<std::uint8_t>& sub) {
     return strings_index(string_from_bytes(s), string_from_bytes(sub));
+}
+
+// os package. the subset covers the file and directory calls a command line
+// program needs, all over posix. errors carry go's "op path: reason" shape.
+inline Error os_error(const std::string& op, const std::string& path,
+                      int code) {
+    // go's syscall error text is lower case ("no such file or directory"),
+    // while strerror capitalises the first word on glibc.
+    std::string reason = std::strerror(code);
+    if (!reason.empty() && reason[0] >= 'A' && reason[0] <= 'Z') {
+        reason[0] = static_cast<char>(reason[0] - 'A' + 'a');
+    }
+    return new_error(op + " " + path + ": " + reason);
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> os_read_file(
+    const std::string& name) {
+    std::FILE* f = std::fopen(name.c_str(), "rb");
+    if (f == nullptr) {
+        return std::make_tuple(Slice<std::uint8_t>(),
+                               os_error("open", name, errno));
+    }
+    std::vector<std::uint8_t> data;
+    char buf[65536];
+    while (true) {
+        const std::size_t n = std::fread(buf, 1, sizeof(buf), f);
+        if (n > 0) {
+            data.insert(data.end(), buf, buf + n);
+        }
+        if (n < sizeof(buf)) {
+            break;
+        }
+    }
+    const bool bad = std::ferror(f) != 0;
+    const int code = errno;
+    std::fclose(f);
+    if (bad) {
+        return std::make_tuple(Slice<std::uint8_t>(),
+                               os_error("read", name, code));
+    }
+    return std::make_tuple(bytes_from_vector(std::move(data)), Error{});
+}
+
+inline Error os_write_file(const std::string& name,
+                           const Slice<std::uint8_t>& data,
+                           std::int64_t perm) {
+    const int fd = ::open(name.c_str(), O_WRONLY | O_CREAT | O_TRUNC,
+                          static_cast<mode_t>(perm));
+    if (fd < 0) {
+        return os_error("open", name, errno);
+    }
+    std::FILE* f = ::fdopen(fd, "wb");
+    if (f == nullptr) {
+        const int code = errno;
+        ::close(fd);
+        return os_error("open", name, code);
+    }
+    const std::vector<std::uint8_t> bytes = bytes_data(data);
+    const std::size_t wrote = bytes.empty()
+        ? 0
+        : std::fwrite(bytes.data(), 1, bytes.size(), f);
+    const bool short_write = wrote != bytes.size();
+    const int code = errno;
+    const int closed = std::fclose(f);
+    if (short_write) {
+        return os_error("write", name, code);
+    }
+    if (closed != 0) {
+        return os_error("close", name, errno);
+    }
+    return Error{};
+}
+
+inline Error os_mkdir(const std::string& path, std::int64_t perm) {
+    if (::mkdir(path.c_str(), static_cast<mode_t>(perm)) != 0) {
+        return os_error("mkdir", path, errno);
+    }
+    return Error{};
+}
+
+inline Error os_mkdir_all(const std::string& path, std::int64_t perm) {
+    if (path.empty()) {
+        return os_error("mkdir", path, ENOENT);
+    }
+    std::string cur;
+    std::size_t i = 0;
+    if (path[0] == '/') {
+        cur = "/";
+        i = 1;
+    }
+    while (i <= path.size()) {
+        std::size_t next = path.find('/', i);
+        if (next == std::string::npos) {
+            next = path.size();
+        }
+        const std::string part = path.substr(i, next - i);
+        if (!part.empty()) {
+            if (!cur.empty() && cur.back() != '/') {
+                cur += '/';
+            }
+            cur += part;
+            struct stat st;
+            if (::stat(cur.c_str(), &st) == 0) {
+                if (!S_ISDIR(st.st_mode)) {
+                    return os_error("mkdir", cur, ENOTDIR);
+                }
+            } else if (::mkdir(cur.c_str(), static_cast<mode_t>(perm)) != 0
+                       && errno != EEXIST) {
+                return os_error("mkdir", cur, errno);
+            }
+        }
+        i = next + 1;
+    }
+    return Error{};
+}
+
+inline Error os_remove(const std::string& path) {
+    if (::remove(path.c_str()) != 0) {
+        return os_error("remove", path, errno);
+    }
+    return Error{};
+}
+
+inline Error os_remove_all(const std::string& path);
+
+inline Error os_remove_all_dir(const std::string& path) {
+    DIR* dir = ::opendir(path.c_str());
+    if (dir == nullptr) {
+        return os_error("open", path, errno);
+    }
+    struct dirent* entry = nullptr;
+    while ((entry = ::readdir(dir)) != nullptr) {
+        const std::string name = entry->d_name;
+        if (name == "." || name == "..") {
+            continue;
+        }
+        const Error sub = os_remove_all(path + "/" + name);
+        if (!sub.is_nil()) {
+            ::closedir(dir);
+            return sub;
+        }
+    }
+    ::closedir(dir);
+    if (::rmdir(path.c_str()) != 0) {
+        return os_error("remove", path, errno);
+    }
+    return Error{};
+}
+
+inline Error os_remove_all(const std::string& path) {
+    struct stat st;
+    if (::lstat(path.c_str(), &st) != 0) {
+        if (errno == ENOENT) {
+            return Error{};
+        }
+        return os_error("lstat", path, errno);
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        if (::unlink(path.c_str()) != 0) {
+            return os_error("remove", path, errno);
+        }
+        return Error{};
+    }
+    return os_remove_all_dir(path);
+}
+
+inline Error os_rename(const std::string& from, const std::string& to) {
+    if (::rename(from.c_str(), to.c_str()) != 0) {
+        return os_error("rename", from + " " + to, errno);
+    }
+    return Error{};
+}
+
+inline std::tuple<std::string, Error> os_getwd() {
+    std::vector<char> buf(4096);
+    while (::getcwd(buf.data(), buf.size()) == nullptr) {
+        if (errno != ERANGE) {
+            return std::make_tuple(std::string(), os_error("getwd", ".", errno));
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return std::make_tuple(std::string(buf.data()), Error{});
+}
+
+inline Error os_chdir(const std::string& path) {
+    if (::chdir(path.c_str()) != 0) {
+        return os_error("chdir", path, errno);
+    }
+    return Error{};
+}
+
+inline std::string os_temp_dir() {
+    const char* value = std::getenv("TMPDIR");
+    return value != nullptr && value[0] != '\0' ? std::string(value)
+                                                : std::string("/tmp");
+}
+
+inline std::vector<std::string>& os_arg_store() {
+    static std::vector<std::string> args;
+    return args;
+}
+
+inline void os_set_args(int argc, char** argv) {
+    std::vector<std::string>& args = os_arg_store();
+    args.clear();
+    int i = 0;
+    while (i < argc) {
+        args.push_back(std::string(argv[i]));
+        i += 1;
+    }
+}
+
+inline Slice<std::string> os_args() {
+    const std::vector<std::string>& args = os_arg_store();
+    auto buf = std::make_shared<std::vector<std::string>>(args);
+    return Slice<std::string>(buf, 0, buf->size(), buf->size());
+}
+
+// time package. durations are nanoseconds, the same unit go stores in a
+// time.Duration. Sleep is the only call that does not need a Time value.
+inline void time_sleep(std::int64_t ns) {
+    if (ns > 0) {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
+    }
+}
+
+// unicode package. the classification follows go for ascii and the latin-1
+// letters, which covers the text a command line tool usually validates. a
+// rune outside those ranges is not classified as a letter or digit.
+inline bool unicode_is_letter(std::int32_t r) {
+    if ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+        return true;
+    }
+    return (r >= 0x00c0 && r <= 0x00d6) || (r >= 0x00d8 && r <= 0x00f6)
+        || (r >= 0x00f8 && r <= 0x00ff);
+}
+
+inline bool unicode_is_digit(std::int32_t r) {
+    return r >= '0' && r <= '9';
+}
+
+inline bool unicode_is_space(std::int32_t r) {
+    return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\v'
+        || r == '\f' || r == 0x0085 || r == 0x00a0;
+}
+
+inline bool unicode_is_upper(std::int32_t r) {
+    return (r >= 'A' && r <= 'Z') || (r >= 0x00c0 && r <= 0x00d6)
+        || (r >= 0x00d8 && r <= 0x00de);
+}
+
+inline bool unicode_is_lower(std::int32_t r) {
+    return (r >= 'a' && r <= 'z') || (r >= 0x00df && r <= 0x00f6)
+        || (r >= 0x00f8 && r <= 0x00ff);
+}
+
+inline bool unicode_is_punct(std::int32_t r) {
+    return (r >= '!' && r <= '/') || (r >= ':' && r <= '@')
+        || (r >= '[' && r <= '`') || (r >= '{' && r <= '~');
+}
+
+inline bool unicode_is_control(std::int32_t r) {
+    return (r >= 0 && r < 0x20) || r == 0x7f;
+}
+
+inline bool unicode_is_print(std::int32_t r) {
+    return r >= 0x20 && r != 0x7f;
+}
+
+inline std::int32_t unicode_to_upper(std::int32_t r) {
+    if (r >= 'a' && r <= 'z') {
+        return r - 32;
+    }
+    if (r >= 0x00e0 && r <= 0x00fe && r != 0x00f7) {
+        return r - 32;
+    }
+    return r;
+}
+
+inline std::int32_t unicode_to_lower(std::int32_t r) {
+    if (r >= 'A' && r <= 'Z') {
+        return r + 32;
+    }
+    if (r >= 0x00c0 && r <= 0x00de && r != 0x00d7) {
+        return r + 32;
+    }
+    return r;
+}
+
+inline std::int32_t unicode_to_title(std::int32_t r) {
+    return unicode_to_upper(r);
+}
+
+// encoding/hex. DecodeString mirrors go's diagnostics for an odd length and
+// for the first non hexadecimal byte.
+inline std::string hex_encode(const Slice<std::uint8_t>& data) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(data.len * 2);
+    std::size_t i = 0;
+    while (i < data.len) {
+        const std::uint8_t b = data[i];
+        out.push_back(digits[b >> 4]);
+        out.push_back(digits[b & 0x0f]);
+        i += 1;
+    }
+    return out;
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> hex_decode(
+    const std::string& s) {
+    const auto bad_byte = [](char c) {
+        const int code = static_cast<unsigned char>(c);
+        return new_error("encoding/hex: invalid byte: U+"
+            + sprintf("%04X", code) + " " + quote_rune(code));
+    };
+    if (s.size() % 2 != 0) {
+        return std::make_tuple(Slice<std::uint8_t>(),
+            new_error("encoding/hex: odd length hex string"));
+    }
+    std::vector<std::uint8_t> out;
+    out.reserve(s.size() / 2);
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto nibble = [](char c) -> int {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            return -1;
+        };
+        const int hi = nibble(s[i]);
+        if (hi < 0) {
+            return std::make_tuple(Slice<std::uint8_t>(), bad_byte(s[i]));
+        }
+        const int lo = nibble(s[i + 1]);
+        if (lo < 0) {
+            return std::make_tuple(Slice<std::uint8_t>(), bad_byte(s[i + 1]));
+        }
+        out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
+        i += 2;
+    }
+    return std::make_tuple(bytes_from_vector(std::move(out)), Error{});
+}
+
+// encoding/base64. the standard and url alphabets share one loop; raw means
+// no '=' padding. DecodeString reports the first bad byte with go's text.
+inline const char* base64_alphabet(bool url) {
+    return url
+        ? "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+}
+
+inline std::string base64_encode_run(const Slice<std::uint8_t>& data,
+                                     bool url, bool raw) {
+    const char* alphabet = base64_alphabet(url);
+    std::string out;
+    out.reserve((data.len + 2) / 3 * 4);
+    std::size_t i = 0;
+    while (i + 2 < data.len) {
+        const std::uint32_t n = (static_cast<std::uint32_t>(data[i]) << 16)
+            | (static_cast<std::uint32_t>(data[i + 1]) << 8)
+            | static_cast<std::uint32_t>(data[i + 2]);
+        out.push_back(alphabet[(n >> 18) & 0x3f]);
+        out.push_back(alphabet[(n >> 12) & 0x3f]);
+        out.push_back(alphabet[(n >> 6) & 0x3f]);
+        out.push_back(alphabet[n & 0x3f]);
+        i += 3;
+    }
+    const std::size_t rest = data.len - i;
+    if (rest == 1) {
+        const std::uint32_t n = static_cast<std::uint32_t>(data[i]) << 16;
+        out.push_back(alphabet[(n >> 18) & 0x3f]);
+        out.push_back(alphabet[(n >> 12) & 0x3f]);
+        if (!raw) {
+            out += "==";
+        }
+    } else if (rest == 2) {
+        const std::uint32_t n = (static_cast<std::uint32_t>(data[i]) << 16)
+            | (static_cast<std::uint32_t>(data[i + 1]) << 8);
+        out.push_back(alphabet[(n >> 18) & 0x3f]);
+        out.push_back(alphabet[(n >> 12) & 0x3f]);
+        out.push_back(alphabet[(n >> 6) & 0x3f]);
+        if (!raw) {
+            out.push_back('=');
+        }
+    }
+    return out;
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_run(
+    const std::string& text, bool url, bool raw) {
+    const std::string alphabet = base64_alphabet(url);
+    int table[256];
+    int i = 0;
+    while (i < 256) {
+        table[i] = -1;
+        i += 1;
+    }
+    i = 0;
+    while (i < 64) {
+        table[static_cast<unsigned char>(alphabet[static_cast<std::size_t>(i)])]
+            = i;
+        i += 1;
+    }
+    const auto bad = [&text](std::size_t at) {
+        return std::make_tuple(Slice<std::uint8_t>(), new_error(
+            "illegal base64 data at input byte "
+            + sprintf("%d", static_cast<std::int64_t>(at))));
+    };
+    std::vector<std::uint8_t> out;
+    std::uint32_t buffer = 0;
+    int bits = 0;
+    std::size_t padding = 0;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const unsigned char c = static_cast<unsigned char>(text[at]);
+        if (c == '\r' || c == '\n') {
+            at += 1;
+            continue;
+        }
+        if (c == '=') {
+            if (raw) {
+                return bad(at);
+            }
+            padding += 1;
+            at += 1;
+            continue;
+        }
+        if (padding != 0) {
+            return bad(at);
+        }
+        const int value = table[c];
+        if (value < 0) {
+            return bad(at);
+        }
+        buffer = (buffer << 6) | static_cast<std::uint32_t>(value);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(static_cast<std::uint8_t>((buffer >> bits) & 0xffu));
+        }
+        at += 1;
+    }
+    return std::make_tuple(bytes_from_vector(std::move(out)), Error{});
+}
+
+inline std::string base64_encode_std(const Slice<std::uint8_t>& data) {
+    return base64_encode_run(data, false, false);
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_std(
+    const std::string& text) {
+    return base64_decode_run(text, false, false);
+}
+
+inline std::string base64_encode_url(const Slice<std::uint8_t>& data) {
+    return base64_encode_run(data, true, false);
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_url(
+    const std::string& text) {
+    return base64_decode_run(text, true, false);
+}
+
+// crypto/sha256. the compression function is the fips 180-4 definition, so
+// Sum256 matches go without depending on an external crypto library.
+inline std::uint32_t sha256_rotr(std::uint32_t x, unsigned n) {
+    return (x >> n) | (x << (32 - n));
+}
+
+inline std::array<std::uint8_t, 32> sha256_sum256(const Slice<std::uint8_t>& data) {
+    static const std::uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+    std::uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u,
+                          0xa54ff53au, 0x510e527fu, 0x9b05688cu,
+                          0x1f83d9abu, 0x5be0cd19u};
+    std::vector<std::uint8_t> msg;
+    msg.reserve(data.len + 72);
+    std::size_t i = 0;
+    while (i < data.len) {
+        msg.push_back(data[i]);
+        i += 1;
+    }
+    const std::uint64_t bit_len = static_cast<std::uint64_t>(data.len) * 8u;
+    msg.push_back(0x80);
+    while (msg.size() % 64 != 56) {
+        msg.push_back(0);
+    }
+    int shift = 56;
+    while (shift >= 0) {
+        msg.push_back(static_cast<std::uint8_t>(
+            (bit_len >> static_cast<unsigned>(shift)) & 0xffu));
+        shift -= 8;
+    }
+    std::size_t block = 0;
+    while (block < msg.size()) {
+        std::uint32_t w[64];
+        int t = 0;
+        while (t < 16) {
+            const std::size_t at = block + static_cast<std::size_t>(t) * 4;
+            w[t] = (static_cast<std::uint32_t>(msg[at]) << 24)
+                | (static_cast<std::uint32_t>(msg[at + 1]) << 16)
+                | (static_cast<std::uint32_t>(msg[at + 2]) << 8)
+                | static_cast<std::uint32_t>(msg[at + 3]);
+            t += 1;
+        }
+        while (t < 64) {
+            const std::uint32_t s0 = sha256_rotr(w[t - 15], 7)
+                ^ sha256_rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
+            const std::uint32_t s1 = sha256_rotr(w[t - 2], 17)
+                ^ sha256_rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
+            w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+            t += 1;
+        }
+        std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        std::uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        t = 0;
+        while (t < 64) {
+            const std::uint32_t s1 = sha256_rotr(e, 6) ^ sha256_rotr(e, 11)
+                ^ sha256_rotr(e, 25);
+            const std::uint32_t ch = (e & f) ^ (~e & g);
+            const std::uint32_t temp1 = hh + s1 + ch + k[t] + w[t];
+            const std::uint32_t s0 = sha256_rotr(a, 2) ^ sha256_rotr(a, 13)
+                ^ sha256_rotr(a, 22);
+            const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const std::uint32_t temp2 = s0 + maj;
+            hh = g;
+            g = f;
+            f = e;
+            e = d + temp1;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2;
+            t += 1;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+        block += 64;
+    }
+    std::array<std::uint8_t, 32> out{};
+    int j = 0;
+    while (j < 8) {
+        out[static_cast<std::size_t>(j) * 4] =
+            static_cast<std::uint8_t>(h[j] >> 24);
+        out[static_cast<std::size_t>(j) * 4 + 1] =
+            static_cast<std::uint8_t>(h[j] >> 16);
+        out[static_cast<std::size_t>(j) * 4 + 2] =
+            static_cast<std::uint8_t>(h[j] >> 8);
+        out[static_cast<std::size_t>(j) * 4 + 3] =
+            static_cast<std::uint8_t>(h[j]);
+        j += 1;
+    }
+    return out;
+}
+
+// hash/crc32. the ieee polynomial is 0xedb88320, reflected.
+inline std::uint32_t crc32_ieee(const Slice<std::uint8_t>& data) {
+    static std::uint32_t table[256];
+    static bool ready = false;
+    if (!ready) {
+        std::uint32_t i = 0;
+        while (i < 256) {
+            std::uint32_t c = i;
+            int k = 0;
+            while (k < 8) {
+                c = (c & 1u) != 0 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+                k += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        ready = true;
+    }
+    std::uint32_t crc = 0xffffffffu;
+    std::size_t i = 0;
+    while (i < data.len) {
+        crc = table[(crc ^ data[i]) & 0xffu] ^ (crc >> 8);
+        i += 1;
+    }
+    return crc ^ 0xffffffffu;
 }
 
 // path/filepath package, implemented as lexical path normalisation.

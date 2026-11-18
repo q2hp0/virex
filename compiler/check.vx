@@ -1047,6 +1047,20 @@ fn chk_package_constant(c, sel) {
     if (path == "math" && (sel.name == "Pi" || sel.name == "E")) {
         return gt_untyped("float");
     }
+    if (path == "os" && sel.name == "Args") {
+        return gt_slice(gt_basic("string"));
+    }
+    if (path == "time") {
+        let names = ["Nanosecond", "Microsecond", "Millisecond", "Second",
+            "Minute", "Hour"];
+        var i = 0;
+        while (i < len(names)) {
+            if (names[i] == sel.name) {
+                return gt_untyped("int");
+            }
+            i += 1;
+        }
+    }
     chk_error(c, sel.line, sel.col,
         "unsupported package value " + sel.name);
     return gt_untyped("int");
@@ -1380,7 +1394,50 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [gt_basic("string")], line, col, "os.Getenv");
             return gt_basic("string");
         }
+        if (name == "TempDir") {
+            chk_fixed_call(c, args, [], line, col, "os.TempDir");
+            return gt_basic("string");
+        }
+        if (name == "ReadFile") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os.ReadFile");
+            return gt_tuple([gt_slice(gt_basic("byte")), gt_basic("error")]);
+        }
+        if (name == "WriteFile") {
+            chk_fixed_call(c, args, [gt_basic("string"),
+                gt_slice(gt_basic("byte")), gt_basic("int")], line, col,
+                "os.WriteFile");
+            return gt_basic("error");
+        }
+        if (name == "Mkdir" || name == "MkdirAll") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int")],
+                line, col, "os." + name);
+            return gt_basic("error");
+        }
+        if (name == "Remove" || name == "RemoveAll" || name == "Chdir") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "os." + name);
+            return gt_basic("error");
+        }
+        if (name == "Rename") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "os.Rename");
+            return gt_basic("error");
+        }
+        if (name == "Getwd") {
+            chk_fixed_call(c, args, [], line, col, "os.Getwd");
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
         chk_error(c, line, col, "os." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "time") {
+        if (name == "Sleep") {
+            chk_fixed_call(c, args, [gt_basic("int64")], line, col,
+                "time.Sleep");
+            return gt_void();
+        }
+        chk_error(c, line, col, "time." + name + " is not supported yet");
         return gt_untyped("int");
     }
     let text = gt_basic("string");
@@ -1491,6 +1548,24 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [text, text, number], line, col,
                 "strings.SplitAfterN");
             return text_slice;
+        }
+        if (name == "EqualFold") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings.EqualFold");
+            return gt_basic("bool");
+        }
+        if (name == "ToTitle") {
+            chk_fixed_call(c, args, [text], line, col, "strings.ToTitle");
+            return text;
+        }
+        if (name == "Cut") {
+            chk_fixed_call(c, args, [text, text], line, col, "strings.Cut");
+            return gt_tuple([text, text, gt_basic("bool")]);
+        }
+        if (name == "CutPrefix" || name == "CutSuffix") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings." + name);
+            return gt_tuple([text, gt_basic("bool")]);
         }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
         return gt_untyped("int");
@@ -1698,6 +1773,64 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_void();
         }
         chk_error(c, line, col, "rand." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "unicode") {
+        if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
+            || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
+            || name == "IsControl" || name == "IsPrint") {
+            chk_fixed_call(c, args, [gt_basic("rune")], line, col,
+                "unicode." + name);
+            return gt_basic("bool");
+        }
+        if (name == "ToUpper" || name == "ToLower" || name == "ToTitle") {
+            chk_fixed_call(c, args, [gt_basic("rune")], line, col,
+                "unicode." + name);
+            return gt_basic("rune");
+        }
+        chk_error(c, line, col, "unicode." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "encoding/hex") {
+        if (name == "EncodeToString") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "hex.EncodeToString");
+            return gt_basic("string");
+        }
+        if (name == "DecodeString") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "hex.DecodeString");
+            return gt_tuple([gt_slice(gt_basic("byte")), gt_basic("error")]);
+        }
+        if (name == "EncodedLen") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col,
+                "hex.EncodedLen");
+            return gt_basic("int");
+        }
+        if (name == "DecodedLen") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col,
+                "hex.DecodedLen");
+            return gt_basic("int");
+        }
+        chk_error(c, line, col, "hex." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/sha256") {
+        if (name == "Sum256") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha256.Sum256");
+            return gt_array(32, gt_basic("byte"));
+        }
+        chk_error(c, line, col, "sha256." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "hash/crc32") {
+        if (name == "ChecksumIEEE") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "crc32.ChecksumIEEE");
+            return gt_basic("uint32");
+        }
+        chk_error(c, line, col, "crc32." + name + " is not supported yet");
         return gt_untyped("int");
     }
     chk_error(c, line, col, "package " + path + " is not supported yet");
@@ -2058,6 +2191,40 @@ fn chk_call(c, node) {
     if (fun.kind == "selector") {
         if (chk_package_name(c, fun) != "") {
             return chk_package_call(c, fun, node.args, node.line, node.col);
+        }
+        if (fun.expr.kind == "selector") {
+            let enc = fun.expr;
+            if (chk_package_name(c, enc) == "encoding/base64"
+                && (enc.name == "StdEncoding" || enc.name == "URLEncoding"
+                    || enc.name == "RawStdEncoding"
+                    || enc.name == "RawURLEncoding")) {
+                let raw_bytes = gt_slice(gt_basic("byte"));
+                if (fun.name == "EncodeToString") {
+                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
+                        node.col, "base64." + enc.name + ".EncodeToString");
+                    return gt_basic("string");
+                }
+                if (fun.name == "DecodeString") {
+                    chk_fixed_call(c, node.args, [gt_basic("string")],
+                        node.line, node.col,
+                        "base64." + enc.name + ".DecodeString");
+                    return gt_tuple([raw_bytes, gt_basic("error")]);
+                }
+                if (fun.name == "EncodedLen") {
+                    chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                        node.col, "base64." + enc.name + ".EncodedLen");
+                    return gt_basic("int");
+                }
+                if (fun.name == "DecodedLen") {
+                    chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                        node.col, "base64." + enc.name + ".DecodedLen");
+                    return gt_basic("int");
+                }
+                chk_error(c, node.line, node.col, "base64." + enc.name + "."
+                    + fun.name + " is not supported yet");
+                chk_any_args(c, node.args);
+                return gt_untyped("int");
+            }
         }
         return chk_method_call(c, fun, node);
     }
