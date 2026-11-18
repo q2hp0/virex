@@ -311,6 +311,53 @@ fn main() {
         + "func main() { ys := []int{1}; f(ys...) }\n",
         "cannot use ... with non-variadic f");
 
-    println("55 diagnostic case(s) passed");
+    check_case("iface_missing_method",
+        "package main\n"
+        + "type Namer interface { Name() string }\n"
+        + "type T struct{}\n"
+        + "func main() { var n Namer = T{}; _ = n }\n",
+        "cannot use T as Namer");
+
+    check_case("iface_pointer_receiver_method_set",
+        "package main\n"
+        + "type Namer interface { Name() string }\n"
+        + "type T struct{}\n"
+        + "func (t *T) Name() string { return \"\" }\n"
+        + "func main() { var n Namer = T{}; _ = n }\n",
+        "cannot use T as Namer");
+
+    check_case("iface_ambiguous_promoted_method",
+        "package main\n"
+        + "type A struct{}\n"
+        + "func (a A) M() {}\n"
+        + "type B struct{}\n"
+        + "func (b B) M() {}\n"
+        + "type C struct { A; B }\n"
+        + "type I interface { M() }\n"
+        + "func main() { var i I = C{}; _ = i }\n",
+        "cannot use C as I");
+
+    check_case("iface_duplicate_method",
+        "package main\n"
+        + "type I interface { M(); M() }\n"
+        + "func main() {}\n",
+        "duplicate method M in interface");
+
+    check_case("iface_invalid_embed",
+        "package main\n"
+        + "type I interface { int }\n"
+        + "func main() {}\n",
+        "embedded interface must be an interface type");
+
+    check_case("iface_interface_assign",
+        "package main\n"
+        + "type A interface{ M() }\n"
+        + "type B interface{ N() }\n"
+        + "type T struct{}\n"
+        + "func (t T) M() {}\n"
+        + "func main() { var a A = T{}; var b B = a; _ = b }\n",
+        "cannot use A as B");
+
+    println("61 diagnostic case(s) passed");
     exit(0);
 }
