@@ -726,6 +726,31 @@ fn main() {
         + "func main() { var b atomic.Bool; b.Add(true) }\n",
         "undefined method Add on atomic.Bool");
 
-    println("132 diagnostic case(s) passed");
+    check_case("log_new_arity",
+        "package main\nimport (\n\"log\"\n\"os\"\n)\n"
+        + "func main() { log.New(os.Stdout, \"x\") }\n",
+        "log.New expects 3 arguments, got 2");
+
+    check_case("log_setflags_arg",
+        "package main\nimport \"log\"\n"
+        + "func main() { log.SetFlags(\"x\") }\n",
+        "argument 1 of log.SetFlags is string, want int");
+
+    check_case("log_setoutput_arg",
+        "package main\nimport \"log\"\n"
+        + "func main() { log.SetOutput(\"x\") }\n",
+        "argument 1 of log.SetOutput is string, want *os.File or *bufio.Writer");
+
+    check_case("log_logger_unknown",
+        "package main\nimport (\n\"log\"\n\"os\"\n)\n"
+        + "func main() { l := log.New(os.Stdout, \"x\", 0); l.Writer() }\n",
+        "undefined method Writer on log.Logger");
+
+    check_case("log_writer_unsupported",
+        "package main\nimport \"log\"\n"
+        + "func main() { log.Writer() }\n",
+        "log.Writer is not supported yet");
+
+    println("137 diagnostic case(s) passed");
     exit(0);
 }
