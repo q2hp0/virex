@@ -1016,6 +1016,36 @@ fn main() {
         + "func main() { time.ParseInLocation(\"2006\", \"2024\", 3) }\n",
         "argument 3 of time.ParseInLocation is int, want time.Location");
 
-    println("190 diagnostic case(s) passed");
+    check_case("csv_new_reader_arity",
+        "package main\nimport \"encoding/csv\"\n"
+        + "func main() { csv.NewReader() }\n",
+        "csv.NewReader expects 1 argument, got 0");
+
+    check_case("csv_new_reader_type",
+        "package main\nimport \"encoding/csv\"\n"
+        + "func main() { csv.NewReader(1) }\n",
+        "argument 1 of csv.NewReader is int, want an io.Reader");
+
+    check_case("csv_new_writer_type",
+        "package main\nimport \"encoding/csv\"\n"
+        + "func main() { csv.NewWriter(\"x\") }\n",
+        "argument 1 of csv.NewWriter is string, want an io.Writer");
+
+    check_case("csv_reader_unknown_method",
+        "package main\nimport (\"encoding/csv\"; \"strings\")\n"
+        + "func main() { csv.NewReader(strings.NewReader(\"\")).Flush() }\n",
+        "undefined method Flush on csv.Reader");
+
+    check_case("csv_writer_unknown_method",
+        "package main\nimport (\"encoding/csv\"; \"strings\")\n"
+        + "func main() { var b strings.Builder; csv.NewWriter(&b).Read() }\n",
+        "undefined method Read on csv.Writer");
+
+    check_case("csv_write_arg_type",
+        "package main\nimport (\"encoding/csv\"; \"strings\")\n"
+        + "func main() { var b strings.Builder; csv.NewWriter(&b).Write(\"x\") }\n",
+        "argument 1 of csv.Writer.Write is string, want []string");
+
+    println("196 diagnostic case(s) passed");
     exit(0);
 }
