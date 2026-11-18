@@ -59,6 +59,20 @@ type Checker {
     # instantiation, which keeps inference and constraint checks in one place.
     generic_sigs,
     generic_tparams,
+    # resolved bodies of generic type declarations, keyed by name. the body is
+    # resolved once with the type parameters in scope, then substituted for
+    # each instantiation.
+    generic_bodies,
+    # generic type declarations whose body is currently being resolved. a
+    # self reference during that pass becomes an uninstantiated placeholder
+    # and is rebuilt when the body is substituted.
+    generic_resolving,
+    # resolved type parameters of each generic type declaration, in order.
+    # each entry carries its constraint so instantiation can validate the
+    # supplied type arguments.
+    generic_tparam_types,
+    # instantiated generic types, keyed by name and type arguments.
+    inst_cache,
 }
 
 type CheckResult {
@@ -215,10 +229,6 @@ fn chk_register_types(c) {
     while (i < len(decls)) {
         let decl = decls[i];
         if (decl.kind == "type") {
-            if (decl.tparams != null && len(decl.tparams) > 0) {
-                chk_error(c, decl.line, decl.col,
-                    "generic types are not supported yet");
-            }
             if (has(c.type_decls, decl.name)) {
                 chk_error(c, decl.line, decl.col,
                     "type " + decl.name + " is already declared");
@@ -274,6 +284,14 @@ fn chk_lookup_type(c, name, line, col) {
     if (sym.kind != "type") {
         chk_error(c, line, col, name + " is not a type");
         return gt_basic("int");
+    }
+    if (has(c.type_decls, name)) {
+        let decl = get(c.type_decls, name);
+        if (decl.tparams != null && len(decl.tparams) > 0) {
+            chk_error(c, line, col,
+                "generic type " + name + " requires type arguments");
+            return gt_named(name);
+        }
     }
     # a resolved definition is cached on the symbol. the wrapper keeps the
     # declared name while its underlying type carries the operations.
@@ -402,14 +420,15 @@ fn chk_resolve_types(c) {
     let names = keys(c.type_decls);
     var i = 0;
     while (i < len(names)) {
-        # a generic type declaration is rejected at registration. resolving its
-        # body here would report every use of a type parameter as undefined.
+        # a generic type is resolved once with its type parameters in scope.
+        # instantiations substitute the arguments into that body, so errors in
+        # the declaration are reported even when nothing uses it.
         let decl = get(c.type_decls, names[i]);
         if (decl.tparams != null && len(decl.tparams) > 0) {
-            i += 1;
-            continue;
+            chk_generic_body(c, names[i]);
+        } else {
+            chk_lookup_type(c, names[i], 0, 0);
         }
-        chk_lookup_type(c, names[i], 0, 0);
         i += 1;
     }
     # a cycle can close on one member of a group of definitions, leaving the
@@ -435,17 +454,123 @@ fn chk_resolve_types(c) {
     return null;
 }
 
+# resolves and caches the declared type parameters of a generic type, each with
+# its constraint. instantiation uses the constraints to validate arguments.
+fn chk_generic_tparam_types(c, name) {
+    if (has(c.generic_tparam_types, name)) {
+        return get(c.generic_tparam_types, name);
+    }
+    let decl = get(c.type_decls, name);
+    if (decl == null || !chk_has_tparams(decl)) {
+        return [];
+    }
+    chk_push_tparams(c, decl);
+    let tps = chk_tparams_of(c, decl);
+    chk_pop_tparams(c, decl);
+    set(c.generic_tparam_types, name, tps);
+    return tps;
+}
+
+# resolves the body of a generic type once with its type parameters in scope.
+# a self reference while the body is being resolved yields a placeholder that
+# is rebuilt from the substituted body, so recursive generic types terminate.
+fn chk_generic_body(c, name) {
+    if (has(c.generic_bodies, name)) {
+        return get(c.generic_bodies, name);
+    }
+    let decl = get(c.type_decls, name);
+    if (decl == null || !chk_has_tparams(decl)) {
+        return null;
+    }
+    if (has(c.generic_resolving, name)) {
+        return null;
+    }
+    set(c.generic_resolving, name, 1);
+    chk_push_tparams(c, decl);
+    let body = chk_type(c, decl.typ);
+    chk_pop_tparams(c, decl);
+    del(c.generic_resolving, name);
+    if (body != null) {
+        if (gt_has_direct_inst(body, name)) {
+            chk_error(c, decl.line, decl.col,
+                "invalid recursive type: " + name);
+        } else if (body.kind != "struct" && gt_has_inst(body, name)) {
+            # a recursive non-struct generic type needs a nominal template
+            # wrapper, which is not emitted yet.
+            chk_error(c, decl.line, decl.col,
+                "recursive generic type " + name + " is not supported yet");
+        }
+    }
+    set(c.generic_bodies, name, body);
+    return body;
+}
+
+fn chk_inst_key(name, args) {
+    return name + "[" + gt_key_join(args) + "]";
+}
+
+# builds one instantiation of a generic type. the record is cached before its
+# underlying type is substituted so a recursive reference such as Node[T] sees
+# the same identity instead of recursing forever.
+fn chk_instantiate(c, name, args, line, col) {
+    let decl = get(c.type_decls, name);
+    if (decl == null || !chk_has_tparams(decl)) {
+        chk_error(c, line, col, name + " is not a generic type");
+        return gt_named(name);
+    }
+    let key = chk_inst_key(name, args);
+    if (has(c.inst_cache, key)) {
+        return get(c.inst_cache, key);
+    }
+    if (has(c.generic_resolving, name)) {
+        # the declaration's own body mentions this instantiation; the caller
+        # substitutes it after the body is resolved.
+        return gt_inst(name, args, null);
+    }
+    if (len(args) != len(decl.tparams)) {
+        chk_error(c, line, col, "generic type " + name + " needs "
+            + str(len(decl.tparams)) + " type argument(s)");
+        return gt_named(name);
+    }
+    if (line > 0) {
+        let tps = chk_generic_tparam_types(c, name);
+        var v = 0;
+        while (v < len(args)) {
+            chk_check_constraint(c, args[v], tps[v].elem,
+                decl.tparams[v].name, line, col);
+            v += 1;
+        }
+    }
+    let t = gt_inst(name, args, null);
+    set(c.inst_cache, key, t);
+    let body = chk_generic_body(c, name);
+    if (body == null) {
+        t.elem = gt_struct("", []);
+        return t;
+    }
+    let bindings = map();
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        set(bindings, decl.tparams[i].name, args[i]);
+        i += 1;
+    }
+    t.elem = gt_flatten_inst(chk_subst_type(c, body, bindings));
+    return t;
+}
+
 fn chk_type(c, node) {
     if (node == null) {
         return gt_basic("int");
     }
     if (node.kind == "named") {
         if (node.typeargs != null && len(node.typeargs) > 0) {
-            chk_error(c, node.line, node.col,
-                "generic types are not supported yet");
-            # the declaration is rejected at registration, so resolving it here
-            # would only report its type parameters as undefined.
-            return gt_named(node.name);
+            let args = [];
+            var i = 0;
+            while (i < len(node.typeargs)) {
+                push(args, chk_type(c, node.typeargs[i]));
+                i += 1;
+            }
+            return chk_instantiate(c, node.name, args, node.line, node.col);
         }
         return chk_lookup_type(c, node.name, node.line, node.col);
     }
@@ -753,6 +878,29 @@ fn chk_method_key(recv_name, name) {
     return recv_name + "." + name;
 }
 
+# the signature of a method as seen through one receiver type. a method on a
+# generic type is declared once with its type parameters, so a call through
+# Box[int] must substitute int for T before the arguments are checked.
+fn chk_method_sig(c, info, recv_type) {
+    let decl = info.decl;
+    if (decl == null || decl.tparams == null || len(decl.tparams) == 0) {
+        return info.sig;
+    }
+    var cur = recv_type;
+    while (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    let bindings = map();
+    if (cur != null && cur.kind == "inst" && cur.name == info.recv_name) {
+        var i = 0;
+        while (i < len(decl.tparams) && i < len(cur.params)) {
+            set(bindings, decl.tparams[i].name, cur.params[i]);
+            i += 1;
+        }
+    }
+    return chk_subst_func(c, info.sig, bindings);
+}
+
 fn chk_recv_base_name(node) {
     var cur = node;
     while (cur != null && (cur.kind == "pointer" || cur.kind == "paren")) {
@@ -772,6 +920,11 @@ fn chk_struct_name_of(t) {
     var cur = t;
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
+    }
+    # an instantiated generic type keeps the declared name for method lookup;
+    # the type arguments are applied when its signature is used.
+    if (cur != null && cur.kind == "inst" && cur.name != "") {
+        return cur.name;
     }
     if (cur != null && cur.kind == "struct" && cur.name != "") {
         return cur.name;
@@ -804,6 +957,14 @@ fn chk_has_error_method(c, t) {
     if (chk_is_error_type(t)) {
         return true;
     }
+    # a generic instantiation has no emitted error adapter yet.
+    var root = t;
+    if (root.kind == "pointer") {
+        root = root.elem;
+    }
+    if (root != null && root.kind == "inst") {
+        return false;
+    }
     let name = chk_struct_name_of(t);
     if (name == "") {
         return false;
@@ -816,10 +977,11 @@ fn chk_has_error_method(c, t) {
     if (info.pointer == 1 && t.kind != "pointer") {
         return false;
     }
-    if (len(info.sig.params) != 0 || len(info.sig.results) != 1) {
+    let sig = chk_method_sig(c, info, t);
+    if (len(sig.params) != 0 || len(sig.results) != 1) {
         return false;
     }
-    return gt_is_string(info.sig.results[0]);
+    return gt_is_string(sig.results[0]);
 }
 
 fn chk_is_any_type(t) {
@@ -924,6 +1086,12 @@ fn chk_type_implements(c, src, iface) {
     if (du == null || du.kind != "interface") {
         return true;
     }
+    # an instantiated generic type would need a distinct dynamic method table
+    # per type argument. the emitter does not build those yet, so reject the
+    # assignment instead of generating a table that cannot exist.
+    if (src != null && src.kind == "inst") {
+        return false;
+    }
     var src_ptr = 0;
     if (src.kind == "pointer") {
         src_ptr = 1;
@@ -941,7 +1109,7 @@ fn chk_type_implements(c, src, iface) {
             && !chk_path_through_pointer(src, acc[2])) {
             return false;
         }
-        if (!gt_same(info.sig, want.typ)) {
+        if (!gt_same(chk_method_sig(c, info, src), want.typ)) {
             return false;
         }
         i += 1;
@@ -1121,7 +1289,6 @@ fn chk_register_methods(c) {
     while (i < len(decls)) {
         let decl = decls[i];
         if (decl.kind == "func" && decl.recv != null) {
-            let sig = chk_func_signature(c, decl);
             let raw = decl.recv.typ;
             var pointer = 0;
             var elem = raw;
@@ -1130,10 +1297,24 @@ fn chk_register_methods(c) {
                 elem = raw.elem;
             }
             let recv_name = chk_recv_base_name(elem);
+            let generic = chk_method_generic_receiver(c, elem);
             if (recv_name == "") {
                 chk_error(c, decl.recv.line, decl.recv.col,
                     "method receiver must be a named struct");
+            } else if (generic == 1) {
+                # a method on Box[T] is a template over the type's parameters.
+                # the synthetic parameter list makes the signature, body, and
+                # c++ template header all use the same names.
+                let tdecl = get(c.type_decls, elem.name);
+                decl.tparams = tdecl.tparams;
+                chk_push_tparams(c, decl);
+                let sig = chk_func_signature(c, decl);
+                chk_pop_tparams(c, decl);
+                chk_method_define(c, recv_name, decl.name, pointer, sig, decl);
+            } else if (generic == -1) {
+                # the receiver shape was already reported.
             } else {
+                let sig = chk_func_signature(c, decl);
                 let recv_type = chk_lookup_type(c, recv_name,
                     decl.recv.line, decl.recv.col);
                 if (recv_type.kind != "struct"
@@ -1142,22 +1323,62 @@ fn chk_register_methods(c) {
                     chk_error(c, decl.recv.line, decl.recv.col,
                         "method receiver must be a defined type");
                 } else {
-                    let key = chk_method_key(recv_name, decl.name);
-                    if (has(c.methods, key)) {
-                        chk_error(c, decl.line, decl.col, "method "
-                            + recv_name + "." + decl.name
-                            + " is already declared");
-                    } else {
-                        set(c.methods, key,
-                            MethodInfo("method", recv_name, decl.name,
-                                pointer, sig, decl));
-                    }
+                    chk_method_define(c, recv_name, decl.name, pointer, sig,
+                        decl);
                 }
             }
         }
         i += 1;
     }
     return null;
+}
+
+fn chk_method_define(c, recv_name, name, pointer, sig, decl) {
+    let key = chk_method_key(recv_name, name);
+    if (has(c.methods, key)) {
+        chk_error(c, decl.line, decl.col, "method " + recv_name + "." + name
+            + " is already declared");
+    } else {
+        set(c.methods, key,
+            MethodInfo("method", recv_name, name, pointer, sig, decl));
+    }
+    return null;
+}
+
+# classifies a method receiver. returns 1 for a generic type instantiated with
+# its own type parameters, 0 for an ordinary receiver, and -1 after reporting
+# an invalid generic receiver.
+fn chk_method_generic_receiver(c, elem) {
+    if (elem == null || elem.kind != "named" || elem.typeargs == null
+        || len(elem.typeargs) == 0) {
+        return 0;
+    }
+    if (!has(c.type_decls, elem.name)) {
+        return 0;
+    }
+    let tdecl = get(c.type_decls, elem.name);
+    if (tdecl.tparams == null || len(tdecl.tparams) == 0) {
+        chk_error(c, elem.line, elem.col,
+            elem.name + " is not a generic type");
+        return -1;
+    }
+    if (len(elem.typeargs) != len(tdecl.tparams)) {
+        chk_error(c, elem.line, elem.col, "generic type " + elem.name
+            + " needs " + str(len(tdecl.tparams)) + " type argument(s)");
+        return -1;
+    }
+    var i = 0;
+    while (i < len(elem.typeargs)) {
+        let a = elem.typeargs[i];
+        if (a.kind != "named" || (a.typeargs != null
+            && len(a.typeargs) > 0) || a.name != tdecl.tparams[i].name) {
+            chk_error(c, elem.line, elem.col,
+                "cannot define a method on instantiated type " + elem.name);
+            return -1;
+        }
+        i += 1;
+    }
+    return 1;
 }
 
 fn chk_int_literal(c, node) {
@@ -1591,6 +1812,9 @@ fn chk_package_constant(c, sel) {
 fn chk_type_key(t) {
     if (t == null) {
         return "";
+    }
+    if (t.kind == "inst") {
+        return gt_key(t);
     }
     if (t.name != "") {
         return t.kind + ":" + t.name;
@@ -2928,6 +3152,16 @@ fn chk_infer(c, pt, at, bindings, line, col) {
     if (pt.kind == "typeparam") {
         return chk_bind_tparam(c, pt, at, bindings, line, col);
     }
+    # two instantiations of the same generic unify their type arguments, which
+    # is what lets a generic function accept Box[T] and infer T from Box[int].
+    if (pt.kind == "inst" && at.kind == "inst" && pt.name == at.name) {
+        var i = 0;
+        while (i < len(pt.params) && i < len(at.params)) {
+            chk_infer(c, pt.params[i], at.params[i], bindings, line, col);
+            i += 1;
+        }
+        return null;
+    }
     let pu = gt_under(pt);
     let au = gt_under(at);
     if (pu.kind == "slice" && au.kind == "slice") {
@@ -2961,7 +3195,7 @@ fn chk_infer(c, pt, at, bindings, line, col) {
     return null;
 }
 
-fn chk_subst_type(t, bindings) {
+fn chk_subst_type(c, t, bindings) {
     if (t == null) {
         return null;
     }
@@ -2971,33 +3205,44 @@ fn chk_subst_type(t, bindings) {
         }
         return t;
     }
+    if (t.kind == "inst") {
+        # a nested instantiation such as Node[T] becomes Node[int] once the
+        # surrounding declaration's arguments are substituted.
+        let args = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(args, chk_subst_type(c, t.params[i], bindings));
+            i += 1;
+        }
+        return chk_instantiate(c, t.name, args, 0, 0);
+    }
     if (t.kind == "slice") {
-        return gt_slice(chk_subst_type(t.elem, bindings));
+        return gt_slice(chk_subst_type(c, t.elem, bindings));
     }
     if (t.kind == "array") {
-        return gt_array(t.length, chk_subst_type(t.elem, bindings));
+        return gt_array(t.length, chk_subst_type(c, t.elem, bindings));
     }
     if (t.kind == "pointer") {
-        return gt_pointer(chk_subst_type(t.elem, bindings));
+        return gt_pointer(chk_subst_type(c, t.elem, bindings));
     }
     if (t.kind == "map") {
-        return gt_map(chk_subst_type(t.key, bindings),
-            chk_subst_type(t.elem, bindings));
+        return gt_map(chk_subst_type(c, t.key, bindings),
+            chk_subst_type(c, t.elem, bindings));
     }
     if (t.kind == "chan") {
-        return gt_chan(chk_subst_type(t.elem, bindings), t.variadic);
+        return gt_chan(chk_subst_type(c, t.elem, bindings), t.variadic);
     }
     if (t.kind == "func") {
         let params = [];
         var i = 0;
         while (i < len(t.params)) {
-            push(params, chk_subst_type(t.params[i], bindings));
+            push(params, chk_subst_type(c, t.params[i], bindings));
             i += 1;
         }
         let results = [];
         i = 0;
         while (i < len(t.results)) {
-            push(results, chk_subst_type(t.results[i], bindings));
+            push(results, chk_subst_type(c, t.results[i], bindings));
             i += 1;
         }
         return gt_func(params, results, t.variadic);
@@ -3006,7 +3251,7 @@ fn chk_subst_type(t, bindings) {
         let items = [];
         var i = 0;
         while (i < len(t.params)) {
-            push(items, chk_subst_type(t.params[i], bindings));
+            push(items, chk_subst_type(c, t.params[i], bindings));
             i += 1;
         }
         return gt_tuple(items);
@@ -3017,7 +3262,7 @@ fn chk_subst_type(t, bindings) {
         while (i < len(t.fields)) {
             let m = t.fields[i];
             push(methods, ast_param(m.name,
-                chk_subst_type(m.typ, bindings), m.line, m.col));
+                chk_subst_type(c, m.typ, bindings), m.line, m.col));
             i += 1;
         }
         return gt_interface(t.name, methods);
@@ -3029,10 +3274,10 @@ fn chk_subst_type(t, bindings) {
             let f = t.fields[i];
             if (f.embedded == 1) {
                 push(fields, ast_embedded(f.name,
-                    chk_subst_type(f.typ, bindings), f.line, f.col));
+                    chk_subst_type(c, f.typ, bindings), f.line, f.col));
             } else {
                 push(fields, ast_param(f.name,
-                    chk_subst_type(f.typ, bindings), f.line, f.col));
+                    chk_subst_type(c, f.typ, bindings), f.line, f.col));
             }
             i += 1;
         }
@@ -3041,17 +3286,17 @@ fn chk_subst_type(t, bindings) {
     return t;
 }
 
-fn chk_subst_func(sig, bindings) {
+fn chk_subst_func(c, sig, bindings) {
     let params = [];
     var i = 0;
     while (i < len(sig.params)) {
-        push(params, chk_subst_type(sig.params[i], bindings));
+        push(params, chk_subst_type(c, sig.params[i], bindings));
         i += 1;
     }
     let results = [];
     i = 0;
     while (i < len(sig.results)) {
-        push(results, chk_subst_type(sig.results[i], bindings));
+        push(results, chk_subst_type(c, sig.results[i], bindings));
         i += 1;
     }
     return gt_func(params, results, sig.variadic);
@@ -3113,7 +3358,7 @@ fn chk_generic_call(c, name, decl, node, explicit) {
         chk_check_constraint(c, bound, tp.elem, tp.name, node.line, node.col);
         i += 1;
     }
-    let concrete = chk_subst_func(sig, bindings);
+    let concrete = chk_subst_func(c, sig, bindings);
     node.targs = targs;
     return chk_call_args_checked(c, name, concrete, node, ats);
 }
@@ -3252,7 +3497,8 @@ fn chk_method_call(c, sel, node) {
         return gt_untyped("int");
     }
     sel.path = path;
-    return chk_call_signature(c, recv_name + "." + sel.name, info.sig, node);
+    return chk_call_signature(c, recv_name + "." + sel.name,
+        chk_method_sig(c, info, recv_type), node);
 }
 
 fn chk_inst_as_index(c, inst) {
@@ -4909,7 +5155,7 @@ fn chk_program_shape(c) {
 
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
-        map(), map(), 0, map(), [], map(), map());
+        map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);
