@@ -1884,8 +1884,14 @@ composite literals, zero values, globals, and recursive structs. methods on a
 generic type become free function templates over the receiver's type
 parameters. ordinary structs and generic declarations are emitted in one
 dependency order, so either may hold the other by value, and generic types and
-methods cross package boundaries. the design, scope matrix, and honest gaps are
-in `docs/go-to-cpp.md`.
+methods cross package boundaries. m12c closes the remaining generic gaps:
+interface constraints (named, inline, and `error`), `~` terms over slices, maps,
+and strings, per-instantiation `String`/`Error` and interface dispatch for
+generic structs, recursive non-struct generic types through a nominal template
+wrapper, conversions between generic containers and their underlying types,
+`make`/`new` on an instantiation, and generic function values such as
+`f := Max[int]`. field selection on a type parameter stays rejected, matching
+Go. the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -787,13 +787,6 @@ deviations in this milestone:
 
 - methods cannot declare their own type parameters; a method's type parameters
   come from its receiver type
-- interface constraints are rejected until m12c, so a bound cannot name an
-  interface with methods
-- an instantiated generic function is not a first class value yet: `f[int]`
-  outside a call is rejected. pass a function literal that calls it instead
-- a type argument written as a composite type with an identifier array length
-  (`f[[N]int]`) is read as an index expression, because the bracket grammar is
-  ambiguous with indexing
 - a constraint that names a concrete struct type is accepted, but its fields
   are not selectable, matching Go's rule that a type parameter has no fields
 
@@ -831,26 +824,52 @@ deviations in this milestone:
   declaration's type parameters local to its body, prefixes the declaration,
   and rewrites the type arguments of imported instantiations
 
-gaps in this milestone:
+#### m12c: closing the generic gaps (implemented)
 
-- an instantiated generic type cannot satisfy a non-empty interface or `error`
-  yet, because each instantiation would need its own dynamic method table and
-  `String`/`Error` adapter. assigning `Box[int]` to an interface is rejected,
-  and a `String` method on a generic type is not called by `fmt`, which prints
-  the fields instead
-- a recursive non-struct generic type such as `type L[T any] []L[T]` is
-  rejected: a C++ alias template cannot refer to itself, and the nominal
-  template wrapper is not emitted yet
+- interface constraints: a bound may name an interface with methods, use an
+  inline `interface{ ... }` literal, or be `error`. calling a method on the
+  type parameter boxes the value into `gocpp::Iface` and dispatches through the
+  instantiation's method table, so one template serves every concrete type that
+  implements the bound. `fmt` formats such a value through the interface method
+- `~` over composite types: a single approximate term such as `~[]int`,
+  `~map[string]int`, or `~string` gives the body that composite's operations:
+  range, index, `len`, `cap`, `append`, `copy`, map reads and writes, and byte
+  indexing of a string. a union with more than one term keeps the type
+  parameter and allows only the operations every term shares
+- per-instantiation `String`/`Error`: a generic struct's `String` or `Error`
+  method becomes a template overload of `virex_go_string` or the error adapter,
+  so `fmt` prints each instantiation through its method and assigning a generic
+  value to `error` works. a generic struct instantiation also satisfies a
+  non-empty interface through a lazily registered template method table
+- a generic alias over a container (`type ErrList[T any] []T`) can carry
+  `Error`, adapted at the assignment site, but cannot satisfy a non-empty
+  interface because it has no distinct C++ type to hang a method table on; that
+  case is rejected with a diagnostic
+- recursive non-struct generic types (`type L[T any] []L[T]`) become a nominal
+  template wrapper around the underlying container, so they can refer to
+  themselves. composite literals, conversions, `make`, `append`, `len`, range,
+  and printing work
+- conversion between a named generic container and its underlying type, as in
+  `Vec[int](xs)` or `[]int(v)`, and between generic struct types, is supported
+- `make` and `new` accept an instantiated generic type, including a recursive
+  one: `make(Vec[int], 2)`, `make(L[int], 2)`, and `new(Box[int])`
+- a generic function value (`f := Max[int]`, `var g func(int, int) int =
+  Max[int]`, `Pair[int, string]`, `Zero[[3]int]`) is a concrete function
+  specialization that converts to `std::function` where a value is expected
+- field selection on a type parameter is still rejected, matching Go: a
+  `~struct{...}` bound does not expose its fields, only its interface methods
+
+remaining generic limits:
+
 - a direct value cycle such as `type T[X any] struct { t T[X] }` is rejected as
   an invalid recursive type, matching Go
-- conversion to an instantiated generic type, as in `Vec[int](xs)`, is not
-  parsed yet; build the value with a composite literal or an ordinary slice
-- a generic function value (`f[int]` outside a call) is still rejected
+- anonymous struct types in a type argument are parsed but not emittable, and
+  an array length that is not a constant cannot appear in a type argument
+- a generic alias over a container cannot satisfy a non-empty interface, as
+  described above; use a struct body or an `Error` method instead
 
 planned:
 
-- m12c: interface constraints, `~` terms over composite types, generic
-  function values, and per-instantiation interface/error adapters
 - `errors.As`/`errors.Is`, `os` file basics over POSIX, and more `time`
   helpers
 
