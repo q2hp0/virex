@@ -88,6 +88,13 @@ fn gt_func(params, results, variadic) {
     return gt_make("func", "", null, null, -1, params, results, variadic);
 }
 
+# a non-empty interface keeps its method specs in the fields slot. each entry
+# is a Param whose name is the method and whose typ is the resolved func type.
+# the empty interface stays a basic any, so the dynamic-value path is unchanged.
+fn gt_interface(name, methods) {
+    return GoType("interface", name, null, null, -1, null, null, 0, methods, 0, 0);
+}
+
 fn gt_named(name) {
     return gt_make("named", name, null, null, -1, null, null, 0);
 }
@@ -327,6 +334,9 @@ fn gt_is_nilable(t) {
     if (u.kind == "basic" && (u.name == "error" || u.name == "any")) {
         return true;
     }
+    if (u.kind == "interface") {
+        return true;
+    }
     return false;
 }
 
@@ -404,6 +414,11 @@ fn gt_key(t) {
         return "func(" + mark + gt_key_join(t.params) + ")->("
             + gt_key_join(t.results) + ")";
     }
+    if (t.kind == "interface") {
+        # go interface identity is structural: two interfaces with the same
+        # method set are the same type, whatever their declaration names.
+        return "interface{" + gt_field_key(t.fields) + "}";
+    }
     if (t.kind == "struct") {
         if (t.name != "") {
             # a resolved named struct and a reference to that name are the same
@@ -450,6 +465,12 @@ fn gt_display(t) {
             return t.name;
         }
         return "struct{" + gt_field_key(t.fields) + "}";
+    }
+    if (t.kind == "interface") {
+        if (t.name != "") {
+            return t.name;
+        }
+        return "interface{" + gt_field_key(t.fields) + "}";
     }
     return t.kind;
 }
@@ -548,6 +569,9 @@ fn gt_cpp(t) {
     }
     if (t.kind == "struct" && t.name != "") {
         return gt_ident(t.name);
+    }
+    if (t.kind == "interface") {
+        return "gocpp::Iface";
     }
     return "/* unsupported type " + gt_display(t) + " */";
 }

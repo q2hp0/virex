@@ -296,6 +296,10 @@ type Selector {
     # with the field name; for a promoted method it names only the embedded
     # fields that lead to the receiver.
     path,
+    # 1 when the selector names a method of a non-empty interface. the emitter
+    # then dispatches through the dynamic method table instead of a free
+    # function.
+    iface,
 }
 
 type Index {
@@ -544,7 +548,7 @@ fn ast_call(fun, args, ellipsis, line, col) {
 }
 
 fn ast_selector(expr, name, line, col) {
-    return Selector("selector", expr, name, null, line, col, []);
+    return Selector("selector", expr, name, null, line, col, [], 0);
 }
 
 fn ast_index(expr, index, line, col) {

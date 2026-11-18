@@ -29,6 +29,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -546,6 +547,241 @@ inline std::tuple<Any, bool> any_assert_any_ok(const Any& a) {
     return std::tuple<Any, bool>(a, true);
 }
 
+// a non-empty go interface is a dynamic value plus a dispatch table for the
+// concrete type. the table is emitted once per concrete type that has methods,
+// and registered by the identity tag of its c++ type. this keeps interface
+// calls independent of the static type at the call site.
+struct IfaceTable {
+    const char* const* names;
+    std::size_t count;
+    std::vector<Any> (*invoke)(const void* self, const char* method,
+                               const std::vector<Any>& args);
+
+    bool has(const char* method) const {
+        std::size_t i = 0;
+        while (i < count) {
+            if (std::strcmp(names[i], method) == 0) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+};
+
+inline std::unordered_map<const void*, const IfaceTable*>& iface_tables() {
+    static std::unordered_map<const void*, const IfaceTable*> table;
+    return table;
+}
+
+inline bool register_iface_table(const void* tag, const IfaceTable* vt) {
+    iface_tables()[tag] = vt;
+    return true;
+}
+
+inline const IfaceTable* iface_table_for(const void* tag) {
+    if (tag == nullptr) {
+        return nullptr;
+    }
+    auto& table = iface_tables();
+    auto it = table.find(tag);
+    if (it == table.end()) {
+        return nullptr;
+    }
+    return it->second;
+}
+
+// iface is derived from any so a type switch, an assertion, a nil comparison,
+// and the formatter all see the same dynamic payload. vt adds the method
+// dispatch for a concrete type that declared methods.
+struct Iface : Any {
+    const IfaceTable* vt = nullptr;
+
+    Iface() = default;
+
+    Iface(const Any& a) : Any(a) { vt = iface_table_for(a.tag); }
+
+    template <typename T,
+              typename std::enable_if<
+                  !std::is_same<typename std::decay<T>::type, Any>::value
+                      && !std::is_same<typename std::decay<T>::type,
+                                       Iface>::value
+                      && !std::is_same<typename std::decay<T>::type,
+                                       std::nullptr_t>::value,
+                  int>::type = 0>
+    Iface(const T& value) : Any(value) {
+        using U = typename std::decay<T>::type;
+        vt = iface_table_for(any_tag<U>());
+    }
+
+    const IfaceTable* table() const {
+        if (vt != nullptr) {
+            return vt;
+        }
+        return iface_table_for(tag);
+    }
+
+    bool has_method(const char* method) const {
+        const IfaceTable* t = table();
+        return t != nullptr && t->has(method);
+    }
+};
+
+// boxing a concrete value for an interface keeps the dynamic type and records
+// the dispatch table for the concrete c++ type.
+template <typename T>
+inline Iface make_iface(const T& value) {
+    Iface f;
+    static_cast<Any&>(f) = Any(value);
+    using U = typename std::decay<T>::type;
+    f.vt = iface_table_for(any_tag<U>());
+    return f;
+}
+
+// any_of converts a concrete value or an interface value into the empty
+// interface without re-boxing the interface wrapper itself.
+inline Any any_of(const Any& v) { return v; }
+
+inline Any any_of(const Iface& v) { return static_cast<const Any&>(v); }
+
+template <typename T>
+inline Any any_of(const T& v) {
+    return Any(v);
+}
+
+inline bool any_equal(const Iface& a, const Iface& b) {
+    return static_cast<const Any&>(a) == static_cast<const Any&>(b);
+}
+
+inline bool any_equal(const Iface& a, const Any& b) {
+    return static_cast<const Any&>(a) == b;
+}
+
+inline bool any_equal(const Any& a, const Iface& b) {
+    return a == static_cast<const Any&>(b);
+}
+
+// a runtime check that the dynamic type provides every method of a target
+// interface. the empty list matches every non-nil value.
+inline bool iface_implements(const Any& v,
+                             std::initializer_list<const char*> methods) {
+    if (v.is_nil()) {
+        return false;
+    }
+    if (methods.size() == 0) {
+        return true;
+    }
+    const IfaceTable* t = iface_table_for(v.tag);
+    if (t == nullptr) {
+        return false;
+    }
+    for (const char* method : methods) {
+        if (!t->has(method)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline Iface iface_from_any(const Any& v) {
+    return Iface(v);
+}
+
+inline Iface iface_assert(const Any& v, const char* target,
+                          std::initializer_list<const char*> methods) {
+    if (v.is_nil()) {
+        panic(std::string("interface conversion: interface is nil, not ")
+              + target);
+    }
+    const IfaceTable* t = iface_table_for(v.tag);
+    for (const char* method : methods) {
+        if (t == nullptr || !t->has(method)) {
+            panic(std::string("interface conversion: interface {} is ")
+                  + v.name + ", not " + target + ": missing method "
+                  + method);
+        }
+    }
+    Iface f;
+    static_cast<Any&>(f) = v;
+    f.vt = t;
+    return f;
+}
+
+inline std::tuple<Iface, bool> iface_assert_ok(
+    const Any& v, std::initializer_list<const char*> methods) {
+    if (v.is_nil()) {
+        return std::tuple<Iface, bool>(Iface(), false);
+    }
+    const IfaceTable* t = iface_table_for(v.tag);
+    for (const char* method : methods) {
+        if (t == nullptr || !t->has(method)) {
+            return std::tuple<Iface, bool>(Iface(), false);
+        }
+    }
+    Iface f;
+    static_cast<Any&>(f) = v;
+    f.vt = t;
+    return std::tuple<Iface, bool>(f, true);
+}
+
+// dispatch one interface method call. the concrete table converts the boxed
+// arguments back to the declared parameter types and calls the method.
+inline std::vector<Any> iface_dispatch(const Any& v, const char* method,
+                                       std::vector<Any> args) {
+    if (v.is_nil()) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    const IfaceTable* t = iface_table_for(v.tag);
+    if (t == nullptr) {
+        panic(std::string("interface method ") + method + " not found");
+    }
+    return t->invoke(v.data.get(), method, args);
+}
+
+// unbox one value returned by a dynamic method call. a result whose declared
+// type is itself a non-empty interface keeps its dynamic payload.
+template <typename T>
+inline T any_unbox(const Any& v) {
+    using U = typename std::decay<T>::type;
+    if constexpr (std::is_same<U, Iface>::value) {
+        return iface_from_any(v);
+    } else if constexpr (std::is_same<U, Any>::value) {
+        // a method that returns any already boxed its result, so the dynamic
+        // value is the payload itself and a nil any stays nil.
+        return v;
+    } else {
+        return any_assert<T>(v);
+    }
+}
+
+inline void iface_call_void(const Any& v, const char* method,
+                            std::vector<Any> args) {
+    iface_dispatch(v, method, std::move(args));
+}
+
+template <typename T>
+inline T iface_call1(const Any& v, const char* method, std::vector<Any> args) {
+    std::vector<Any> results = iface_dispatch(v, method, std::move(args));
+    if (results.empty()) {
+        panic(std::string("interface method ") + method + " returned no value");
+    }
+    return any_unbox<T>(results[0]);
+}
+
+template <typename... Ts, std::size_t... Is>
+inline std::tuple<Ts...> iface_calln_impl(const std::vector<Any>& results,
+                                          std::index_sequence<Is...>) {
+    return std::tuple<Ts...>(any_unbox<Ts>(results[Is])...);
+}
+
+template <typename... Ts>
+inline std::tuple<Ts...> iface_calln(const Any& v, const char* method,
+                                     std::vector<Any> args) {
+    std::vector<Any> results = iface_dispatch(v, method, std::move(args));
+    return iface_calln_impl<Ts...>(results, std::index_sequence_for<Ts...>{});
+}
+
 inline Error new_error(const std::string& text) {
     Error e;
     e.nil = false;
@@ -572,6 +808,44 @@ inline std::string error_text(const Error& e) {
         panic("runtime error: invalid memory address or nil pointer dereference");
     }
     return e.msg;
+}
+
+// a value stored in any satisfies the error interface when its dynamic type
+// has an Error() string method. an Error already holds the captured message,
+// while any other type is adapted by calling the method once.
+inline bool is_error_any(const Any& v) {
+    if (v.is_nil()) {
+        return false;
+    }
+    if (v.tag == any_tag<Error>()) {
+        return true;
+    }
+    return iface_implements(v, { "Error" });
+}
+
+inline Error error_from_any(const Any& v) {
+    if (v.is_nil()) {
+        panic(std::string("interface conversion: interface {} is nil, not "
+                          "error"));
+    }
+    if (v.tag == any_tag<Error>()) {
+        return any_assert<Error>(v);
+    }
+    if (iface_implements(v, { "Error" })) {
+        Error e;
+        e.nil = false;
+        e.msg = iface_call1<std::string>(v, "Error", {});
+        return e;
+    }
+    panic(std::string("interface conversion: interface {} is ") + v.name
+          + ", not error");
+}
+
+inline std::tuple<Error, bool> error_assert_ok(const Any& v) {
+    if (!is_error_any(v)) {
+        return std::tuple<Error, bool>(Error(), false);
+    }
+    return std::tuple<Error, bool>(error_from_any(v), true);
 }
 
 template <typename T>
@@ -1833,6 +2107,16 @@ inline void write_value(std::ostream& out, const Any& v) {
     }
     const format_spec spec;
     out << v.format_fn(spec, v.data.get());
+}
+
+// a non-empty interface prints through the same dynamic value as any. the
+// concrete format hook already honours a generated String or Error method.
+inline std::string format_value(const format_spec& spec, const Iface& v) {
+    return format_value(spec, static_cast<const Any&>(v));
+}
+
+inline void write_value(std::ostream& out, const Iface& v) {
+    write_value(out, static_cast<const Any&>(v));
 }
 
 // %p always prints the address, even when the pointee has a String method.
