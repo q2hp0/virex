@@ -362,7 +362,35 @@ deviations in this milestone:
 - diagnostics for a merged program are labelled with the first input path, so a
   reported line number may belong to a different file
 
-### m6: concurrency
+#### m6a: expression switch (implemented)
+
+- `switch` with and without a tag, an optional init statement, and any number of
+  `case` and `default` clauses
+- a `case` may list several expressions; a tagless switch treats each case
+  expression as a boolean condition
+- `break` leaves the innermost `switch` or loop, so a `switch` nested in a loop
+  does not accidentally leave the loop. `continue` always targets the enclosing
+  loop
+- `fallthrough` transfers control to the next clause, including the default
+  clause. the checker rejects it outside a clause body, before the final
+  statement of a clause, and in the final clause
+- a `default` clause may appear anywhere. the case index is computed first, so
+  a case after the default still wins when it matches
+- the tag is evaluated exactly once and case expressions are tested left to
+  right, stopping at the first match
+- a switch whose clauses all terminate and that has a default counts as a
+  terminating statement, so it can end a function with results
+- lowering is a case index plus guarded blocks rather than a C++ `switch`, so
+  Go's `break` and `fallthrough` semantics survive nesting
+
+deviations in this milestone:
+
+- a switch tag must be a scalar, string, or pointer. struct and array tags are
+  accepted by the checker only when the rest of the subset can compare them,
+  which today means they are rejected at the comparison, as with `==`
+- `goto` and labeled `break`/`continue` remain unsupported
+
+#### m6b: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
 - generated code maps goroutines to host threads or a small scheduler,
@@ -628,3 +656,18 @@ m5 adds these checks on top of m4c:
   rejected with a clear diagnostic
 - the single file path is untouched: every m1 to m4c case still compiles to the
   same c++ as before
+
+m6a adds these checks on top of m5:
+
+- tagged and tagless switches select the same clause as Go, including several
+  expressions in one case and a tag evaluated exactly once
+- a default clause before a matching case does not steal the match
+- `fallthrough` runs the next clause even when its case expression is false,
+  including a default clause
+- `break` leaves only the innermost switch when a switch is nested in a loop,
+  and `continue` still targets the loop
+- a switch with a default and only terminating clauses ends a function with
+  results
+- duplicate defaults, misplaced or final `fallthrough`, `break` outside a
+  loop or switch, and incomparable tags are rejected with clear messages
+- a switch that contains a defer still runs its deferred calls in Go's order
