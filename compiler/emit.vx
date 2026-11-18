@@ -60,11 +60,14 @@ type Emitter {
     # statement needs them so an untyped constant returned into an interface
     # result takes its go default type.
     result_types,
+    # names of the type parameters in scope for the declaration currently being
+    # emitted. a use of T resolves to its c++ template parameter spelling.
+    tparams,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
-        0, [], "", map(), map(), [], map(), map(), map(), map(), []);
+        0, [], "", map(), map(), [], map(), map(), map(), map(), [], map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -478,6 +481,9 @@ fn em_sem_type(e, node) {
     }
     if (node.kind == "named") {
         let name = node.name;
+        if (has(e.tparams, name)) {
+            return gt_typeparam(name, null);
+        }
         if (em_is_basic_name(name)) {
             return gt_basic(name);
         }
@@ -627,6 +633,9 @@ fn em_type_text(e, node) {
 }
 
 fn em_type_of_name(e, name) {
+    if (has(e.tparams, name)) {
+        return gt_typeparam(name, null);
+    }
     if (em_is_basic_name(name)) {
         return gt_basic(name);
     }
@@ -639,7 +648,7 @@ fn em_type_of_name(e, name) {
 }
 
 fn em_zero(t) {
-    if (t != null && t.kind == "defined") {
+    if (t != null && (t.kind == "defined" || t.kind == "typeparam")) {
         return gt_cpp(t) + "{}";
     }
     if (gt_is_numeric(t)) {
@@ -1138,8 +1147,11 @@ fn em_is_stringish_node(node) {
     if (node == null || node.typ == null) {
         return false;
     }
+    # a type parameter constrained to a string core type behaves like a string,
+    # so range must decode runes rather than iterate bytes.
     return gt_is_string(node.typ)
-        || (node.typ.kind == "untyped" && node.typ.name == "string");
+        || (node.typ.kind == "untyped" && node.typ.name == "string")
+        || gt_type_allows(node.typ, "string");
 }
 
 fn em_builtin(e, name, node) {
@@ -1152,6 +1164,15 @@ fn em_builtin(e, name, node) {
     }
     if (name == "close") {
         return "gocpp::chan_close(" + em_unwrap_expr(e, args[0]) + ")";
+    }
+    if (name == "new") {
+        var sem = null;
+        if (args[0].kind == "ident") {
+            sem = em_type_of_name(e, args[0].name);
+        } else {
+            sem = em_sem_type(e, args[0]);
+        }
+        return "gocpp::heap_new<" + gt_cpp(sem) + ">(" + em_zero(sem) + ")";
     }
     if (name == "make") {
         var sem = null;
@@ -2271,14 +2292,125 @@ fn em_iface_tables(e) {
     return null;
 }
 
+fn em_subst_type(t, bindings) {
+    if (t == null) {
+        return null;
+    }
+    if (t.kind == "typeparam") {
+        if (has(bindings, t.name)) {
+            return get(bindings, t.name);
+        }
+        return t;
+    }
+    if (t.kind == "slice") {
+        return gt_slice(em_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "array") {
+        return gt_array(t.length, em_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "pointer") {
+        return gt_pointer(em_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "map") {
+        return gt_map(em_subst_type(t.key, bindings),
+            em_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "chan") {
+        return gt_chan(em_subst_type(t.elem, bindings), t.variadic);
+    }
+    if (t.kind == "func") {
+        let params = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(params, em_subst_type(t.params[i], bindings));
+            i += 1;
+        }
+        let results = [];
+        i = 0;
+        while (i < len(t.results)) {
+            push(results, em_subst_type(t.results[i], bindings));
+            i += 1;
+        }
+        return gt_func(params, results, t.variadic);
+    }
+    if (t.kind == "tuple") {
+        let items = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(items, em_subst_type(t.params[i], bindings));
+            i += 1;
+        }
+        return gt_tuple(items);
+    }
+    return t;
+}
+
+fn em_generic_call(e, name, decl, node) {
+    let targs = node.targs;
+    if (targs == null || len(targs) != len(decl.tparams)) {
+        return "gopkg::" + em_ident(name) + "("
+            + em_call_args(e, node.args) + ")";
+    }
+    let bindings = map();
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        set(bindings, decl.tparams[i].name, targs[i]);
+        i += 1;
+    }
+    # resolve the callee's parameter types with its own type parameter names in
+    # scope, then substitute the concrete arguments inferred by the checker.
+    let saved = e.tparams;
+    let callee = map();
+    i = 0;
+    while (i < len(decl.tparams)) {
+        set(callee, decl.tparams[i].name, 1);
+        i += 1;
+    }
+    e.tparams = callee;
+    let types = [];
+    i = 0;
+    while (i < len(decl.params)) {
+        let p = decl.params[i];
+        var t = em_sem_type(e, p.typ);
+        t = em_subst_type(t, bindings);
+        if (p.variadic == 1) {
+            t = gt_slice(t);
+        }
+        push(types, t);
+        i += 1;
+    }
+    e.tparams = saved;
+    let args = em_call_args_pack(e, node.args, types,
+        em_params_variadic(decl.params), node.ellipsis);
+    var ttexts = [];
+    i = 0;
+    while (i < len(targs)) {
+        push(ttexts, gt_cpp(targs[i]));
+        i += 1;
+    }
+    return "gopkg::" + em_ident(name) + "<" + join(ttexts, ", ") + ">("
+        + args + ")";
+}
+
 fn em_call(e, node) {
     let fun = node.fun;
+    if (fun.kind == "inst") {
+        if (fun.expr.kind == "ident") {
+            let decl = em_find_func_decl(e, fun.expr.name);
+            if (decl != null && decl.tparams != null
+                && len(decl.tparams) > 0) {
+                return em_generic_call(e, fun.expr.name, decl, node);
+            }
+        }
+        return "0 /* unsupported call target */";
+    }
     if (fun.kind == "slice" || fun.kind == "array" || fun.kind == "map") {
         return em_collection_conversion(e, node);
     }
     if (fun.kind == "ident") {
         let name = fun.name;
-        if (em_is_basic_name(name) || has(e.types, name)) {
+        if (em_is_basic_name(name) || has(e.types, name)
+            || has(e.tparams, name)) {
             return em_conversion(e, name, node);
         }
         let builtins = ["len", "cap", "append", "copy", "make", "new",
@@ -2290,6 +2422,11 @@ fn em_call(e, node) {
                 return em_builtin(e, name, node);
             }
             i += 1;
+        }
+        let decl = em_find_func_decl(e, name);
+        if (decl != null && decl.tparams != null
+            && len(decl.tparams) > 0) {
+            return em_generic_call(e, name, decl, node);
         }
         if (fun.typ != null && gt_under(fun.typ).kind == "func") {
             # a variable, parameter, or field holds a function value. calling it
@@ -4405,13 +4542,45 @@ fn em_decl_params(e, decl, with_names) {
     return recv + ", " + rest;
 }
 
+fn em_set_tparams(e, decl) {
+    let m = map();
+    if (decl.tparams != null) {
+        var i = 0;
+        while (i < len(decl.tparams)) {
+            set(m, decl.tparams[i].name, 1);
+            i += 1;
+        }
+    }
+    e.tparams = m;
+    return null;
+}
+
+fn em_template_header(decl) {
+    if (decl.tparams == null || len(decl.tparams) == 0) {
+        return "";
+    }
+    var out = "template <";
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += "typename goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    return out + "> ";
+}
+
 fn em_forward_decls(e) {
     var i = 0;
     while (i < len(e.file.decls)) {
         let decl = e.file.decls[i];
         if (decl.kind == "func") {
-            em_line(e, em_result_text(e, decl) + " " + em_method_cpp_name(e, decl)
+            em_set_tparams(e, decl);
+            em_line(e, em_template_header(decl) + em_result_text(e, decl) + " "
+                + em_method_cpp_name(e, decl)
                 + "(" + em_decl_params(e, decl, false) + ");");
+            e.tparams = map();
         }
         i += 1;
     }
@@ -5565,6 +5734,7 @@ fn em_call_func_text(e, callee, args, ftype, ellipsis) {
 }
 
 fn em_function(e, decl) {
+    em_set_tparams(e, decl);
     # every literal in the body decides which locals need a shared cell,
     # including literals nested inside other literals.
     e.captured = map();
@@ -5590,7 +5760,8 @@ fn em_function(e, decl) {
         push(e.result_types, em_sem_type(e, decl.results[i].typ));
         i += 1;
     }
-    em_line(e, result + " " + em_method_cpp_name(e, decl) + "("
+    em_line(e, em_template_header(decl) + result + " "
+        + em_method_cpp_name(e, decl) + "("
         + em_decl_params(e, decl, true) + ") {");
     e.depth += 1;
     em_push_scope(e);
@@ -5675,6 +5846,7 @@ fn em_function(e, decl) {
     e.depth -= 1;
     em_line(e, "}");
     em_blank(e);
+    e.tparams = map();
     return null;
 }
 
