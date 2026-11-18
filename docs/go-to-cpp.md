@@ -1098,6 +1098,26 @@ m16 atomic deviations:
   Go's internal `noCopy` and alignment fields (`{{} {} 5}`)
 - `atomic.Pointer[T]` is not supported yet
 
+`log` now covers the standard logger and `log.New`:
+
+- `log.Print`, `Println`, `Printf`, `Fatal`, `Fatalln`, `Fatalf`, `Panic`,
+  `Panicln`, and `Panicf`, with the same `fmt` formatting rules as Go
+- `log.SetOutput`, `SetFlags`, `SetPrefix`, `Flags`, `Prefix`, and `Output`
+- `log.New(out, prefix, flag)` returning a `*log.Logger`, with `Print*`,
+  `Fatal*`, `Panic*`, `Output`, `Flags`, `Prefix`, `SetFlags`, and
+  `SetPrefix` methods
+- the `Ldate`, `Ltime`, `Lmicroseconds`, `Llongfile`, `Lshortfile`, `LUTC`,
+  `Lmsgprefix`, and `LstdFlags` flag constants, and a header layout that
+  matches Go's prefix/date/time/prefix ordering
+- output sinks are the concrete writers the subset already models:
+  `*os.File`, `*bufio.Writer`, `*strings.Builder`, and `*bytes.Buffer`
+
+m16 log deviations:
+
+- `Lshortfile` and `Llongfile` print `???:0: ` because generated code cannot
+  recover the original Go source position at run time
+- `log.Writer` is not supported, since the subset has no `io.Writer` interface
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
