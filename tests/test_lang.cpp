@@ -211,6 +211,34 @@ void test_lang() {
                    "  return xs[1];\n"
                    "}\n"),
                7, "indexed assignment evaluates once");
+    require_eq(eval(
+                   "type Point { x, y }\n"
+                   "fn main() {\n"
+                   "  let grid = [[Point(1, 2), Point(3, 4)]];\n"
+                   "  grid[0][1].x = 30;\n"
+                   "  grid[0][0].y += 5;\n"
+                   "  return grid[0][1].x + grid[0][0].y;\n"
+                   "}\n"),
+               37, "chained place assignment");
+    require_eq(eval(
+                   "type Inner { v }\n"
+                   "type Outer { inner, list }\n"
+                   "fn main() {\n"
+                   "  let o = Outer(Inner(1), [10, 20]);\n"
+                   "  o.inner.v = 5;\n"
+                   "  o.list[1] += 3;\n"
+                   "  return o.inner.v * 100 + o.list[1];\n"
+                   "}\n"),
+               523, "field and index chain in one place");
+    require_eq(eval(
+                   "var calls = 0;\n"
+                   "fn idx() { calls += 1; return 1; }\n"
+                   "fn main() {\n"
+                   "  let xs = [0, 0, 0];\n"
+                   "  xs[idx()] = 9;\n"
+                   "  return xs[1] * 10 + calls;\n"
+                   "}\n"),
+               91, "chained place evaluates its index once");
 
     require_eq(eval(
                    "fn main() {\n"
