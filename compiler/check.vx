@@ -304,6 +304,10 @@ fn chk_stdlib_type(name) {
     if (name == "list.List" || name == "list.Element") {
         return gt_std(name);
     }
+    # the streaming hash interface and the crc32 table handle.
+    if (name == "hash.Hash" || name == "crc32.Table") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -1921,6 +1925,29 @@ fn chk_package_constant(c, sel) {
     if (path == "path/filepath") {
         if (sel.name == "SkipDir" || sel.name == "SkipAll") {
             return gt_basic("error");
+        }
+    }
+    if (path == "crypto/md5") {
+        if (sel.name == "Size" || sel.name == "BlockSize") {
+            return gt_basic("int");
+        }
+    }
+    if (path == "crypto/sha256") {
+        if (sel.name == "Size" || sel.name == "Size224"
+            || sel.name == "BlockSize") {
+            return gt_basic("int");
+        }
+    }
+    if (path == "hash/crc32") {
+        if (sel.name == "Size") {
+            return gt_basic("int");
+        }
+        if (sel.name == "IEEE" || sel.name == "Castagnoli"
+            || sel.name == "Koopman") {
+            return gt_basic("uint32");
+        }
+        if (sel.name == "IEEETable") {
+            return gt_pointer(gt_std("crc32.Table"));
         }
     }
     if (path == "time") {
@@ -3576,6 +3603,15 @@ fn chk_package_call(c, sel, args, line, col) {
                 "sha256.Sum256");
             return gt_array(32, gt_basic("byte"));
         }
+        if (name == "Sum224") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha256.Sum224");
+            return gt_array(28, gt_basic("byte"));
+        }
+        if (name == "New" || name == "New224") {
+            chk_fixed_call(c, args, [], line, col, "sha256." + name);
+            return gt_std("hash.Hash");
+        }
         chk_error(c, line, col, "sha256." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -3585,6 +3621,10 @@ fn chk_package_call(c, sel, args, line, col) {
                 "md5.Sum");
             return gt_array(16, gt_basic("byte"));
         }
+        if (name == "New") {
+            chk_fixed_call(c, args, [], line, col, "md5.New");
+            return gt_std("hash.Hash");
+        }
         chk_error(c, line, col, "md5." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -3593,6 +3633,32 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
                 "crc32.ChecksumIEEE");
             return gt_basic("uint32");
+        }
+        if (name == "Checksum") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_pointer(gt_std("crc32.Table"))], line, col,
+                "crc32.Checksum");
+            return gt_basic("uint32");
+        }
+        if (name == "Update") {
+            chk_fixed_call(c, args, [gt_basic("uint32"),
+                gt_pointer(gt_std("crc32.Table")),
+                gt_slice(gt_basic("byte"))], line, col, "crc32.Update");
+            return gt_basic("uint32");
+        }
+        if (name == "MakeTable") {
+            chk_fixed_call(c, args, [gt_basic("uint32")], line, col,
+                "crc32.MakeTable");
+            return gt_pointer(gt_std("crc32.Table"));
+        }
+        if (name == "New") {
+            chk_fixed_call(c, args, [gt_pointer(gt_std("crc32.Table"))],
+                line, col, "crc32.New");
+            return gt_std("hash.Hash");
+        }
+        if (name == "NewIEEE") {
+            chk_fixed_call(c, args, [], line, col, "crc32.NewIEEE");
+            return gt_std("hash.Hash");
         }
         chk_error(c, line, col, "crc32." + name + " is not supported yet");
         return gt_untyped("int");
@@ -4602,6 +4668,33 @@ fn chk_list_method(c, stdname, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_hash_method(c, sel, node) {
+    let name = sel.name;
+    let what = "hash.Hash." + name;
+    if (name == "Write") {
+        chk_fixed_call(c, node.args, [gt_slice(gt_basic("byte"))], node.line,
+            node.col, what);
+        return gt_tuple([gt_basic("int"), gt_basic("error")]);
+    }
+    if (name == "Sum") {
+        chk_fixed_call(c, node.args, [gt_slice(gt_basic("byte"))], node.line,
+            node.col, what);
+        return gt_slice(gt_basic("byte"));
+    }
+    if (name == "Reset") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "Size" || name == "BlockSize") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int");
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on hash.Hash");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4621,6 +4714,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "list.List" || stdname == "list.Element") {
         return chk_list_method(c, stdname, sel, node);
+    }
+    if (stdname == "hash.Hash") {
+        return chk_hash_method(c, sel, node);
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {

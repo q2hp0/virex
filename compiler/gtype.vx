@@ -1121,6 +1121,13 @@ fn gt_cpp(t) {
         if (t.name == "list.Element") {
             return "gocpp::ListElement";
         }
+        # the streaming hashes share one copyable record with a shared core.
+        if (t.name == "hash.Hash") {
+            return "gocpp::HashState";
+        }
+        if (t.name == "crc32.Table") {
+            return "gocpp::Crc32Table";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

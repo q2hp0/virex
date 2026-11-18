@@ -620,7 +620,8 @@ fn em_sem_type(e, node) {
                 || name == "atomic.Uint64" || name == "atomic.Uintptr"
                 || name == "atomic.Bool" || name == "atomic.Value"
                 || name == "log.Logger" || name == "list.List"
-                || name == "list.Element") {
+                || name == "list.Element" || name == "hash.Hash"
+                || name == "crc32.Table") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -2293,15 +2294,42 @@ fn em_package_call(e, path, name, node) {
         if (name == "Sum256") {
             return "gocpp::sha256_sum256(" + args + ")";
         }
+        if (name == "Sum224") {
+            return "gocpp::sha256_sum224(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::sha256_new(false)";
+        }
+        if (name == "New224") {
+            return "gocpp::sha256_new(true)";
+        }
     }
     if (path == "crypto/md5") {
         if (name == "Sum") {
             return "gocpp::md5_sum(" + args + ")";
         }
+        if (name == "New") {
+            return "gocpp::md5_new()";
+        }
     }
     if (path == "hash/crc32") {
         if (name == "ChecksumIEEE") {
             return "gocpp::crc32_ieee(" + args + ")";
+        }
+        if (name == "Checksum") {
+            return "gocpp::crc32_checksum(" + args + ")";
+        }
+        if (name == "Update") {
+            return "gocpp::crc32_update(" + args + ")";
+        }
+        if (name == "MakeTable") {
+            return "gocpp::crc32_make_table(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::crc32_new(" + args + ")";
+        }
+        if (name == "NewIEEE") {
+            return "gocpp::crc32_new_ieee()";
         }
     }
     return "0 /* unsupported call " + path + "." + name + " */";
@@ -2465,6 +2493,42 @@ fn em_selector(e, node) {
             }
             if (node.name == "SeekEnd") {
                 return "2";
+            }
+        }
+        if (path == "crypto/md5") {
+            if (node.name == "Size") {
+                return "16";
+            }
+            if (node.name == "BlockSize") {
+                return "64";
+            }
+        }
+        if (path == "crypto/sha256") {
+            if (node.name == "Size") {
+                return "32";
+            }
+            if (node.name == "Size224") {
+                return "28";
+            }
+            if (node.name == "BlockSize") {
+                return "64";
+            }
+        }
+        if (path == "hash/crc32") {
+            if (node.name == "Size") {
+                return "4";
+            }
+            if (node.name == "IEEE") {
+                return "static_cast<std::uint32_t>(0xedb88320u)";
+            }
+            if (node.name == "Castagnoli") {
+                return "static_cast<std::uint32_t>(0x82f63b78u)";
+            }
+            if (node.name == "Koopman") {
+                return "static_cast<std::uint32_t>(0xeb31d82eu)";
+            }
+            if (node.name == "IEEETable") {
+                return "gocpp::crc32_table_ieee()";
             }
         }
         if (path == "bufio") {
@@ -2668,6 +2732,9 @@ fn em_std_prefix(name) {
     }
     if (name == "list.Element") {
         return "list_element_";
+    }
+    if (name == "hash.Hash") {
+        return "hash_";
     }
     if (name == "time.Time") {
         return "time_";
