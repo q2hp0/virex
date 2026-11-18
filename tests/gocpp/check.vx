@@ -891,6 +891,71 @@ fn main() {
         + "func main() { base64.NewEncoder(nil, nil) }\n",
         "base64.NewEncoder is not supported yet");
 
-    println("165 diagnostic case(s) passed");
+    check_case("crc64_make_arity",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.MakeTable() }\n",
+        "crc64.MakeTable expects 1 arguments, got 0");
+
+    check_case("crc64_make_type",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.MakeTable(\"x\") }\n",
+        "argument 1 of crc64.MakeTable is string, want uint64");
+
+    check_case("crc64_new_type",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.New(5) }\n",
+        "argument 1 of crc64.New is int, want *crc64.Table");
+
+    check_case("crc64_checksum_type",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.Checksum([]byte(\"x\"), 5) }\n",
+        "argument 2 of crc64.Checksum is int, want *crc64.Table");
+
+    check_case("crc64_update_type",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.Update(0, crc64.MakeTable(crc64.ECMA), 5) }\n",
+        "argument 3 of crc64.Update is int, want []byte");
+
+    check_case("crc64_unknown_func",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.Flush() }\n",
+        "crc64.Flush is not supported yet");
+
+    check_case("crc64_sum64_on_hash",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { md5.New().Sum64() }\n",
+        "undefined method Sum64 on hash.Hash");
+
+    check_case("crc64_sum64_arity",
+        "package main\nimport \"hash/crc64\"\n"
+        + "func main() { crc64.New(crc64.MakeTable(crc64.ECMA)).Sum64(5) }\n",
+        "hash.Hash64.Sum64 expects 0 arguments, got 1");
+
+    check_case("fnv_new_arity",
+        "package main\nimport \"hash/fnv\"\n"
+        + "func main() { fnv.New32(1) }\n",
+        "fnv.New32 expects 0 arguments, got 1");
+
+    check_case("fnv_unknown_func",
+        "package main\nimport \"hash/fnv\"\n"
+        + "func main() { fnv.Flush() }\n",
+        "fnv.Flush is not supported yet");
+
+    check_case("fnv_sum32_on_hash",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { md5.New().Sum32() }\n",
+        "undefined method Sum32 on hash.Hash");
+
+    check_case("fnv_sum32_arity",
+        "package main\nimport \"hash/fnv\"\n"
+        + "func main() { fnv.New32().Sum32(1) }\n",
+        "hash.Hash32.Sum32 expects 0 arguments, got 1");
+
+    check_case("fnv_sum64_on_hash32",
+        "package main\nimport \"hash/fnv\"\n"
+        + "func main() { fnv.New32().Sum64() }\n",
+        "undefined method Sum64 on hash.Hash32");
+
+    println("178 diagnostic case(s) passed");
     exit(0);
 }
