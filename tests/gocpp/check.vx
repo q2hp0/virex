@@ -996,6 +996,26 @@ fn main() {
         + "func main() { adler32.New().Sum64() }\n",
         "undefined method Sum64 on hash.Hash32");
 
-    println("186 diagnostic case(s) passed");
+    check_case("time_parse_arity",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.Parse(\"2006\") }\n",
+        "time.Parse expects 2 arguments, got 1");
+
+    check_case("time_parse_layout_type",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.Parse(1, \"x\") }\n",
+        "argument 1 of time.Parse is int, want string");
+
+    check_case("time_parse_in_location_arity",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.ParseInLocation(\"2006\", \"2024\") }\n",
+        "time.ParseInLocation expects 3 arguments, got 2");
+
+    check_case("time_parse_in_location_loc_type",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.ParseInLocation(\"2006\", \"2024\", 3) }\n",
+        "argument 3 of time.ParseInLocation is int, want time.Location");
+
+    println("190 diagnostic case(s) passed");
     exit(0);
 }
