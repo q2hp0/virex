@@ -481,6 +481,26 @@ fn em_sem_type(e, node) {
         if (em_is_basic_name(name)) {
             return gt_basic(name);
         }
+        if (index_of(name, ".") >= 0) {
+            # a standard library type keeps its package qualifier. only the
+            # handful the checker accepts reach emission.
+            if (name == "sync.Mutex") {
+                return gt_sync("Mutex");
+            }
+            if (name == "sync.RWMutex") {
+                return gt_sync("RWMutex");
+            }
+            if (name == "sync.WaitGroup") {
+                return gt_sync("WaitGroup");
+            }
+            if (name == "sync.Once") {
+                return gt_sync("Once");
+            }
+            if (name == "time.Duration") {
+                return gt_named_under("time.Duration", gt_basic("int64"));
+            }
+            return gt_basic("int");
+        }
         if (!has(e.types, name)) {
             return gt_basic("int");
         }
@@ -565,6 +585,9 @@ fn em_sem_type(e, node) {
     if (node.kind == "map") {
         return gt_map(em_sem_type(e, node.key), em_sem_type(e, node.elem));
     }
+    if (node.kind == "chan") {
+        return gt_chan(em_sem_type(e, node.elem), node.variadic);
+    }
     if (node.kind == "func") {
         let params = [];
         var i = 0;
@@ -641,6 +664,12 @@ fn em_zero(t) {
     if (u.kind == "slice" || u.kind == "array" || u.kind == "map"
         || u.kind == "pointer" || u.kind == "func") {
         return "{}";
+    }
+    if (u.kind == "chan") {
+        return "gocpp::Chan<" + gt_cpp(u.elem) + ">()";
+    }
+    if (u.kind == "sync") {
+        return gt_cpp(u) + "()";
     }
     if (u.kind == "struct") {
         return gt_cpp(u) + "{}";
@@ -1121,6 +1150,9 @@ fn em_builtin(e, name, node) {
     if (name == "cap") {
         return "gocpp::cap(" + em_unwrap_expr(e, args[0]) + ")";
     }
+    if (name == "close") {
+        return "gocpp::chan_close(" + em_unwrap_expr(e, args[0]) + ")";
+    }
     if (name == "make") {
         var sem = null;
         if (args[0].kind == "ident") {
@@ -1141,6 +1173,14 @@ fn em_builtin(e, name, node) {
         if (sem.kind == "map") {
             built = "gocpp::make_map<" + gt_cpp(sem.key) + ", "
                 + gt_cpp(sem.elem) + ">()";
+        } else if (sem.kind == "chan") {
+            # make(chan T) is unbuffered; the optional capacity follows.
+            var cap_text = "0";
+            if (len(args) > 1) {
+                cap_text = em_expr(e, args[1]);
+            }
+            built = "gocpp::make_chan<" + gt_cpp(sem.elem) + ">(" + cap_text
+                + ")";
         } else if (len(args) == 2) {
             built = "gocpp::make_slice<" + gt_cpp(sem.elem) + ">("
                 + em_expr(e, args[1]) + ")";
@@ -1411,6 +1451,11 @@ fn em_package_call(e, path, name, node) {
     if (path == "time") {
         if (name == "Sleep") {
             return "gocpp::time_sleep(" + args + ")";
+        }
+        if (name == "Duration") {
+            # time.Duration is an int64 nanosecond count in this runtime, so a
+            # conversion is a plain integer cast.
+            return "static_cast<std::int64_t>(" + args + ")";
         }
     }
     if (path == "strings") {
@@ -1759,6 +1804,24 @@ fn em_method_call(e, node) {
         && (recv_base.name == "error" || recv_base.name == "any")
         && sel.name == "Error") {
         return "gocpp::error_text(" + recv + ")";
+    }
+    if (recv_base != null && recv_base.kind == "sync") {
+        # the sync package maps onto runtime handles whose methods have the go
+        # spelling already, so the call is a direct member call.
+        if (len(node.args) == 0) {
+            return recv + "." + sel.name + "()";
+        }
+        return recv + "." + sel.name + "(" + em_call_args(e, node.args) + ")";
+    }
+    if (recv_base != null && recv_base.kind == "pointer") {
+        let inner = gt_under(recv_base.elem);
+        if (inner != null && inner.kind == "sync") {
+            if (len(node.args) == 0) {
+                return "(*" + recv + ")." + sel.name + "()";
+            }
+            return "(*" + recv + ")." + sel.name + "("
+                + em_call_args(e, node.args) + ")";
+        }
     }
     if (sel.iface == 1) {
         return em_iface_method_call(e, node, recv, recv_type);
@@ -2341,6 +2404,12 @@ fn em_binary(e, node) {
                 }
                 return "(!static_cast<bool>(" + value + "))";
             }
+            if (other_type.kind == "chan") {
+                if (op == "!=") {
+                    return "(!" + value + ".is_nil())";
+                }
+                return "(" + value + ".is_nil())";
+            }
             if ((other_type.kind == "basic" && (other_type.name == "error"
                 || other_type.name == "any"))
                 || other_type.kind == "interface") {
@@ -2430,6 +2499,14 @@ fn em_unary(e, node) {
     let inner = em_expr(e, node.expr);
     if (node.op == "^") {
         return "(~" + inner + ")";
+    }
+    if (node.op == "<-") {
+        if (node.typ != null && node.typ.kind == "tuple"
+            && len(node.typ.params) > 0) {
+            return "gocpp::chan_recv_pair<" + gt_cpp(node.typ.params[0]) + ">("
+                + inner + ")";
+        }
+        return "gocpp::chan_recv(" + inner + ")";
     }
     # go evaluates constants exactly, so the constant -0.0 is just zero. a c++
     # literal would keep the sign bit and change results such as Copysign.
@@ -3254,16 +3331,34 @@ fn em_range_for(e, stmt) {
     let index_name = em_tmp(e);
     let range_type = gt_under(stmt.expr.typ);
     var is_map = range_type != null && range_type.kind == "map";
+    var is_chan = range_type != null && range_type.kind == "chan";
     em_line(e, "{");
     e.depth += 1;
     em_push_scope(e);
     em_line(e, "auto&& " + range_name + " = " + em_unwrap_expr(e, stmt.expr)
         + ";");
-    if (!is_map) {
+    if (!is_map && !is_chan) {
         em_line(e, "const std::int64_t " + count_name + " = gocpp::len("
             + range_name + ");");
     }
-    if (is_map) {
+    if (is_chan) {
+        # a channel range yields the received value and stops at close. the
+        # receive blocks until a value or the close arrives, so no length is
+        # computed up front.
+        let val_name = em_tmp(e);
+        let elem_type = gt_cpp(range_type.elem);
+        em_line(e, "for (;;) {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_line(e, elem_type + " " + val_name + "{};");
+        em_line(e, "if (!gocpp::chan_recv_ok(" + range_name + ", " + val_name
+            + ")) { break; }");
+        em_range_bind(e, stmt.key, elem_type, val_name, stmt.define);
+        em_block(e, stmt.body);
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else if (is_map) {
         # go map iteration order is unspecified, so the emitted loop walks a
         # sorted key snapshot. that keeps generated programs deterministic and
         # matches the order fmt already uses when printing a map.
@@ -3629,6 +3724,237 @@ fn em_type_switch(e, stmt) {
     return null;
 }
 
+fn em_send(e, stmt) {
+    let cu = gt_under(stmt.chan.typ);
+    var elem = null;
+    if (cu != null && cu.kind == "chan") {
+        elem = cu.elem;
+    }
+    # go evaluates the channel operand before the value, so both land in
+    # temporaries first. the typed value temporary also lets an untyped
+    # constant reach the chan_send template as the channel's element type.
+    let ch_name = em_tmp(e);
+    em_line(e, "auto " + ch_name + " = " + em_unwrap_expr(e, stmt.chan) + ";");
+    var val_text = em_value_for(e, stmt.value, elem);
+    if (elem != null) {
+        # an interface element needs the temp too: the boxed value's c++ type
+        # differs from the channel's element type, and template deduction on
+        # chan_send would otherwise reject it.
+        let val_name = em_tmp(e);
+        em_line(e, gt_cpp(elem) + " " + val_name + " = " + val_text + ";");
+        val_text = val_name;
+    }
+    em_line(e, "gocpp::chan_send(" + ch_name + ", " + val_text + ");");
+    return null;
+}
+
+# go evaluates the callee and its arguments in the current goroutine and then
+# runs the call on a new one. evaluating the expression here hoists every
+# argument temporary into the caller, and the lambda captures those values by
+# copy, which matches go's pass-by-value arguments and keeps loop iterations
+# from sharing one temporary.
+# go evaluates the callee and its arguments in the calling goroutine. defer's
+# call builder already captures a receiver and every argument eagerly, so it is
+# reused here with a different rule for a pointer receiver on an addressable
+# value: a go statement needs storage that outlives the frame, so a plain local
+# is heap allocated by the escape analysis and a parameter or result becomes a
+# heap copy.
+fn em_go(e, stmt) {
+    let call = stmt.call;
+    var text = "";
+    if (call.fun.kind == "selector" && !em_is_package_selector(e, call.fun)) {
+        text = em_defer_method(e, call, 1);
+    }
+    if (text == "") {
+        text = em_call(e, em_defer_args(e, call));
+    }
+    em_line(e, "gocpp::spawn([=]() mutable { (void)(" + text + "); });");
+    return null;
+}
+
+fn em_select_bind(e, node, type_text, value_text, define) {
+    if (node == null || node.name == "_") {
+        return null;
+    }
+    if (define == 1) {
+        em_decl_value(e, node.name, type_text, value_text, "");
+        return null;
+    }
+    em_line(e, em_expr(e, node) + " = " + value_text + ";");
+    return null;
+}
+
+# select is lowered to a retry loop. a goto based loop is used instead of a c++
+# while so that a continue in a case body still targets the enclosing go for
+# loop, exactly as go specifies. channel operands and send values are evaluated
+# once up front, in source order, and each case is only attempted when every
+# earlier case was not ready.
+fn em_select(e, stmt) {
+    if (len(stmt.clauses) == 0) {
+        # select {} blocks forever. there is no deadlock detector to turn the
+        # wait into a runtime error, so the process simply hangs.
+        em_line(e, "gocpp::chan_block_forever();");
+        return null;
+    }
+    let n = e.counter;
+    e.counter += 1;
+    let retry = "goc_sel_retry_" + str(n);
+    let end = "goc_sel_end_" + str(n);
+    let seen = "goc_sel_seen_" + str(n);
+    var has_default = 0;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        if (stmt.clauses[i].comm == null) {
+            has_default = 1;
+            default_index = i;
+        }
+        i += 1;
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    var chan_temps = map();
+    var val_temps = map();
+    var elem_types = map();
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let comm = stmt.clauses[i].comm;
+        if (comm != null) {
+            var ch_node = null;
+            var elem = null;
+            if (comm.kind == "send") {
+                ch_node = comm.chan;
+                let cu = gt_under(comm.chan.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            } else if (comm.kind == "exprstmt") {
+                ch_node = comm.expr.expr;
+                let cu = gt_under(comm.expr.expr.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            } else if (comm.kind == "assign") {
+                let rx = comm.rhs[0];
+                ch_node = rx.expr;
+                let cu = gt_under(rx.expr.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            }
+            if (ch_node != null) {
+                let ct = em_tmp(e);
+                em_line(e, "auto " + ct + " = " + em_unwrap_expr(e, ch_node)
+                    + ";");
+                set(chan_temps, str(i), ct);
+                if (elem != null) {
+                    set(elem_types, str(i), gt_cpp(elem));
+                }
+            }
+            if (comm.kind == "send") {
+                var et = "auto";
+                if (elem != null) {
+                    et = gt_cpp(elem);
+                }
+                let vt = em_tmp(e);
+                em_line(e, et + " " + vt + " = "
+                    + em_value_for(e, comm.value, elem) + ";");
+                set(val_temps, str(i), vt);
+            }
+        }
+        i += 1;
+    }
+    if (has_default == 0) {
+        em_line(e, retry + ":");
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (has_default == 0) {
+        em_line(e, "const std::uint64_t " + seen + " = gocpp::chan_mark();");
+    }
+    push(e.break_targets, end);
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        let comm = clause.comm;
+        if (comm == null) {
+            i += 1;
+            continue;
+        }
+        let key = str(i);
+        let chan_text = get(chan_temps, key);
+        var elem_text = "auto";
+        if (has(elem_types, key)) {
+            elem_text = get(elem_types, key);
+        }
+        if (comm.kind == "send") {
+            let val_text = get(val_temps, key);
+            em_line(e, "if (gocpp::chan_try_send(" + chan_text + ", " + val_text
+                + ")) {");
+            e.depth += 1;
+            em_push_scope(e);
+            em_block(e, clause.body);
+            em_line(e, "goto " + end + ";");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+        } else {
+            let recv_var = em_tmp(e);
+            let res_var = em_tmp(e);
+            em_line(e, "{");
+            e.depth += 1;
+            em_push_scope(e);
+            em_line(e, elem_text + " " + recv_var + "{};");
+            em_line(e, "int " + res_var + " = gocpp::chan_try_recv(" + chan_text
+                + ", " + recv_var + ");");
+            em_line(e, "if (" + res_var + " != 0) {");
+            e.depth += 1;
+            em_push_scope(e);
+            if (comm.kind == "assign") {
+                var define = 0;
+                if (comm.op == ":=") {
+                    define = 1;
+                }
+                let lhs = comm.lhs;
+                if (len(lhs) > 0) {
+                    em_select_bind(e, lhs[0], elem_text, recv_var, define);
+                }
+                if (len(lhs) > 1) {
+                    em_select_bind(e, lhs[1], "bool",
+                        "(" + res_var + " == 1)", define);
+                }
+            }
+            em_block(e, clause.body);
+            em_line(e, "goto " + end + ";");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+        }
+        i += 1;
+    }
+    if (has_default == 1) {
+        em_block(e, stmt.clauses[default_index].body);
+        em_line(e, "goto " + end + ";");
+    } else {
+        em_line(e, "gocpp::chan_wait_change(" + seen + ");");
+        em_line(e, "goto " + retry + ";");
+    }
+    pop(e.break_targets);
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, end + ":;");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
 fn em_stmt(e, stmt) {
     if (stmt == null || stmt.kind == "empty") {
         return null;
@@ -3685,6 +4011,15 @@ fn em_stmt(e, stmt) {
     if (stmt.kind == "defer") {
         em_defer(e, stmt);
         return null;
+    }
+    if (stmt.kind == "send") {
+        return em_send(e, stmt);
+    }
+    if (stmt.kind == "go") {
+        return em_go(e, stmt);
+    }
+    if (stmt.kind == "select") {
+        return em_select(e, stmt);
     }
     if (stmt.kind == "return") {
         if (e.frame == 1) {
@@ -4193,6 +4528,16 @@ fn em_stmt_has_defer(stmt) {
         }
         return false;
     }
+    if (stmt.kind == "select") {
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            if (em_block_has_defer(stmt.clauses[i].body)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
     return false;
 }
 
@@ -4263,6 +4608,24 @@ fn em_defer_can_take_address(e, node) {
     return em_scope_depth_of(e, root) < 0;
 }
 
+# a goroutine outlives the frame, so unlike a deferred call it cannot borrow a
+# parameter, receiver, or named result. a local is fine when the go escape
+# analysis heap allocated it, and a package variable always lives long enough.
+# anything else becomes a heap copy at the call site.
+fn em_go_can_take_address(e, node) {
+    let root = em_root_ident(node);
+    if (root == "") {
+        return false;
+    }
+    if (has(e.heap_locals, root)) {
+        return true;
+    }
+    if (has(e.outer_names, root)) {
+        return false;
+    }
+    return em_scope_depth_of(e, root) < 0;
+}
+
 # walks a defer argument and records the root of every address-of expression,
 # so the declaration can heap allocate a local whose pointer a deferred call
 # keeps. the walk descends into nested calls and literals because &x can hide
@@ -4307,7 +4670,8 @@ fn em_collect_addr_roots(node, out) {
         em_collect_addr_roots(node.max, out);
         return null;
     }
-    if (node.kind == "selector" || node.kind == "paren") {
+    if (node.kind == "selector" || node.kind == "paren"
+        || node.kind == "typeassert") {
         em_collect_addr_roots(node.expr, out);
         return null;
     }
@@ -4375,17 +4739,60 @@ fn em_collect_stmt_roots(e, stmt, out) {
     if (stmt == null) {
         return null;
     }
-    if (stmt.kind == "defer") {
+    if (stmt.kind == "defer" || stmt.kind == "go") {
         em_collect_defer_call_roots(e, stmt.call, out);
         return null;
     }
     if (stmt.kind == "block") {
         return em_collect_block_roots(e, stmt, out);
     }
+    if (stmt.kind == "assign") {
+        var i = 0;
+        while (i < len(stmt.lhs)) {
+            em_collect_addr_roots(stmt.lhs[i], out);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(stmt.rhs)) {
+            em_collect_addr_roots(stmt.rhs[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "exprstmt") {
+        em_collect_addr_roots(stmt.expr, out);
+        return null;
+    }
+    if (stmt.kind == "incdec") {
+        em_collect_addr_roots(stmt.expr, out);
+        return null;
+    }
+    if (stmt.kind == "declstmt") {
+        var i = 0;
+        while (i < len(stmt.decls)) {
+            let decl = stmt.decls[i];
+            var k = 0;
+            while (k < len(decl.values)) {
+                em_collect_addr_roots(decl.values[k], out);
+                k += 1;
+            }
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "return") {
+        var i = 0;
+        while (i < len(stmt.results)) {
+            em_collect_addr_roots(stmt.results[i], out);
+            i += 1;
+        }
+        return null;
+    }
     if (stmt.kind == "if") {
         if (stmt.init != null) {
             em_collect_stmt_roots(e, stmt.init, out);
         }
+        em_collect_addr_roots(stmt.cond, out);
         em_collect_block_roots(e, stmt.then, out);
         if (stmt.els != null) {
             if (stmt.els.kind == "if") {
@@ -4400,6 +4807,7 @@ fn em_collect_stmt_roots(e, stmt, out) {
         if (stmt.init != null) {
             em_collect_stmt_roots(e, stmt.init, out);
         }
+        em_collect_addr_roots(stmt.cond, out);
         if (stmt.post != null) {
             em_collect_stmt_roots(e, stmt.post, out);
         }
@@ -4407,7 +4815,63 @@ fn em_collect_stmt_roots(e, stmt, out) {
         return null;
     }
     if (stmt.kind == "rangefor") {
+        em_collect_addr_roots(stmt.expr, out);
         em_collect_block_roots(e, stmt.body, out);
+        return null;
+    }
+    if (stmt.kind == "switch" || stmt.kind == "typeswitch") {
+        if (stmt.init != null) {
+            em_collect_stmt_roots(e, stmt.init, out);
+        }
+        if (stmt.kind == "switch") {
+            em_collect_addr_roots(stmt.tag, out);
+        } else {
+            em_collect_addr_roots(stmt.expr, out);
+        }
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let clause = stmt.clauses[i];
+            var k = 0;
+            while (k < len(clause.exprs)) {
+                em_collect_addr_roots(clause.exprs[k], out);
+                k += 1;
+            }
+            em_collect_block_roots(e, clause.body, out);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "select") {
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let comm = stmt.clauses[i].comm;
+            if (comm != null) {
+                if (comm.kind == "send") {
+                    em_collect_addr_roots(comm.chan, out);
+                    em_collect_addr_roots(comm.value, out);
+                } else if (comm.kind == "exprstmt") {
+                    em_collect_addr_roots(comm.expr, out);
+                } else if (comm.kind == "assign") {
+                    var k = 0;
+                    while (k < len(comm.lhs)) {
+                        em_collect_addr_roots(comm.lhs[k], out);
+                        k += 1;
+                    }
+                    k = 0;
+                    while (k < len(comm.rhs)) {
+                        em_collect_addr_roots(comm.rhs[k], out);
+                        k += 1;
+                    }
+                }
+            }
+            em_collect_block_roots(e, stmt.clauses[i].body, out);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "send") {
+        em_collect_addr_roots(stmt.chan, out);
+        em_collect_addr_roots(stmt.value, out);
         return null;
     }
     return null;
@@ -4446,7 +4910,7 @@ fn em_defer_args(e, call) {
 # a method call captures its receiver eagerly: a value receiver is copied, a
 # pointer receiver captures the pointer value, and an addressable value with a
 # pointer method captures its address.
-fn em_defer_method(e, call) {
+fn em_defer_method(e, call, mode) {
     let sel = call.fun;
     let recv_type = sel.expr.typ;
     let recv_base = gt_under(recv_type);
@@ -4456,6 +4920,43 @@ fn em_defer_method(e, call) {
         && sel.name == "Error") {
         em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
         return "gocpp::error_text(" + recv_temp + ")";
+    }
+    if (recv_base != null && recv_base.kind == "sync") {
+        # a deferred sync method call, most often wg.Done. the receiver is
+        # captured once and the member call is replayed from the task.
+        em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
+        if (len(call.args) == 0) {
+            return recv_temp + "." + sel.name + "()";
+        }
+        var sync_args = [];
+        var k = 0;
+        while (k < len(call.args)) {
+            let temp = em_tmp(e);
+            em_line(e, "auto " + temp + " = " + em_expr(e, call.args[k]) + ";");
+            push(sync_args, temp);
+            k += 1;
+        }
+        return recv_temp + "." + sel.name + "(" + join(sync_args, ", ") + ")";
+    }
+    if (recv_base != null && recv_base.kind == "pointer") {
+        let inner = gt_under(recv_base.elem);
+        if (inner != null && inner.kind == "sync") {
+            em_line(e, "auto " + recv_temp + " = " + em_expr(e, sel.expr) + ";");
+            if (len(call.args) == 0) {
+                return "(*" + recv_temp + ")." + sel.name + "()";
+            }
+            var sync_args = [];
+            var k = 0;
+            while (k < len(call.args)) {
+                let temp = em_tmp(e);
+                em_line(e, "auto " + temp + " = " + em_expr(e, call.args[k])
+                    + ";");
+                push(sync_args, temp);
+                k += 1;
+            }
+            return "(*" + recv_temp + ")." + sel.name + "("
+                + join(sync_args, ", ") + ")";
+        }
     }
     let recv_name = em_struct_name_of(recv_type);
     var decl = null;
@@ -4477,7 +4978,11 @@ fn em_defer_method(e, call) {
             recv_arg = "(*" + recv_temp + ")";
         }
     } else if (method_pointer == 1) {
-        if (em_defer_can_take_address(e, sel.expr)) {
+        var can = em_defer_can_take_address(e, sel.expr);
+        if (mode == 1) {
+            can = em_go_can_take_address(e, sel.expr);
+        }
+        if (can) {
             em_line(e, "auto " + recv_temp + " = &(" + em_expr(e, sel.expr)
                 + ");");
         } else {
@@ -4517,7 +5022,7 @@ fn em_defer(e, stmt) {
     }
     var text = "";
     if (call.fun.kind == "selector" && !em_is_package_selector(e, call.fun)) {
-        text = em_defer_method(e, call);
+        text = em_defer_method(e, call, 0);
     } else {
         text = em_call(e, em_defer_args(e, call));
     }
@@ -4825,6 +5330,44 @@ fn em_lit_captures_stmt(stmt, out) {
         em_lit_captures_expr(stmt.call, out);
         return null;
     }
+    if (stmt.kind == "go") {
+        em_lit_captures_expr(stmt.call, out);
+        return null;
+    }
+    if (stmt.kind == "send") {
+        em_lit_captures_expr(stmt.chan, out);
+        em_lit_captures_expr(stmt.value, out);
+        return null;
+    }
+    if (stmt.kind == "select") {
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let clause = stmt.clauses[i];
+            let comm = clause.comm;
+            if (comm != null) {
+                if (comm.kind == "send") {
+                    em_lit_captures_expr(comm.chan, out);
+                    em_lit_captures_expr(comm.value, out);
+                } else if (comm.kind == "exprstmt") {
+                    em_lit_captures_expr(comm.expr, out);
+                } else if (comm.kind == "assign") {
+                    var j = 0;
+                    while (j < len(comm.lhs)) {
+                        em_lit_captures_expr(comm.lhs[j], out);
+                        j += 1;
+                    }
+                    j = 0;
+                    while (j < len(comm.rhs)) {
+                        em_lit_captures_expr(comm.rhs[j], out);
+                        j += 1;
+                    }
+                }
+            }
+            em_lit_captures_block(clause.body, out);
+            i += 1;
+        }
+        return null;
+    }
     if (stmt.kind == "return") {
         var i = 0;
         while (i < len(stmt.results)) {
@@ -4909,16 +5452,17 @@ fn em_func_lit(e, node) {
         set(e.outer_names, node.captures[i], 1);
         i += 1;
     }
-    if (em_block_has_defer(node.body)) {
-        let roots = [];
-        em_collect_block_roots(e, node.body, roots);
-        i = 0;
-        while (i < len(roots)) {
-            if (!has(e.outer_names, roots[i])) {
-                set(e.heap_locals, roots[i], 1);
-            }
-            i += 1;
+    # every address-taken local lives on the heap, the way go's escape
+    # analysis treats a local whose address can outlive its frame. this also
+    # keeps a pointer handed to a goroutine valid after the frame returns.
+    let roots = [];
+    em_collect_block_roots(e, node.body, roots);
+    i = 0;
+    while (i < len(roots)) {
+        if (!has(e.outer_names, roots[i])) {
+            set(e.heap_locals, roots[i], 1);
         }
+        i += 1;
     }
 
     let result = em_result_text(e, node);
@@ -5094,16 +5638,17 @@ fn em_function(e, decl) {
         }
         i += 1;
     }
-    if (em_block_has_defer(decl.body)) {
-        let roots = [];
-        em_collect_block_roots(e, decl.body, roots);
-        i = 0;
-        while (i < len(roots)) {
-            if (!has(e.outer_names, roots[i])) {
-                set(e.heap_locals, roots[i], 1);
-            }
-            i += 1;
+    # see em_func_lit: every address-taken local is heap allocated so a
+    # pointer can safely outlive the frame, whether it goes to a goroutine, a
+    # deferred call, or a package level variable.
+    let roots = [];
+    em_collect_block_roots(e, decl.body, roots);
+    i = 0;
+    while (i < len(roots)) {
+        if (!has(e.outer_names, roots[i])) {
+            set(e.heap_locals, roots[i], 1);
         }
+        i += 1;
     }
     var frame = 0;
     if (em_has_named_results(decl) || em_block_has_defer(decl.body)) {
@@ -5214,6 +5759,13 @@ fn emit_program(file, path) {
     push(e.lines, "        gopkg::main();");
     push(e.lines, "    } catch (gocpp::Panic& goc_panic) {");
     push(e.lines, "        gocpp::report_panic(goc_panic);");
+    push(e.lines, "    } catch (const std::exception& goc_error) {");
+    push(e.lines, "        gocpp::report_panic(gocpp::Panic{");
+    push(e.lines, "            std::string(\"runtime error: \") + goc_error.what(),");
+    push(e.lines, "            false});");
+    push(e.lines, "    } catch (...) {");
+    push(e.lines, "        gocpp::report_panic(gocpp::Panic{");
+    push(e.lines, "            std::string(\"runtime error: unknown\"), false});");
     push(e.lines, "    }");
     push(e.lines, "    return 0;");
     push(e.lines, "}");
