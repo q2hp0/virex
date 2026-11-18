@@ -73,6 +73,10 @@ type Checker {
     generic_tparam_types,
     # instantiated generic types, keyed by name and type arguments.
     inst_cache,
+    # generic type declarations whose non-struct body refers to itself. those
+    # need a nominal c++ template wrapper, exactly like a recursive non-generic
+    # defined type.
+    generic_nominal,
 }
 
 type CheckResult {
@@ -495,10 +499,9 @@ fn chk_generic_body(c, name) {
             chk_error(c, decl.line, decl.col,
                 "invalid recursive type: " + name);
         } else if (body.kind != "struct" && gt_has_inst(body, name)) {
-            # a recursive non-struct generic type needs a nominal template
-            # wrapper, which is not emitted yet.
-            chk_error(c, decl.line, decl.col,
-                "recursive generic type " + name + " is not supported yet");
+            # a recursive non-struct generic type becomes a nominal template
+            # wrapper, so its c++ name can mention itself.
+            set(c.generic_nominal, name, 1);
         }
     }
     set(c.generic_bodies, name, body);
@@ -781,9 +784,10 @@ fn chk_constraint(c, node) {
         if (len(node.fields) == 0) {
             return gt_constraint("any", []);
         }
-        chk_error(c, node.line, node.col,
-            "interface constraints are not supported yet");
-        return gt_constraint("any", []);
+        # an inline interface bound such as interface{ String() string } is a
+        # method set. the resolved interface type carries the methods, and the
+        # constraint check asks whether the type argument implements it.
+        return chk_type(c, node);
     }
     if (node.kind == "named") {
         if (node.name == "any") {
@@ -957,13 +961,17 @@ fn chk_has_error_method(c, t) {
     if (chk_is_error_type(t)) {
         return true;
     }
-    # a generic instantiation has no emitted error adapter yet.
+    # a generic instantiation keeps a nominal template for a struct or a
+    # recursive wrapper, and a generic alias over a container is adapted at the
+    # assignment site by em_error_adapter. both forms are supported.
     var root = t;
     if (root.kind == "pointer") {
         root = root.elem;
     }
     if (root != null && root.kind == "inst") {
-        return false;
+        if (!has(c.type_decls, root.name)) {
+            return false;
+        }
     }
     let name = chk_struct_name_of(t);
     if (name == "") {
@@ -1086,11 +1094,18 @@ fn chk_type_implements(c, src, iface) {
     if (du == null || du.kind != "interface") {
         return true;
     }
-    # an instantiated generic type would need a distinct dynamic method table
-    # per type argument. the emitter does not build those yet, so reject the
-    # assignment instead of generating a table that cannot exist.
+    # a generic struct gets one c++ method table template, so every
+    # instantiation can satisfy an interface. a generic alias collapses to its
+    # underlying c++ type and cannot get a distinct table.
     if (src != null && src.kind == "inst") {
-        return false;
+        if (!has(c.type_decls, src.name)) {
+            return false;
+        }
+        let gdecl = get(c.type_decls, src.name);
+        if ((gdecl.typ == null || gdecl.typ.kind != "struct")
+            && !has(c.generic_nominal, src.name)) {
+            return false;
+        }
     }
     var src_ptr = 0;
     if (src.kind == "pointer") {
@@ -1863,6 +1878,8 @@ fn chk_find_field(t, name, depth, prefix, seen, acc) {
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
     }
+    # go does not allow field selection on a type parameter, even when its
+    # constraint has a struct core type. only interface methods are callable.
     cur = gt_under(cur);
     if (cur == null || cur.kind != "struct") {
         return null;
@@ -2646,6 +2663,10 @@ fn chk_package_call(c, sel, args, line, col) {
 
 fn chk_type_conversion(c, name, args, line, col) {
     let target = chk_lookup_type(c, name, line, col);
+    return chk_conversion_to(c, name, target, args, line, col);
+}
+
+fn chk_conversion_to(c, name, target, args, line, col) {
     if (len(args) != 1) {
         chk_error(c, line, col, "conversion to " + name + " needs one argument");
         return target;
@@ -2704,7 +2725,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_basic("int");
         }
         let t = chk_expr(c, args[0]);
-        let u = gt_under(t);
+        let u = gt_typeparam_under(t);
         if (!chk_is_stringish(t) && u.kind != "slice" && u.kind != "array"
             && u.kind != "map" && u.kind != "chan") {
             chk_error(c, args[0].line, args[0].col,
@@ -2717,12 +2738,14 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         # argument is written like the one make takes.
         if (len(args) != 1) {
             chk_error(c, line, col, "new takes one type argument");
-            chk_any_args(c, args);
+            chk_any_args(c, slice(args, 1, len(args)));
             return gt_untyped("int");
         }
         var t = null;
         if (args[0].kind == "ident") {
             t = chk_lookup_type(c, args[0].name, args[0].line, args[0].col);
+        } else if (args[0].kind == "inst") {
+            t = chk_type(c, chk_inst_type_node(args[0]));
         } else {
             t = chk_type(c, args[0]);
         }
@@ -2733,14 +2756,17 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         # type such as type Set map[string]bool.
         if (len(args) < 1 || args[0].kind != "slice"
             && args[0].kind != "array" && args[0].kind != "map"
-            && args[0].kind != "chan" && args[0].kind != "ident") {
+            && args[0].kind != "chan" && args[0].kind != "ident"
+            && args[0].kind != "inst" && args[0].kind != "named") {
             chk_error(c, line, col, "make needs a slice, map, or channel type");
-            chk_any_args(c, args);
+            chk_any_args(c, slice(args, 1, len(args)));
             return gt_untyped("int");
         }
         var t = null;
         if (args[0].kind == "ident") {
             t = chk_lookup_type(c, args[0].name, args[0].line, args[0].col);
+        } else if (args[0].kind == "inst") {
+            t = chk_type(c, chk_inst_type_node(args[0]));
         } else {
             t = chk_type(c, args[0]);
         }
@@ -2775,9 +2801,13 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return t;
         }
         if (u.kind != "slice") {
-            chk_error(c, line, col, "make of " + gt_display(t)
-                + " is not supported yet");
-            chk_any_args(c, args);
+            # a failed instantiation already reported its own error; do not
+            # stack a second one about make.
+            if (!(u.kind == "named" && has(c.type_decls, u.name))) {
+                chk_error(c, line, col, "make of " + gt_display(t)
+                    + " is not supported yet");
+            }
+            chk_any_args(c, slice(args, 1, len(args)));
             return t;
         }
         if (len(args) < 2 || len(args) > 3) {
@@ -2800,7 +2830,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_untyped("int");
         }
         let t = chk_expr(c, args[0]);
-        let u = gt_under(t);
+        let u = gt_typeparam_under(t);
         if (u.kind != "slice") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to append must be a slice");
@@ -2843,8 +2873,8 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         let dst = chk_expr(c, args[0]);
         let src = chk_expr(c, args[1]);
-        let d = gt_under(dst);
-        let s = gt_under(src);
+        let d = gt_typeparam_under(dst);
+        let s = gt_typeparam_under(src);
         if (d.kind != "slice") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to copy must be a slice");
@@ -2870,7 +2900,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_basic("int");
         }
         let t = chk_expr(c, args[0]);
-        let u = gt_under(t);
+        let u = gt_typeparam_under(t);
         if (u.kind != "slice" && u.kind != "array" && u.kind != "chan") {
             chk_error(c, args[0].line, args[0].col,
                 "cap does not accept " + gt_display(t));
@@ -2884,7 +2914,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             return gt_void();
         }
         let t = chk_expr(c, args[0]);
-        let u = gt_under(t);
+        let u = gt_typeparam_under(t);
         if (u.kind != "chan") {
             chk_error(c, args[0].line, args[0].col,
                 "close needs a channel, not " + gt_display(t));
@@ -2902,7 +2932,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         let m = chk_expr(c, args[0]);
         let k = chk_expr(c, args[1]);
-        let mu = gt_under(m);
+        let mu = gt_typeparam_under(m);
         if (mu.kind != "map") {
             chk_error(c, args[0].line, args[0].col,
                 "first argument to delete must be a map");
@@ -3107,7 +3137,26 @@ fn chk_constraint_implies(outer, inner) {
 
 fn chk_check_constraint(c, t, con, name, line, col) {
     var ok = true;
-    if (t != null && t.kind == "typeparam") {
+    let cu = gt_under(con);
+    if (cu != null && cu.kind == "basic" && cu.name == "error") {
+        # error is a builtin interface with a single method, but it is stored
+        # as a basic type. a bound of error accepts any type with Error() string.
+        if (t != null && t.kind == "typeparam") {
+            let inner = gt_under(t.elem);
+            ok = inner != null && inner.kind == "basic"
+                && inner.name == "error";
+        } else {
+            ok = chk_has_error_method(c, t);
+        }
+    } else if (cu != null && cu.kind == "interface") {
+        if (t != null && t.kind == "typeparam") {
+            let inner = gt_under(t.elem);
+            ok = inner != null && inner.kind == "interface"
+                && chk_iface_subset(cu, inner);
+        } else {
+            ok = chk_type_implements(c, t, cu);
+        }
+    } else if (t != null && t.kind == "typeparam") {
         ok = chk_constraint_implies(con, t.elem);
     } else {
         ok = chk_constraint_contains(con, t);
@@ -3446,6 +3495,33 @@ fn chk_method_call(c, sel, node) {
         return chk_call_signature(c, gt_display(recv_type) + "." + sel.name,
             mt, node);
     }
+    if (recv_under != null && recv_under.kind == "typeparam") {
+        # a type parameter bound by an interface can call that interface's
+        # methods. the call is dispatched dynamically at run time, because the
+        # concrete type is not known until the template is instantiated.
+        let con = gt_under(recv_under.elem);
+        if (con != null && con.kind == "basic" && con.name == "error"
+            && sel.name == "Error") {
+            if (len(node.args) != 0) {
+                chk_error(c, node.line, node.col,
+                    "method Error takes no arguments");
+                chk_any_args(c, node.args);
+            }
+            return gt_basic("string");
+        }
+        if (con != null && con.kind == "interface") {
+            let mt = chk_iface_method(con, sel.name);
+            if (mt != null) {
+                sel.iface = 1;
+                return chk_call_signature(c,
+                    gt_display(recv_type) + "." + sel.name, mt, node);
+            }
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + sel.name
+            + " on " + gt_display(recv_type));
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
     let recv_name = chk_struct_name_of(recv_type);
     if (recv_name == "") {
         chk_error(c, sel.line, sel.col,
@@ -3501,6 +3577,83 @@ fn chk_method_call(c, sel, node) {
         chk_method_sig(c, info, recv_type), node);
 }
 
+# turns X[T] in expression position back into a type node. used where a builtin
+# such as make or new takes a type argument that is a generic instantiation.
+fn chk_inst_type_node(inst) {
+    var name = "";
+    if (inst.expr.kind == "ident") {
+        name = inst.expr.name;
+    } else if (inst.expr.kind == "selector"
+        && inst.expr.expr.kind == "ident") {
+        name = inst.expr.expr.name + "." + inst.expr.name;
+    }
+    let typ = ast_type_named(name, inst.line, inst.col);
+    typ.typeargs = inst.typeargs;
+    return typ;
+}
+
+# turns an expression node in a type-argument position back into a type node.
+# f[int] parses as an index expression, so the checker converts its index when
+# the base turns out to be a generic function.
+fn chk_expr_type_node(node) {
+    if (node == null) {
+        return null;
+    }
+    let k = node.kind;
+    if (k == "named" || k == "slice" || k == "array" || k == "map"
+        || k == "chan" || k == "struct" || k == "interface" || k == "func") {
+        return node;
+    }
+    if (k == "ident") {
+        return ast_type_named(node.name, node.line, node.col);
+    }
+    if (k == "selector" && node.expr.kind == "ident") {
+        return ast_type_named(node.expr.name + "." + node.name, node.line,
+            node.col);
+    }
+    if (k == "paren") {
+        return chk_expr_type_node(node.expr);
+    }
+    if (k == "unary" && node.op == "*") {
+        let inner = chk_expr_type_node(node.expr);
+        if (inner == null) {
+            return null;
+        }
+        return ast_type_pointer(inner, node.line, node.col);
+    }
+    return null;
+}
+
+# the concrete function type of a generic function used as a value, as in
+# f := Max[int]. go requires the type arguments here, because there is no call
+# to infer them from.
+fn chk_generic_value(c, node, name, decl) {
+    let sig = get(c.generic_sigs, name);
+    let tps = get(c.generic_tparams, name);
+    if (sig == null || tps == null) {
+        chk_error(c, node.line, node.col,
+            "internal error: generic signature for " + name + " is missing");
+        return gt_untyped("int");
+    }
+    if (len(node.typeargs) != len(tps)) {
+        chk_error(c, node.line, node.col, name + " expects " + str(len(tps))
+            + " type argument(s), got " + str(len(node.typeargs)));
+    }
+    let bindings = map();
+    var i = 0;
+    while (i < len(tps)) {
+        var bound = gt_basic("int");
+        if (i < len(node.typeargs)) {
+            bound = chk_type(c, node.typeargs[i]);
+        }
+        set(bindings, tps[i].name, bound);
+        chk_check_constraint(c, bound, tps[i].elem, tps[i].name, node.line,
+            node.col);
+        i += 1;
+    }
+    return chk_subst_func(c, sig, bindings);
+}
+
 fn chk_inst_as_index(c, inst) {
     if (len(inst.typeargs) != 1) {
         chk_error(c, inst.line, inst.col, "invalid index expression");
@@ -3530,6 +3683,25 @@ fn chk_call(c, node) {
                 }
                 return chk_generic_call(c, fun.expr.name, sym.decl, node,
                     explicit);
+            }
+        }
+        if (fun.expr.kind == "ident" && has(c.type_decls, fun.expr.name)) {
+            let tdecl = get(c.type_decls, fun.expr.name);
+            if (tdecl.tparams != null && len(tdecl.tparams) > 0) {
+                # conversion to an instantiated generic type, as in
+                # Vec[int](xs). the type arguments are resolved exactly as in a
+                # type position, then the ordinary conversion rules apply to
+                # the substituted underlying type.
+                var args = [];
+                var a = 0;
+                while (a < len(fun.typeargs)) {
+                    push(args, chk_type(c, fun.typeargs[a]));
+                    a += 1;
+                }
+                let target = chk_instantiate(c, fun.expr.name, args,
+                    fun.line, fun.col);
+                return chk_conversion_to(c, gt_display(target), target,
+                    node.args, node.line, node.col);
             }
         }
         # not a generic declaration, so the bracket was an ordinary index
@@ -4013,26 +4185,42 @@ fn chk_expr(c, node) {
         return t;
     }
     if (node.kind == "inst") {
+        if (node.expr.kind == "ident") {
+            let sym = chk_lookup(c, node.expr.name);
+            if (sym != null && sym.kind == "generic") {
+                let t = chk_generic_value(c, node, node.expr.name, sym.decl);
+                node.typ = t;
+                return t;
+            }
+        }
         chk_error(c, node.line, node.col,
             "generic function must be called");
         node.typ = gt_untyped("int");
         return node.typ;
     }
     if (node.kind == "index") {
-        # an uninstantiated generic function is never indexable. reporting just
-        # that avoids a cascade from the bogus index operand.
+        # f[int] parses as an index expression. when the base is a generic
+        # function, the index is a type argument list instead.
         if (node.expr.kind == "ident") {
             let gsym = chk_lookup(c, node.expr.name);
             if (gsym != null && gsym.kind == "generic") {
-                chk_error(c, node.line, node.col, "generic function "
-                    + node.expr.name + " must be called");
-                node.typ = gt_untyped("int");
-                return node.typ;
+                let ta = chk_expr_type_node(node.index);
+                if (ta == null) {
+                    chk_error(c, node.line, node.col, "invalid type argument");
+                    node.typ = gt_untyped("int");
+                    return node.typ;
+                }
+                node.kind = "inst";
+                node.typeargs = [ta];
+                let t = chk_generic_value(c, node, node.expr.name,
+                    gsym.decl);
+                node.typ = t;
+                return t;
             }
         }
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
-        let bu = gt_under(base);
+        let bu = gt_typeparam_under(base);
         if (bu.kind == "map") {
             if (!chk_assignable(c, bu.key, idx)) {
                 chk_error(c, node.index.line, node.index.col, "map key is "
@@ -4160,7 +4348,7 @@ fn chk_lvalue(c, node) {
     if (node.kind == "index") {
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
-        let bu = gt_under(base);
+        let bu = gt_typeparam_under(base);
         if (bu.kind == "map") {
             if (!chk_assignable(c, bu.key, idx)) {
                 chk_error(c, node.index.line, node.index.col, "map key is "
@@ -4560,7 +4748,7 @@ fn chk_range_var(c, node, typ, define, line, col) {
 
 fn chk_range_for(c, stmt) {
     let t = chk_expr(c, stmt.expr);
-    let u = gt_under(t);
+    let u = gt_typeparam_under(t);
     var key_type = gt_basic("int");
     var value_type = null;
     if (u.kind == "slice" || u.kind == "array") {
@@ -5155,7 +5343,8 @@ fn chk_program_shape(c) {
 
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
-        map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map());
+        map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map(),
+        map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

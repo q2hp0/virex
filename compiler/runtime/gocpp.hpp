@@ -361,6 +361,16 @@ struct Error {
     bool is_nil() const { return nil; }
 };
 
+// a defined type whose underlying c++ spelling is a plain container has no
+// nominal virex_go_string overload. the emitter calls the Error method at the
+// assignment site and wraps its text with this helper instead.
+inline Error error_from_string(std::string msg) {
+    Error e;
+    e.nil = false;
+    e.msg = std::move(msg);
+    return e;
+}
+
 struct format_spec;
 
 // detects whether a stored type supports go equality. the test runs before
@@ -389,6 +399,23 @@ inline const void* any_tag() {
     static const char marker = 0;
     return &marker;
 }
+
+struct IfaceTable;
+
+// an ordinary type registers its method table in a static initializer. a
+// generic type cannot, because every instantiation has its own dynamic type.
+// the emitter instead defines an overload of this hook next to the template,
+// and argument dependent lookup finds it the first time a value is boxed into
+// an any. the fallback covers every type without an interface table.
+template <typename T>
+inline const IfaceTable* virex_iface_table_for(T*) {
+    return nullptr;
+}
+
+inline bool register_iface_table(const void* tag, const IfaceTable* vt);
+
+template <typename T>
+inline void register_iface_type();
 
 template <typename T>
 inline const char* any_type_name() {
@@ -454,6 +481,7 @@ struct Any {
         using U = typename std::decay<T>::type;
         data = std::make_shared<U>(value);
         tag = any_tag<U>();
+        register_iface_type<U>();
         name = any_type_name<U>();
         format_fn = +[](const format_spec& spec, const void* p) {
             return any_format<U>(spec, *static_cast<const U*>(p));
@@ -595,6 +623,18 @@ inline const IfaceTable* iface_table_for(const void* tag) {
         return nullptr;
     }
     return it->second;
+}
+
+// box a value of a generic instantiation for the first time. the emitter's
+// overload of virex_iface_table_for returns the table for this instantiation,
+// and registering it by tag makes later assertions and interface assignments
+// see the same method set.
+template <typename T>
+inline void register_iface_type() {
+    const IfaceTable* table = virex_iface_table_for(static_cast<T*>(nullptr));
+    if (table != nullptr) {
+        register_iface_table(any_tag<T>(), table);
+    }
 }
 
 // iface is derived from any so a type switch, an assertion, a nil comparison,

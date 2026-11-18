@@ -487,12 +487,15 @@ fn p_starts_type_args(p) {
     }
     # a bracket after an identifier is ambiguous with indexing: a[i] and f[int]
     # share a prefix. parse a type argument list speculatively and keep it only
-    # when a call or composite literal follows, which is the only place an
-    # instantiation can appear. this keeps p.tokens[p.at] an index expression.
+    # when a call or composite literal follows, or when the list itself cannot
+    # be an index expression: several arguments, or one argument whose type
+    # cannot appear as a value. a lone f[int] is left to the checker, which
+    # knows whether f is generic.
     let save = p.i;
     var ok = true;
+    var args = [];
     try {
-        p_parse_type_args(p);
+        args = p_parse_type_args(p);
     } catch (e) {
         ok = false;
     }
@@ -501,6 +504,15 @@ fn p_starts_type_args(p) {
         let after = p_cur(p);
         starts = token_is_op(after, "(")
             || (p.composite_ok == 1 && token_is_op(after, "{"));
+        if (!starts && len(args) > 1) {
+            starts = true;
+        }
+        if (!starts && len(args) == 1) {
+            let k = args[0].kind;
+            starts = k == "slice" || k == "array" || k == "map"
+                || k == "chan" || k == "struct" || k == "interface"
+                || k == "func" || k == "pointer";
+        }
     }
     p.i = save;
     return starts;
@@ -1436,12 +1448,27 @@ fn p_parse_operand(p) {
     return null;
 }
 
-fn p_parse_call_args(p) {
+fn p_parse_call_args(p, type_first) {
     let args = [];
     var ellipsis = 0;
     p_expect_op(p, "(");
     if (p_match_op(p, ")")) {
         return [args, ellipsis];
+    }
+    # make and new take a type as their first argument. parsing it as a type
+    # keeps L[int] intact even when a comma follows, which the speculative
+    # instantiation test cannot see.
+    if (type_first == 1) {
+        push(args, p_parse_type(p));
+        if (p_match_op(p, ",")) {
+            if (p_check_op(p, ")")) {
+                p_expect_op(p, ")");
+                return [args, ellipsis];
+            }
+        } else {
+            p_expect_op(p, ")");
+            return [args, ellipsis];
+        }
     }
     while (true) {
         push(args, p_parse_expr(p));
@@ -1521,7 +1548,12 @@ fn p_parse_primary(p) {
             continue;
         }
         if (token_is_op(t, "(")) {
-            let call = p_parse_call_args(p);
+            var type_first = 0;
+            if (expr.kind == "ident" && (expr.name == "make"
+                || expr.name == "new")) {
+                type_first = 1;
+            }
+            let call = p_parse_call_args(p, type_first);
             expr = ast_call(expr, call[0], call[1], t.line, t.col);
             continue;
         }

@@ -413,6 +413,33 @@ fn gt_under(t) {
     return t;
 }
 
+# the concrete composite shape a type parameter promises through its tilde
+# constraint, or the type itself. len, range, indexing and append use it so a
+# body written against T ~[]int or T ~map[K]V can use the usual collection
+# operations. a union with more than one term keeps the type parameter, because
+# the operations may not agree on one shape.
+fn gt_typeparam_under(t) {
+    let u = gt_under(t);
+    if (u == null || u.kind != "typeparam" || u.elem == null) {
+        return u;
+    }
+    let con = gt_under(u.elem);
+    if (con == null) {
+        return u;
+    }
+    if (con.kind == "tilde") {
+        return gt_under(con.elem);
+    }
+    if (con.kind == "constraint" && len(con.params) == 1) {
+        let term = con.params[0];
+        if (term.kind == "tilde") {
+            return gt_under(term.elem);
+        }
+        return gt_under(term);
+    }
+    return u;
+}
+
 # replaces every unresolved reference to name inside a resolved type with a
 # defined wrapper, so a recursive named type has one nominal c++ identity.
 fn gt_close_defined(t, name, wrapper) {

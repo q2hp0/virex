@@ -373,6 +373,9 @@ type Index {
     typ,
     line,
     col,
+    # set when the checker rewrites f[int] from an index expression into a
+    # generic function value. unused for a real index.
+    typeargs,
 }
 
 # a type assertion x.(T). a nil typenode marks the .(type) guard of a type
@@ -650,7 +653,7 @@ fn ast_selector(expr, name, line, col) {
 }
 
 fn ast_index(expr, index, line, col) {
-    return Index("index", expr, index, null, line, col);
+    return Index("index", expr, index, null, line, col, null);
 }
 
 fn ast_type_assert(expr, typenode, is_type, line, col) {
