@@ -562,6 +562,89 @@ fn main() {
         + "func main() { os.Stdin.Foo() }\n",
         "undefined method Foo on os.File");
 
-    println("100 diagnostic case(s) passed");
+    check_case("bufio_reader_arg",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewReader(\"x\") }\n",
+        "argument 1 of bufio.NewReader is string, want *os.File");
+
+    check_case("bufio_writer_arg",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewWriter(5) }\n",
+        "argument 1 of bufio.NewWriter is int, want *os.File");
+
+    check_case("bufio_reader_unknown_method",
+        "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
+        + "func main() { bufio.NewReader(os.Stdin).Foo() }\n",
+        "undefined method Foo on bufio.Reader");
+
+    check_case("bufio_reader_size",
+        "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
+        + "func main() { bufio.NewReaderSize(os.Stdin, 16) }\n",
+        "bufio.NewReaderSize is not supported yet");
+
+    check_case("bufio_readstring_arg",
+        "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
+        + "func main() { bufio.NewReader(os.Stdin).ReadString(1.5) }\n",
+        "argument 1 of bufio.Reader.ReadString is float, want byte");
+
+    check_case("io_readall_arg",
+        "package main\nimport \"io\"\n"
+        + "func main() { io.ReadAll(5) }\n",
+        "argument 1 of io.ReadAll is int, want *os.File or *bufio.Reader");
+
+    check_case("io_copy_dst",
+        "package main\nimport \"io\"\n"
+        + "func main() { io.Copy(5, 5) }\n",
+        "argument 1 of io.Copy is int, want *os.File or *bufio.Writer");
+
+    check_case("io_writestring_arg",
+        "package main\nimport \"io\"\n"
+        + "func main() { io.WriteString(5, \"x\") }\n",
+        "argument 1 of io.WriteString is int, want *os.File or *bufio.Writer");
+
+    check_case("walk_fn_type",
+        "package main\nimport \"path/filepath\"\n"
+        + "func main() { filepath.WalkDir(\"x\", 5) }\n",
+        "want func(string, os.DirEntry, error) error");
+
+    check_case("walk_fn_arity",
+        "package main\nimport \"path/filepath\"\n"
+        + "func main() { filepath.WalkDir(\"x\") }\n",
+        "filepath.WalkDir expects 2 arguments, got 1");
+
+    check_case("direntry_compare",
+        "package main\nimport \"os\"\n"
+        + "func f(a os.DirEntry, b os.DirEntry) bool { return a == b }\n"
+        + "func main() { _ = f }\n",
+        "cannot compare os.DirEntry and os.DirEntry");
+
+    check_case("fprintf_writer",
+        "package main\nimport \"fmt\"\n"
+        + "func main() { fmt.Fprintf(5, \"x\") }\n",
+        "want *os.File or *bufio.Writer");
+
+    check_case("fprintf_format",
+        "package main\nimport (\n\"fmt\"\n\"os\"\n)\n"
+        + "func main() { fmt.Fprintf(os.Stdout, 5) }\n",
+        "fmt.Fprintf format must be a string");
+
+    check_case("os_walkdir_absent",
+        "package main\nimport \"os\"\n"
+        + "func main() { os.WalkDir(\"x\", nil) }\n",
+        "os.WalkDir is not supported yet");
+
+    check_case("walk_info_callback",
+        "package main\nimport \"path/filepath\"\n"
+        + "func main() { filepath.Walk(\"x\", func(p string) error "
+        + "{ return nil }) }\n",
+        "want func(string, os.FileInfo, error) error");
+
+    check_case("error_ordering",
+        "package main\n"
+        + "func f(a error, b error) bool { return a < b }\n"
+        + "func main() { _ = f }\n",
+        "error values only support == and !=");
+
+    println("116 diagnostic case(s) passed");
     exit(0);
 }
