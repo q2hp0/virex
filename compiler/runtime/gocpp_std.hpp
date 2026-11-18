@@ -5140,3 +5140,6 @@ inline void rand_shuffle(
 
 // sync/atomic uses the same Any and panic support, so it comes last.
 #include "gocpp_atomic.hpp"
+
+// the log package builds on time, the in-memory writers, and the os handles.
+#include "gocpp_log.hpp"
