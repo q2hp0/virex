@@ -451,11 +451,62 @@ fn chk_type(c, node) {
         return gt_func(params, results, node.variadic);
     }
     if (node.kind == "interface") {
-        if (len(node.fields) > 0) {
-            chk_error(c, node.line, node.col,
-                "interfaces with methods are not supported yet");
+        let methods = [];
+        let seen = map();
+        var i = 0;
+        while (i < len(node.fields)) {
+            let f = node.fields[i];
+            if (f.name == "") {
+                # an embedded interface contributes its whole method set.
+                let et = chk_type(c, f.typ);
+                let eu = gt_under(et);
+                if (eu != null && eu.kind == "interface") {
+                    var j = 0;
+                    while (j < len(eu.fields)) {
+                        let m = eu.fields[j];
+                        if (has(seen, m.name)) {
+                            chk_error(c, f.line, f.col, "duplicate method "
+                                + m.name + " in interface");
+                        } else {
+                            set(seen, m.name, 1);
+                            push(methods, m);
+                        }
+                        j += 1;
+                    }
+                } else if (eu != null && eu.kind == "basic"
+                    && eu.name == "error") {
+                    # error is an interface with one method, so embedding it
+                    # contributes Error() string.
+                    if (has(seen, "Error")) {
+                        chk_error(c, f.line, f.col,
+                            "duplicate method Error in interface");
+                    } else {
+                        set(seen, "Error", 1);
+                        push(methods, ast_param("Error",
+                            gt_func([], [gt_basic("string")], 0),
+                            f.line, f.col));
+                    }
+                } else if (!(eu != null && eu.kind == "basic"
+                    && eu.name == "any")) {
+                    chk_error(c, f.line, f.col,
+                        "embedded interface must be an interface type");
+                }
+            } else {
+                if (has(seen, f.name)) {
+                    chk_error(c, f.line, f.col, "duplicate method " + f.name
+                        + " in interface");
+                } else {
+                    set(seen, f.name, 1);
+                    let ft = chk_type(c, f.typ);
+                    push(methods, ast_param(f.name, ft, f.line, f.col));
+                }
+            }
+            i += 1;
         }
-        return gt_basic("any");
+        if (len(methods) == 0) {
+            return gt_basic("any");
+        }
+        return gt_interface("", methods);
     }
     if (node.kind == "struct") {
         let fields = [];
@@ -609,6 +660,128 @@ fn chk_is_any_type(t) {
     return u != null && u.kind == "basic" && u.name == "any";
 }
 
+# a type switch and a type assertion accept both the empty interface and a
+# non-empty interface value.
+fn chk_is_iface_value(t) {
+    let u = gt_under(t);
+    if (u == null) {
+        return false;
+    }
+    if (u.kind == "interface") {
+        return true;
+    }
+    return u.kind == "basic" && u.name == "any";
+}
+
+fn chk_iface_method(t, name) {
+    let u = gt_under(t);
+    if (u == null || u.kind != "interface") {
+        return null;
+    }
+    var i = 0;
+    while (i < len(u.fields)) {
+        let f = u.fields[i];
+        if (f.name == name) {
+            return f.typ;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+# every method of dst must exist in src with the same signature. used both for
+# interface to interface assignment and for a concrete type implementing an
+# interface.
+fn chk_iface_subset(dst, src) {
+    let du = gt_under(dst);
+    let su = gt_under(src);
+    if (du == null || du.kind != "interface") {
+        return true;
+    }
+    if (su == null || su.kind != "interface") {
+        return false;
+    }
+    var i = 0;
+    while (i < len(du.fields)) {
+        let want = du.fields[i];
+        var found = null;
+        var j = 0;
+        while (j < len(su.fields)) {
+            if (su.fields[j].name == want.name) {
+                found = su.fields[j];
+            }
+            j += 1;
+        }
+        if (found == null || !gt_same(found.typ, want.typ)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+# a pointer receiver method is reachable from a value receiver when the
+# promotion path crosses an embedded pointer, because the pointer is already
+# stored in the outer value.
+fn chk_path_through_pointer(t, path) {
+    var cur = t;
+    var i = 0;
+    while (i < len(path)) {
+        let u = gt_under(cur);
+        if (u != null && u.kind == "pointer") {
+            return true;
+        }
+        if (u == null || u.kind != "struct") {
+            return false;
+        }
+        var found = null;
+        var j = 0;
+        while (j < len(u.fields)) {
+            if (u.fields[j].name == path[i]) {
+                found = u.fields[j];
+            }
+            j += 1;
+        }
+        if (found == null) {
+            return false;
+        }
+        cur = found.typ;
+        i += 1;
+    }
+    let last = gt_under(cur);
+    return last != null && last.kind == "pointer";
+}
+
+fn chk_type_implements(c, src, iface) {
+    let du = gt_under(iface);
+    if (du == null || du.kind != "interface") {
+        return true;
+    }
+    var src_ptr = 0;
+    if (src.kind == "pointer") {
+        src_ptr = 1;
+    }
+    var i = 0;
+    while (i < len(du.fields)) {
+        let want = du.fields[i];
+        let acc = [0, -1, [], null];
+        chk_find_method(c, src, want.name, 0, [], [], acc);
+        if (acc[0] != 1) {
+            return false;
+        }
+        let info = acc[3];
+        if (info.pointer == 1 && !src_ptr
+            && !chk_path_through_pointer(src, acc[2])) {
+            return false;
+        }
+        if (!gt_same(info.sig, want.typ)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
 fn chk_assignable(c, dst, src) {
     if (gt_assignable(dst, src)) {
         return true;
@@ -618,6 +791,17 @@ fn chk_assignable(c, dst, src) {
             return true;
         }
         return chk_has_error_method(c, src);
+    }
+    let du = gt_under(dst);
+    if (du != null && du.kind == "interface") {
+        if (src.kind == "untyped" && src.name == "nil") {
+            return true;
+        }
+        let su = gt_under(src);
+        if (su != null && su.kind == "interface") {
+            return chk_iface_subset(du, su);
+        }
+        return chk_type_implements(c, src, du);
     }
     # every value fits in the empty interface. void and tuple are not values,
     # so they stay rejected here.
@@ -632,7 +816,7 @@ fn chk_assignable(c, dst, src) {
 # ordinary one value context keeps the element type.
 fn chk_type_assert(c, node) {
     let src = gt_default(chk_expr(c, node.expr));
-    if (!chk_is_any_type(src)) {
+    if (!chk_is_iface_value(src)) {
         chk_error(c, node.expr.line, node.expr.col,
             "type assertion needs an interface value, not "
             + gt_display(src));
@@ -906,10 +1090,10 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
         }
         # an interface may be compared with any comparable concrete value.
         # the dynamic type and value decide the result at run time.
-        if (chk_is_any_type(lt) || chk_is_any_type(rt)) {
-            let other = chk_is_any_type(lt) ? rt : lt;
+        if (chk_is_iface_value(lt) || chk_is_iface_value(rt)) {
+            let other = chk_is_iface_value(lt) ? rt : lt;
             if (other.kind != "untyped" && !gt_is_comparable(other)
-                && !chk_is_any_type(other)) {
+                && !chk_is_iface_value(other)) {
                 chk_error(c, line, col, "cannot compare "
                     + gt_display(other) + " with an interface value");
             }
@@ -2310,6 +2494,19 @@ fn chk_method_call(c, sel, node) {
         }
         return gt_basic("string");
     }
+    let recv_under = gt_under(recv_type);
+    if (recv_under != null && recv_under.kind == "interface") {
+        let mt = chk_iface_method(recv_type, sel.name);
+        if (mt == null) {
+            chk_error(c, sel.line, sel.col, "undefined method " + sel.name
+                + " on " + gt_display(recv_type));
+            chk_any_args(c, node.args);
+            return gt_untyped("int");
+        }
+        sel.iface = 1;
+        return chk_call_signature(c, gt_display(recv_type) + "." + sel.name,
+            mt, node);
+    }
     let recv_name = chk_struct_name_of(recv_type);
     if (recv_name == "") {
         chk_error(c, sel.line, sel.col,
@@ -3465,7 +3662,7 @@ fn chk_type_switch(c, stmt) {
         chk_stmt(c, stmt.init);
     }
     let src = gt_default(chk_expr(c, stmt.expr));
-    if (!chk_is_any_type(src)) {
+    if (!chk_is_iface_value(src)) {
         chk_error(c, stmt.expr.line, stmt.expr.col,
             "type switch needs an interface value, not " + gt_display(src));
     }
