@@ -390,7 +390,29 @@ deviations in this milestone:
   which today means they are rejected at the comparison, as with `==`
 - `goto` and labeled `break`/`continue` remain unsupported
 
-#### m6b: concurrency (planned)
+#### m6b: embedded fields (implemented)
+
+- a struct field written without a name embeds its type. the type name becomes
+  the field name, so `User{Base: Base{...}}` still works as a keyed literal
+- fields of an embedded struct are promoted: `u.ID` reaches `u.Base.ID`, and a
+  pointer embedded field is dereferenced exactly where Go would dereference it
+- promotion is transitive, so `C{B{A{42}}}` exposes `c.N` and `c.Get()`
+- methods of embedded types are promoted too, including pointer receiver
+  methods on an addressable outer value and on an embedded pointer
+- the shallowest match wins. two fields or methods with the same name at the
+  same depth are rejected as an ambiguous selector
+- embedded fields print as nested braces, which is what Go's `%v` does
+- the emitted C++ uses the elaborated `struct Base Base;` form when a field name
+  equals its type name, so `-Wchanges-meaning` stays clean under `-Werror`
+
+deviations in this milestone:
+
+- promoted methods are found for field promotion but embedded interfaces are
+  still outside the subset, because general interfaces are not implemented
+- a promoted selector on a nil embedded pointer panics at the field access,
+  matching Go's fault, but the panic text is goc's own
+
+#### m6c: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
 - generated code maps goroutines to host threads or a small scheduler,
@@ -671,3 +693,14 @@ m6a adds these checks on top of m5:
 - duplicate defaults, misplaced or final `fallthrough`, `break` outside a
   loop or switch, and incomparable tags are rejected with clear messages
 - a switch that contains a defer still runs its deferred calls in Go's order
+
+m6b adds these checks on top of m6a:
+
+- a promoted field read and write reach the same storage as the explicit path
+- promoted methods dispatch to the embedded type, with value and pointer
+  receivers behaving as Go's method sets require
+- transitive promotion through two embedded levels resolves the same field
+- an ambiguous field or method at one depth is rejected, while a shallower
+  match shadows a deeper one
+- an embedded pointer field is dereferenced through `->` and prints its own
+  fields, not the pointer address

@@ -1791,7 +1791,10 @@ dependencies-first order. m6a adds expression `switch`: tagged and tagless
 forms, init statements, multi-value cases, `default` in any position,
 `fallthrough`, and `break`/`continue` with Go's nesting rules. a switch lowers
 to a case index and guarded blocks, so it composes with loops and with the
-defer frame machinery. the design, scope matrix, and honest gaps are in
+defer frame machinery. m6b adds embedded fields: `u.ID` reaches a field of an
+embedded `Base`, embedded pointer fields are dereferenced where Go dereferences
+them, methods are promoted with the same shallowest-match rule, and ambiguous
+selectors are rejected. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
