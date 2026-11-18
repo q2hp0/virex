@@ -228,6 +228,35 @@ fn main() {
         + "func main() { var g func(); defer g() }\n",
         "defer of a function value is not supported yet");
 
-    println("42 diagnostic case(s) passed");
+    check_case("switch_duplicate_default",
+        "package main\n"
+        + "func main() { x := 1; switch x { default: ; default: ; } }\n",
+        "multiple default clauses");
+
+    check_case("switch_fallthrough_not_last",
+        "package main\n"
+        + "func main() { x := 1; switch x { case 1: fallthrough; println(1) } }\n",
+        "fallthrough must be the final statement");
+
+    check_case("switch_fallthrough_last",
+        "package main\n"
+        + "func main() { x := 1; switch x { case 1: fallthrough } }\n",
+        "cannot fallthrough final case");
+
+    check_case("switch_break_outside",
+        "package main\nfunc main() { break }\n",
+        "break is not inside a loop or switch");
+
+    check_case("switch_tag_type",
+        "package main\n"
+        + "func main() { x := 1; switch x { case \"a\": println(1) } }\n",
+        "cannot compare switch tag int with string");
+
+    check_case("switch_tag_not_comparable",
+        "package main\n"
+        + "func main() { x := []int{1}; switch x { case nil: println(1) } }\n",
+        "is not comparable");
+
+    println("48 diagnostic case(s) passed");
     exit(0);
 }
