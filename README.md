@@ -1927,7 +1927,9 @@ addresses. `flag` adds the package level `String`, `Int`, `Int64`, `Bool`,
 parse and exit behaviour. m16 also adds streaming hashes: `hash.Hash` as a
 copyable value over a shared core, `md5.New`/`Sum`, `sha256.New`/`New224`/
 `Sum256`/`Sum224`, `crc32.New`/`NewIEEE`/`MakeTable`/`Checksum`/`Update`, and
-the size and table constants, with digests that match Go byte for byte.
+`crc64.New`/`MakeTable`/`Checksum`/`Update` with `Sum64`, `fnv.New32`/`New32a`/
+`New64`/`New64a`/`New128`/`New128a`, and the size and table constants, with
+digests that match Go byte for byte.
 `encoding/base64` now models the whole `Encoding` value: the four package
 encodings, `NewEncoding`, `WithPadding`, and `Strict`, with `Encode`,
 `EncodeToString`, `Decode`, `DecodeString`, `EncodedLen`, and `DecodedLen`,

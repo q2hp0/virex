@@ -1175,6 +1175,14 @@ streaming hashes:
 - `md5.New` and `md5.Sum`; `sha256.New`, `sha256.New224`, `sha256.Sum256`, and
   `sha256.Sum224`; `crc32.New`, `crc32.NewIEEE`, `crc32.MakeTable`,
   `crc32.Checksum`, `crc32.ChecksumIEEE`, and `crc32.Update`
+- `crc64.New`, `crc64.MakeTable`, `crc64.Checksum`, and `crc64.Update`, with
+  `crc64.ECMA`, `crc64.ISO`, and `crc64.Size`. `crc64.New` returns a
+  `hash.Hash64`, which adds `Sum64` and is assignable to `hash.Hash`
+- `fnv.New32`, `fnv.New32a`, `fnv.New64`, `fnv.New64a`, `fnv.New128`, and
+  `fnv.New128a`, covering both FNV-1 and FNV-1a at 32, 64, and 128 bits. The
+  32 and 64 bit hashes are `hash.Hash32`/`hash.Hash64` and expose `Sum32` and
+  `Sum64`; the 128 bit variants implement `hash.Hash` and emit 16 big-endian
+  bytes from `Sum`
 - the `md5.Size`, `md5.BlockSize`, `sha256.Size`, `sha256.Size224`,
   `sha256.BlockSize`, and `crc32.Size` constants, and the `crc32.IEEE`,
   `crc32.Castagnoli`, `crc32.Koopman`, and `crc32.IEEETable` values
