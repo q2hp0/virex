@@ -4010,125 +4010,9 @@ inline std::tuple<Slice<std::uint8_t>, Error> hex_decode(
     return std::make_tuple(bytes_from_vector(std::move(out)), Error{});
 }
 
-// encoding/base64. the standard and url alphabets share one loop; raw means
-// no '=' padding. DecodeString reports the first bad byte with go's text.
-inline const char* base64_alphabet(bool url) {
-    return url
-        ? "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-}
-
-inline std::string base64_encode_run(const Slice<std::uint8_t>& data,
-                                     bool url, bool raw) {
-    const char* alphabet = base64_alphabet(url);
-    std::string out;
-    out.reserve((data.len + 2) / 3 * 4);
-    std::size_t i = 0;
-    while (i + 2 < data.len) {
-        const std::uint32_t n = (static_cast<std::uint32_t>(data[i]) << 16)
-            | (static_cast<std::uint32_t>(data[i + 1]) << 8)
-            | static_cast<std::uint32_t>(data[i + 2]);
-        out.push_back(alphabet[(n >> 18) & 0x3f]);
-        out.push_back(alphabet[(n >> 12) & 0x3f]);
-        out.push_back(alphabet[(n >> 6) & 0x3f]);
-        out.push_back(alphabet[n & 0x3f]);
-        i += 3;
-    }
-    const std::size_t rest = data.len - i;
-    if (rest == 1) {
-        const std::uint32_t n = static_cast<std::uint32_t>(data[i]) << 16;
-        out.push_back(alphabet[(n >> 18) & 0x3f]);
-        out.push_back(alphabet[(n >> 12) & 0x3f]);
-        if (!raw) {
-            out += "==";
-        }
-    } else if (rest == 2) {
-        const std::uint32_t n = (static_cast<std::uint32_t>(data[i]) << 16)
-            | (static_cast<std::uint32_t>(data[i + 1]) << 8);
-        out.push_back(alphabet[(n >> 18) & 0x3f]);
-        out.push_back(alphabet[(n >> 12) & 0x3f]);
-        out.push_back(alphabet[(n >> 6) & 0x3f]);
-        if (!raw) {
-            out.push_back('=');
-        }
-    }
-    return out;
-}
-
-inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_run(
-    const std::string& text, bool url, bool raw) {
-    const std::string alphabet = base64_alphabet(url);
-    int table[256];
-    int i = 0;
-    while (i < 256) {
-        table[i] = -1;
-        i += 1;
-    }
-    i = 0;
-    while (i < 64) {
-        table[static_cast<unsigned char>(alphabet[static_cast<std::size_t>(i)])]
-            = i;
-        i += 1;
-    }
-    const auto bad = [&text](std::size_t at) {
-        return std::make_tuple(Slice<std::uint8_t>(), new_error(
-            "illegal base64 data at input byte "
-            + sprintf("%d", static_cast<std::int64_t>(at))));
-    };
-    std::vector<std::uint8_t> out;
-    std::uint32_t buffer = 0;
-    int bits = 0;
-    std::size_t padding = 0;
-    std::size_t at = 0;
-    while (at < text.size()) {
-        const unsigned char c = static_cast<unsigned char>(text[at]);
-        if (c == '\r' || c == '\n') {
-            at += 1;
-            continue;
-        }
-        if (c == '=') {
-            if (raw) {
-                return bad(at);
-            }
-            padding += 1;
-            at += 1;
-            continue;
-        }
-        if (padding != 0) {
-            return bad(at);
-        }
-        const int value = table[c];
-        if (value < 0) {
-            return bad(at);
-        }
-        buffer = (buffer << 6) | static_cast<std::uint32_t>(value);
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            out.push_back(static_cast<std::uint8_t>((buffer >> bits) & 0xffu));
-        }
-        at += 1;
-    }
-    return std::make_tuple(bytes_from_vector(std::move(out)), Error{});
-}
-
-inline std::string base64_encode_std(const Slice<std::uint8_t>& data) {
-    return base64_encode_run(data, false, false);
-}
-
-inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_std(
-    const std::string& text) {
-    return base64_decode_run(text, false, false);
-}
-
-inline std::string base64_encode_url(const Slice<std::uint8_t>& data) {
-    return base64_encode_run(data, true, false);
-}
-
-inline std::tuple<Slice<std::uint8_t>, Error> base64_decode_url(
-    const std::string& text) {
-    return base64_decode_run(text, true, false);
-}
+// encoding/base64 now lives in gocpp_base64.hpp, which models the Encoding
+// value so the package level encodings, NewEncoding, WithPadding, and Strict
+// all share one implementation.
 
 // encoding/binary. the little and big endian byte orders share one reader and
 // one writer. a slice that is too short panics, matching go's index check.
@@ -5186,3 +5070,6 @@ inline void rand_shuffle(
 
 // streaming hashes share the copyable hash.Hash record.
 #include "gocpp_hash.hpp"
+
+// encoding/base64 keeps its alphabet and decode map in a value record.
+#include "gocpp_base64.hpp"
