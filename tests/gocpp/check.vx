@@ -851,6 +851,46 @@ fn main() {
         + "func main() { md5.New().Sum(5) }\n",
         "argument 1 of hash.Hash.Sum is int, want []byte");
 
-    println("157 diagnostic case(s) passed");
+    check_case("base64_new_arity",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.NewEncoding() }\n",
+        "base64.NewEncoding expects 1 arguments, got 0");
+
+    check_case("base64_new_type",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.NewEncoding(5) }\n",
+        "argument 1 of base64.NewEncoding is int, want string");
+
+    check_case("base64_encodetostring_arg",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.StdEncoding.EncodeToString(\"x\") }\n",
+        "argument 1 of base64.Encoding.EncodeToString is string, want []byte");
+
+    check_case("base64_decode_arity",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.StdEncoding.Decode([]byte(\"x\")) }\n",
+        "base64.Encoding.Decode expects 2 arguments, got 1");
+
+    check_case("base64_encodedlen_arg",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.StdEncoding.EncodedLen(\"x\") }\n",
+        "argument 1 of base64.Encoding.EncodedLen is string, want int");
+
+    check_case("base64_unknown_method",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.StdEncoding.Flush() }\n",
+        "undefined method Flush on base64.Encoding");
+
+    check_case("base64_append_unsupported",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.StdEncoding.AppendEncode(nil, nil) }\n",
+        "base64.Encoding.AppendEncode is not supported yet");
+
+    check_case("base64_stream_unsupported",
+        "package main\nimport \"encoding/base64\"\n"
+        + "func main() { base64.NewEncoder(nil, nil) }\n",
+        "base64.NewEncoder is not supported yet");
+
+    println("165 diagnostic case(s) passed");
     exit(0);
 }
