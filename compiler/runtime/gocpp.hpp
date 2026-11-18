@@ -867,6 +867,9 @@ inline Error new_sys_error(const std::string& text, int code) {
     e.nil = false;
     e.msg = text;
     e.sys = code;
+    // every constructed error gets its own identity so err == err holds and two
+    // separate failures never compare equal, matching go's pointer comparison.
+    e.ident = next_error_ident();
     return e;
 }
 
@@ -901,6 +904,16 @@ inline bool errors_is(const Error& err, const Error& target) {
         return errors_is(*err.cause, target);
     }
     return false;
+}
+
+// go compares two error interfaces by dynamic identity, which for this runtime
+// means the unique identity stamped on every constructed error. a sentinel such
+// as io.EOF keeps a fixed negative identity so err == io.EOF works.
+inline bool error_equal(const Error& a, const Error& b) {
+    if (a.nil || b.nil) {
+        return a.nil && b.nil;
+    }
+    return a.ident != 0 && a.ident == b.ident;
 }
 
 // errors.As recovers a concrete error value from the chain. the template

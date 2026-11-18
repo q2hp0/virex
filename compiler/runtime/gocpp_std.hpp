@@ -17,6 +17,7 @@
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -2230,16 +2231,24 @@ inline Error io_eof() {
 
 // os package sentinels. they carry the errno the standard library uses so
 // errors.Is and os.IsNotExist recognise an os error without a second type.
+// each keeps a fixed identity, so the package value compares equal to itself
+// while a freshly constructed syscall error with the same errno does not.
 inline Error os_err_not_exist() {
-    return new_sys_error("file does not exist", ENOENT);
+    Error e = new_sys_error("file does not exist", ENOENT);
+    e.ident = -8;
+    return e;
 }
 
 inline Error os_err_exist() {
-    return new_sys_error("file already exists", EEXIST);
+    Error e = new_sys_error("file already exists", EEXIST);
+    e.ident = -9;
+    return e;
 }
 
 inline Error os_err_permission() {
-    return new_sys_error("permission denied", EACCES);
+    Error e = new_sys_error("permission denied", EACCES);
+    e.ident = -10;
+    return e;
 }
 
 // go's file mode bits. the high half names the kind of file, the low nine
@@ -2443,9 +2452,10 @@ inline std::uint32_t os_entry_type(const OsDirEntry& e) {
 
 inline std::tuple<OsFileInfo*, Error> os_entry_info(const OsDirEntry& e) {
     struct stat st;
-    if (::stat(e.path.c_str(), &st) != 0) {
+    // go's DirEntry.Info reports the link itself, not its target.
+    if (::lstat(e.path.c_str(), &st) != 0) {
         return std::make_tuple(static_cast<OsFileInfo*>(nullptr),
-                               os_error("stat", e.path, errno));
+                               os_error("lstat", e.path, errno));
     }
     return std::make_tuple(os_info_from_stat(st, e.path), Error{});
 }
@@ -2524,16 +2534,16 @@ inline std::tuple<OsFile*, Error> os_open_file(const std::string& name,
     return std::make_tuple(os_file_new(fd, name, false), Error{});
 }
 
-inline std::tuple<std::int64_t, Error> os_file_read(
-    OsFile* f, const Slice<std::uint8_t>& p) {
+inline std::tuple<std::int64_t, Error> os_file_read_raw(
+    OsFile* f, void* data, std::size_t len) {
     os_file_check(f);
     if (f->closed) {
         return std::make_tuple(std::int64_t(0), os_file_closed(f, "read"));
     }
-    if (p.len == 0) {
+    if (len == 0) {
         return std::make_tuple(std::int64_t(0), Error{});
     }
-    const ssize_t n = ::read(f->fd, p.buf->data() + p.off, p.len);
+    const ssize_t n = ::read(f->fd, data, len);
     if (n < 0) {
         return std::make_tuple(std::int64_t(0),
                                os_error("read", f->name, errno));
@@ -2544,13 +2554,26 @@ inline std::tuple<std::int64_t, Error> os_file_read(
     return std::make_tuple(static_cast<std::int64_t>(n), Error{});
 }
 
-inline std::tuple<std::int64_t, Error> os_file_write(
+inline std::tuple<std::int64_t, Error> os_file_read(
     OsFile* f, const Slice<std::uint8_t>& p) {
+    if (p.len == 0) {
+        os_file_check(f);
+        if (f->closed) {
+            return std::make_tuple(std::int64_t(0),
+                                   os_file_closed(f, "read"));
+        }
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    return os_file_read_raw(f, p.buf->data() + p.off, p.len);
+}
+
+inline std::tuple<std::int64_t, Error> os_file_write_raw(
+    OsFile* f, const void* data, std::size_t len) {
     os_file_check(f);
     if (f->closed) {
         return std::make_tuple(std::int64_t(0), os_file_closed(f, "write"));
     }
-    if (p.len == 0) {
+    if (len == 0) {
         return std::make_tuple(std::int64_t(0), Error{});
     }
     if (f->standard) {
@@ -2559,12 +2582,12 @@ inline std::tuple<std::int64_t, Error> os_file_write(
         std::cout.flush();
         std::cerr.flush();
     }
-    const ssize_t n = ::write(f->fd, p.buf->data() + p.off, p.len);
+    const ssize_t n = ::write(f->fd, data, len);
     if (n < 0) {
         return std::make_tuple(std::int64_t(0),
                                os_error("write", f->name, errno));
     }
-    if (static_cast<std::size_t>(n) < p.len) {
+    if (static_cast<std::size_t>(n) < len) {
         return std::make_tuple(static_cast<std::int64_t>(n),
                                new_error("write " + f->name + ": short "
                                          "write"));
@@ -2572,30 +2595,22 @@ inline std::tuple<std::int64_t, Error> os_file_write(
     return std::make_tuple(static_cast<std::int64_t>(n), Error{});
 }
 
-inline std::tuple<std::int64_t, Error> os_file_write_string(
-    OsFile* f, const std::string& s) {
-    os_file_check(f);
-    if (f->closed) {
-        return std::make_tuple(std::int64_t(0), os_file_closed(f, "write"));
-    }
-    if (s.empty()) {
+inline std::tuple<std::int64_t, Error> os_file_write(
+    OsFile* f, const Slice<std::uint8_t>& p) {
+    if (p.len == 0) {
+        os_file_check(f);
+        if (f->closed) {
+            return std::make_tuple(std::int64_t(0),
+                                   os_file_closed(f, "write"));
+        }
         return std::make_tuple(std::int64_t(0), Error{});
     }
-    if (f->standard) {
-        std::cout.flush();
-        std::cerr.flush();
-    }
-    const ssize_t n = ::write(f->fd, s.data(), s.size());
-    if (n < 0) {
-        return std::make_tuple(std::int64_t(0),
-                               os_error("write", f->name, errno));
-    }
-    if (static_cast<std::size_t>(n) < s.size()) {
-        return std::make_tuple(static_cast<std::int64_t>(n),
-                               new_error("write " + f->name + ": short "
-                                         "write"));
-    }
-    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+    return os_file_write_raw(f, p.buf->data() + p.off, p.len);
+}
+
+inline std::tuple<std::int64_t, Error> os_file_write_string(
+    OsFile* f, const std::string& s) {
+    return os_file_write_raw(f, s.data(), s.size());
 }
 
 inline Error os_file_close(OsFile* f) {
@@ -2717,7 +2732,8 @@ inline std::tuple<Slice<OsDirEntry>, Error> os_read_dir(
         }
         OsDirEntry e;
         e.name = entry_name;
-        e.path = name + "/" + entry_name;
+        e.path = (!name.empty() && name.back() == '/') ? name + entry_name
+                                                       : name + "/" + entry_name;
         struct stat st;
         if (::fstatat(::dirfd(dir), ent->d_name, &st,
                       AT_SYMLINK_NOFOLLOW) == 0) {
@@ -2813,6 +2829,995 @@ inline std::tuple<OsFile*, Error> os_create_temp(
     return std::make_tuple(static_cast<OsFile*>(nullptr),
                            new_error("createtemp " + base
                                      + ": too many collisions"));
+}
+
+// io and bufio. the subset models concrete sources and sinks instead of the
+// full io.Reader interface, so every call resolves to the overload that
+// matches the static type. byte counts and error values follow go.
+
+// the bufio package errors are exported sentinels, so a program can compare a
+// returned error against them by identity. fixed negative identities keep them
+// distinct from io.EOF (-1) and the walk sentinels (-2, -3).
+inline Error bufio_err_buffer_full() {
+    Error e;
+    e.nil = false;
+    e.msg = "bufio: buffer full";
+    e.ident = -4;
+    return e;
+}
+
+inline Error bufio_err_invalid_unread_byte() {
+    Error e;
+    e.nil = false;
+    e.msg = "bufio: invalid use of UnreadByte";
+    e.ident = -5;
+    return e;
+}
+
+inline Error bufio_err_invalid_unread_rune() {
+    Error e;
+    e.nil = false;
+    e.msg = "bufio: invalid use of UnreadRune";
+    e.ident = -6;
+    return e;
+}
+
+inline Error bufio_err_negative_count() {
+    Error e;
+    e.nil = false;
+    e.msg = "bufio: negative count";
+    e.ident = -7;
+    return e;
+}
+
+// the default buffer size matches go's bufio.defaultBufSize, so Buffered and
+// Available report the same numbers as a real go program.
+inline constexpr std::size_t bufio_buf_size = 4096;
+
+struct BufReader {
+    OsFile* src = nullptr;
+    // buf always holds exactly the buffered bytes; pos is the read index.
+    std::string buf;
+    std::size_t pos = 0;
+    bool eof = false;
+    Error err;
+    // width of the rune returned by the last ReadRune, so UnreadRune can step
+    // back exactly one rune and nothing else.
+    std::size_t last_rune = 0;
+};
+
+inline void bufio_reader_check(const BufReader* r) {
+    if (r == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline BufReader* bufio_new_reader(OsFile* src) {
+    os_file_check(src);
+    BufReader* r = new BufReader();
+    r->src = src;
+    return r;
+}
+
+// fill compacts the consumed prefix, then tops the buffer up to its capacity.
+// a true result means at least one byte was added; false means the source is
+// exhausted or the buffer already holds a full unread chunk.
+inline bool bufio_reader_fill(BufReader* r) {
+    if (r->eof) {
+        return false;
+    }
+    if (r->pos > 0) {
+        r->buf.erase(0, r->pos);
+        r->pos = 0;
+    }
+    if (r->buf.size() >= bufio_buf_size) {
+        return false;
+    }
+    std::uint8_t chunk[bufio_buf_size];
+    const std::size_t want = bufio_buf_size - r->buf.size();
+    auto [n, err] = os_file_read_raw(r->src, chunk, want);
+    if (n > 0) {
+        r->buf.append(reinterpret_cast<const char*>(chunk),
+                      static_cast<std::size_t>(n));
+    }
+    if (!err.nil) {
+        r->eof = true;
+        if (err.ident != -1) {
+            r->err = err;
+        }
+    }
+    return n > 0;
+}
+
+// the buffered error for a read that ran out of data, matching readErr().
+inline Error bufio_reader_err(const BufReader* r) {
+    return r->err.nil ? io_eof() : r->err;
+}
+
+inline std::tuple<std::string, Error> bufio_reader_read_string(
+    BufReader* r, std::int64_t delim) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    const char d = static_cast<char>(delim);
+    std::string out;
+    while (true) {
+        const std::size_t idx = r->buf.find(d, r->pos);
+        if (idx != std::string::npos) {
+            out.append(r->buf, r->pos, idx - r->pos + 1);
+            r->pos = idx + 1;
+            return std::make_tuple(out, Error{});
+        }
+        out.append(r->buf, r->pos, r->buf.size() - r->pos);
+        r->pos = r->buf.size();
+        if (!bufio_reader_fill(r)) {
+            return std::make_tuple(out, bufio_reader_err(r));
+        }
+    }
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_read_bytes(
+    BufReader* r, std::int64_t delim) {
+    auto [text, err] = bufio_reader_read_string(r, delim);
+    return std::make_tuple(bytes_from_string(text), err);
+}
+
+inline std::tuple<std::uint8_t, Error> bufio_reader_read_byte(
+    BufReader* r) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    while (r->pos >= r->buf.size()) {
+        if (!bufio_reader_fill(r)) {
+            return std::make_tuple(std::uint8_t(0), bufio_reader_err(r));
+        }
+    }
+    return std::make_tuple(static_cast<std::uint8_t>(r->buf[r->pos++]),
+                           Error{});
+}
+
+inline std::tuple<std::int32_t, std::int64_t, Error> bufio_reader_read_rune(
+    BufReader* r) {
+    bufio_reader_check(r);
+    // a rune is at most four bytes, so top the buffer up to that much before
+    // decoding. this keeps a rune split across a chunk boundary intact.
+    while (r->buf.size() - r->pos < 4) {
+        if (!bufio_reader_fill(r)) {
+            break;
+        }
+    }
+    if (r->pos >= r->buf.size()) {
+        return std::make_tuple(std::int32_t(0), std::int64_t(0),
+                               bufio_reader_err(r));
+    }
+    std::int64_t cp = 0;
+    std::size_t width = decode_rune(r->buf, r->pos, cp);
+    if (width == 0) {
+        cp = 0xfffd;
+        width = 1;
+    }
+    r->pos += width;
+    r->last_rune = width;
+    return std::make_tuple(static_cast<std::int32_t>(cp),
+                           static_cast<std::int64_t>(width), Error{});
+}
+
+// ReadLine layers over ReadSlice, which is defined below.
+inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_read_slice(
+    BufReader* r, std::int64_t delim);
+
+inline std::tuple<Slice<std::uint8_t>, bool, Error> bufio_reader_read_line(
+    BufReader* r) {
+    bufio_reader_check(r);
+    auto [bytes, err] = bufio_reader_read_slice(r, '\n');
+    std::string text = string_from_bytes(bytes);
+    // a line longer than the buffer comes back in chunks, each one flagged as
+    // a prefix, which is exactly how go's ReadLine layers over ReadSlice.
+    if (!err.nil && err.ident == -4) {
+        if (!text.empty() && text.back() == '\r') {
+            text.pop_back();
+        }
+        return std::make_tuple(bytes_from_string(text), true, Error{});
+    }
+    if (text.empty() && !err.nil) {
+        return std::make_tuple(bytes, false, err);
+    }
+    // ReadLine drops the end-of-line bytes: a lone \n, or a \r\n pair.
+    if (!text.empty() && text.back() == '\n') {
+        text.pop_back();
+        if (!text.empty() && text.back() == '\r') {
+            text.pop_back();
+        }
+    }
+    return std::make_tuple(bytes_from_string(text), false, Error{});
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_peek(
+    BufReader* r, std::int64_t n) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    if (n < 0) {
+        return std::make_tuple(Slice<std::uint8_t>(),
+                               bufio_err_negative_count());
+    }
+    // go fills the buffer first, then reports ErrBufferFull together with the
+    // bytes it managed to buffer.
+    const std::size_t want = static_cast<std::size_t>(n);
+    while (r->buf.size() - r->pos < want
+           && r->buf.size() - r->pos < bufio_buf_size) {
+        if (!bufio_reader_fill(r)) {
+            break;
+        }
+    }
+    if (want > bufio_buf_size) {
+        return std::make_tuple(bytes_from_string(r->buf.substr(r->pos)),
+                               bufio_err_buffer_full());
+    }
+    if (r->buf.size() - r->pos < want) {
+        return std::make_tuple(bytes_from_string(r->buf.substr(r->pos)),
+                               bufio_reader_err(r));
+    }
+    return std::make_tuple(
+        bytes_from_string(r->buf.substr(r->pos, want)), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> bufio_reader_read_raw(
+    BufReader* r, void* data, std::size_t len) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    if (len == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    // go reads straight into a large destination once the buffer is drained,
+    // so Buffered stays zero for bulk copies.
+    if (r->pos >= r->buf.size()) {
+        if (r->eof || !r->err.nil) {
+            return std::make_tuple(std::int64_t(0), bufio_reader_err(r));
+        }
+        if (len >= bufio_buf_size) {
+            return os_file_read_raw(r->src, data, len);
+        }
+        if (!bufio_reader_fill(r)) {
+            return std::make_tuple(std::int64_t(0), bufio_reader_err(r));
+        }
+    }
+    const std::size_t avail = r->buf.size() - r->pos;
+    const std::size_t n = avail < len ? avail : len;
+    std::copy(r->buf.begin() + static_cast<std::ptrdiff_t>(r->pos),
+              r->buf.begin() + static_cast<std::ptrdiff_t>(r->pos + n),
+              static_cast<char*>(data));
+    r->pos += n;
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> bufio_reader_read(
+    BufReader* r, const Slice<std::uint8_t>& p) {
+    if (p.len == 0) {
+        bufio_reader_check(r);
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    return bufio_reader_read_raw(r, p.buf->data() + p.off, p.len);
+}
+
+inline std::int64_t bufio_reader_buffered(const BufReader* r) {
+    bufio_reader_check(r);
+    return static_cast<std::int64_t>(r->buf.size() - r->pos);
+}
+
+inline std::int64_t bufio_reader_size(const BufReader* r) {
+    bufio_reader_check(r);
+    return static_cast<std::int64_t>(bufio_buf_size);
+}
+
+// ReadSlice returns the bytes up to and including the delimiter without
+// copying past the buffer. the subset returns a copy, so the result stays
+// valid after the next read, which is the stricter of the two behaviours.
+inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_read_slice(
+    BufReader* r, std::int64_t delim) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    const char d = static_cast<char>(delim);
+    while (true) {
+        const std::size_t idx = r->buf.find(d, r->pos);
+        if (idx != std::string::npos) {
+            auto out = bytes_from_string(r->buf.substr(r->pos, idx - r->pos + 1));
+            r->pos = idx + 1;
+            return std::make_tuple(out, Error{});
+        }
+        if (r->buf.size() - r->pos >= bufio_buf_size) {
+            auto out = bytes_from_string(r->buf.substr(r->pos));
+            r->pos = r->buf.size();
+            return std::make_tuple(out, bufio_err_buffer_full());
+        }
+        if (!bufio_reader_fill(r)) {
+            auto out = bytes_from_string(r->buf.substr(r->pos));
+            r->pos = r->buf.size();
+            return std::make_tuple(out, bufio_reader_err(r));
+        }
+    }
+}
+
+inline std::tuple<std::int64_t, Error> bufio_reader_discard(
+    BufReader* r, std::int64_t n) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               bufio_err_negative_count());
+    }
+    if (n == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    std::int64_t dropped = 0;
+    while (dropped < n) {
+        if (r->pos >= r->buf.size()) {
+            if (!bufio_reader_fill(r)) {
+                return std::make_tuple(dropped, bufio_reader_err(r));
+            }
+        }
+        const std::size_t want = static_cast<std::size_t>(n - dropped);
+        const std::size_t avail = r->buf.size() - r->pos;
+        const std::size_t take = want < avail ? want : avail;
+        r->pos += take;
+        dropped += static_cast<std::int64_t>(take);
+    }
+    return std::make_tuple(dropped, Error{});
+}
+
+inline Error bufio_reader_unread_byte(BufReader* r) {
+    bufio_reader_check(r);
+    r->last_rune = 0;
+    if (r->pos == 0) {
+        return bufio_err_invalid_unread_byte();
+    }
+    r->pos -= 1;
+    return Error{};
+}
+
+inline Error bufio_reader_unread_rune(BufReader* r) {
+    bufio_reader_check(r);
+    if (r->last_rune == 0) {
+        return bufio_err_invalid_unread_rune();
+    }
+    r->pos -= r->last_rune;
+    r->last_rune = 0;
+    return Error{};
+}
+
+// scanner split modes. the built-in go functions are the only split values
+// modelled, because a custom split function would need a second callback ABI.
+inline constexpr int bufio_scan_lines = 0;
+inline constexpr int bufio_scan_words = 1;
+inline constexpr int bufio_scan_runes = 2;
+inline constexpr int bufio_scan_bytes = 3;
+
+struct Scanner {
+    OsFile* src = nullptr;
+    std::string buf;
+    std::size_t pos = 0;
+    std::string token;
+    Error err;
+    bool eof = false;
+    bool done = false;
+    int split = bufio_scan_lines;
+    // go caps a token at 64 KiB by default and reports ErrTooLong past it.
+    std::size_t max_token = 64 * 1024;
+};
+
+inline void bufio_scanner_check(const Scanner* s) {
+    if (s == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline Scanner* bufio_new_scanner(OsFile* src) {
+    os_file_check(src);
+    Scanner* s = new Scanner();
+    s->src = src;
+    return s;
+}
+
+inline bool bufio_scanner_fill(Scanner* s) {
+    if (s->eof) {
+        return false;
+    }
+    if (s->pos > 0) {
+        s->buf.erase(0, s->pos);
+        s->pos = 0;
+    }
+    std::uint8_t chunk[bufio_buf_size];
+    auto [n, err] = os_file_read_raw(s->src, chunk, sizeof(chunk));
+    if (!err.nil) {
+        s->eof = true;
+        if (err.ident != -1) {
+            s->err = err;
+        }
+        return false;
+    }
+    s->buf.append(reinterpret_cast<const char*>(chunk),
+                  static_cast<std::size_t>(n));
+    return true;
+}
+
+inline bool bufio_space_char(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v'
+        || c == '\f';
+}
+
+// ScanWords splits on unicode whitespace, so a latin-1 no-break space and the
+// next-line character end a word just as they do in go.
+inline bool bufio_space_rune(std::int64_t cp) {
+    return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\v'
+        || cp == '\f' || cp == 0x85 || cp == 0xa0;
+}
+
+// reports whether the rune at `at` is whitespace and stores its byte width.
+inline bool bufio_space_at(const std::string& s, std::size_t at,
+                           std::size_t& width) {
+    std::int64_t cp = 0;
+    const std::size_t w = decode_rune(s, at, cp);
+    if (w == 0) {
+        width = 1;
+        return false;
+    }
+    width = w;
+    return bufio_space_rune(cp);
+}
+
+inline bool bufio_scanner_scan(Scanner* s) {
+    bufio_scanner_check(s);
+    if (s->done) {
+        return false;
+    }
+    s->token.clear();
+    while (true) {
+        const std::size_t size = s->buf.size();
+        const bool at_eof = s->eof;
+        if (s->split == bufio_scan_lines) {
+            const std::size_t idx = s->buf.find('\n', s->pos);
+            if (idx != std::string::npos) {
+                std::size_t end = idx;
+                if (end > s->pos && s->buf[end - 1] == '\r') {
+                    end -= 1;
+                }
+                s->token.assign(s->buf, s->pos, end - s->pos);
+                s->pos = idx + 1;
+                return true;
+            }
+            if (at_eof) {
+                if (s->pos < size) {
+                    std::size_t end = size;
+                    if (end > s->pos && s->buf[end - 1] == '\r') {
+                        end -= 1;
+                    }
+                    s->token.assign(s->buf, s->pos, end - s->pos);
+                    s->pos = size;
+                    return true;
+                }
+                s->done = true;
+                return false;
+            }
+        } else if (s->split == bufio_scan_words) {
+            while (s->pos < size) {
+                std::size_t w = 0;
+                if (!bufio_space_at(s->buf, s->pos, w)) {
+                    break;
+                }
+                s->pos += w;
+            }
+            if (s->pos < size) {
+                std::size_t end = s->pos;
+                while (end < size) {
+                    std::size_t w = 0;
+                    if (bufio_space_at(s->buf, end, w)) {
+                        break;
+                    }
+                    end += w;
+                }
+                if (end < size || at_eof) {
+                    s->token.assign(s->buf, s->pos, end - s->pos);
+                    s->pos = end;
+                    return true;
+                }
+            } else if (at_eof) {
+                s->done = true;
+                return false;
+            }
+        } else if (s->split == bufio_scan_runes) {
+            if (s->pos < size) {
+                std::int64_t cp = 0;
+                std::size_t width = decode_rune(s->buf, s->pos, cp);
+                if (width == 0) {
+                    cp = 0xfffd;
+                    width = 1;
+                }
+                s->token = string_from_rune(cp);
+                s->pos += width;
+                return true;
+            }
+            if (at_eof) {
+                s->done = true;
+                return false;
+            }
+        } else {
+            if (s->pos < size) {
+                s->token.assign(1, s->buf[s->pos]);
+                s->pos += 1;
+                return true;
+            }
+            if (at_eof) {
+                s->done = true;
+                return false;
+            }
+        }
+        if (at_eof) {
+            s->done = true;
+            return false;
+        }
+        if (s->buf.size() - s->pos > s->max_token) {
+            s->err = new_error("bufio.Scanner: token too long");
+            s->done = true;
+            return false;
+        }
+        if (!bufio_scanner_fill(s) && !s->err.nil) {
+            s->done = true;
+            return false;
+        }
+    }
+}
+
+inline std::string bufio_scanner_text(const Scanner* s) {
+    bufio_scanner_check(s);
+    return s->token;
+}
+
+inline Slice<std::uint8_t> bufio_scanner_bytes(const Scanner* s) {
+    bufio_scanner_check(s);
+    return bytes_from_string(s->token);
+}
+
+inline Error bufio_scanner_err(const Scanner* s) {
+    bufio_scanner_check(s);
+    return s->err;
+}
+
+inline Scanner* bufio_scanner_split(Scanner* s, std::int64_t mode) {
+    bufio_scanner_check(s);
+    if (mode >= bufio_scan_lines && mode <= bufio_scan_bytes) {
+        s->split = static_cast<int>(mode);
+    }
+    return s;
+}
+
+inline void bufio_scanner_buffer(Scanner* s, const Slice<std::uint8_t>& buf,
+                                 std::int64_t max) {
+    bufio_scanner_check(s);
+    // the initial buffer is a hint only; the scanner grows on demand. the max
+    // still bounds a single token, which is the observable half of Buffer.
+    (void)buf;
+    if (max > 0) {
+        s->max_token = static_cast<std::size_t>(max);
+    }
+}
+
+struct BufWriter {
+    OsFile* dst = nullptr;
+    std::string buf;
+    Error err;
+};
+
+inline void bufio_writer_check(const BufWriter* w) {
+    if (w == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline BufWriter* bufio_new_writer(OsFile* dst) {
+    os_file_check(dst);
+    BufWriter* w = new BufWriter();
+    w->dst = dst;
+    return w;
+}
+
+inline Error bufio_writer_flush(BufWriter* w) {
+    bufio_writer_check(w);
+    if (!w->err.nil) {
+        return w->err;
+    }
+    std::size_t off = 0;
+    while (off < w->buf.size()) {
+        auto [n, err] = os_file_write_raw(w->dst, w->buf.data() + off,
+                                          w->buf.size() - off);
+        if (!err.nil) {
+            w->err = err;
+            return err;
+        }
+        if (n <= 0) {
+            w->err = new_error("bufio: short write");
+            return w->err;
+        }
+        off += static_cast<std::size_t>(n);
+    }
+    w->buf.clear();
+    return Error{};
+}
+
+inline std::tuple<std::int64_t, Error> bufio_writer_write_raw(
+    BufWriter* w, const void* data, std::size_t len) {
+    bufio_writer_check(w);
+    if (!w->err.nil) {
+        return std::make_tuple(std::int64_t(0), w->err);
+    }
+    if (len > 0) {
+        w->buf.append(static_cast<const char*>(data), len);
+    }
+    if (w->buf.size() >= 4096) {
+        const Error err = bufio_writer_flush(w);
+        if (!err.nil) {
+            return std::make_tuple(std::int64_t(0), err);
+        }
+    }
+    return std::make_tuple(static_cast<std::int64_t>(len), Error{});
+}
+
+inline std::tuple<std::int64_t, Error> bufio_writer_write(
+    BufWriter* w, const Slice<std::uint8_t>& p) {
+    if (p.len == 0) {
+        bufio_writer_check(w);
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    return bufio_writer_write_raw(w, p.buf->data() + p.off, p.len);
+}
+
+inline std::tuple<std::int64_t, Error> bufio_writer_write_string(
+    BufWriter* w, const std::string& s) {
+    return bufio_writer_write_raw(w, s.data(), s.size());
+}
+
+inline std::int64_t bufio_writer_buffered(const BufWriter* w) {
+    bufio_writer_check(w);
+    return static_cast<std::int64_t>(w->buf.size());
+}
+
+inline std::int64_t bufio_writer_available(const BufWriter* w) {
+    bufio_writer_check(w);
+    return static_cast<std::int64_t>(4096 - w->buf.size());
+}
+
+inline std::int64_t bufio_writer_size(const BufWriter* w) {
+    bufio_writer_check(w);
+    return 4096;
+}
+
+// io helpers over the concrete sources and sinks the subset understands.
+inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(OsFile* f) {
+    std::vector<std::uint8_t> data;
+    std::uint8_t chunk[65536];
+    while (true) {
+        auto [n, err] = os_file_read_raw(f, chunk, sizeof(chunk));
+        if (n > 0) {
+            data.insert(data.end(), chunk, chunk + n);
+        }
+        if (!err.nil) {
+            if (err.ident == -1) {
+                break;
+            }
+            return std::make_tuple(Slice<std::uint8_t>(), err);
+        }
+    }
+    return std::make_tuple(bytes_from_vector(std::move(data)), Error{});
+}
+
+inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(BufReader* r) {
+    bufio_reader_check(r);
+    if (!r->err.nil) {
+        return std::make_tuple(Slice<std::uint8_t>(), r->err);
+    }
+    std::vector<std::uint8_t> data(r->buf.begin()
+                                       + static_cast<std::ptrdiff_t>(r->pos),
+                                   r->buf.end());
+    r->buf.clear();
+    r->pos = 0;
+    if (!r->eof) {
+        std::uint8_t chunk[65536];
+        while (true) {
+            auto [n, err] = os_file_read_raw(r->src, chunk, sizeof(chunk));
+            if (n > 0) {
+                data.insert(data.end(), chunk, chunk + n);
+            }
+            if (!err.nil) {
+                if (err.ident == -1) {
+                    break;
+                }
+                return std::make_tuple(Slice<std::uint8_t>(), err);
+            }
+        }
+        r->eof = true;
+    }
+    return std::make_tuple(bytes_from_vector(std::move(data)), Error{});
+}
+
+template <typename ReadFn, typename WriteFn>
+inline std::tuple<std::int64_t, Error> io_copy_loop(ReadFn read, WriteFn write) {
+    std::int64_t total = 0;
+    std::uint8_t chunk[65536];
+    while (true) {
+        auto [n, err] = read(chunk, sizeof(chunk));
+        if (n > 0) {
+            auto [w, werr] = write(chunk, static_cast<std::size_t>(n));
+            total += w;
+            if (!werr.nil) {
+                return std::make_tuple(total, werr);
+            }
+            if (w != n) {
+                return std::make_tuple(total, new_error("io: short write"));
+            }
+        }
+        if (!err.nil) {
+            if (err.ident == -1) {
+                return std::make_tuple(total, Error{});
+            }
+            return std::make_tuple(total, err);
+        }
+    }
+}
+
+inline std::tuple<std::int64_t, Error> io_copy(OsFile* dst, OsFile* src) {
+    return io_copy_loop(
+        [src](void* data, std::size_t len) {
+            return os_file_read_raw(src, data, len);
+        },
+        [dst](const void* data, std::size_t len) {
+            return os_file_write_raw(dst, data, len);
+        });
+}
+
+inline std::tuple<std::int64_t, Error> io_copy(OsFile* dst, BufReader* src) {
+    return io_copy_loop(
+        [src](void* data, std::size_t len) {
+            return bufio_reader_read_raw(src, data, len);
+        },
+        [dst](const void* data, std::size_t len) {
+            return os_file_write_raw(dst, data, len);
+        });
+}
+
+inline std::tuple<std::int64_t, Error> io_copy(BufWriter* dst, OsFile* src) {
+    return io_copy_loop(
+        [src](void* data, std::size_t len) {
+            return os_file_read_raw(src, data, len);
+        },
+        [dst](const void* data, std::size_t len) {
+            return bufio_writer_write_raw(dst, data, len);
+        });
+}
+
+inline std::tuple<std::int64_t, Error> io_copy(BufWriter* dst,
+                                               BufReader* src) {
+    return io_copy_loop(
+        [src](void* data, std::size_t len) {
+            return bufio_reader_read_raw(src, data, len);
+        },
+        [dst](const void* data, std::size_t len) {
+            return bufio_writer_write_raw(dst, data, len);
+        });
+}
+
+inline std::tuple<std::int64_t, Error> io_write_string(OsFile* f,
+                                                       const std::string& s) {
+    return os_file_write_string(f, s);
+}
+
+inline std::tuple<std::int64_t, Error> io_write_string(BufWriter* w,
+                                                       const std::string& s) {
+    return bufio_writer_write_string(w, s);
+}
+
+// fmt.Fprint and friends. the writer is resolved statically, so the formatted
+// text is built first and then handed to the matching sink. the reported count
+// is the byte count of the text, as in go.
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprint(OsFile* f,
+                                                  const Args&... args) {
+    return os_file_write_string(f, sprint(args...));
+}
+
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprint(BufWriter* w,
+                                                  const Args&... args) {
+    return bufio_writer_write_string(w, sprint(args...));
+}
+
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprintln(OsFile* f,
+                                                    const Args&... args) {
+    return os_file_write_string(f, sprintln(args...));
+}
+
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprintln(BufWriter* w,
+                                                    const Args&... args) {
+    return bufio_writer_write_string(w, sprintln(args...));
+}
+
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprintf(OsFile* f,
+                                                   const std::string& fmt,
+                                                   const Args&... args) {
+    return os_file_write_string(f, sprintf(fmt, args...));
+}
+
+template <typename... Args>
+inline std::tuple<std::int64_t, Error> fmt_fprintf(BufWriter* w,
+                                                   const std::string& fmt,
+                                                   const Args&... args) {
+    return bufio_writer_write_string(w, sprintf(fmt, args...));
+}
+
+// filepath.WalkDir and filepath.Walk. SkipDir and SkipAll are sentinels
+// compared by identity, so a callback can stop a subtree without a special
+// return type.
+inline Error filepath_skip_dir() {
+    Error e;
+    e.nil = false;
+    e.msg = "skip this directory";
+    e.ident = -2;
+    return e;
+}
+
+inline Error filepath_skip_all() {
+    Error e;
+    e.nil = false;
+    e.msg = "skip everything";
+    e.ident = -3;
+    return e;
+}
+
+using OsWalkFn = std::function<Error(const std::string&, OsDirEntry, Error)>;
+
+// one node of the walk. the callback always runs for the node itself; a failed
+// lstat hands it the error exactly as go does, only with a zero entry in place
+// of go's nil DirEntry because the runtime models the entry as a value.
+inline Error os_walk_dir_visit(const std::string& path,
+                               const OsWalkFn& fn) {
+    struct stat st;
+    if (::lstat(path.c_str(), &st) != 0) {
+        const Error stat_err = os_error("lstat", path, errno);
+        const Error cb = fn(path, OsDirEntry{}, stat_err);
+        if (cb.nil || cb.ident == -2) {
+            return Error{};
+        }
+        return cb;
+    }
+    OsDirEntry entry;
+    entry.name = os_base_name(path);
+    entry.path = path;
+    entry.mode = os_mode_from_stat(st.st_mode);
+    entry.dir = S_ISDIR(st.st_mode);
+
+    const Error err = fn(path, entry, Error{});
+    if (!err.nil) {
+        if (err.ident == -2 && entry.dir) {
+            return Error{};
+        }
+        return err;
+    }
+    if (!entry.dir) {
+        return Error{};
+    }
+    auto [entries, read_err] = os_read_dir(path);
+    if (!read_err.nil) {
+        const Error cb = fn(path, entry, read_err);
+        if (cb.nil || cb.ident == -2) {
+            return Error{};
+        }
+        return cb;
+    }
+    std::size_t i = 0;
+    while (i < entries.len) {
+        const Error sub = os_walk_dir_visit(entries[i].path, fn);
+        if (!sub.nil) {
+            if (sub.ident == -3) {
+                return sub;
+            }
+            if (sub.ident == -2) {
+                break;
+            }
+            return sub;
+        }
+        i += 1;
+    }
+    return Error{};
+}
+
+inline Error os_walk_dir(const std::string& root, const OsWalkFn& fn) {
+    const Error err = os_walk_dir_visit(root, fn);
+    if (!err.nil && (err.ident == -2 || err.ident == -3)) {
+        return Error{};
+    }
+    return err;
+}
+
+// filepath.Walk is the older walker whose callback receives an os.FileInfo
+// instead of an os.DirEntry. it runs the same traversal through an adapter.
+using OsWalkInfoFn =
+    std::function<Error(const std::string&, OsFileInfo*, Error)>;
+
+inline Error filepath_walk(const std::string& root, const OsWalkInfoFn& fn) {
+    OsWalkFn adapter = [&fn](const std::string& path, OsDirEntry d,
+                             Error err) -> Error {
+        if (!err.nil) {
+            return fn(path, static_cast<OsFileInfo*>(nullptr), err);
+        }
+        auto [info, ierr] = os_entry_info(d);
+        if (!ierr.nil) {
+            return fn(path, static_cast<OsFileInfo*>(nullptr), ierr);
+        }
+        return fn(path, info, Error{});
+    };
+    return os_walk_dir(root, adapter);
+}
+
+inline Error os_chmod(const std::string& name, std::uint32_t mode) {
+    if (::chmod(name.c_str(), os_mode_to_stat(mode)) != 0) {
+        return os_error("chmod", name, errno);
+    }
+    return Error{};
+}
+
+inline Error os_chtimes(const std::string& name, const GoTime& atime,
+                        const GoTime& mtime) {
+    struct timespec ts[2];
+    ts[0].tv_sec = static_cast<time_t>(time_unix_seconds(atime));
+    ts[0].tv_nsec = static_cast<long>(time_nanosecond(atime));
+    ts[1].tv_sec = static_cast<time_t>(time_unix_seconds(mtime));
+    ts[1].tv_nsec = static_cast<long>(time_nanosecond(mtime));
+    if (::utimensat(AT_FDCWD, name.c_str(), ts, 0) != 0) {
+        return os_error("chtimes", name, errno);
+    }
+    return Error{};
+}
+
+inline Error os_truncate(const std::string& name, std::int64_t size) {
+    if (::truncate(name.c_str(), static_cast<off_t>(size)) != 0) {
+        return os_error("truncate", name, errno);
+    }
+    return Error{};
+}
+
+inline Error os_symlink(const std::string& oldname,
+                        const std::string& newname) {
+    if (::symlink(oldname.c_str(), newname.c_str()) != 0) {
+        return os_error("symlink", newname, errno);
+    }
+    return Error{};
+}
+
+inline std::tuple<std::string, Error> os_readlink(const std::string& name) {
+    std::vector<char> buf(256);
+    while (true) {
+        const ssize_t n =
+            ::readlink(name.c_str(), buf.data(), buf.size());
+        if (n < 0) {
+            return std::make_tuple(std::string(),
+                                   os_error("readlink", name, errno));
+        }
+        if (static_cast<std::size_t>(n) < buf.size()) {
+            return std::make_tuple(std::string(buf.data(),
+                                               static_cast<std::size_t>(n)),
+                                   Error{});
+        }
+        buf.resize(buf.size() * 2);
+    }
+}
+
+inline Error os_link(const std::string& oldname,
+                     const std::string& newname) {
+    if (::link(oldname.c_str(), newname.c_str()) != 0) {
+        return os_error("link", newname, errno);
+    }
+    return Error{};
 }
 
 // unicode package. the classification follows go for ascii and the latin-1
