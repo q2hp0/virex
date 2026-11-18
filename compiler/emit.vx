@@ -39,11 +39,28 @@ type Emitter {
     # "loop", a switch pushes its end label. break consults the top entry so a
     # break in a switch nested in a loop leaves the switch, as go requires.
     break_targets,
+    # locals of the current function or literal that some nested function
+    # literal reads. they live in a shared_ptr cell so the closure keeps them
+    # alive after the declaring frame is gone. ordinary code still sees a plain
+    # reference, so no other emission path had to change.
+    captured,
+    # names for which a goc_cell_<name> shared_ptr is visible in the current
+    # c++ scope. a function literal copies one of these by value, which keeps
+    # the storage alive even when the enclosing closure is destroyed.
+    cells,
+    # package level function names. an ident call to one of these is a direct
+    # c++ call; any other callable ident is a function value routed through
+    # gocpp::call_func so a nil value panics like go.
+    funcs,
+    # per function signature rename for a parameter or receiver that is
+    # captured by a literal. the signature keeps a private name and the body
+    # binds the go name to a shared cell.
+    sig_renames,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
-        0, [], "", map(), map(), []);
+        0, [], "", map(), map(), [], map(), map(), map(), map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -78,6 +95,9 @@ fn em_make(file, path) {
     i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
+        if (decl.kind == "func" && decl.recv == null) {
+            set(e.funcs, decl.name, 1);
+        }
         if (decl.kind == "func" && decl.recv != null) {
             let recv_name = em_type_base_name(decl.recv.typ);
             if (recv_name != "") {
@@ -605,6 +625,46 @@ fn em_defined_here(e, name) {
 # stays valid after the declaring block and after the body lambda returns. the
 # reference alias keeps the rest of the emitter unchanged: reads, writes, and
 # field access all go through the same name.
+fn em_cell_name(name) {
+    return "goc_cell_" + em_ident(name);
+}
+
+# a captured local lives in a shared_ptr. the plain reference below it keeps
+# every read, write, and address-of in the body unchanged, while a function
+# literal copies the shared_ptr and therefore never dangles.
+fn em_cell_local(e, go_name, type_text, value_text, prefix) {
+    var text = type_text;
+    if (starts(text, "const ")) {
+        text = slice(text, 6, len(text));
+    }
+    let cell = em_cell_name(go_name);
+    em_line(e, "auto " + cell + " = std::make_shared<" + text + ">("
+        + value_text + ");");
+    # the alias is a convenience for ordinary body code; a closure may be the
+    # only reader, so mark it unused rather than depend on every call site.
+    em_line(e, "[[maybe_unused]] auto& " + em_ident(go_name) + " = *" + cell
+        + ";");
+    set(e.cells, go_name, 1);
+    return null;
+}
+
+# one place that decides how a new local is stored: a captured local becomes a
+# cell, an address-taken local of a deferred call goes on the heap, and
+# everything else stays a plain stack variable.
+fn em_decl_value(e, go_name, type_text, value_text, prefix) {
+    if (has(e.captured, go_name)) {
+        em_cell_local(e, go_name, type_text, value_text, prefix);
+        return null;
+    }
+    if (has(e.heap_locals, go_name)) {
+        em_heap_local(e, em_ident(go_name), type_text, value_text, prefix);
+        return null;
+    }
+    em_line(e, prefix + type_text + " " + em_ident(go_name) + " = "
+        + value_text + ";");
+    return null;
+}
+
 fn em_heap_local(e, name, type_text, value_text, prefix) {
     var text = type_text;
     if (starts(text, "const ")) {
@@ -1191,6 +1251,13 @@ fn em_method_call(e, node) {
         }
     }
     if (decl == null) {
+        # not a real method, but the selector may name a struct field of
+        # function type. the checker recorded the field path, so recv already
+        # holds the field value and it can be called like any function value.
+        let field_type = gt_under(recv_type);
+        if (field_type != null && field_type.kind == "func") {
+            return em_call_func_text(e, recv, node.args);
+        }
         return "0 /* unsupported method " + sel.name + " */";
     }
     let recv_under = gt_under(recv_type);
@@ -1214,9 +1281,10 @@ fn em_method_call(e, node) {
     }
     let args = em_call_args(e, node.args);
     if (args == "") {
-        return em_method_cpp_name(e, decl) + "(" + recv + ")";
+        return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ")";
     }
-    return em_method_cpp_name(e, decl) + "(" + recv + ", " + args + ")";
+    return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ", " + args
+        + ")";
 }
 
 fn em_call(e, node) {
@@ -1239,7 +1307,17 @@ fn em_call(e, node) {
             }
             i += 1;
         }
-        return em_ident(name) + "(" + em_call_args(e, node.args) + ")";
+        if (fun.typ != null && gt_under(fun.typ).kind == "func") {
+            # a variable, parameter, or field holds a function value. calling it
+            # through call_func turns a nil value into the go panic instead of a
+            # c++ bad_function_call.
+            return em_call_func_text(e, em_ident(name), node.args);
+        }
+        # qualify with the generated namespace. otherwise an argument of a std
+        # type can make argument dependent lookup pick a std algorithm with the
+        # same name, such as std::apply or std::sort.
+        return "gopkg::" + em_ident(name) + "(" + em_call_args(e, node.args)
+            + ")";
     }
     if (fun.kind == "selector") {
         if (fun.expr.kind == "ident") {
@@ -1249,6 +1327,9 @@ fn em_call(e, node) {
             }
         }
         return em_method_call(e, node);
+    }
+    if (fun.typ != null && gt_under(fun.typ).kind == "func") {
+        return em_call_func_text(e, em_expr(e, fun), node.args);
     }
     return "0 /* unsupported call target */";
 }
@@ -1276,6 +1357,14 @@ fn em_binary(e, node) {
                     return "(" + value + ".data != nullptr)";
                 }
                 return "(" + value + ".data == nullptr)";
+            }
+            if (other_type.kind == "func") {
+                # std::function has an explicit bool conversion; comparing it to
+                # nullptr directly is deprecated, so test truthiness instead.
+                if (op == "!=") {
+                    return "(static_cast<bool>(" + value + "))";
+                }
+                return "(!static_cast<bool>(" + value + "))";
             }
             if (other_type.kind == "basic" && (other_type.name == "error"
                 || other_type.name == "any")) {
@@ -1461,6 +1550,9 @@ fn em_expr(e, node) {
     if (k == "call") {
         return em_call(e, node);
     }
+    if (k == "funclit") {
+        return em_func_lit(e, node);
+    }
     if (k == "selector") {
         return em_selector(e, node);
     }
@@ -1645,13 +1737,8 @@ fn em_short_decl(e, node) {
                 if (em_defined_here(e, lhs.name)) {
                     em_line(e, name + " = " + value + ";");
                 } else {
-                    let type = gt_cpp(gt_default(lhs.typ));
-                    if (has(e.heap_locals, lhs.name)) {
-                        em_heap_local(e, name, type, value, "[[maybe_unused]] ");
-                    } else {
-                        em_line(e, "[[maybe_unused]] " + type + " " + name
-                            + " = " + value + ";");
-                    }
+                    em_decl_value(e, lhs.name, gt_cpp(gt_default(lhs.typ)),
+                        value, "[[maybe_unused]] ");
                     em_define(e, lhs.name);
                 }
             }
@@ -1670,13 +1757,8 @@ fn em_short_decl(e, node) {
         if (em_defined_here(e, lhs.name)) {
             em_line(e, name + " = " + rhs + ";");
         } else {
-            let type = gt_cpp(gt_default(lhs.typ));
-            if (has(e.heap_locals, lhs.name)) {
-                em_heap_local(e, name, type, rhs, "[[maybe_unused]] ");
-            } else {
-                em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
-                    + rhs + ";");
-            }
+            em_decl_value(e, lhs.name, gt_cpp(gt_default(lhs.typ)), rhs,
+                "[[maybe_unused]] ");
             em_define(e, lhs.name);
         }
         return null;
@@ -1697,13 +1779,8 @@ fn em_short_decl(e, node) {
             if (em_defined_here(e, lhs.name)) {
                 em_line(e, name + " = " + temps[i] + ";");
             } else {
-                let type = gt_cpp(gt_default(lhs.typ));
-                if (has(e.heap_locals, lhs.name)) {
-                    em_heap_local(e, name, type, temps[i], "[[maybe_unused]] ");
-                } else {
-                    em_line(e, "[[maybe_unused]] " + type + " " + name + " = "
-                        + temps[i] + ";");
-                }
+                em_decl_value(e, lhs.name, gt_cpp(gt_default(lhs.typ)),
+                    temps[i], "[[maybe_unused]] ");
                 em_define(e, lhs.name);
             }
         }
@@ -1729,15 +1806,9 @@ fn em_decl_tuple(e, decl, prefix) {
             } else {
                 sem = gt_default(params[i]);
             }
-            if (has(e.heap_locals, name)) {
-                em_heap_local(e, em_ident(name), gt_cpp(sem),
-                    "std::get<" + str(i) + ">(" + tmp + ")",
-                    "[[maybe_unused]] " + prefix);
-            } else {
-                em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
-                    + em_ident(name) + " = std::get<" + str(i) + ">(" + tmp
-                    + ");");
-            }
+            em_decl_value(e, name, gt_cpp(sem),
+                "std::get<" + str(i) + ">(" + tmp + ")",
+                "[[maybe_unused]] " + prefix);
             em_define(e, name);
         }
         i += 1;
@@ -1780,13 +1851,8 @@ fn em_decl_local(e, decl) {
         if (decl.kind == "const") {
             prefix = "const ";
         }
-        if (has(e.heap_locals, name)) {
-            em_heap_local(e, em_ident(name), gt_cpp(sem), value,
-                "[[maybe_unused]] " + prefix);
-        } else {
-            em_line(e, "[[maybe_unused]] " + prefix + gt_cpp(sem) + " "
-                + em_ident(name) + " = " + value + ";");
-        }
+        em_decl_value(e, name, gt_cpp(sem), value,
+            "[[maybe_unused]] " + prefix);
         em_define(e, name);
         i += 1;
     }
@@ -1864,7 +1930,58 @@ fn em_simple_inline(e, stmt) {
         return em_expr(e, stmt.expr) + stmt.op;
     }
     if (stmt.kind == "assign") {
-        if (len(stmt.lhs) != 1 || stmt.op == ":=") {
+        if (stmt.op == ":=") {
+            return "";
+        }
+        if (len(stmt.lhs) != 1) {
+            # a multi-assignment post has to evaluate every right side before
+            # any left side is written, so it cannot collapse to a comma
+            # expression. emit it as statements and let em_post_text wrap them
+            # in the per-iteration lambda.
+            if (em_single_tuple_rhs(stmt.rhs)) {
+                let tmp = em_tmp(e);
+                em_line(e, "auto " + tmp + " = " + em_expr(e, stmt.rhs[0])
+                    + ";");
+                var t = 0;
+                while (t < len(stmt.lhs)) {
+                    let target = stmt.lhs[t];
+                    if (!(target.kind == "ident" && target.name == "_")) {
+                        let value = "std::get<" + str(t) + ">(" + tmp + ")";
+                        if (em_is_map_index(target)) {
+                            em_line(e, em_map_assign(e, target, "=", value)
+                                + ";");
+                        } else {
+                            em_line(e, em_expr(e, target) + " = " + value
+                                + ";");
+                        }
+                    }
+                    t += 1;
+                }
+                return "";
+            }
+            let temps = [];
+            var t = 0;
+            while (t < len(stmt.rhs)) {
+                let tmp = em_tmp(e);
+                em_line(e, "auto " + tmp + " = " + em_expr(e, stmt.rhs[t])
+                    + ";");
+                push(temps, tmp);
+                t += 1;
+            }
+            t = 0;
+            while (t < len(stmt.lhs)) {
+                let target = stmt.lhs[t];
+                if (!(target.kind == "ident" && target.name == "_")) {
+                    if (em_is_map_index(target)) {
+                        em_line(e, em_map_assign(e, target, "=", temps[t])
+                            + ";");
+                    } else {
+                        em_line(e, em_expr(e, target) + " = " + temps[t]
+                            + ";");
+                    }
+                }
+                t += 1;
+            }
             return "";
         }
         let lhs = stmt.lhs[0];
@@ -1989,6 +2106,30 @@ fn em_for(e, stmt) {
     if (stmt.init != null) {
         em_stmt(e, stmt.init);
     }
+    # go 1.22 gives each iteration its own copy of a variable declared by the
+    # init clause. when a literal captures one, the body gets a fresh cell and
+    # the value is copied back before the post statement runs.
+    let iter_names = [];
+    let iter_types = [];
+    var j = 0;
+    if (stmt.init != null && stmt.init.kind == "assign"
+        && stmt.init.op == ":=") {
+        while (j < len(stmt.init.lhs)) {
+            let lhs = stmt.init.lhs[j];
+            if (lhs.kind == "ident" && lhs.name != "_"
+                && has(e.captured, lhs.name)) {
+                push(iter_names, lhs.name);
+                push(iter_types, gt_cpp(gt_default(lhs.typ)));
+            }
+            j += 1;
+        }
+    }
+    j = 0;
+    while (j < len(iter_names)) {
+        em_line(e, "std::shared_ptr<" + iter_types[j] + "> goc_iter_"
+            + em_ident(iter_names[j]) + ";");
+        j += 1;
+    }
     var cond = "true";
     if (stmt.cond != null) {
         cond = em_cond_text(e, stmt.cond);
@@ -1997,7 +2138,36 @@ fn em_for(e, stmt) {
     if (stmt.post != null) {
         post = em_post_text(e, stmt.post);
     }
+    if (len(iter_names) > 0) {
+        var copies = [];
+        j = 0;
+        while (j < len(iter_names)) {
+            push(copies, em_ident(iter_names[j]) + " = *goc_iter_"
+                + em_ident(iter_names[j]));
+            j += 1;
+        }
+        if (post != "") {
+            push(copies, post);
+        }
+        post = "(" + join(copies, ", ") + ")";
+    }
     em_line(e, "for (; " + cond + "; " + post + ") {");
+    e.depth += 1;
+    em_push_scope(e);
+    j = 0;
+    while (j < len(iter_names)) {
+        let name = iter_names[j];
+        let iter = "goc_iter_" + em_ident(name);
+        em_line(e, iter + " = std::make_shared<" + iter_types[j] + ">("
+            + em_ident(name) + ");");
+        em_line(e, "auto " + em_cell_name(name) + " = " + iter + ";");
+        em_line(e, "[[maybe_unused]] auto& " + em_ident(name) + " = *"
+            + em_cell_name(name) + ";");
+        em_define(e, name);
+        j += 1;
+    }
+    # an inner block lets the body shadow a loop variable with :=, as go does.
+    em_line(e, "{");
     e.depth += 1;
     em_push_scope(e);
     var i = 0;
@@ -2005,6 +2175,9 @@ fn em_for(e, stmt) {
         em_stmt(e, stmt.body.stmts[i]);
         i += 1;
     }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
     em_pop_scope(e);
     e.depth -= 1;
     em_line(e, "}");
@@ -2021,11 +2194,7 @@ fn em_range_bind(e, node, type_text, value_text, define) {
     }
     let name = em_expr(e, node);
     if (define == 1) {
-        if (has(e.heap_locals, node.name)) {
-            em_heap_local(e, name, type_text, value_text, "");
-        } else {
-            em_line(e, type_text + " " + name + " = " + value_text + ";");
-        }
+        em_decl_value(e, node.name, type_text, value_text, "");
     } else {
         em_line(e, name + " = " + value_text + ";");
     }
@@ -2388,6 +2557,8 @@ fn em_params(e, decl, with_names) {
             var name = p.name;
             if (name == "" || name == "_") {
                 name = "goc_arg_" + str(i);
+            } else if (has(e.sig_renames, name)) {
+                name = get(e.sig_renames, name);
             }
             out += "[[maybe_unused]] " + type + " " + em_ident(name);
         }
@@ -2676,6 +2847,9 @@ fn em_receiver_param(e, decl, with_names) {
     var name = "goc_recv";
     if (decl.recv.name != "" && decl.recv.name != "_") {
         name = decl.recv.name;
+        if (has(e.sig_renames, name)) {
+            name = get(e.sig_renames, name);
+        }
     }
     return "[[maybe_unused]] " + type + " " + em_ident(name);
 }
@@ -3119,9 +3293,10 @@ fn em_defer_method(e, call) {
     }
     let args = join(names, ", ");
     if (args == "") {
-        return em_method_cpp_name(e, decl) + "(" + recv_arg + ")";
+        return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv_arg + ")";
     }
-    return em_method_cpp_name(e, decl) + "(" + recv_arg + ", " + args + ")";
+    return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv_arg + ", "
+        + args + ")";
 }
 
 fn em_defer(e, stmt) {
@@ -3173,10 +3348,13 @@ fn em_frame_setup(e, decl) {
         }
         push(e.frame_vars, name);
         let sem = em_sem_type(e, r.typ);
-        em_line(e, "[[maybe_unused]] " + gt_cpp(sem) + " " + name + " = "
-            + em_zero(sem) + ";");
         if (r.name != "" && r.name != "_") {
+            em_decl_value(e, r.name, gt_cpp(sem), em_zero(sem),
+                "[[maybe_unused]] ");
             em_define(e, r.name);
+        } else {
+            em_line(e, "[[maybe_unused]] " + gt_cpp(sem) + " " + name + " = "
+                + em_zero(sem) + ";");
         }
         i += 1;
     }
@@ -3253,7 +3431,385 @@ fn em_frame_return(e, stmt) {
     return null;
 }
 
+# ---- function literals and closures ----
+#
+# the checker records, on every function literal, the enclosing locals its body
+# reads. a local that any literal reads lives in a shared_ptr cell, so a closure
+# that outlives its declaring frame still sees live storage. this walk gathers
+# those names for one function or literal body. a literal already carries the
+# union of its own and its nested literals' free variables, so there is no need
+# to descend into a literal body here.
+
+fn em_lit_captures_expr(node, out) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "funclit") {
+        var i = 0;
+        while (i < len(node.captures)) {
+            set(out, node.captures[i], 1);
+            i += 1;
+        }
+        return null;
+    }
+    if (node.kind == "paren" || node.kind == "unary") {
+        em_lit_captures_expr(node.expr, out);
+        return null;
+    }
+    if (node.kind == "binary") {
+        em_lit_captures_expr(node.left, out);
+        em_lit_captures_expr(node.right, out);
+        return null;
+    }
+    if (node.kind == "call") {
+        em_lit_captures_expr(node.fun, out);
+        var i = 0;
+        while (i < len(node.args)) {
+            em_lit_captures_expr(node.args[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    if (node.kind == "selector") {
+        em_lit_captures_expr(node.expr, out);
+        return null;
+    }
+    if (node.kind == "index") {
+        em_lit_captures_expr(node.expr, out);
+        em_lit_captures_expr(node.index, out);
+        return null;
+    }
+    if (node.kind == "sliceexpr") {
+        em_lit_captures_expr(node.expr, out);
+        em_lit_captures_expr(node.low, out);
+        em_lit_captures_expr(node.high, out);
+        em_lit_captures_expr(node.max, out);
+        return null;
+    }
+    if (node.kind == "composite") {
+        var i = 0;
+        while (i < len(node.elems)) {
+            let el = node.elems[i];
+            if (el.kind == "keyvalue") {
+                em_lit_captures_expr(el.key, out);
+                em_lit_captures_expr(el.value, out);
+            } else {
+                em_lit_captures_expr(el, out);
+            }
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+fn em_lit_captures_block(block, out) {
+    if (block == null) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(block.stmts)) {
+        em_lit_captures_stmt(block.stmts[i], out);
+        i += 1;
+    }
+    return null;
+}
+
+fn em_lit_captures_stmt(stmt, out) {
+    if (stmt == null) {
+        return null;
+    }
+    if (stmt.kind == "exprstmt") {
+        em_lit_captures_expr(stmt.expr, out);
+        return null;
+    }
+    if (stmt.kind == "assign") {
+        var i = 0;
+        while (i < len(stmt.lhs)) {
+            em_lit_captures_expr(stmt.lhs[i], out);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(stmt.rhs)) {
+            em_lit_captures_expr(stmt.rhs[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "incdec") {
+        em_lit_captures_expr(stmt.expr, out);
+        return null;
+    }
+    if (stmt.kind == "declstmt") {
+        var i = 0;
+        while (i < len(stmt.decls)) {
+            let decl = stmt.decls[i];
+            if (decl.kind != "type") {
+                var j = 0;
+                while (j < len(decl.values)) {
+                    em_lit_captures_expr(decl.values[j], out);
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "block") {
+        em_lit_captures_block(stmt, out);
+        return null;
+    }
+    if (stmt.kind == "if") {
+        if (stmt.init != null) {
+            em_lit_captures_stmt(stmt.init, out);
+        }
+        em_lit_captures_expr(stmt.cond, out);
+        em_lit_captures_block(stmt.then, out);
+        if (stmt.els != null) {
+            if (stmt.els.kind == "if") {
+                em_lit_captures_stmt(stmt.els, out);
+            } else {
+                em_lit_captures_block(stmt.els, out);
+            }
+        }
+        return null;
+    }
+    if (stmt.kind == "for") {
+        if (stmt.init != null) {
+            em_lit_captures_stmt(stmt.init, out);
+        }
+        em_lit_captures_expr(stmt.cond, out);
+        if (stmt.post != null) {
+            em_lit_captures_stmt(stmt.post, out);
+        }
+        em_lit_captures_block(stmt.body, out);
+        return null;
+    }
+    if (stmt.kind == "rangefor") {
+        em_lit_captures_expr(stmt.expr, out);
+        em_lit_captures_block(stmt.body, out);
+        return null;
+    }
+    if (stmt.kind == "switch") {
+        if (stmt.init != null) {
+            em_lit_captures_stmt(stmt.init, out);
+        }
+        em_lit_captures_expr(stmt.tag, out);
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let clause = stmt.clauses[i];
+            var j = 0;
+            while (j < len(clause.exprs)) {
+                em_lit_captures_expr(clause.exprs[j], out);
+                j += 1;
+            }
+            em_lit_captures_block(clause.body, out);
+            i += 1;
+        }
+        return null;
+    }
+    if (stmt.kind == "defer") {
+        em_lit_captures_expr(stmt.call, out);
+        return null;
+    }
+    if (stmt.kind == "return") {
+        var i = 0;
+        while (i < len(stmt.results)) {
+            em_lit_captures_expr(stmt.results[i], out);
+            i += 1;
+        }
+        return null;
+    }
+    return null;
+}
+
+# a capture list that copies each shared_ptr cell by value. copying the cell
+# rather than a reference to the outer closure keeps the storage alive even if
+# the outer closure is destroyed first.
+fn em_capture_list(captures) {
+    var parts = [];
+    var i = 0;
+    while (i < len(captures)) {
+        let cell = em_cell_name(captures[i]);
+        push(parts, cell + " = " + cell);
+        i += 1;
+    }
+    return join(parts, ", ");
+}
+
+# emits a function literal as a c++ lambda held in a temporary, then returns
+# the temporary name so the surrounding expression can use it.
+fn em_func_lit(e, node) {
+    let saved_frame = e.frame;
+    let saved_frame_vars = e.frame_vars;
+    let saved_defer = e.defer_var;
+    let saved_heap = e.heap_locals;
+    let saved_outer = e.outer_names;
+    let saved_breaks = e.break_targets;
+    let saved_captured = e.captured;
+    let saved_cells = e.cells;
+    let saved_sig = e.sig_renames;
+
+    # only literals nested in this body can force a local declared here to
+    # become a cell. the literal's own captures come from the enclosing frame
+    # and are already cells there.
+    let nested = map();
+    em_lit_captures_block(node.body, nested);
+    e.captured = nested;
+    e.cells = map();
+    var i = 0;
+    while (i < len(node.captures)) {
+        set(e.cells, node.captures[i], 1);
+        i += 1;
+    }
+    e.heap_locals = map();
+    e.outer_names = map();
+    e.break_targets = [];
+    e.frame = 0;
+    e.frame_vars = [];
+    e.defer_var = "";
+    e.sig_renames = map();
+    i = 0;
+    while (i < len(node.params)) {
+        let p = node.params[i];
+        if (p.name != "" && p.name != "_") {
+            set(e.outer_names, p.name, 1);
+            if (has(e.captured, p.name)) {
+                set(e.sig_renames, p.name, "goc_arg_" + str(i));
+            }
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(node.results)) {
+        let r = node.results[i];
+        if (r.name != "" && r.name != "_") {
+            set(e.outer_names, r.name, 1);
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(node.captures)) {
+        set(e.outer_names, node.captures[i], 1);
+        i += 1;
+    }
+    if (em_block_has_defer(node.body)) {
+        let roots = [];
+        em_collect_block_roots(e, node.body, roots);
+        i = 0;
+        while (i < len(roots)) {
+            if (!has(e.outer_names, roots[i])) {
+                set(e.heap_locals, roots[i], 1);
+            }
+            i += 1;
+        }
+    }
+
+    let result = em_result_text(e, node);
+    let tmp = em_tmp(e);
+    em_line(e, "auto " + tmp + " = [" + em_capture_list(node.captures) + "]("
+        + em_params(e, node, true) + ") -> " + result + " {");
+    e.depth += 1;
+    em_push_scope(e);
+    # expose each copied cell under its go name. the body lives in a nested
+    # block so a := that shadows a capture is a legal c++ declaration.
+    i = 0;
+    while (i < len(node.captures)) {
+        let name = node.captures[i];
+        em_line(e, "[[maybe_unused]] auto& " + em_ident(name) + " = *"
+            + em_cell_name(name) + ";");
+        em_define(e, name);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(node.params)) {
+        let p = node.params[i];
+        if (p.name != "" && p.name != "_") {
+            if (has(e.sig_renames, p.name)) {
+                em_cell_local(e, p.name, em_type_text(e, p.typ),
+                    get(e.sig_renames, p.name), "");
+            }
+            em_define(e, p.name);
+        }
+        i += 1;
+    }
+    var named = 0;
+    i = 0;
+    while (i < len(node.results)) {
+        if (node.results[i].name != "") {
+            named = 1;
+        }
+        i += 1;
+    }
+    if (named == 1 || em_block_has_defer(node.body)) {
+        e.frame = 1;
+        em_frame_setup(e, node);
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (node.body != null) {
+        i = 0;
+        while (i < len(node.body.stmts)) {
+            em_stmt(e, node.body.stmts[i]);
+            i += 1;
+        }
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    if (e.frame == 1) {
+        em_frame_finish(e);
+    } else if (result != "void") {
+        em_line(e, "gocpp::unreachable();");
+    }
+    e.frame = 0;
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "};");
+
+    e.frame = saved_frame;
+    e.frame_vars = saved_frame_vars;
+    e.defer_var = saved_defer;
+    e.heap_locals = saved_heap;
+    e.outer_names = saved_outer;
+    e.break_targets = saved_breaks;
+    e.captured = saved_captured;
+    e.cells = saved_cells;
+    e.sig_renames = saved_sig;
+    return tmp;
+}
+
+fn em_call_func_text(e, callee, args) {
+    # the function value is evaluated before the arguments, as go requires.
+    let tmp = em_tmp(e);
+    em_line(e, "auto " + tmp + " = " + callee + ";");
+    let text = em_call_args(e, args);
+    if (text == "") {
+        return "gocpp::call_func(" + tmp + ")";
+    }
+    return "gocpp::call_func(" + tmp + ", " + text + ")";
+}
+
 fn em_function(e, decl) {
+    # every literal in the body decides which locals need a shared cell,
+    # including literals nested inside other literals.
+    e.captured = map();
+    em_lit_captures_block(decl.body, e.captured);
+    e.cells = map();
+    e.sig_renames = map();
+    if (decl.recv != null && decl.recv.name != "" && decl.recv.name != "_"
+        && has(e.captured, decl.recv.name)) {
+        set(e.sig_renames, decl.recv.name, "goc_recv");
+    }
+    var i = 0;
+    while (i < len(decl.params)) {
+        let p = decl.params[i];
+        if (p.name != "" && p.name != "_" && has(e.captured, p.name)) {
+            set(e.sig_renames, p.name, "goc_arg_" + str(i));
+        }
+        i += 1;
+    }
     let result = em_result_text(e, decl);
     em_line(e, result + " " + em_method_cpp_name(e, decl) + "("
         + em_decl_params(e, decl, true) + ") {");
@@ -3261,12 +3817,20 @@ fn em_function(e, decl) {
     em_push_scope(e);
     if (decl.recv != null && decl.recv.name != ""
         && decl.recv.name != "_") {
+        if (has(e.sig_renames, decl.recv.name)) {
+            em_cell_local(e, decl.recv.name, em_type_text(e, decl.recv.typ),
+                get(e.sig_renames, decl.recv.name), "");
+        }
         em_define(e, decl.recv.name);
     }
-    var i = 0;
+    i = 0;
     while (i < len(decl.params)) {
         let p = decl.params[i];
         if (p.name != "" && p.name != "_") {
+            if (has(e.sig_renames, p.name)) {
+                em_cell_local(e, p.name, em_type_text(e, p.typ),
+                    get(e.sig_renames, p.name), "");
+            }
             em_define(e, p.name);
         }
         i += 1;

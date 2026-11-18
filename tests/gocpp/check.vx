@@ -223,10 +223,19 @@ fn main() {
         "package main\nfunc main() { println(recover(1)) }\n",
         "recover takes no arguments");
 
-    check_case("defer_function_value",
+    check_case("funclit_missing_return",
         "package main\n"
-        + "func main() { var g func(); defer g() }\n",
-        "defer of a function value is not supported yet");
+        + "func main() { f := func() int { println(1) }; _ = f }\n",
+        "missing return at end of function literal");
+
+    check_case("call_non_function",
+        "package main\nfunc main() { (1)() }\n",
+        "cannot call int");
+
+    check_case("func_value_arity",
+        "package main\n"
+        + "func main() { f := func(int) {}; f() }\n",
+        "f expects 1 arguments, got 0");
 
     check_case("switch_duplicate_default",
         "package main\n"

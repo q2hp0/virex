@@ -134,6 +134,31 @@ private:
     std::abort();
 }
 
+// recognises std::function without matching every other callable, so call_func
+// can test for the nil value that go panics on.
+template <typename F>
+struct is_std_function : std::false_type {};
+
+template <typename R, typename... A>
+struct is_std_function<std::function<R(A...)>> : std::true_type {};
+
+// invokes a function value. a nil std::function would throw
+// std::bad_function_call, which is not the go behaviour, so it becomes the
+// same panic the go runtime raises. named functions and lambdas pass straight
+// through, so one spelling covers every callable.
+template <typename F, typename... Args>
+auto call_func(const F& f, Args&&... args)
+    -> decltype(f(std::forward<Args>(args)...)) {
+    if constexpr (is_std_function<std::decay_t<F>>::value) {
+        if (!f) {
+            panic(std::string(
+                "runtime error: invalid memory address or nil pointer "
+                "dereference"));
+        }
+    }
+    return f(std::forward<Args>(args)...);
+}
+
 inline std::int64_t len(const std::string& s) {
     return static_cast<std::int64_t>(s.size());
 }
@@ -1061,6 +1086,14 @@ inline void write_value(std::ostream& out, double v) {
 
 inline void write_value(std::ostream& out, float v) {
     out << format_shortest(v);
+}
+
+// go prints a function value as the address of its code, which is not
+// reproducible between builds. a stable marker keeps structs and slices that
+// contain function fields printable without pretending to match that address.
+template <typename R, typename... A>
+inline void write_value(std::ostream& out, const std::function<R(A...)>& v) {
+    out << (v ? "<func>" : "<nil>");
 }
 
 template <typename T>

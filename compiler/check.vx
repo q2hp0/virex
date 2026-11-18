@@ -28,6 +28,14 @@ type MethodInfo {
     decl,
 }
 
+# one function literal currently being checked. depth is the scope count before
+# the literal opened, so a symbol found at a lower index is a free variable of
+# the literal and must be captured. names accumulates those free variables.
+type LitFrame {
+    depth,
+    names,
+}
+
 type Checker {
     file,
     path,
@@ -45,6 +53,7 @@ type Checker {
     resolving,
     indirection,
     methods,
+    lit_stack,
 }
 
 type CheckResult {
@@ -101,6 +110,39 @@ fn chk_lookup(c, name) {
             return get(layer, name);
         }
         i -= 1;
+    }
+    return null;
+}
+
+# the same lookup, but also reports the scope index so a function literal can
+# tell a free variable from one declared inside itself. globals live at index
+# zero and never need a capture.
+fn chk_lookup_at(c, name) {
+    var i = len(c.scopes) - 1;
+    while (i >= 0) {
+        let layer = c.scopes[i];
+        if (has(layer, name)) {
+            return [get(layer, name), i];
+        }
+        i -= 1;
+    }
+    return [null, -1];
+}
+
+# record a free variable in every enclosing literal that can see it. an inner
+# literal that reads an outer function's local forces each literal between the
+# two to carry the cell as well.
+fn chk_note_capture(c, at, name) {
+    if (at <= 0 || len(c.lit_stack) == 0) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(c.lit_stack)) {
+        let frame = c.lit_stack[i];
+        if (at < frame.depth) {
+            set(frame.names, name, 1);
+        }
+        i += 1;
     }
     return null;
 }
@@ -689,11 +731,13 @@ fn chk_int_literal(c, node) {
     return null;
 }
 
-fn chk_expr_ident(c, node) {    if (node.name == "_") {
+fn chk_expr_ident(c, node) {
+    if (node.name == "_") {
         chk_error(c, node.line, node.col, "cannot use _ as a value");
         return gt_untyped("int");
     }
-    let sym = chk_lookup(c, node.name);
+    let found = chk_lookup_at(c, node.name);
+    let sym = found[0];
     if (sym == null) {
         chk_error(c, node.line, node.col, "undefined: " + node.name);
         return gt_untyped("int");
@@ -704,15 +748,17 @@ fn chk_expr_ident(c, node) {    if (node.name == "_") {
         return gt_untyped("int");
     }
     if (sym.kind == "func") {
-        chk_error(c, node.line, node.col,
-            "function " + node.name + " can only be called");
-        return gt_untyped("int");
+        # a named function is a first class value in go. the emitted c++
+        # function converts to std::function where a value is expected.
+        chk_note_capture(c, found[1], node.name);
+        return sym.typ;
     }
     if (sym.kind == "builtin") {
         chk_error(c, node.line, node.col,
             "builtin " + node.name + " can only be called");
         return gt_untyped("int");
     }
+    chk_note_capture(c, found[1], node.name);
     return sym.typ;
 }
 
@@ -1819,6 +1865,25 @@ fn chk_method_call(c, sel, node) {
         }
     }
     if (info == null) {
+        # a struct field of function type is callable as though it were a
+        # method, as long as no real method shadows it. resolve the field the
+        # same way a plain selector would, so promoted fields keep working.
+        let facc = [0, -1, [], null];
+        chk_find_field(recv_type, sel.name, 0, [], [], facc);
+        if (facc[0] == 1) {
+            let ft = gt_under(facc[3]);
+            if (ft != null && ft.kind == "func") {
+                sel.path = facc[2];
+                sel.typ = facc[3];
+                return chk_call_signature(c, recv_name + "." + sel.name, ft,
+                    node);
+            }
+        } else if (facc[0] > 1) {
+            chk_error(c, sel.line, sel.col, "ambiguous selector " + sel.name
+                + " in " + gt_display(recv_type));
+            chk_any_args(c, node.args);
+            return gt_untyped("int");
+        }
         chk_error(c, sel.line, sel.col, "undefined method " + sel.name
             + " on " + recv_name);
         chk_any_args(c, node.args);
@@ -1840,31 +1905,125 @@ fn chk_call(c, node) {
         return chk_collection_conversion(c, fun, node.args, node.line,
             node.col);
     }
-    if (fun.kind != "ident") {
-        chk_error(c, node.line, node.col,
-            "only named functions and conversions can be called");
-        return gt_untyped("int");
-    }
-    let name = fun.name;
-    let sym = chk_lookup(c, name);
-    if (sym != null && sym.kind == "type") {
-        return chk_type_conversion(c, name, node.args, node.line, node.col);
-    }
-    if (sym != null && sym.kind == "builtin") {
-        return chk_builtin_call(c, name, node.args, node.ellipsis, node.line,
-            node.col);
-    }
-    if (sym == null) {
-        chk_error(c, node.line, node.col, "undefined function: " + name);
-        chk_any_args(c, node.args);
-        return gt_untyped("int");
-    }
-    if (sym.kind != "func") {
+    if (fun.kind == "ident") {
+        let name = fun.name;
+        let found = chk_lookup_at(c, name);
+        let sym = found[0];
+        if (sym != null && sym.kind == "type") {
+            return chk_type_conversion(c, name, node.args, node.line, node.col);
+        }
+        if (sym != null && sym.kind == "builtin") {
+            return chk_builtin_call(c, name, node.args, node.ellipsis,
+                node.line, node.col);
+        }
+        if (sym == null) {
+            chk_error(c, node.line, node.col, "undefined function: " + name);
+            chk_any_args(c, node.args);
+            return gt_untyped("int");
+        }
+        if (sym.kind == "func") {
+            return chk_call_signature(c, name, sym.typ, node);
+        }
+        if (sym.kind == "var") {
+            let u = gt_under(sym.typ);
+            if (u.kind == "func") {
+                chk_note_capture(c, found[1], name);
+                fun.typ = sym.typ;
+                return chk_call_signature(c, name, u, node);
+            }
+        }
         chk_error(c, node.line, node.col, name + " is not a function");
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
-    return chk_call_signature(c, name, sym.typ, node);
+    # any other expression that yields a function value may be called, such as
+    # a literal, a returned closure, or an element of a slice of functions.
+    let t = chk_expr(c, fun);
+    let u = gt_under(t);
+    if (u.kind == "func") {
+        return chk_call_signature(c, "function value", u, node);
+    }
+    chk_error(c, node.line, node.col, "cannot call " + gt_display(t));
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
+# a function literal is checked in a fresh scope nested inside the enclosing
+# one, so its body sees every outer variable and the capture analysis can tell
+# which of them it uses.
+fn chk_func_lit(c, node) {
+    let params = [];
+    var i = 0;
+    while (i < len(node.params)) {
+        push(params, chk_type(c, node.params[i].typ));
+        i += 1;
+    }
+    let results = [];
+    i = 0;
+    while (i < len(node.results)) {
+        push(results, chk_type(c, node.results[i].typ));
+        i += 1;
+    }
+    let sig = gt_func(params, results, 0);
+    node.typ = sig;
+    let frame = LitFrame(len(c.scopes), map());
+    push(c.lit_stack, frame);
+    chk_push(c);
+    i = 0;
+    while (i < len(node.params)) {
+        let p = node.params[i];
+        if (p.name != "" && p.name != "_") {
+            chk_define(c, chk_sym("var", p.name, params[i], p), p.line, p.col);
+        }
+        i += 1;
+    }
+    var named = 0;
+    i = 0;
+    while (i < len(node.results)) {
+        let r = node.results[i];
+        if (r.name != "") {
+            named = 1;
+        }
+        if (r.name != "" && r.name != "_") {
+            chk_define(c, chk_sym("var", r.name, results[i], r), r.line,
+                r.col);
+        }
+        i += 1;
+    }
+    let old_results = c.result_types;
+    let old_named = c.result_named;
+    let old_name = c.func_name;
+    let old_depth = c.loop_depth;
+    let old_break = c.break_depth;
+    c.result_types = results;
+    c.result_named = named;
+    c.func_name = "function literal";
+    c.loop_depth = 0;
+    c.break_depth = 0;
+    i = 0;
+    while (i < len(node.body.stmts)) {
+        chk_stmt(c, node.body.stmts[i]);
+        i += 1;
+    }
+    if (len(results) > 0) {
+        let last = null;
+        if (len(node.body.stmts) > 0) {
+            last = node.body.stmts[len(node.body.stmts) - 1];
+        }
+        if (!chk_terminates(last)) {
+            chk_error(c, node.line, node.col,
+                "missing return at end of function literal");
+        }
+    }
+    c.result_types = old_results;
+    c.result_named = old_named;
+    c.func_name = old_name;
+    c.loop_depth = old_depth;
+    c.break_depth = old_break;
+    chk_pop(c);
+    remove(c.lit_stack, len(c.lit_stack) - 1);
+    node.captures = keys(frame.names);
+    return sig;
 }
 
 fn chk_slice_expr(c, node) {
@@ -2097,6 +2256,11 @@ fn chk_expr(c, node) {
         node.typ = t;
         return t;
     }
+    if (node.kind == "funclit") {
+        let t = chk_func_lit(c, node);
+        node.typ = t;
+        return t;
+    }
     if (node.kind == "selector") {
         var t = gt_untyped("int");
         if (chk_package_name(c, node) != "") {
@@ -2210,7 +2374,8 @@ fn chk_lvalue(c, node) {
             node.typ = gt_untyped("int");
             return node.typ;
         }
-        let sym = chk_lookup(c, node.name);
+        let found = chk_lookup_at(c, node.name);
+        let sym = found[0];
         if (sym == null) {
             chk_error(c, node.line, node.col, "undefined: " + node.name);
             node.typ = gt_untyped("int");
@@ -2226,6 +2391,7 @@ fn chk_lvalue(c, node) {
             chk_error(c, node.line, node.col,
                 "cannot assign to constant " + node.name);
         }
+        chk_note_capture(c, found[1], node.name);
         node.typ = sym.typ;
         return node.typ;
     }
@@ -2500,10 +2666,9 @@ fn chk_defer_builtin_blocked(name) {
 }
 
 # defer evaluates the callee, receiver, and arguments immediately and runs the
-# call when the surrounding function returns. the subset has no function
-# literals, so only named function, method, package, and builtin calls are
-# accepted. go also rejects parenthesized calls and the builtins whose value
-# would be discarded.
+# call when the surrounding function returns. named functions, methods, package
+# functions, builtins, function values, and literals are accepted. go also
+# rejects parenthesized calls and the builtins whose value would be discarded.
 fn chk_defer(c, stmt) {
     let call = stmt.call;
     if (call.kind == "paren") {
@@ -2552,12 +2717,6 @@ fn chk_defer(c, stmt) {
     if (blocked == 1) {
         chk_error(c, call.line, call.col,
             "defer discards result of " + fun.name);
-        chk_expr(c, call);
-        return null;
-    }
-    if (value == 1) {
-        chk_error(c, call.line, call.col,
-            "defer of a function value is not supported yet");
         chk_expr(c, call);
         return null;
     }
@@ -3029,7 +3188,7 @@ fn chk_program_shape(c) {
 
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
-        map(), map(), 0, map());
+        map(), map(), 0, map(), []);
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

@@ -32,6 +32,20 @@ type FuncDecl {
     col,
 }
 
+# a function literal. captures holds the names of enclosing local variables the
+# body reads, which the emitter turns into shared heap cells so an escaping
+# closure never refers to a dead stack frame.
+type FuncLit {
+    kind,
+    params,
+    results,
+    body,
+    typ,
+    captures,
+    line,
+    col,
+}
+
 type Param {
     kind,
     name,
@@ -339,6 +353,10 @@ fn ast_import(path, alias, line, col) {
 
 fn ast_func(name, recv, params, results, body, line, col) {
     return FuncDecl("func", name, recv, params, results, body, line, col);
+}
+
+fn ast_func_lit(params, results, body, line, col) {
+    return FuncLit("funclit", params, results, body, null, [], line, col);
 }
 
 fn ast_param(name, typ, line, col) {

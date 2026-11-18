@@ -226,6 +226,19 @@ fn gt_struct(name, fields) {
     return GoType("struct", name, null, null, -1, null, null, 0, fields, 0, 0);
 }
 
+fn gt_cpp_join(types) {
+    var out = "";
+    var i = 0;
+    while (i < len(types)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += gt_cpp(types[i]);
+        i += 1;
+    }
+    return out;
+}
+
 fn gt_is_basic(t) {
     return t.kind == "basic";
 }
@@ -509,6 +522,16 @@ fn gt_cpp(t) {
     }
     if (t.kind == "map") {
         return "gocpp::Map<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem) + ">";
+    }
+    if (t.kind == "func") {
+        var result = "void";
+        if (len(t.results) == 1) {
+            result = gt_cpp(t.results[0]);
+        } else if (len(t.results) > 1) {
+            result = "std::tuple<" + gt_cpp_join(t.results) + ">";
+        }
+        return "std::function<" + result + "(" + gt_cpp_join(t.params)
+            + ")>";
     }
     if (t.kind == "struct" && t.name != "") {
         return gt_ident(t.name);

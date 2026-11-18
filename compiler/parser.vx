@@ -1074,6 +1074,15 @@ fn p_parse_operand(p) {
         }
         return p_parse_composite_literal(p, typ, t);
     }
+    if (token_is_kw(t, "func")) {
+        # a func keyword in expression position is always a literal, never a
+        # type: go has no function type conversion.
+        p_advance(p);
+        let params = p_parse_params(p);
+        let results = p_parse_func_results(p);
+        let body = p_parse_block(p);
+        return ast_func_lit(params, results, body, t.line, t.col);
+    }
     if (token_is_op(t, "{")) {
         p_error(p, t, "unexpected block in expression");
     }
