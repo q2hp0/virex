@@ -217,8 +217,10 @@ struct Slice {
         return *this;
     }
 
-    T& operator[](std::size_t i) { return (*buf)[off + i]; }
-    const T& operator[](std::size_t i) const { return (*buf)[off + i]; }
+    // decltype(auto) keeps a plain reference for ordinary element types while
+    // still accepting std::vector<bool>, whose operator[] returns a proxy.
+    decltype(auto) operator[](std::size_t i) { return (*buf)[off + i]; }
+    decltype(auto) operator[](std::size_t i) const { return (*buf)[off + i]; }
 
     std::size_t size() const { return len; }
 };
@@ -2061,6 +2063,18 @@ inline double math_mod(double a, double b) { return std::fmod(a, b); }
 inline double math_hypot(double a, double b) { return std::hypot(a, b); }
 inline double math_min(double a, double b) { return std::fmin(a, b); }
 inline double math_max(double a, double b) { return std::fmax(a, b); }
+inline double math_round(double v) { return std::round(v); }
+inline double math_log10(double v) { return std::log10(v); }
+inline double math_log2(double v) { return std::log2(v); }
+inline double math_cbrt(double v) { return std::cbrt(v); }
+inline bool math_signbit(double v) { return std::signbit(v); }
+inline double math_copysign(double a, double b) { return std::copysign(a, b); }
+inline double math_remainder(double a, double b) {
+    return std::remainder(a, b);
+}
+inline double math_dim(double a, double b) {
+    return a > b ? a - b : 0.0;
+}
 
 // the min and max builtins take homogeneous arguments in the checked subset,
 // so one template covers every numeric and string case. they compare with <

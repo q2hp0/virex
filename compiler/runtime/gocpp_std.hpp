@@ -558,6 +558,237 @@ inline std::string strings_replace_all(const std::string& s,
     return strings_replace(s, old_text, new_text, -1);
 }
 
+// strings.Map applies a rune function to every rune. a negative result drops
+// the rune, matching go. the output is rebuilt as utf-8 so multi-byte input is
+// handled correctly.
+inline std::string strings_map(
+    const std::function<std::int32_t(std::int32_t)>& f,
+    const std::string& s) {
+    std::string out;
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        const std::int32_t mapped = f(static_cast<std::int32_t>(cp));
+        if (mapped >= 0) {
+            append_rune(out, mapped);
+        }
+        at += w;
+    }
+    return out;
+}
+
+// strings.IndexFunc returns the byte offset of the first rune that satisfies
+// the predicate, or -1 when none does.
+inline std::int64_t strings_index_func(
+    const std::string& s, const std::function<bool(std::int32_t)>& f) {
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        if (f(static_cast<std::int32_t>(cp))) {
+            return static_cast<std::int64_t>(at);
+        }
+        at += w;
+    }
+    return -1;
+}
+
+// strings.FieldsFunc splits around every rune that satisfies the predicate and
+// never yields empty fields, the same shape as strings.Fields.
+inline Slice<std::string> strings_fields_func(
+    const std::string& s, const std::function<bool(std::int32_t)>& f) {
+    auto out = std::make_shared<std::vector<std::string>>();
+    std::string cur;
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        if (f(static_cast<std::int32_t>(cp))) {
+            if (!cur.empty()) {
+                out->push_back(cur);
+                cur.clear();
+            }
+        } else {
+            cur.append(s, at, w);
+        }
+        at += w;
+    }
+    if (!cur.empty()) {
+        out->push_back(cur);
+    }
+    const std::size_t n = out->size();
+    return Slice<std::string>(out, 0, n, n);
+}
+
+inline bool strings_contains_rune(const std::string& s, std::int32_t r) {
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        if (cp == r) {
+            return true;
+        }
+        at += w;
+    }
+    return false;
+}
+
+inline std::int64_t strings_index_rune(const std::string& s, std::int32_t r) {
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        if (cp == r) {
+            return static_cast<std::int64_t>(at);
+        }
+        at += w;
+    }
+    return -1;
+}
+
+inline std::int64_t strings_index_byte(const std::string& s,
+                                       std::int64_t c) {
+    const std::size_t at = s.find(static_cast<char>(c));
+    return at == std::string::npos ? -1 : static_cast<std::int64_t>(at);
+}
+
+inline std::int64_t strings_last_index_byte(const std::string& s,
+                                            std::int64_t c) {
+    const std::size_t at = s.rfind(static_cast<char>(c));
+    return at == std::string::npos ? -1 : static_cast<std::int64_t>(at);
+}
+
+inline std::string strings_trim_prefix(const std::string& s,
+                                       const std::string& prefix) {
+    if (s.size() >= prefix.size()
+        && s.compare(0, prefix.size(), prefix) == 0) {
+        return s.substr(prefix.size());
+    }
+    return s;
+}
+
+inline std::string strings_trim_suffix(const std::string& s,
+                                       const std::string& suffix) {
+    if (s.size() >= suffix.size()
+        && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        return s.substr(0, s.size() - suffix.size());
+    }
+    return s;
+}
+
+// strings.ContainsAny reports whether any rune in s appears in chars.
+inline bool strings_contains_any(const std::string& s,
+                                 const std::string& chars) {
+    std::size_t at = 0;
+    while (at < s.size()) {
+        std::int64_t cp = 0;
+        std::size_t w = decode_rune(s, at, cp);
+        if (w == 0) {
+            cp = 0xfffd;
+            w = 1;
+        }
+        if (strings_contains_rune(chars, static_cast<std::int32_t>(cp))) {
+            return true;
+        }
+        at += w;
+    }
+    return false;
+}
+
+// strings.SplitAfter keeps the separator attached to the piece before it. an
+// empty separator splits into utf-8 sequences, matching strings.Split.
+inline Slice<std::string> strings_split_after(const std::string& s,
+                                              const std::string& sep) {
+    auto out = std::make_shared<std::vector<std::string>>();
+    if (sep.empty()) {
+        std::size_t at = 0;
+        while (at < s.size()) {
+            std::int64_t cp = 0;
+            std::size_t w = decode_rune(s, at, cp);
+            if (w == 0) {
+                w = 1;
+            }
+            out->push_back(s.substr(at, w));
+            at += w;
+        }
+        const std::size_t n = out->size();
+        return Slice<std::string>(out, 0, n, n);
+    }
+    std::size_t last = 0;
+    while (true) {
+        const std::size_t at = s.find(sep, last);
+        if (at == std::string::npos) {
+            break;
+        }
+        out->push_back(s.substr(last, at - last + sep.size()));
+        last = at + sep.size();
+    }
+    out->push_back(s.substr(last));
+    const std::size_t n = out->size();
+    return Slice<std::string>(out, 0, n, n);
+}
+
+inline Slice<std::string> strings_split_after_n(const std::string& s,
+                                                const std::string& sep,
+                                                std::int64_t count) {
+    if (count == 0) {
+        return Slice<std::string>();
+    }
+    if (count < 0) {
+        return strings_split_after(s, sep);
+    }
+    auto out = std::make_shared<std::vector<std::string>>();
+    if (sep.empty()) {
+        std::size_t at = 0;
+        while (at < s.size() && static_cast<std::int64_t>(out->size())
+                                    < count - 1) {
+            std::int64_t cp = 0;
+            std::size_t w = decode_rune(s, at, cp);
+            if (w == 0) {
+                w = 1;
+            }
+            out->push_back(s.substr(at, w));
+            at += w;
+        }
+        out->push_back(s.substr(at));
+        const std::size_t n = out->size();
+        return Slice<std::string>(out, 0, n, n);
+    }
+    std::size_t last = 0;
+    while (static_cast<std::int64_t>(out->size()) < count - 1) {
+        const std::size_t at = s.find(sep, last);
+        if (at == std::string::npos) {
+            break;
+        }
+        out->push_back(s.substr(last, at - last + sep.size()));
+        last = at + sep.size();
+    }
+    out->push_back(s.substr(last));
+    const std::size_t n = out->size();
+    return Slice<std::string>(out, 0, n, n);
+}
+
 // bytes package, backed by std::vector<uint8_t> through the slice header.
 inline std::vector<std::uint8_t> bytes_data(const Slice<std::uint8_t>& s) {
     std::vector<std::uint8_t> out;
@@ -668,6 +899,58 @@ inline std::int64_t bytes_last_index(const Slice<std::uint8_t>& s,
         }
     }
     return -1;
+}
+
+inline Slice<Slice<std::uint8_t>> bytes_split(
+    const Slice<std::uint8_t>& s, const Slice<std::uint8_t>& sep) {
+    const Slice<std::string> parts =
+        strings_split(string_from_bytes(s), string_from_bytes(sep));
+    auto out = std::make_shared<std::vector<Slice<std::uint8_t>>>();
+    std::size_t i = 0;
+    while (i < parts.len) {
+        out->push_back(bytes_from_string(parts[i]));
+        i += 1;
+    }
+    const std::size_t n = out->size();
+    return Slice<Slice<std::uint8_t>>(out, 0, n, n);
+}
+
+inline Slice<std::uint8_t> bytes_join(
+    const Slice<Slice<std::uint8_t>>& parts,
+    const Slice<std::uint8_t>& sep) {
+    std::string out;
+    const std::string between = string_from_bytes(sep);
+    std::size_t i = 0;
+    while (i < parts.len) {
+        if (i != 0) {
+            out += between;
+        }
+        out += string_from_bytes(parts[i]);
+        i += 1;
+    }
+    return bytes_from_string(out);
+}
+
+inline Slice<Slice<std::uint8_t>> bytes_fields(
+    const Slice<std::uint8_t>& s) {
+    const Slice<std::string> parts = strings_fields(string_from_bytes(s));
+    auto out = std::make_shared<std::vector<Slice<std::uint8_t>>>();
+    std::size_t i = 0;
+    while (i < parts.len) {
+        out->push_back(bytes_from_string(parts[i]));
+        i += 1;
+    }
+    const std::size_t n = out->size();
+    return Slice<Slice<std::uint8_t>>(out, 0, n, n);
+}
+
+inline Slice<std::uint8_t> bytes_trim_space(const Slice<std::uint8_t>& s) {
+    return bytes_from_string(strings_trim_space(string_from_bytes(s)));
+}
+
+inline std::int64_t bytes_index(const Slice<std::uint8_t>& s,
+                                const Slice<std::uint8_t>& sub) {
+    return strings_index(string_from_bytes(s), string_from_bytes(sub));
 }
 
 // path/filepath package, implemented as lexical path normalisation.
@@ -883,6 +1166,209 @@ inline std::string strconv_format_int(std::int64_t value, std::int64_t base) {
     return out;
 }
 
+inline std::string strconv_format_uint(std::uint64_t value, std::int64_t base) {
+    if (value == 0) {
+        return "0";
+    }
+    if (base < 2 || base > 36) {
+        panic("strconv: invalid base");
+    }
+    const char* digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+    std::string out;
+    while (value != 0) {
+        out.insert(out.begin(),
+                   digits[value % static_cast<std::uint64_t>(base)]);
+        value /= static_cast<std::uint64_t>(base);
+    }
+    return out;
+}
+
+// shared integer parser for strconv.ParseInt and ParseUint. base 0 infers the
+// base from a prefix: 0x, 0b, 0o, or a bare leading zero for octal. underscores
+// are accepted between digits only in that inferred mode, as go allows.
+inline std::tuple<std::uint64_t, Error> strconv_parse_uint(
+    const std::string& s, std::int64_t base, std::uint64_t limit,
+    const std::string& fn) {
+    const auto invalid = [&]() {
+        return std::make_tuple(std::uint64_t{0}, new_error(
+            fn + ": parsing " + quote_bytes(s) + ": invalid syntax"));
+    };
+    if (s.empty()) {
+        return invalid();
+    }
+    std::int64_t radix = base;
+    std::size_t i = 0;
+    if (radix == 0) {
+        if (s.size() >= 2 && s[0] == '0') {
+            const char c = s[1];
+            if (c == 'x' || c == 'X') {
+                radix = 16;
+                i = 2;
+            } else if (c == 'b' || c == 'B') {
+                radix = 2;
+                i = 2;
+            } else if (c == 'o' || c == 'O') {
+                radix = 8;
+                i = 2;
+            } else {
+                radix = 8;
+                i = 1;
+            }
+        } else {
+            radix = 10;
+        }
+    }
+    if (radix < 2 || radix > 36) {
+        return invalid();
+    }
+    std::uint64_t value = 0;
+    bool any = false;
+    bool overflow = false;
+    bool underscore = false;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '_') {
+            if (base != 0 || !any || underscore) {
+                return invalid();
+            }
+            underscore = true;
+            i += 1;
+            continue;
+        }
+        std::int64_t digit = 0;
+        if (c >= '0' && c <= '9') {
+            digit = c - '0';
+        } else if (c >= 'a' && c <= 'z') {
+            digit = c - 'a' + 10;
+        } else if (c >= 'A' && c <= 'Z') {
+            digit = c - 'A' + 10;
+        } else {
+            return invalid();
+        }
+        if (digit >= radix) {
+            return invalid();
+        }
+        any = true;
+        underscore = false;
+        const std::uint64_t d = static_cast<std::uint64_t>(digit);
+        if (!overflow) {
+            if (value > (limit - d) / static_cast<std::uint64_t>(radix)) {
+                overflow = true;
+            } else {
+                value = value * static_cast<std::uint64_t>(radix) + d;
+            }
+        }
+        i += 1;
+    }
+    if (!any || underscore) {
+        return invalid();
+    }
+    if (overflow) {
+        return std::make_tuple(limit, new_error(
+            fn + ": parsing " + quote_bytes(s) + ": value out of range"));
+    }
+    return std::make_tuple(value, Error{});
+}
+
+inline std::tuple<std::int64_t, Error> strconv_parse_int(
+    const std::string& s, std::int64_t base, std::int64_t bit_size) {
+    const auto invalid = [&]() {
+        return std::make_tuple(std::int64_t{0}, new_error(
+            "strconv.ParseInt: parsing " + quote_bytes(s) + ": invalid syntax"));
+    };
+    if (s.empty()) {
+        return invalid();
+    }
+    bool neg = false;
+    std::size_t start = 0;
+    if (s[0] == '+' || s[0] == '-') {
+        neg = s[0] == '-';
+        start = 1;
+    }
+    if (start == s.size()) {
+        return invalid();
+    }
+    std::int64_t bits = bit_size == 0 ? 64 : bit_size;
+    if (bits != 8 && bits != 16 && bits != 32 && bits != 64) {
+        return std::make_tuple(std::int64_t{0}, new_error(
+            "strconv.ParseInt: invalid bit size " + strconv_format_int(bit_size, 10)));
+    }
+    const std::uint64_t positive =
+        (std::uint64_t{1} << static_cast<unsigned>(bits - 1)) - 1u;
+    const std::uint64_t limit = neg ? positive + 1u : positive;
+    auto parsed = strconv_parse_uint(s.substr(start), base, limit,
+                                     "strconv.ParseInt");
+    if (!std::get<1>(parsed).is_nil()) {
+        return std::make_tuple(std::int64_t{0}, std::get<1>(parsed));
+    }
+    const std::uint64_t magnitude = std::get<0>(parsed);
+    if (neg) {
+        if (magnitude == (std::uint64_t{1} << 63)) {
+            return std::make_tuple(std::numeric_limits<std::int64_t>::min(),
+                                   Error{});
+        }
+        return std::make_tuple(-static_cast<std::int64_t>(magnitude), Error{});
+    }
+    return std::make_tuple(static_cast<std::int64_t>(magnitude), Error{});
+}
+
+inline std::tuple<std::uint64_t, Error> strconv_parse_uint_call(
+    const std::string& s, std::int64_t base, std::int64_t bit_size) {
+    const auto invalid = [&]() {
+        return std::make_tuple(std::uint64_t{0}, new_error(
+            "strconv.ParseUint: parsing " + quote_bytes(s) + ": invalid syntax"));
+    };
+    if (s.empty()) {
+        return invalid();
+    }
+    if (s[0] == '+' || s[0] == '-') {
+        return invalid();
+    }
+    std::int64_t bits = bit_size == 0 ? 64 : bit_size;
+    if (bits != 8 && bits != 16 && bits != 32 && bits != 64) {
+        return std::make_tuple(std::uint64_t{0}, new_error(
+            "strconv.ParseUint: invalid bit size " + strconv_format_int(bit_size, 10)));
+    }
+    const std::uint64_t limit =
+        (std::uint64_t{1} << static_cast<unsigned>(bits)) - 1u;
+    return strconv_parse_uint(s, base, limit, "strconv.ParseUint");
+}
+
+inline std::tuple<bool, Error> strconv_parse_bool(const std::string& s) {
+    if (s == "1" || s == "t" || s == "T" || s == "true" || s == "TRUE"
+        || s == "True") {
+        return std::make_tuple(true, Error{});
+    }
+    if (s == "0" || s == "f" || s == "F" || s == "false" || s == "FALSE"
+        || s == "False") {
+        return std::make_tuple(false, Error{});
+    }
+    return std::make_tuple(false, new_error(
+        "strconv.ParseBool: parsing " + quote_bytes(s) + ": invalid syntax"));
+}
+
+inline std::tuple<double, Error> strconv_parse_float(const std::string& s,
+                                                     std::int64_t bit_size) {
+    if (s.empty()) {
+        return std::make_tuple(0.0, new_error(
+            "strconv.ParseFloat: parsing " + quote_bytes(s)
+            + ": invalid syntax"));
+    }
+    const char* begin = s.c_str();
+    char* end = nullptr;
+    const double value = std::strtod(begin, &end);
+    if (end != begin + s.size()) {
+        return std::make_tuple(0.0, new_error(
+            "strconv.ParseFloat: parsing " + quote_bytes(s)
+            + ": invalid syntax"));
+    }
+    if (bit_size == 32) {
+        return std::make_tuple(static_cast<double>(static_cast<float>(value)),
+                               Error{});
+    }
+    return std::make_tuple(value, Error{});
+}
+
 // sort package. only the active window of a slice is sorted, so slice views
 // keep their offset and share the same backing storage after sorting.
 inline void sort_ints(const Slice<std::int64_t>& v) {
@@ -920,6 +1406,92 @@ inline std::int64_t sort_search_ints(const Slice<std::int64_t>& v,
     return static_cast<std::int64_t>(at - first);
 }
 
+// sort.Slice and sort.SliceStable take a less function over indices. sorting an
+// index permutation instead of the elements keeps the less callback reading the
+// original positions, which is what go's contract assumes, and it avoids
+// deriving indices from element addresses that a sort may move.
+template <typename T>
+inline void sort_slice_impl(const Slice<T>& v,
+                            const std::function<bool(std::int64_t,
+                                                     std::int64_t)>& less,
+                            bool stable) {
+    if (v.buf == nullptr || v.len <= 1) {
+        return;
+    }
+    const std::size_t n = static_cast<std::size_t>(v.len);
+    std::vector<std::size_t> order(n);
+    std::size_t i = 0;
+    while (i < n) {
+        order[i] = i;
+        i += 1;
+    }
+    const auto cmp = [&less](std::size_t a, std::size_t b) {
+        return less(static_cast<std::int64_t>(a), static_cast<std::int64_t>(b));
+    };
+    if (stable) {
+        std::stable_sort(order.begin(), order.end(), cmp);
+    } else {
+        std::sort(order.begin(), order.end(), cmp);
+    }
+    std::vector<T> moved;
+    moved.reserve(n);
+    i = 0;
+    while (i < n) {
+        moved.push_back(v[order[i]]);
+        i += 1;
+    }
+    i = 0;
+    while (i < n) {
+        v[i] = std::move(moved[i]);
+        i += 1;
+    }
+}
+
+template <typename T>
+inline void sort_slice(const Slice<T>& v,
+                       const std::function<bool(std::int64_t,
+                                                std::int64_t)>& less) {
+    sort_slice_impl(v, less, false);
+}
+
+template <typename T>
+inline void sort_slice_stable(const Slice<T>& v,
+                              const std::function<bool(std::int64_t,
+                                                       std::int64_t)>& less) {
+    sort_slice_impl(v, less, true);
+}
+
+template <typename T>
+inline bool sort_slice_is_sorted(
+    const Slice<T>& v,
+    const std::function<bool(std::int64_t, std::int64_t)>& less) {
+    std::int64_t i = 1;
+    while (i < static_cast<std::int64_t>(v.len)) {
+        if (less(i, i - 1)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+// sort.Search returns the smallest index in [0, n) where the predicate turns
+// true, or n when it never does.
+inline std::int64_t sort_search(
+    std::int64_t n, const std::function<bool(std::int64_t)>& pred) {
+    std::int64_t lo = 0;
+    std::int64_t hi = n;
+    while (lo < hi) {
+        const std::int64_t mid = lo + (hi - lo) / 2;
+        if (pred(mid)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    return lo;
+}
+
 // math/rand package. a single inline engine keeps header-only builds from
 // creating one generator per translation unit.
 inline std::mt19937_64& rand_engine() {
@@ -948,6 +1520,41 @@ inline std::int64_t rand_int() {
 inline double rand_float64() {
     std::uniform_real_distribution<double> dist(0.0, 1.0);
     return dist(rand_engine());
+}
+
+// rand.Perm returns a pseudo-random permutation of 0..n-1, built with the same
+// inside-out swap loop the go source uses.
+inline Slice<std::int64_t> rand_perm(std::int64_t n) {
+    auto buf = std::make_shared<std::vector<std::int64_t>>(
+        static_cast<std::size_t>(n < 0 ? 0 : n));
+    std::int64_t i = 0;
+    while (i < n) {
+        (*buf)[static_cast<std::size_t>(i)] = i;
+        i += 1;
+    }
+    i = n - 1;
+    while (i > 0) {
+        const std::int64_t j = rand_intn(i + 1);
+        std::swap((*buf)[static_cast<std::size_t>(i)],
+                  (*buf)[static_cast<std::size_t>(j)]);
+        i -= 1;
+    }
+    const std::size_t len = buf->size();
+    return Slice<std::int64_t>(buf, 0, len, len);
+}
+
+// rand.Shuffle runs the caller's swap function for each step of a Fisher-Yates
+// shuffle, so the observable swap sequence is what go would produce for the
+// same random source.
+inline void rand_shuffle(
+    std::int64_t n,
+    const std::function<void(std::int64_t, std::int64_t)>& swap) {
+    std::int64_t i = n - 1;
+    while (i > 0) {
+        const std::int64_t j = rand_intn(i + 1);
+        swap(i, j);
+        i -= 1;
+    }
 }
 
 } // namespace gocpp

@@ -1309,19 +1309,57 @@ fn chk_package_call(c, sel, args, line, col) {
                 line, col, "strconv.FormatInt");
             return gt_basic("string");
         }
+        if (name == "FormatUint") {
+            chk_fixed_call(c, args, [gt_basic("uint64"), gt_basic("int")],
+                line, col, "strconv.FormatUint");
+            return gt_basic("string");
+        }
+        if (name == "ParseInt") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int"),
+                gt_basic("int")], line, col, "strconv.ParseInt");
+            return gt_tuple([gt_basic("int64"), gt_basic("error")]);
+        }
+        if (name == "ParseUint") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int"),
+                gt_basic("int")], line, col, "strconv.ParseUint");
+            return gt_tuple([gt_basic("uint64"), gt_basic("error")]);
+        }
+        if (name == "ParseBool") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "strconv.ParseBool");
+            return gt_tuple([gt_basic("bool"), gt_basic("error")]);
+        }
+        if (name == "ParseFloat") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("int")],
+                line, col, "strconv.ParseFloat");
+            return gt_tuple([gt_basic("float64"), gt_basic("error")]);
+        }
+        if (name == "QuoteRune") {
+            chk_fixed_call(c, args, [gt_basic("rune")], line, col,
+                "strconv.QuoteRune");
+            return gt_basic("string");
+        }
         chk_error(c, line, col, "strconv." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "math") {
         if (name == "Sqrt" || name == "Abs" || name == "Floor"
             || name == "Ceil" || name == "Trunc" || name == "Log"
-            || name == "Exp" || name == "Sin" || name == "Cos") {
+            || name == "Exp" || name == "Sin" || name == "Cos"
+            || name == "Round" || name == "Log10" || name == "Log2"
+            || name == "Cbrt") {
             chk_fixed_call(c, args, [gt_basic("float64")], line, col,
                 "math." + name);
             return gt_basic("float64");
         }
+        if (name == "Signbit") {
+            chk_fixed_call(c, args, [gt_basic("float64")], line, col,
+                "math.Signbit");
+            return gt_basic("bool");
+        }
         if (name == "Pow" || name == "Mod" || name == "Hypot"
-            || name == "Min" || name == "Max") {
+            || name == "Min" || name == "Max" || name == "Copysign"
+            || name == "Remainder" || name == "Dim") {
             chk_fixed_call(c, args, [gt_basic("float64"), gt_basic("float64")],
                 line, col, "math." + name);
             return gt_basic("float64");
@@ -1404,6 +1442,56 @@ fn chk_package_call(c, sel, args, line, col) {
                 "strings.ReplaceAll");
             return text;
         }
+        if (name == "Map") {
+            chk_fixed_call(c, args, [gt_func([gt_basic("rune")],
+                [gt_basic("rune")], 0), text], line, col, "strings.Map");
+            return text;
+        }
+        if (name == "IndexFunc") {
+            chk_fixed_call(c, args, [text, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "strings.IndexFunc");
+            return number;
+        }
+        if (name == "FieldsFunc") {
+            chk_fixed_call(c, args, [text, gt_func([gt_basic("rune")],
+                [gt_basic("bool")], 0)], line, col, "strings.FieldsFunc");
+            return text_slice;
+        }
+        if (name == "ContainsRune") {
+            chk_fixed_call(c, args, [text, gt_basic("rune")], line, col,
+                "strings.ContainsRune");
+            return gt_basic("bool");
+        }
+        if (name == "IndexByte" || name == "LastIndexByte") {
+            chk_fixed_call(c, args, [text, gt_basic("byte")], line, col,
+                "strings." + name);
+            return number;
+        }
+        if (name == "IndexRune") {
+            chk_fixed_call(c, args, [text, gt_basic("rune")], line, col,
+                "strings.IndexRune");
+            return number;
+        }
+        if (name == "TrimPrefix" || name == "TrimSuffix") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings." + name);
+            return text;
+        }
+        if (name == "ContainsAny") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings.ContainsAny");
+            return gt_basic("bool");
+        }
+        if (name == "SplitAfter") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "strings.SplitAfter");
+            return text_slice;
+        }
+        if (name == "SplitAfterN") {
+            chk_fixed_call(c, args, [text, text, number], line, col,
+                "strings.SplitAfterN");
+            return text_slice;
+        }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -1424,6 +1512,48 @@ fn chk_package_call(c, sel, args, line, col) {
                 "sort.SearchInts");
             return number;
         }
+        if (name == "Slice" || name == "SliceStable"
+            || name == "SliceIsSorted") {
+            # the slice element type is whatever the caller passes, so only the
+            # less signature is constrained here.
+            if (len(args) != 2) {
+                chk_error(c, line, col, "sort." + name + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                if (name == "SliceIsSorted") {
+                    return gt_basic("bool");
+                }
+                return gt_void();
+            }
+            chk_expr(c, args[0]);
+            let less_type = chk_expr(c, args[1]);
+            let want_less = gt_func([number, number], [gt_basic("bool")], 0);
+            if (!chk_assignable(c, want_less, less_type)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of sort."
+                    + name + " is " + gt_display(less_type) + ", want "
+                    + gt_display(want_less));
+            }
+            if (name == "SliceIsSorted") {
+                return gt_basic("bool");
+            }
+            return gt_void();
+        }
+        if (name == "Search") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "sort.Search expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return number;
+            }
+            chk_expr(c, args[0]);
+            let pred_type = chk_expr(c, args[1]);
+            let want_pred = gt_func([number], [gt_basic("bool")], 0);
+            if (!chk_assignable(c, want_pred, pred_type)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of sort.Search is "
+                    + gt_display(pred_type) + ", want " + gt_display(want_pred));
+            }
+            return number;
+        }
         chk_error(c, line, col, "sort." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -1442,6 +1572,27 @@ fn chk_package_call(c, sel, args, line, col) {
         }
         if (name == "Count" || name == "LastIndex") {
             chk_fixed_call(c, args, [raw, raw], line, col, "bytes." + name);
+            return number;
+        }
+        if (name == "Split") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes.Split");
+            return gt_slice(raw);
+        }
+        if (name == "Join") {
+            chk_fixed_call(c, args, [gt_slice(raw), raw], line, col,
+                "bytes.Join");
+            return raw;
+        }
+        if (name == "Fields") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes.Fields");
+            return gt_slice(raw);
+        }
+        if (name == "TrimSpace") {
+            chk_fixed_call(c, args, [raw], line, col, "bytes.TrimSpace");
+            return raw;
+        }
+        if (name == "Index") {
+            chk_fixed_call(c, args, [raw, raw], line, col, "bytes.Index");
             return number;
         }
         chk_error(c, line, col, "bytes." + name + " is not supported yet");
@@ -1536,6 +1687,15 @@ fn chk_package_call(c, sel, args, line, col) {
         if (name == "Float64") {
             chk_fixed_call(c, args, [], line, col, "rand.Float64");
             return gt_basic("float64");
+        }
+        if (name == "Perm") {
+            chk_fixed_call(c, args, [number], line, col, "rand.Perm");
+            return gt_slice(number);
+        }
+        if (name == "Shuffle") {
+            chk_fixed_call(c, args, [number, gt_func([number, number],
+                [], 0)], line, col, "rand.Shuffle");
+            return gt_void();
         }
         chk_error(c, line, col, "rand." + name + " is not supported yet");
         return gt_untyped("int");

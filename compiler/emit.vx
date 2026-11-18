@@ -965,6 +965,24 @@ fn em_package_call(e, path, name, node) {
         if (name == "FormatInt") {
             return "gocpp::strconv_format_int(" + args + ")";
         }
+        if (name == "FormatUint") {
+            return "gocpp::strconv_format_uint(" + args + ")";
+        }
+        if (name == "ParseInt") {
+            return "gocpp::strconv_parse_int(" + args + ")";
+        }
+        if (name == "ParseUint") {
+            return "gocpp::strconv_parse_uint_call(" + args + ")";
+        }
+        if (name == "ParseBool") {
+            return "gocpp::strconv_parse_bool(" + args + ")";
+        }
+        if (name == "ParseFloat") {
+            return "gocpp::strconv_parse_float(" + args + ")";
+        }
+        if (name == "QuoteRune") {
+            return "gocpp::quote_rune(" + args + ")";
+        }
     }
     if (path == "math") {
         if (name == "Sqrt") {
@@ -1009,6 +1027,30 @@ fn em_package_call(e, path, name, node) {
         if (name == "Max") {
             return "gocpp::math_max(" + args + ")";
         }
+        if (name == "Round") {
+            return "gocpp::math_round(" + args + ")";
+        }
+        if (name == "Log10") {
+            return "gocpp::math_log10(" + args + ")";
+        }
+        if (name == "Log2") {
+            return "gocpp::math_log2(" + args + ")";
+        }
+        if (name == "Cbrt") {
+            return "gocpp::math_cbrt(" + args + ")";
+        }
+        if (name == "Signbit") {
+            return "gocpp::math_signbit(" + args + ")";
+        }
+        if (name == "Copysign") {
+            return "gocpp::math_copysign(" + args + ")";
+        }
+        if (name == "Remainder") {
+            return "gocpp::math_remainder(" + args + ")";
+        }
+        if (name == "Dim") {
+            return "gocpp::math_dim(" + args + ")";
+        }
     }
     if (path == "os") {
         if (name == "Exit") {
@@ -1022,7 +1064,10 @@ fn em_package_call(e, path, name, node) {
         let names = ["Contains", "HasPrefix", "HasSuffix", "Index",
             "Compare", "Join", "Split", "Fields", "TrimSpace", "ToUpper",
             "ToLower", "Repeat", "Replace", "Count", "LastIndex", "Trim",
-            "TrimLeft", "TrimRight", "SplitN", "ReplaceAll"];
+            "TrimLeft", "TrimRight", "SplitN", "ReplaceAll", "Map",
+            "IndexFunc", "FieldsFunc", "ContainsRune", "IndexByte",
+            "IndexRune", "LastIndexByte", "TrimPrefix", "TrimSuffix",
+            "ContainsAny", "SplitAfter", "SplitAfterN"];
         var i = 0;
         while (i < len(names)) {
             if (names[i] == name) {
@@ -1044,6 +1089,18 @@ fn em_package_call(e, path, name, node) {
         if (name == "SearchInts") {
             return "gocpp::sort_search_ints(" + args + ")";
         }
+        if (name == "Slice") {
+            return "gocpp::sort_slice(" + args + ")";
+        }
+        if (name == "SliceStable") {
+            return "gocpp::sort_slice_stable(" + args + ")";
+        }
+        if (name == "SliceIsSorted") {
+            return "gocpp::sort_slice_is_sorted(" + args + ")";
+        }
+        if (name == "Search") {
+            return "gocpp::sort_search(" + args + ")";
+        }
     }
     if (path == "bytes") {
         if (name == "Equal") {
@@ -1063,6 +1120,21 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "LastIndex") {
             return "gocpp::bytes_last_index(" + args + ")";
+        }
+        if (name == "Split") {
+            return "gocpp::bytes_split(" + args + ")";
+        }
+        if (name == "Join") {
+            return "gocpp::bytes_join(" + args + ")";
+        }
+        if (name == "Fields") {
+            return "gocpp::bytes_fields(" + args + ")";
+        }
+        if (name == "TrimSpace") {
+            return "gocpp::bytes_trim_space(" + args + ")";
+        }
+        if (name == "Index") {
+            return "gocpp::bytes_index(" + args + ")";
         }
     }
     if (path == "path/filepath") {
@@ -1138,6 +1210,12 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Float64") {
             return "gocpp::rand_float64()";
+        }
+        if (name == "Perm") {
+            return "gocpp::rand_perm(" + args + ")";
+        }
+        if (name == "Shuffle") {
+            return "gocpp::rand_shuffle(" + args + ")";
         }
     }
     return "0 /* unsupported call " + path + "." + name + " */";
@@ -1409,10 +1487,35 @@ fn em_binary(e, node) {
     return "(" + left + " " + op + " " + right + ")";
 }
 
+fn em_zero_float_text(text) {
+    var saw = false;
+    var i = 0;
+    while (i < len(text)) {
+        let c = slice(text, i, i + 1);
+        if (c == "0") {
+            saw = true;
+            i += 1;
+            continue;
+        }
+        if (c == "." || c == "e" || c == "E" || c == "+" || c == "-") {
+            i += 1;
+            continue;
+        }
+        return false;
+    }
+    return saw;
+}
+
 fn em_unary(e, node) {
     let inner = em_expr(e, node.expr);
     if (node.op == "^") {
         return "(~" + inner + ")";
+    }
+    # go evaluates constants exactly, so the constant -0.0 is just zero. a c++
+    # literal would keep the sign bit and change results such as Copysign.
+    if (node.op == "-" && node.expr.kind == "floatlit"
+        && em_zero_float_text(node.expr.text)) {
+        return "0.0";
     }
     if (node.op == "&" && node.expr.kind == "composite") {
         # go's &T{...} allocates. taking the address of a c++ temporary
