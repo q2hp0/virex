@@ -821,6 +821,36 @@ fn main() {
         + "func main() { flag.Lookup(\"x\") }\n",
         "flag.Lookup is not supported yet");
 
-    println("151 diagnostic case(s) passed");
+    check_case("md5_new_arity",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { md5.New(1) }\n",
+        "md5.New expects 0 arguments, got 1");
+
+    check_case("sha256_sum_arg",
+        "package main\nimport \"crypto/sha256\"\n"
+        + "func main() { sha256.Sum256(\"x\") }\n",
+        "argument 1 of sha256.Sum256 is string, want []byte");
+
+    check_case("crc32_checksum_table",
+        "package main\nimport \"hash/crc32\"\n"
+        + "func main() { crc32.Checksum([]byte(\"a\"), 5) }\n",
+        "argument 2 of crc32.Checksum is int, want *crc32.Table");
+
+    check_case("hash_write_arg",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { h := md5.New(); h.Write(\"x\") }\n",
+        "argument 1 of hash.Hash.Write is string, want []byte");
+
+    check_case("hash_unknown_method",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { h := md5.New(); h.Flush() }\n",
+        "undefined method Flush on hash.Hash");
+
+    check_case("hash_sum_arg",
+        "package main\nimport \"crypto/md5\"\n"
+        + "func main() { md5.New().Sum(5) }\n",
+        "argument 1 of hash.Hash.Sum is int, want []byte");
+
+    println("157 diagnostic case(s) passed");
     exit(0);
 }
