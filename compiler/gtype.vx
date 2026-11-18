@@ -1122,11 +1122,15 @@ fn gt_cpp(t) {
             return "gocpp::ListElement";
         }
         # the streaming hashes share one copyable record with a shared core.
-        if (t.name == "hash.Hash") {
+        if (t.name == "hash.Hash" || t.name == "hash.Hash32"
+            || t.name == "hash.Hash64") {
             return "gocpp::HashState";
         }
         if (t.name == "crc32.Table") {
             return "gocpp::Crc32Table";
+        }
+        if (t.name == "crc64.Table") {
+            return "gocpp::Crc64Table";
         }
         if (t.name == "base64.Encoding") {
             return "gocpp::Base64Encoding";
@@ -1249,6 +1253,12 @@ fn gt_assignable(dst, src) {
     # reverse would grant a capability the value did not have.
     let d = gt_under(dst);
     let s = gt_under(src);
+    # hash.Hash32 and hash.Hash64 embed hash.Hash, so either can be used
+    # wherever a plain hash is expected. the reverse is not true.
+    if (d.kind == "std" && d.name == "hash.Hash" && s.kind == "std"
+        && (s.name == "hash.Hash32" || s.name == "hash.Hash64")) {
+        return true;
+    }
     if (d.kind == "chan" && s.kind == "chan" && gt_same(d.elem, s.elem)) {
         if (s.variadic == 0) {
             return true;

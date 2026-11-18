@@ -621,7 +621,9 @@ fn em_sem_type(e, node) {
                 || name == "atomic.Bool" || name == "atomic.Value"
                 || name == "log.Logger" || name == "list.List"
                 || name == "list.Element" || name == "hash.Hash"
-                || name == "crc32.Table" || name == "base64.Encoding") {
+                || name == "hash.Hash32" || name == "hash.Hash64"
+                || name == "crc32.Table"
+                || name == "crc64.Table" || name == "base64.Encoding") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -2332,6 +2334,40 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::crc32_new_ieee()";
         }
     }
+    if (path == "hash/crc64") {
+        if (name == "Checksum") {
+            return "gocpp::crc64_checksum(" + args + ")";
+        }
+        if (name == "Update") {
+            return "gocpp::crc64_update(" + args + ")";
+        }
+        if (name == "MakeTable") {
+            return "gocpp::crc64_make_table(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::crc64_new(" + args + ")";
+        }
+    }
+    if (path == "hash/fnv") {
+        if (name == "New32") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv32)";
+        }
+        if (name == "New32a") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv32a)";
+        }
+        if (name == "New64") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv64)";
+        }
+        if (name == "New64a") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv64a)";
+        }
+        if (name == "New128") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv128)";
+        }
+        if (name == "New128a") {
+            return "gocpp::fnv_new(gocpp::hash_kind_fnv128a)";
+        }
+    }
     if (path == "encoding/base64") {
         if (name == "NewEncoding") {
             return "gocpp::base64_new_encoding(" + args + ")";
@@ -2534,6 +2570,17 @@ fn em_selector(e, node) {
             }
             if (node.name == "IEEETable") {
                 return "gocpp::crc32_table_ieee()";
+            }
+        }
+        if (path == "hash/crc64") {
+            if (node.name == "Size") {
+                return "8";
+            }
+            if (node.name == "ECMA") {
+                return "static_cast<std::uint64_t>(0xc96c5795d7870f42ull)";
+            }
+            if (node.name == "ISO") {
+                return "static_cast<std::uint64_t>(0xd800000000000000ull)";
             }
         }
         if (path == "encoding/base64") {
@@ -2758,7 +2805,8 @@ fn em_std_prefix(name) {
     if (name == "list.Element") {
         return "list_element_";
     }
-    if (name == "hash.Hash") {
+    if (name == "hash.Hash" || name == "hash.Hash32"
+        || name == "hash.Hash64") {
         return "hash_";
     }
     if (name == "base64.Encoding") {

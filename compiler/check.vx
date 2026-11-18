@@ -304,8 +304,10 @@ fn chk_stdlib_type(name) {
     if (name == "list.List" || name == "list.Element") {
         return gt_std(name);
     }
-    # the streaming hash interface and the crc32 table handle.
-    if (name == "hash.Hash" || name == "crc32.Table") {
+    # the streaming hash interface and the crc table handles.
+    if (name == "hash.Hash" || name == "hash.Hash32"
+        || name == "hash.Hash64" || name == "crc32.Table"
+        || name == "crc64.Table") {
         return gt_std(name);
     }
     if (name == "base64.Encoding") {
@@ -1951,6 +1953,14 @@ fn chk_package_constant(c, sel) {
         }
         if (sel.name == "IEEETable") {
             return gt_pointer(gt_std("crc32.Table"));
+        }
+    }
+    if (path == "hash/crc64") {
+        if (sel.name == "Size") {
+            return gt_basic("int");
+        }
+        if (sel.name == "ECMA" || sel.name == "ISO") {
+            return gt_basic("uint64");
         }
     }
     if (path == "encoding/base64") {
@@ -3666,13 +3676,55 @@ fn chk_package_call(c, sel, args, line, col) {
         if (name == "New") {
             chk_fixed_call(c, args, [gt_pointer(gt_std("crc32.Table"))],
                 line, col, "crc32.New");
-            return gt_std("hash.Hash");
+            return gt_std("hash.Hash32");
         }
         if (name == "NewIEEE") {
             chk_fixed_call(c, args, [], line, col, "crc32.NewIEEE");
-            return gt_std("hash.Hash");
+            return gt_std("hash.Hash32");
         }
         chk_error(c, line, col, "crc32." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "hash/crc64") {
+        if (name == "Checksum") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_pointer(gt_std("crc64.Table"))], line, col,
+                "crc64.Checksum");
+            return gt_basic("uint64");
+        }
+        if (name == "Update") {
+            chk_fixed_call(c, args, [gt_basic("uint64"),
+                gt_pointer(gt_std("crc64.Table")),
+                gt_slice(gt_basic("byte"))], line, col, "crc64.Update");
+            return gt_basic("uint64");
+        }
+        if (name == "MakeTable") {
+            chk_fixed_call(c, args, [gt_basic("uint64")], line, col,
+                "crc64.MakeTable");
+            return gt_pointer(gt_std("crc64.Table"));
+        }
+        if (name == "New") {
+            chk_fixed_call(c, args, [gt_pointer(gt_std("crc64.Table"))],
+                line, col, "crc64.New");
+            return gt_std("hash.Hash64");
+        }
+        chk_error(c, line, col, "crc64." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "hash/fnv") {
+        if (name == "New32" || name == "New32a") {
+            chk_fixed_call(c, args, [], line, col, "fnv." + name);
+            return gt_std("hash.Hash32");
+        }
+        if (name == "New64" || name == "New64a") {
+            chk_fixed_call(c, args, [], line, col, "fnv." + name);
+            return gt_std("hash.Hash64");
+        }
+        if (name == "New128" || name == "New128a") {
+            chk_fixed_call(c, args, [], line, col, "fnv." + name);
+            return gt_std("hash.Hash");
+        }
+        chk_error(c, line, col, "fnv." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "encoding/base64") {
@@ -4691,8 +4743,12 @@ fn chk_list_method(c, stdname, sel, node) {
 }
 
 fn chk_hash_method(c, sel, node) {
+    return chk_hash_method_named(c, sel, node, "hash.Hash");
+}
+
+fn chk_hash_method_named(c, sel, node, label) {
     let name = sel.name;
-    let what = "hash.Hash." + name;
+    let what = label + "." + name;
     if (name == "Write") {
         chk_fixed_call(c, node.args, [gt_slice(gt_basic("byte"))], node.line,
             node.col, what);
@@ -4712,9 +4768,30 @@ fn chk_hash_method(c, sel, node) {
         return gt_basic("int");
     }
     chk_error(c, sel.line, sel.col, "undefined method " + name
-        + " on hash.Hash");
+        + " on " + label);
     chk_any_args(c, node.args);
     return gt_untyped("int");
+}
+
+fn chk_hash32_method(c, sel, node) {
+    # hash.Hash32 embeds hash.Hash and adds Sum32.
+    if (sel.name == "Sum32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col,
+            "hash.Hash32.Sum32");
+        return gt_basic("uint32");
+    }
+    return chk_hash_method_named(c, sel, node, "hash.Hash32");
+}
+
+fn chk_hash64_method(c, sel, node) {
+    # hash.Hash64 embeds hash.Hash and adds Sum64, which returns the digest
+    # as a uint64 rather than a byte slice.
+    if (sel.name == "Sum64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col,
+            "hash.Hash64.Sum64");
+        return gt_basic("uint64");
+    }
+    return chk_hash_method_named(c, sel, node, "hash.Hash64");
 }
 
 fn chk_base64_method(c, sel, node) {
@@ -4789,6 +4866,12 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "hash.Hash") {
         return chk_hash_method(c, sel, node);
+    }
+    if (stdname == "hash.Hash64") {
+        return chk_hash64_method(c, sel, node);
+    }
+    if (stdname == "hash.Hash32") {
+        return chk_hash32_method(c, sel, node);
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
