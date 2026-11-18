@@ -1111,6 +1111,9 @@ fn gt_cpp(t) {
         if (t.name == "atomic.Value") {
             return "gocpp::AtomicValue";
         }
+        if (t.name == "log.Logger") {
+            return "gocpp::GoLogger";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

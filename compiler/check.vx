@@ -298,6 +298,9 @@ fn chk_stdlib_type(name) {
         || name == "atomic.Value") {
         return gt_std(name);
     }
+    if (name == "log.Logger") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -1876,6 +1879,14 @@ fn chk_package_constant(c, sel) {
             return gt_named_under("os.FileMode", gt_basic("uint32"));
         }
     }
+    if (path == "log") {
+        if (sel.name == "Ldate" || sel.name == "Ltime"
+            || sel.name == "Lmicroseconds" || sel.name == "Llongfile"
+            || sel.name == "Lshortfile" || sel.name == "LUTC"
+            || sel.name == "Lmsgprefix" || sel.name == "LstdFlags") {
+            return gt_basic("int");
+        }
+    }
     if (path == "io") {
         if (sel.name == "EOF") {
             return gt_basic("error");
@@ -2235,6 +2246,86 @@ fn chk_atomic_package_call(c, name, args, line, col) {
     return null;
 }
 
+fn chk_log_package_call(c, name, args, line, col) {
+    if (name == "New") {
+        if (len(args) != 3) {
+            chk_error(c, line, col, "log.New expects 3 arguments, got "
+                + str(len(args)));
+            chk_any_args(c, args);
+            return gt_pointer(gt_std("log.Logger"));
+        }
+        let out = chk_expr(c, args[0]);
+        if (!chk_io_writable(out)) {
+            chk_error(c, args[0].line, args[0].col, "argument 1 of log.New is "
+                + gt_display(out) + ", want *os.File or *bufio.Writer");
+        }
+        let pre = chk_expr(c, args[1]);
+        if (!chk_is_stringish(pre)) {
+            chk_error(c, args[1].line, args[1].col,
+                "argument 2 of log.New is " + gt_display(pre)
+                + ", want string");
+        }
+        let fl = chk_expr(c, args[2]);
+        if (!chk_assignable(c, gt_basic("int"), fl)) {
+            chk_error(c, args[2].line, args[2].col,
+                "argument 3 of log.New is " + gt_display(fl) + ", want int");
+        }
+        return gt_pointer(gt_std("log.Logger"));
+    }
+    if (name == "Default") {
+        chk_fixed_call(c, args, [], line, col, "log.Default");
+        return gt_pointer(gt_std("log.Logger"));
+    }
+    if (name == "Print" || name == "Println" || name == "Fatal"
+        || name == "Fatalln" || name == "Panic" || name == "Panicln") {
+        chk_any_args(c, args);
+        return gt_void();
+    }
+    if (name == "Printf" || name == "Fatalf" || name == "Panicf") {
+        chk_first_string_arg(c, args, line, col, "log." + name);
+        chk_any_args(c, slice(args, 1, len(args)));
+        return gt_void();
+    }
+    if (name == "SetFlags") {
+        chk_fixed_call(c, args, [gt_basic("int")], line, col, "log.SetFlags");
+        return gt_void();
+    }
+    if (name == "SetPrefix") {
+        chk_fixed_call(c, args, [gt_basic("string")], line, col,
+            "log.SetPrefix");
+        return gt_void();
+    }
+    if (name == "SetOutput") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "log.SetOutput expects 1 argument, got "
+                + str(len(args)));
+            chk_any_args(c, args);
+            return gt_void();
+        }
+        let out = chk_expr(c, args[0]);
+        if (!chk_io_writable(out)) {
+            chk_error(c, args[0].line, args[0].col,
+                "argument 1 of log.SetOutput is " + gt_display(out)
+                + ", want *os.File or *bufio.Writer");
+        }
+        return gt_void();
+    }
+    if (name == "Flags") {
+        chk_fixed_call(c, args, [], line, col, "log.Flags");
+        return gt_basic("int");
+    }
+    if (name == "Prefix") {
+        chk_fixed_call(c, args, [], line, col, "log.Prefix");
+        return gt_basic("string");
+    }
+    if (name == "Output") {
+        chk_fixed_call(c, args, [gt_basic("int"), gt_basic("string")], line,
+            col, "log.Output");
+        return gt_basic("error");
+    }
+    return null;
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2338,6 +2429,14 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_basic("error");
         }
         chk_error(c, line, col, "errors." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "log") {
+        let result = chk_log_package_call(c, name, args, line, col);
+        if (result != null) {
+            return result;
+        }
+        chk_error(c, line, col, "log." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "sync/atomic") {
@@ -4196,6 +4295,48 @@ fn chk_atomic_method(c, stdname, sel, node) {
     return null;
 }
 
+fn chk_log_method(c, sel, node) {
+    let name = sel.name;
+    let what = "log.Logger." + name;
+    if (name == "Print" || name == "Println" || name == "Fatal"
+        || name == "Fatalln" || name == "Panic" || name == "Panicln") {
+        chk_any_args(c, node.args);
+        return gt_void();
+    }
+    if (name == "Printf" || name == "Fatalf" || name == "Panicf") {
+        chk_first_string_arg(c, node.args, node.line, node.col, what);
+        chk_any_args(c, slice(node.args, 1, len(node.args)));
+        return gt_void();
+    }
+    if (name == "Output") {
+        chk_fixed_call(c, node.args, [gt_basic("int"), gt_basic("string")],
+            node.line, node.col, what);
+        return gt_basic("error");
+    }
+    if (name == "Flags") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int");
+    }
+    if (name == "Prefix") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    if (name == "SetFlags") {
+        chk_fixed_call(c, node.args, [gt_basic("int")], node.line, node.col,
+            what);
+        return gt_void();
+    }
+    if (name == "SetPrefix") {
+        chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+            node.col, what);
+        return gt_void();
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on log.Logger");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4209,6 +4350,9 @@ fn chk_std_method(c, stdname, sel, node) {
         || stdname == "atomic.Uintptr" || stdname == "atomic.Bool"
         || stdname == "atomic.Value") {
         return chk_atomic_method(c, stdname, sel, node);
+    }
+    if (stdname == "log.Logger") {
+        return chk_log_method(c, sel, node);
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {

@@ -618,7 +618,8 @@ fn em_sem_type(e, node) {
                 || name == "bytes.Reader" || name == "atomic.Int32"
                 || name == "atomic.Int64" || name == "atomic.Uint32"
                 || name == "atomic.Uint64" || name == "atomic.Uintptr"
-                || name == "atomic.Bool" || name == "atomic.Value") {
+                || name == "atomic.Bool" || name == "atomic.Value"
+                || name == "log.Logger") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1639,6 +1640,59 @@ fn em_package_call(e, path, name, node) {
                 + em_expr(e, node.args[1]) + ")";
         }
     }
+    if (path == "log") {
+        if (name == "New") {
+            return "gocpp::log_new(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "Default") {
+            return "gocpp::log_default_logger()";
+        }
+        if (name == "Print") {
+            return "gocpp::log_print(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Println") {
+            return "gocpp::log_println(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Printf") {
+            return "gocpp::log_printf(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "Fatal") {
+            return "gocpp::log_fatal(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Fatalln") {
+            return "gocpp::log_fatalln(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Fatalf") {
+            return "gocpp::log_fatalf(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "Panic") {
+            return "gocpp::log_panic(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Panicln") {
+            return "gocpp::log_panicln(" + em_fmt_args(e, node.args, 0) + ")";
+        }
+        if (name == "Panicf") {
+            return "gocpp::log_panicf(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "SetOutput") {
+            return "gocpp::log_set_output(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "SetFlags") {
+            return "gocpp::log_set_flags(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "SetPrefix") {
+            return "gocpp::log_set_prefix(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "Flags") {
+            return "gocpp::log_flags()";
+        }
+        if (name == "Prefix") {
+            return "gocpp::log_prefix()";
+        }
+        if (name == "Output") {
+            return "gocpp::log_output(" + em_call_args(e, node.args) + ")";
+        }
+    }
     let args = em_call_args(e, node.args);
     if (path == "sync/atomic") {
         # the package level functions take a pointer to a plain scalar.
@@ -2283,6 +2337,32 @@ fn em_selector(e, node) {
                 i += 1;
             }
         }
+        if (path == "log") {
+            if (node.name == "Ldate") {
+                return "1";
+            }
+            if (node.name == "Ltime") {
+                return "2";
+            }
+            if (node.name == "Lmicroseconds") {
+                return "4";
+            }
+            if (node.name == "Llongfile") {
+                return "8";
+            }
+            if (node.name == "Lshortfile") {
+                return "16";
+            }
+            if (node.name == "LUTC") {
+                return "32";
+            }
+            if (node.name == "Lmsgprefix") {
+                return "64";
+            }
+            if (node.name == "LstdFlags") {
+                return "3";
+            }
+        }
         if (path == "io") {
             if (node.name == "EOF") {
                 return "gocpp::io_eof()";
@@ -2482,6 +2562,9 @@ fn em_std_prefix(name) {
     if (name == "atomic.Value") {
         return "atomic_value_";
     }
+    if (name == "log.Logger") {
+        return "log_logger_";
+    }
     if (name == "time.Time") {
         return "time_";
     }
@@ -2521,7 +2604,17 @@ fn em_std_method_call(e, prefix, method, recv, node) {
             snake = "write_to_file";
         }
     }
-    let args = em_call_args(e, node.args);
+    var args = "";
+    if (prefix == "log_logger_") {
+        # log printing follows fmt's argument rules, so reuse the fmt wrapper.
+        var skip = 0;
+        if (method == "Printf" || method == "Fatalf" || method == "Panicf") {
+            skip = 1;
+        }
+        args = em_fmt_args(e, node.args, skip);
+    } else {
+        args = em_call_args(e, node.args);
+    }
     var text = "gocpp::" + prefix + snake + "(" + recv;
     if (args != "") {
         text += ", " + args;
