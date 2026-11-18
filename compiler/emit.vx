@@ -621,7 +621,7 @@ fn em_sem_type(e, node) {
                 || name == "atomic.Bool" || name == "atomic.Value"
                 || name == "log.Logger" || name == "list.List"
                 || name == "list.Element" || name == "hash.Hash"
-                || name == "crc32.Table") {
+                || name == "crc32.Table" || name == "base64.Encoding") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -2332,6 +2332,11 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::crc32_new_ieee()";
         }
     }
+    if (path == "encoding/base64") {
+        if (name == "NewEncoding") {
+            return "gocpp::base64_new_encoding(" + args + ")";
+        }
+    }
     return "0 /* unsupported call " + path + "." + name + " */";
 }
 
@@ -2529,6 +2534,26 @@ fn em_selector(e, node) {
             }
             if (node.name == "IEEETable") {
                 return "gocpp::crc32_table_ieee()";
+            }
+        }
+        if (path == "encoding/base64") {
+            if (node.name == "StdEncoding") {
+                return "gocpp::base64_std_encoding()";
+            }
+            if (node.name == "URLEncoding") {
+                return "gocpp::base64_url_encoding()";
+            }
+            if (node.name == "RawStdEncoding") {
+                return "gocpp::base64_raw_std_encoding()";
+            }
+            if (node.name == "RawURLEncoding") {
+                return "gocpp::base64_raw_url_encoding()";
+            }
+            if (node.name == "StdPadding") {
+                return "gocpp::base64_std_padding";
+            }
+            if (node.name == "NoPadding") {
+                return "gocpp::base64_no_padding";
             }
         }
         if (path == "bufio") {
@@ -2735,6 +2760,9 @@ fn em_std_prefix(name) {
     }
     if (name == "hash.Hash") {
         return "hash_";
+    }
+    if (name == "base64.Encoding") {
+        return "base64_";
     }
     if (name == "time.Time") {
         return "time_";
@@ -3629,39 +3657,6 @@ fn em_call(e, node) {
             let path = em_import_path(e, fun.expr.name);
             if (path != "") {
                 return em_package_call(e, path, fun.name, node);
-            }
-        }
-        if (fun.expr.kind == "selector" && fun.expr.expr.kind == "ident"
-            && em_import_path(e, fun.expr.expr.name) == "encoding/base64") {
-            let enc = fun.expr.name;
-            let args = em_call_args(e, node.args);
-            var url = "false";
-            var raw = "false";
-            if (enc == "URLEncoding" || enc == "RawURLEncoding") {
-                url = "true";
-            }
-            if (enc == "RawStdEncoding" || enc == "RawURLEncoding") {
-                raw = "true";
-            }
-            if (fun.name == "EncodeToString") {
-                return "gocpp::base64_encode_run(" + args + ", " + url + ", "
-                    + raw + ")";
-            }
-            if (fun.name == "DecodeString") {
-                return "gocpp::base64_decode_run(" + args + ", " + url + ", "
-                    + raw + ")";
-            }
-            if (fun.name == "EncodedLen") {
-                if (raw == "true") {
-                    return "((" + args + ") * 8 + 5) / 6";
-                }
-                return "((" + args + ") + 2) / 3 * 4";
-            }
-            if (fun.name == "DecodedLen") {
-                if (raw == "true") {
-                    return "((" + args + ") * 6 / 8)";
-                }
-                return "((" + args + ") / 4 * 3)";
             }
         }
         if (fun.expr.kind == "selector" && fun.expr.expr.kind == "ident"

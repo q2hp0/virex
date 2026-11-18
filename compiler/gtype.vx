@@ -1128,6 +1128,9 @@ fn gt_cpp(t) {
         if (t.name == "crc32.Table") {
             return "gocpp::Crc32Table";
         }
+        if (t.name == "base64.Encoding") {
+            return "gocpp::Base64Encoding";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

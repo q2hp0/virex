@@ -308,6 +308,9 @@ fn chk_stdlib_type(name) {
     if (name == "hash.Hash" || name == "crc32.Table") {
         return gt_std(name);
     }
+    if (name == "base64.Encoding") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -1948,6 +1951,15 @@ fn chk_package_constant(c, sel) {
         }
         if (sel.name == "IEEETable") {
             return gt_pointer(gt_std("crc32.Table"));
+        }
+    }
+    if (path == "encoding/base64") {
+        if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
+            || sel.name == "RawStdEncoding" || sel.name == "RawURLEncoding") {
+            return gt_pointer(gt_std("base64.Encoding"));
+        }
+        if (sel.name == "StdPadding" || sel.name == "NoPadding") {
+            return gt_basic("rune");
         }
     }
     if (path == "time") {
@@ -3663,6 +3675,16 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "crc32." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "encoding/base64") {
+        if (name == "NewEncoding") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "base64.NewEncoding");
+            return gt_pointer(gt_std("base64.Encoding"));
+        }
+        chk_error(c, line, col, "base64." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     chk_error(c, line, col, "package " + path + " is not supported yet");
     return gt_untyped("int");
 }
@@ -4695,6 +4717,56 @@ fn chk_hash_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_base64_method(c, sel, node) {
+    let name = sel.name;
+    let what = "base64.Encoding." + name;
+    let bytes = gt_slice(gt_basic("byte"));
+    let enc = gt_pointer(gt_std("base64.Encoding"));
+    if (name == "Encode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return gt_void();
+    }
+    if (name == "EncodeToString") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    if (name == "DecodeString") {
+        chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+            node.col, what);
+        return gt_tuple([bytes, gt_basic("error")]);
+    }
+    if (name == "Decode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return gt_tuple([gt_basic("int"), gt_basic("error")]);
+    }
+    if (name == "EncodedLen" || name == "DecodedLen") {
+        chk_fixed_call(c, node.args, [gt_basic("int")], node.line, node.col,
+            what);
+        return gt_basic("int");
+    }
+    if (name == "WithPadding") {
+        chk_fixed_call(c, node.args, [gt_basic("rune")], node.line, node.col,
+            what);
+        return enc;
+    }
+    if (name == "Strict") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return enc;
+    }
+    if (name == "AppendEncode" || name == "AppendDecode") {
+        chk_error(c, sel.line, sel.col, "base64.Encoding." + name
+            + " is not supported yet");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on base64.Encoding");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4717,6 +4789,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "hash.Hash") {
         return chk_hash_method(c, sel, node);
+    }
+    if (stdname == "base64.Encoding") {
+        return chk_base64_method(c, sel, node);
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {
@@ -5537,37 +5612,6 @@ fn chk_call(c, node) {
         }
         if (fun.expr.kind == "selector") {
             let enc = fun.expr;
-            if (chk_package_name(c, enc) == "encoding/base64"
-                && (enc.name == "StdEncoding" || enc.name == "URLEncoding"
-                    || enc.name == "RawStdEncoding"
-                    || enc.name == "RawURLEncoding")) {
-                let raw_bytes = gt_slice(gt_basic("byte"));
-                if (fun.name == "EncodeToString") {
-                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
-                        node.col, "base64." + enc.name + ".EncodeToString");
-                    return gt_basic("string");
-                }
-                if (fun.name == "DecodeString") {
-                    chk_fixed_call(c, node.args, [gt_basic("string")],
-                        node.line, node.col,
-                        "base64." + enc.name + ".DecodeString");
-                    return gt_tuple([raw_bytes, gt_basic("error")]);
-                }
-                if (fun.name == "EncodedLen") {
-                    chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
-                        node.col, "base64." + enc.name + ".EncodedLen");
-                    return gt_basic("int");
-                }
-                if (fun.name == "DecodedLen") {
-                    chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
-                        node.col, "base64." + enc.name + ".DecodedLen");
-                    return gt_basic("int");
-                }
-                chk_error(c, node.line, node.col, "base64." + enc.name + "."
-                    + fun.name + " is not supported yet");
-                chk_any_args(c, node.args);
-                return gt_untyped("int");
-            }
             if (chk_package_name(c, enc) == "encoding/binary"
                 && (enc.name == "LittleEndian" || enc.name == "BigEndian")) {
                 let raw_bytes = gt_slice(gt_basic("byte"));
