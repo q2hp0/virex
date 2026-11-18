@@ -785,9 +785,8 @@ deviations in this milestone:
 
 deviations in this milestone:
 
-- generic types (`type Box[T any] struct { ... }`), methods with type
-  parameters, and methods on generic types are parsed but rejected with a clear
-  diagnostic until m12b and m12c
+- methods cannot declare their own type parameters; a method's type parameters
+  come from its receiver type
 - interface constraints are rejected until m12c, so a bound cannot name an
   interface with methods
 - an instantiated generic function is not a first class value yet: `f[int]`
@@ -798,12 +797,60 @@ deviations in this milestone:
 - a constraint that names a concrete struct type is accepted, but its fields
   are not selectable, matching Go's rule that a type parameter has no fields
 
+#### m12b: generic types and methods (implemented)
+
+- a generic type declaration becomes a C++ template. a struct body is a struct
+  template, so `type Box[T any] struct { V T }` emits `template <typename
+  goc_T_T> struct Box { goc_T_T V; };` and `Box[int]` emits `Box<int64_t>`. a
+  non-struct body is an alias template, so `type Vec[T any] []T` emits `using
+  Vec = gocpp::Slice<goc_T_T>;` and needs no wrapper or conversion
+- every instantiation is a distinct semantic type keyed by the declaration name
+  and its type arguments. `Box[int]` and `Box[string]` have different identities
+  and different C++ spellings, while field access, indexing, assignment, and
+  printing reuse the ordinary paths through the substituted underlying type
+- type arguments are checked against the declaration's constraints, and the
+  checker reports an uninstantiated use, a wrong type-argument count, and an
+  argument that does not satisfy its bound
+- instantiations nest: `Box[Box[int]]`, `Pair[T]` holding `Box[T]`, slices,
+  maps, pointers, channels, function types, and variadic tails of a generic
+  type all work. a recursive generic struct such as `type Node[T any] struct {
+  Next *Node[T] }` is emitted as a template and works
+- a method on a generic type is a free function template whose template
+  parameters come from the receiver, so `func (b Box[T]) Get() T` becomes
+  `template <typename goc_T_T> goc_T_T Box_Get(Box<goc_T_T>)`. calls through an
+  instantiated receiver pass the concrete template arguments explicitly, which
+  keeps untyped constant arguments from making C++ deduction ambiguous
+- a generic type may hold another by value in either direction. ordinary
+  structs and generic declarations are emitted in one dependency order, so an
+  embedded plain struct inside a generic type and a generic instantiation
+  inside a plain struct both see a complete type
+- a generic alias over another generic type, such as `type Wrapped[T any]
+  Box[T]`, keeps its own identity and template spelling while operations run on
+  the underlying record
+- generic types and their methods cross package boundaries: the linker keeps a
+  declaration's type parameters local to its body, prefixes the declaration,
+  and rewrites the type arguments of imported instantiations
+
+gaps in this milestone:
+
+- an instantiated generic type cannot satisfy a non-empty interface or `error`
+  yet, because each instantiation would need its own dynamic method table and
+  `String`/`Error` adapter. assigning `Box[int]` to an interface is rejected,
+  and a `String` method on a generic type is not called by `fmt`, which prints
+  the fields instead
+- a recursive non-struct generic type such as `type L[T any] []L[T]` is
+  rejected: a C++ alias template cannot refer to itself, and the nominal
+  template wrapper is not emitted yet
+- a direct value cycle such as `type T[X any] struct { t T[X] }` is rejected as
+  an invalid recursive type, matching Go
+- conversion to an instantiated generic type, as in `Vec[int](xs)`, is not
+  parsed yet; build the value with a composite literal or an ordinary slice
+- a generic function value (`f[int]` outside a call) is still rejected
+
 planned:
 
-- m12b: generic type declarations and their instantiations, including
-  composite literals, methods on generic types, and recursive generic types
-- m12c: interface constraints, `~` terms over composite types, and generic
-  function values
+- m12c: interface constraints, `~` terms over composite types, generic
+  function values, and per-instantiation interface/error adapters
 - `errors.As`/`errors.Is`, `os` file basics over POSIX, and more `time`
   helpers
 

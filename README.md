@@ -1874,9 +1874,18 @@ uses them to gate operators, conversions, comparisons, and map keys, and to
 reject an argument that does not satisfy a bound. type parameters may nest in
 slices, arrays, maps, pointers, function types, and channels, and variadic
 generic functions, recursion through a generic call, generic helpers in imported
-packages, and explicit `f[int](x)` instantiations all work. generic types and
-generic methods are parsed but rejected until the next milestone. the design,
-scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+packages, and explicit `f[int](x)` instantiations all work.
+m12b adds generic types and methods. a generic type declaration becomes a C++
+template: a struct body is a struct template and any other body is an alias
+template, so `Box[int]` is `Box<int64_t>` and `Vec[int]` is exactly the
+underlying slice. instantiations are distinct types, nest in slices, maps,
+pointers, channels, function types, and other instantiations, and work as
+composite literals, zero values, globals, and recursive structs. methods on a
+generic type become free function templates over the receiver's type
+parameters. ordinary structs and generic declarations are emitted in one
+dependency order, so either may hold the other by value, and generic types and
+methods cross package boundaries. the design, scope matrix, and honest gaps are
+in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
