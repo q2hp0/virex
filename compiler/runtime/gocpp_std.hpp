@@ -5137,3 +5137,6 @@ inline void rand_shuffle(
 // mutable standard library containers and readers live in their own header so
 // this file stays a readable bridge to the os and time layer.
 #include "gocpp_containers.hpp"
+
+// sync/atomic uses the same Any and panic support, so it comes last.
+#include "gocpp_atomic.hpp"
