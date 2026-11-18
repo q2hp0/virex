@@ -5183,3 +5183,6 @@ inline void rand_shuffle(
 
 // the flag package builds on the os argument store and the scalar parsers.
 #include "gocpp_flag.hpp"
+
+// streaming hashes share the copyable hash.Hash record.
+#include "gocpp_hash.hpp"
