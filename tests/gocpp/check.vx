@@ -430,6 +430,63 @@ fn main() {
         + "func main() { time.Sleep(\"x\") }\n",
         "argument 1 of time.Sleep is string, want int64");
 
-    println("75 diagnostic case(s) passed");
+    check_case("generic_constraint",
+        "package main\n"
+        + "func Equal[T comparable](a, b T) bool { return a == b }\n"
+        + "func main() { _ = Equal([]int{1}, []int{1}) }\n",
+        "does not satisfy comparable");
+
+    check_case("generic_explicit_constraint",
+        "package main\n"
+        + "func Sum[T ~int | ~int64](xs []T) T {\n"
+        + "  var t T\n  for _, x := range xs { t += x }\n  return t\n"
+        + "}\n"
+        + "func main() { _ = Sum[string]([]string{}) }\n",
+        "does not satisfy ~int | ~int64");
+
+    check_case("generic_ordering",
+        "package main\n"
+        + "func Less[T comparable](a, b T) bool { return a < b }\n"
+        + "func main() { _ = Less(1, 2) }\n",
+        "operator < not defined on T and T");
+
+    check_case("generic_arithmetic",
+        "package main\n"
+        + "func Sub[T int | string](a, b T) T { return a - b }\n"
+        + "func main() { _ = Sub(1, 2) }\n",
+        "operator - needs numeric operands");
+
+    check_case("generic_infer_missing",
+        "package main\n"
+        + "func First[T any](xs []T) T { return xs[0] }\n"
+        + "func main() { _ = First() }\n",
+        "cannot infer type argument T");
+
+    check_case("generic_type_arg_count",
+        "package main\n"
+        + "func Equal[T comparable](a, b T) bool { return a == b }\n"
+        + "func main() { _ = Equal[int, string](1, 2) }\n",
+        "expects 1 type arguments, got 2");
+
+    check_case("generic_value",
+        "package main\n"
+        + "func First[T any](xs []T) T { return xs[0] }\n"
+        + "func main() { var f = First[int]; _ = f }\n",
+        "generic function First must be called");
+
+    check_case("generic_type_decl",
+        "package main\n"
+        + "type Box[T any] struct { v T }\n"
+        + "func main() { _ = Box[int]{} }\n",
+        "generic types are not supported yet");
+
+    check_case("generic_method_tparams",
+        "package main\n"
+        + "type Box struct { v int }\n"
+        + "func (b Box) Get[T any]() T { var z T; return z }\n"
+        + "func main() { _ = Box{} }\n",
+        "methods cannot have type parameters");
+
+    println("85 diagnostic case(s) passed");
     exit(0);
 }

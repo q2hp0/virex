@@ -25,3 +25,22 @@ func (p *Point) Move(dx, dy int) {
 }
 
 func New(x, y int) Point { return Point{X: x, Y: y} }
+
+// generic helpers exercise type parameter renaming across the package linker.
+
+func Sum[T int | int64 | float64](xs []T) T {
+	var total T
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+func Transform[T any, R any](xs []T, f func(T) R) []R {
+	out := make([]R, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, f(x))
+	}
+	return out
+}
+

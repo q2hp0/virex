@@ -24,4 +24,9 @@ func main() {
 	for _, k := range []string{"a", "b"} {
 		fmt.Println(k, m[k].Sum())
 	}
+	fmt.Println("sum", util.Sum([]int{1, 2, 3}))
+	fmt.Println("sum64", util.Sum[int64]([]int64{4, 5, 6}))
+	fmt.Println("sumf", util.Sum([]float64{0.5, 0.25}))
+	fmt.Println("scaled", util.Transform([]int{1, 2, 3},
+		func(x int) int { return x * 10 }))
 }
