@@ -54,6 +54,11 @@ type Checker {
     indirection,
     methods,
     lit_stack,
+    # resolved generic function signatures and type parameters, keyed by the
+    # function name. a generic declaration is checked once and reused for every
+    # instantiation, which keeps inference and constraint checks in one place.
+    generic_sigs,
+    generic_tparams,
 }
 
 type CheckResult {
@@ -210,6 +215,10 @@ fn chk_register_types(c) {
     while (i < len(decls)) {
         let decl = decls[i];
         if (decl.kind == "type") {
+            if (decl.tparams != null && len(decl.tparams) > 0) {
+                chk_error(c, decl.line, decl.col,
+                    "generic types are not supported yet");
+            }
             if (has(c.type_decls, decl.name)) {
                 chk_error(c, decl.line, decl.col,
                     "type " + decl.name + " is already declared");
@@ -393,6 +402,13 @@ fn chk_resolve_types(c) {
     let names = keys(c.type_decls);
     var i = 0;
     while (i < len(names)) {
+        # a generic type declaration is rejected at registration. resolving its
+        # body here would report every use of a type parameter as undefined.
+        let decl = get(c.type_decls, names[i]);
+        if (decl.tparams != null && len(decl.tparams) > 0) {
+            i += 1;
+            continue;
+        }
         chk_lookup_type(c, names[i], 0, 0);
         i += 1;
     }
@@ -404,7 +420,8 @@ fn chk_resolve_types(c) {
     while (i < len(names)) {
         let name = names[i];
         let decl = get(c.type_decls, name);
-        if (decl.typ.kind != "struct"
+        if ((decl.tparams == null || len(decl.tparams) == 0)
+            && decl.typ.kind != "struct"
             && chk_type_reaches(c, name, name, map())) {
             let sym = chk_lookup(c, name);
             if (sym != null && sym.kind == "type"
@@ -423,6 +440,13 @@ fn chk_type(c, node) {
         return gt_basic("int");
     }
     if (node.kind == "named") {
+        if (node.typeargs != null && len(node.typeargs) > 0) {
+            chk_error(c, node.line, node.col,
+                "generic types are not supported yet");
+            # the declaration is rejected at registration, so resolving it here
+            # would only report its type parameters as undefined.
+            return gt_named(node.name);
+        }
         return chk_lookup_type(c, node.name, node.line, node.col);
     }
     if (node.kind == "slice") {
@@ -605,15 +629,120 @@ fn chk_func_signature(c, decl) {
     return gt_func(params, results, chk_params_variadic(decl.params));
 }
 
+fn chk_has_tparams(decl) {
+    return decl.tparams != null && len(decl.tparams) > 0;
+}
+
+# resolves a type parameter constraint. "any" and "comparable" are predeclared
+# constraint names; a union keeps one entry per alternative and ~T records an
+# underlying-type approximation. any other type is a single-type constraint.
+fn chk_constraint(c, node) {
+    if (node == null) {
+        return gt_constraint("any", []);
+    }
+    if (node.kind == "union") {
+        let terms = [];
+        var i = 0;
+        while (i < len(node.params)) {
+            push(terms, chk_constraint(c, node.params[i]));
+            i += 1;
+        }
+        return gt_constraint("union", terms);
+    }
+    if (node.kind == "tilde") {
+        return gt_tilde(chk_type(c, node.elem));
+    }
+    if (node.kind == "interface") {
+        if (len(node.fields) == 0) {
+            return gt_constraint("any", []);
+        }
+        chk_error(c, node.line, node.col,
+            "interface constraints are not supported yet");
+        return gt_constraint("any", []);
+    }
+    if (node.kind == "named") {
+        if (node.name == "any") {
+            return gt_constraint("any", []);
+        }
+        if (node.name == "comparable") {
+            return gt_constraint("comparable", []);
+        }
+    }
+    return chk_type(c, node);
+}
+
+# type parameters are ordinary type symbols inside the function scope, so the
+# parser and checker can treat T exactly like a named type. the constraint is
+# attached after every name is declared, which allows a constraint to mention a
+# later type parameter.
+fn chk_push_tparams(c, decl) {
+    if (!chk_has_tparams(decl)) {
+        return null;
+    }
+    chk_push(c);
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        let p = decl.tparams[i];
+        chk_define(c, chk_sym("type", p.name,
+            gt_typeparam(p.name, gt_constraint("any", [])), decl),
+            p.line, p.col);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(decl.tparams)) {
+        let p = decl.tparams[i];
+        let sym = chk_lookup(c, p.name);
+        if (sym != null) {
+            sym.typ.elem = chk_constraint(c, p.typ);
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn chk_pop_tparams(c, decl) {
+    if (chk_has_tparams(decl)) {
+        chk_pop(c);
+    }
+    return null;
+}
+
+fn chk_tparams_of(c, decl) {
+    let out = [];
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        let sym = chk_lookup(c, decl.tparams[i].name);
+        if (sym != null) {
+            push(out, sym.typ);
+        } else {
+            push(out, gt_typeparam(decl.tparams[i].name,
+                gt_constraint("any", [])));
+        }
+        i += 1;
+    }
+    return out;
+}
+
 fn chk_register_funcs(c) {
     let decls = c.file.decls;
     var i = 0;
     while (i < len(decls)) {
         let decl = decls[i];
         if (decl.kind == "func" && decl.recv == null) {
-            let sig = chk_func_signature(c, decl);
-            chk_define(c, chk_sym("func", decl.name, sig, decl),
-                decl.line, decl.col);
+            if (chk_has_tparams(decl)) {
+                chk_push_tparams(c, decl);
+                let sig = chk_func_signature(c, decl);
+                let tps = chk_tparams_of(c, decl);
+                chk_pop_tparams(c, decl);
+                set(c.generic_sigs, decl.name, sig);
+                set(c.generic_tparams, decl.name, tps);
+                chk_define(c, chk_sym("generic", decl.name, sig, decl),
+                    decl.line, decl.col);
+            } else {
+                let sig = chk_func_signature(c, decl);
+                chk_define(c, chk_sym("func", decl.name, sig, decl),
+                    decl.line, decl.col);
+            }
         }
         i += 1;
     }
@@ -1074,6 +1203,11 @@ fn chk_expr_ident(c, node) {
             "type " + node.name + " is not an expression");
         return gt_untyped("int");
     }
+    if (sym.kind == "generic") {
+        chk_error(c, node.line, node.col,
+            "generic function " + node.name + " must be called");
+        return gt_untyped("int");
+    }
     if (sym.kind == "func") {
         # a named function is a first class value in go. the emitted c++
         # function converts to std::function where a value is expected.
@@ -1090,7 +1224,8 @@ fn chk_expr_ident(c, node) {
 }
 
 fn chk_require_bool(c, t, line, col, what) {
-    if (!gt_is_bool(t) && !(t.kind == "untyped" && t.name == "bool")) {
+    if (!gt_is_bool(t) && !(t.kind == "untyped" && t.name == "bool")
+        && !gt_type_allows(t, "bool")) {
         chk_error(c, line, col, what + " must be bool, not " + gt_display(t));
     }
     return null;
@@ -1125,21 +1260,25 @@ fn chk_unify(c, line, col, a, b) {
 }
 
 fn chk_is_stringish(t) {
-    return gt_is_string(t) || (t.kind == "untyped" && t.name == "string");
+    return gt_is_string(t) || (t.kind == "untyped" && t.name == "string")
+        || gt_type_allows(t, "string");
 }
 
 fn chk_is_boolish(t) {
-    return gt_is_bool(t) || (t.kind == "untyped" && t.name == "bool");
+    return gt_is_bool(t) || (t.kind == "untyped" && t.name == "bool")
+        || gt_type_allows(t, "bool");
 }
 
 fn chk_is_intish(t) {
     return gt_is_integer(t) || (t.kind == "untyped"
-        && (t.name == "int" || t.name == "rune"));
+        && (t.name == "int" || t.name == "rune"))
+        || gt_type_allows(t, "integer");
 }
 
 fn chk_is_numericish(t) {
     return gt_is_numeric(t) || (t.kind == "untyped"
-        && (t.name == "int" || t.name == "rune" || t.name == "float"));
+        && (t.name == "int" || t.name == "rune" || t.name == "float"))
+        || gt_type_allows(t, "numeric");
 }
 
 fn chk_binary_op(c, op, lt, rt, line, col) {
@@ -1151,6 +1290,25 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
             if (!gt_is_nilable(other)) {
                 chk_error(c, line, col,
                     "cannot compare " + gt_display(other) + " with nil");
+            }
+            return gt_basic("bool");
+        }
+        # a type parameter may be compared only when its constraint promises
+        # comparability. ordering additionally requires every type in the set
+        # to support <, <=, >, and >=.
+        if (lt.kind == "typeparam" || rt.kind == "typeparam") {
+            if (!gt_type_allows(lt, "comparable")
+                || !gt_type_allows(rt, "comparable")) {
+                chk_error(c, line, col, "operator " + op
+                    + " not defined on " + gt_display(lt) + " and "
+                    + gt_display(rt));
+            } else if (op != "==" && op != "!=") {
+                if (!gt_type_allows(lt, "ordered")
+                    || !gt_type_allows(rt, "ordered")) {
+                    chk_error(c, line, col, "operator " + op
+                        + " not defined on " + gt_display(lt) + " and "
+                        + gt_display(rt));
+                }
             }
             return gt_basic("bool");
         }
@@ -1195,6 +1353,15 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
         chk_require_bool(c, lt, line, col, "left operand");
         chk_require_bool(c, rt, line, col, "right operand");
         return gt_basic("bool");
+    }
+
+    if (op == "+" && (lt.kind == "typeparam" || rt.kind == "typeparam")) {
+        if (!gt_type_allows(lt, "plus") || !gt_type_allows(rt, "plus")) {
+            chk_error(c, line, col, "operator + not defined on "
+                + gt_display(lt) + " and " + gt_display(rt));
+            return lt;
+        }
+        return chk_unify(c, line, col, lt, rt);
     }
 
     if (op == "+" && chk_is_stringish(lt) && chk_is_stringish(rt)) {
@@ -1349,7 +1516,7 @@ fn chk_unary(c, node) {
         return u.elem;
     }
     if (op == "+" || op == "-") {
-        if (!(gt_is_numeric(t) || t.kind == "untyped")) {
+        if (!chk_is_numericish(t)) {
             chk_error(c, node.line, node.col,
                 "operator " + op + " needs a numeric operand");
             return gt_untyped("int");
@@ -2259,6 +2426,12 @@ fn chk_type_conversion(c, name, args, line, col) {
         chk_error(c, line, col, "conversion to " + name + " needs one argument");
         return target;
     }
+    # a conversion to a type parameter is checked against its constraint's type
+    # set at instantiation. inside the generic body the target is T itself.
+    if (target.kind == "typeparam") {
+        chk_expr(c, args[0]);
+        return target;
+    }
     let t = chk_expr(c, args[0]);
     if (gt_is_numeric(target)) {
         if (!(gt_is_numeric(t) || t.kind == "untyped")) {
@@ -2314,6 +2487,22 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
                 "len does not accept " + gt_display(t));
         }
         return gt_basic("int");
+    }
+    if (name == "new") {
+        # new(T) allocates a zero value and returns a pointer to it. the type
+        # argument is written like the one make takes.
+        if (len(args) != 1) {
+            chk_error(c, line, col, "new takes one type argument");
+            chk_any_args(c, args);
+            return gt_untyped("int");
+        }
+        var t = null;
+        if (args[0].kind == "ident") {
+            t = chk_lookup_type(c, args[0].name, args[0].line, args[0].col);
+        } else {
+            t = chk_type(c, args[0]);
+        }
+        return gt_pointer(t);
     }
     if (name == "make") {
         # make takes a type: either a type literal, or the name of a declared
@@ -2537,7 +2726,37 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
     return gt_untyped("int");
 }
 
+fn chk_param_at(sig, i, ellipsis) {
+    var fixed = len(sig.params);
+    if (sig.variadic == 1 && fixed > 0) {
+        fixed -= 1;
+    }
+    if (i < fixed && i < len(sig.params)) {
+        return sig.params[i];
+    }
+    if (sig.variadic == 1 && len(sig.params) > 0) {
+        if (ellipsis == 1 && i == len(sig.params) - 1) {
+            return sig.params[i];
+        }
+        let st = gt_under(sig.params[len(sig.params) - 1]);
+        if (st != null && st.kind == "slice") {
+            return st.elem;
+        }
+        return null;
+    }
+    if (i < len(sig.params)) {
+        return sig.params[i];
+    }
+    return null;
+}
+
 fn chk_call_signature(c, name, sig, node) {
+    return chk_call_args_checked(c, name, sig, node, null);
+}
+
+# the shared argument pass. arg_types may carry types that the caller already
+# computed, which generic inference needs so each argument is checked once.
+fn chk_call_args_checked(c, name, sig, node, arg_types) {
     let variadic = sig.variadic;
     var fixed = len(sig.params);
     if (variadic == 1 && fixed > 0) {
@@ -2563,20 +2782,13 @@ fn chk_call_signature(c, name, sig, node) {
     }
     var i = 0;
     while (i < len(node.args)) {
-        let t = chk_expr(c, node.args[i]);
-        var want = null;
-        if (i < fixed) {
-            want = sig.params[i];
-        } else if (variadic == 1 && i == len(sig.params) - 1
-            && node.ellipsis == 1) {
-            # the slice is passed through unchanged.
-            want = sig.params[i];
-        } else if (variadic == 1) {
-            let st = gt_under(sig.params[len(sig.params) - 1]);
-            if (st != null && st.kind == "slice") {
-                want = st.elem;
-            }
+        var t = null;
+        if (arg_types != null && i < len(arg_types)) {
+            t = arg_types[i];
+        } else {
+            t = chk_expr(c, node.args[i]);
         }
+        var want = chk_param_at(sig, i, node.ellipsis);
         if (gt_is_tuple(t)) {
             chk_error(c, node.args[i].line, node.args[i].col,
                 "multiple-result expression cannot be used as an argument");
@@ -2594,6 +2806,316 @@ fn chk_call_signature(c, name, sig, node) {
         return sig.results[0];
     }
     return gt_tuple(sig.results);
+}
+
+# reports whether t is an element of a constraint's type set. an exact term
+# matches only the identical type; a ~term matches by underlying type.
+fn chk_constraint_contains(con, t) {
+    if (con == null) {
+        return true;
+    }
+    if (con.kind == "constraint") {
+        if (con.name == "any") {
+            return true;
+        }
+        if (con.name == "comparable") {
+            return gt_is_comparable(t)
+                || (gt_under(t).kind == "basic" && gt_under(t).name != "any");
+        }
+        var i = 0;
+        while (i < len(con.params)) {
+            let term = con.params[i];
+            if (term.kind == "tilde") {
+                if (t.kind == "tilde") {
+                    if (gt_same(gt_under(term.elem), gt_under(t.elem))) {
+                        return true;
+                    }
+                } else if (gt_same(gt_under(term.elem), gt_under(t))) {
+                    return true;
+                }
+            } else if (t.kind != "tilde" && gt_same(term, t)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+    if (con.kind == "tilde") {
+        if (t.kind == "tilde") {
+            return gt_same(gt_under(con.elem), gt_under(t.elem));
+        }
+        return gt_same(gt_under(con.elem), gt_under(t));
+    }
+    return gt_same(con, t);
+}
+
+# reports whether the type set of inner is a subset of outer's. this is what a
+# call inside a generic body needs: the caller's type parameter is not a
+# concrete type, but its constraint can still promise the callee's.
+fn chk_constraint_implies(outer, inner) {
+    if (outer == null || inner == null) {
+        return true;
+    }
+    if (outer.kind != "constraint") {
+        return false;
+    }
+    if (outer.name == "any") {
+        return true;
+    }
+    if (inner.kind != "constraint") {
+        return chk_constraint_contains(outer, inner);
+    }
+    if (inner.name == "any") {
+        return false;
+    }
+    if (inner.name == "comparable") {
+        return outer.name == "comparable";
+    }
+    var i = 0;
+    while (i < len(inner.params)) {
+        if (!chk_constraint_contains(outer, inner.params[i])) {
+            return false;
+        }
+        i += 1;
+    }
+    return len(inner.params) > 0;
+}
+
+fn chk_check_constraint(c, t, con, name, line, col) {
+    var ok = true;
+    if (t != null && t.kind == "typeparam") {
+        ok = chk_constraint_implies(con, t.elem);
+    } else {
+        ok = chk_constraint_contains(con, t);
+    }
+    if (!ok) {
+        chk_error(c, line, col, gt_display(t) + " does not satisfy "
+            + gt_display(con) + " (" + name + ")");
+    }
+    return null;
+}
+
+fn chk_bind_tparam(c, pt, at, bindings, line, col) {
+    var inferred = at;
+    if (inferred.kind == "untyped") {
+        if (inferred.name == "nil") {
+            return null;
+        }
+        inferred = gt_default(inferred);
+    }
+    if (has(bindings, pt.name)) {
+        let prev = get(bindings, pt.name);
+        if (prev.kind == "untyped" || inferred.kind == "untyped") {
+            return null;
+        }
+        if (!gt_same(prev, inferred)) {
+            chk_error(c, line, col, "cannot use " + gt_display(inferred)
+                + " as " + gt_display(prev) + " in argument to "
+                + pt.name);
+        }
+        return null;
+    }
+    set(bindings, pt.name, inferred);
+    return null;
+}
+
+# structural unification of a parameter type against an argument type. it only
+# descends through composite shapes; a type parameter is bound at the leaves.
+fn chk_infer(c, pt, at, bindings, line, col) {
+    if (pt == null || at == null) {
+        return null;
+    }
+    if (pt.kind == "typeparam") {
+        return chk_bind_tparam(c, pt, at, bindings, line, col);
+    }
+    let pu = gt_under(pt);
+    let au = gt_under(at);
+    if (pu.kind == "slice" && au.kind == "slice") {
+        return chk_infer(c, pu.elem, au.elem, bindings, line, col);
+    }
+    if (pu.kind == "array" && au.kind == "array") {
+        return chk_infer(c, pu.elem, au.elem, bindings, line, col);
+    }
+    if (pu.kind == "pointer" && au.kind == "pointer") {
+        return chk_infer(c, pu.elem, au.elem, bindings, line, col);
+    }
+    if (pu.kind == "chan" && au.kind == "chan") {
+        return chk_infer(c, pu.elem, au.elem, bindings, line, col);
+    }
+    if (pu.kind == "map" && au.kind == "map") {
+        chk_infer(c, pu.key, au.key, bindings, line, col);
+        return chk_infer(c, pu.elem, au.elem, bindings, line, col);
+    }
+    if (pu.kind == "func" && au.kind == "func") {
+        var i = 0;
+        while (i < len(pu.params) && i < len(au.params)) {
+            chk_infer(c, pu.params[i], au.params[i], bindings, line, col);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(pu.results) && i < len(au.results)) {
+            chk_infer(c, pu.results[i], au.results[i], bindings, line, col);
+            i += 1;
+        }
+    }
+    return null;
+}
+
+fn chk_subst_type(t, bindings) {
+    if (t == null) {
+        return null;
+    }
+    if (t.kind == "typeparam") {
+        if (has(bindings, t.name)) {
+            return get(bindings, t.name);
+        }
+        return t;
+    }
+    if (t.kind == "slice") {
+        return gt_slice(chk_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "array") {
+        return gt_array(t.length, chk_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "pointer") {
+        return gt_pointer(chk_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "map") {
+        return gt_map(chk_subst_type(t.key, bindings),
+            chk_subst_type(t.elem, bindings));
+    }
+    if (t.kind == "chan") {
+        return gt_chan(chk_subst_type(t.elem, bindings), t.variadic);
+    }
+    if (t.kind == "func") {
+        let params = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(params, chk_subst_type(t.params[i], bindings));
+            i += 1;
+        }
+        let results = [];
+        i = 0;
+        while (i < len(t.results)) {
+            push(results, chk_subst_type(t.results[i], bindings));
+            i += 1;
+        }
+        return gt_func(params, results, t.variadic);
+    }
+    if (t.kind == "tuple") {
+        let items = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(items, chk_subst_type(t.params[i], bindings));
+            i += 1;
+        }
+        return gt_tuple(items);
+    }
+    if (t.kind == "interface") {
+        let methods = [];
+        var i = 0;
+        while (i < len(t.fields)) {
+            let m = t.fields[i];
+            push(methods, ast_param(m.name,
+                chk_subst_type(m.typ, bindings), m.line, m.col));
+            i += 1;
+        }
+        return gt_interface(t.name, methods);
+    }
+    if (t.kind == "struct") {
+        let fields = [];
+        var i = 0;
+        while (i < len(t.fields)) {
+            let f = t.fields[i];
+            if (f.embedded == 1) {
+                push(fields, ast_embedded(f.name,
+                    chk_subst_type(f.typ, bindings), f.line, f.col));
+            } else {
+                push(fields, ast_param(f.name,
+                    chk_subst_type(f.typ, bindings), f.line, f.col));
+            }
+            i += 1;
+        }
+        return gt_struct(t.name, fields);
+    }
+    return t;
+}
+
+fn chk_subst_func(sig, bindings) {
+    let params = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        push(params, chk_subst_type(sig.params[i], bindings));
+        i += 1;
+    }
+    let results = [];
+    i = 0;
+    while (i < len(sig.results)) {
+        push(results, chk_subst_type(sig.results[i], bindings));
+        i += 1;
+    }
+    return gt_func(params, results, sig.variadic);
+}
+
+# checks a call to a generic function. explicit carries type arguments written
+# by the caller; when it is null the arguments drive inference.
+fn chk_generic_call(c, name, decl, node, explicit) {
+    let sig = get(c.generic_sigs, name);
+    let tps = get(c.generic_tparams, name);
+    if (sig == null || tps == null) {
+        chk_error(c, node.line, node.col,
+            "internal error: generic signature for " + name + " is missing");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    let ats = [];
+    var i = 0;
+    while (i < len(node.args)) {
+        push(ats, chk_expr(c, node.args[i]));
+        i += 1;
+    }
+    let bindings = map();
+    if (explicit != null) {
+        if (len(explicit) != len(tps)) {
+            chk_error(c, node.line, node.col, name + " expects "
+                + str(len(tps)) + " type arguments, got "
+                + str(len(explicit)));
+        }
+        i = 0;
+        while (i < len(explicit) && i < len(tps)) {
+            set(bindings, tps[i].name, explicit[i]);
+            i += 1;
+        }
+    } else {
+        i = 0;
+        while (i < len(ats)) {
+            let pt = chk_param_at(sig, i, node.ellipsis);
+            chk_infer(c, pt, ats[i], bindings, node.line, node.col);
+            i += 1;
+        }
+    }
+    let targs = [];
+    i = 0;
+    while (i < len(tps)) {
+        let tp = tps[i];
+        var bound = null;
+        if (has(bindings, tp.name)) {
+            bound = get(bindings, tp.name);
+        } else if (explicit == null) {
+            chk_error(c, node.line, node.col, "cannot infer type argument "
+                + tp.name + " for " + name);
+            bound = gt_basic("int");
+        } else {
+            bound = gt_basic("int");
+        }
+        set(bindings, tp.name, bound);
+        push(targs, bound);
+        chk_check_constraint(c, bound, tp.elem, tp.name, node.line, node.col);
+        i += 1;
+    }
+    let concrete = chk_subst_func(sig, bindings);
+    node.targs = targs;
+    return chk_call_args_checked(c, name, concrete, node, ats);
 }
 
 fn chk_sync_method(c, kind, sel, node) {
@@ -2733,8 +3255,47 @@ fn chk_method_call(c, sel, node) {
     return chk_call_signature(c, recv_name + "." + sel.name, info.sig, node);
 }
 
+fn chk_inst_as_index(c, inst) {
+    if (len(inst.typeargs) != 1) {
+        chk_error(c, inst.line, inst.col, "invalid index expression");
+        return null;
+    }
+    let a = inst.typeargs[0];
+    if (a.kind != "named"
+        || (a.typeargs != null && len(a.typeargs) > 0)) {
+        chk_error(c, inst.line, inst.col, "invalid index expression");
+        return null;
+    }
+    return ast_index(inst.expr, ast_ident(a.name, a.line, a.col),
+        inst.line, inst.col);
+}
+
 fn chk_call(c, node) {
     let fun = node.fun;
+    if (fun.kind == "inst") {
+        if (fun.expr.kind == "ident") {
+            let sym = chk_lookup(c, fun.expr.name);
+            if (sym != null && sym.kind == "generic") {
+                let explicit = [];
+                var i = 0;
+                while (i < len(fun.typeargs)) {
+                    push(explicit, chk_type(c, fun.typeargs[i]));
+                    i += 1;
+                }
+                return chk_generic_call(c, fun.expr.name, sym.decl, node,
+                    explicit);
+            }
+        }
+        # not a generic declaration, so the bracket was an ordinary index
+        # expression such as handlers[i](x).
+        let idx = chk_inst_as_index(c, fun);
+        if (idx != null) {
+            node.fun = idx;
+            return chk_call(c, node);
+        }
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
     if (fun.kind == "selector") {
         if (chk_package_name(c, fun) != "") {
             if (fun.expr.kind == "ident"
@@ -2836,6 +3397,9 @@ fn chk_call(c, node) {
         if (sym != null && sym.kind == "builtin") {
             return chk_builtin_call(c, name, node.args, node.ellipsis,
                 node.line, node.col);
+        }
+        if (sym != null && sym.kind == "generic") {
+            return chk_generic_call(c, name, sym.decl, node, null);
         }
         if (sym == null) {
             chk_error(c, node.line, node.col, "undefined function: " + name);
@@ -2974,6 +3538,11 @@ fn chk_slice_expr(c, node) {
         if (node.max != null) {
             chk_error(c, node.max.line, node.max.col,
                 "strings only take two index slices");
+        }
+        # slicing a string yields the same type as the operand, which for a
+        # type parameter is the type parameter itself.
+        if (base.kind == "typeparam") {
+            return base;
         }
         return gt_basic("string");
     }
@@ -3197,7 +3766,24 @@ fn chk_expr(c, node) {
         node.typ = t;
         return t;
     }
+    if (node.kind == "inst") {
+        chk_error(c, node.line, node.col,
+            "generic function must be called");
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
     if (node.kind == "index") {
+        # an uninstantiated generic function is never indexable. reporting just
+        # that avoids a cascade from the bogus index operand.
+        if (node.expr.kind == "ident") {
+            let gsym = chk_lookup(c, node.expr.name);
+            if (gsym != null && gsym.kind == "generic") {
+                chk_error(c, node.line, node.col, "generic function "
+                    + node.expr.name + " must be called");
+                node.typ = gt_untyped("int");
+                return node.typ;
+            }
+        }
         let base = chk_expr(c, node.expr);
         let idx = chk_expr(c, node.index);
         let bu = gt_under(base);
@@ -3246,8 +3832,12 @@ fn chk_expr(c, node) {
             return t;
         }
         if (u.kind != "slice" && u.kind != "array") {
-            chk_error(c, node.line, node.col,
-                "composite literal needs a slice, array, or struct type");
+            # an unresolved name has already been reported; adding a shape
+            # error for it would only repeat the same location.
+            if (u.kind != "named") {
+                chk_error(c, node.line, node.col,
+                    "composite literal needs a slice, array, or struct type");
+            }
             node.typ = gt_untyped("int");
             return node.typ;
         }
@@ -4203,6 +4793,7 @@ fn chk_globals(c) {
 }
 
 fn chk_body(c, decl) {
+    chk_push_tparams(c, decl);
     let sig = chk_func_signature(c, decl);
     chk_push(c);
     if (decl.recv != null && decl.recv.name != ""
@@ -4264,6 +4855,7 @@ fn chk_body(c, decl) {
     c.func_name = old_name;
     c.loop_depth = old_depth;
     chk_pop(c);
+    chk_pop_tparams(c, decl);
     return null;
 }
 
@@ -4317,7 +4909,7 @@ fn chk_program_shape(c) {
 
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
-        map(), map(), 0, map(), []);
+        map(), map(), 0, map(), [], map(), map());
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);
