@@ -749,11 +749,62 @@ deviations in this milestone:
 - `io`, `bufio`, `regexp`, and `encoding/*` wrappers that would build on
   interfaces are still planned
 
-### m12: generics (planned)
+### m12: generics
 
-- type parameters on functions and types, emitted as C++ templates
-- constraint satisfaction for interfaces used as type bounds
-- `errors.As`/`errors.Is` and `os` file basics over POSIX, with more `time`
+#### m12a: generic functions (implemented)
+
+- a generic function is emitted as a C++ template rather than monomorphized in
+  the front end: `func Map[T any, R any](xs []T, f func(T) R) []R` becomes
+  `template <typename goc_T_T, typename goc_T_R>` with the same body. every
+  call site supplies the type arguments, so C++ instantiates the body for the
+  concrete types and the existing `write_value`/`fmt` overloads resolve against
+  them
+- type inference unifies each parameter type against the argument type,
+  descending through slices, arrays, maps, pointers, channels, and function
+  types. an untyped constant takes its Go default type before it is bound
+- explicit instantiation `f[int](x)` and `f[int, string](x)` work, and the
+  checker reports a wrong type-argument count
+- constraints are resolved into semantic constraint nodes. `any` and
+  `comparable` are predeclared; a union such as `int | int64 | string` keeps one
+  entry per alternative; `~T` matches by underlying type, so a defined type
+  such as `type Celsius float64` satisfies `~float64`
+- the checker gates operations inside a generic body on the constraint:
+  arithmetic needs a numeric core type, `+` also accepts strings, ordering needs
+  a numeric or string core type, `==`/`!=` need comparability, conversions need
+  a compatible core type, and a map key needs `comparable`. a type parameter may
+  be passed to another generic function when its constraint implies the
+  callee's
+- type parameters may appear anywhere a type does: `[]T`, `[N]T`, `map[K]V`,
+  `*T`, `func(T) R`, `chan T`, and the variadic tail `...T`
+- generic functions can recurse, call other generic functions, and live in an
+  imported package. the linker treats type parameter names as locals, renames
+  the type arguments of an instantiation, and prefixes the declaration like any
+  other package level name
+- `new(T)` is available, which gives a generic body a way to allocate a zero
+  value of a type parameter
+
+deviations in this milestone:
+
+- generic types (`type Box[T any] struct { ... }`), methods with type
+  parameters, and methods on generic types are parsed but rejected with a clear
+  diagnostic until m12b and m12c
+- interface constraints are rejected until m12c, so a bound cannot name an
+  interface with methods
+- an instantiated generic function is not a first class value yet: `f[int]`
+  outside a call is rejected. pass a function literal that calls it instead
+- a type argument written as a composite type with an identifier array length
+  (`f[[N]int]`) is read as an index expression, because the bracket grammar is
+  ambiguous with indexing
+- a constraint that names a concrete struct type is accepted, but its fields
+  are not selectable, matching Go's rule that a type parameter has no fields
+
+planned:
+
+- m12b: generic type declarations and their instantiations, including
+  composite literals, methods on generic types, and recursive generic types
+- m12c: interface constraints, `~` terms over composite types, and generic
+  function values
+- `errors.As`/`errors.Is`, `os` file basics over POSIX, and more `time`
   helpers
 
 ## printing compatibility

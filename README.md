@@ -1789,8 +1789,8 @@ error values, comma-ok map reads, and the byte counts returned by `fmt.Print*`.
 m4c adds named results with bare `return`, `defer` with eager argument capture
 and last-in-first-out execution, panic unwinding through every frame, and
 `recover` as an `error`. address-taken locals are heap allocated so a deferred
-pointer stays valid. emitted code is compiled with `-Werror`. interfaces now
-have their own milestone, and generics follow later.
+pointer stays valid. emitted code is compiled with `-Werror`. interfaces and
+generics have their own milestones.
 m5 adds packages and multiple files. `compiler/link.vx` discovers every package
 reachable from the inputs, resolves `./x`, `../x`, and `go.mod` module paths,
 flattens the program into one synthetic file with per-package name prefixes,
@@ -1866,6 +1866,17 @@ slices, maps, struct fields, parameters, results, and variadic tails. `x.(T)`,
 `x.(I)`, and `switch v := x.(type)` handle concrete and interface clauses, and
 assertions from `any` to `error` dispatch through the dynamic `Error()` method.
 the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+m12a adds generic functions. a declaration like `func Map[T any, R any](...)`
+is emitted as a C++ template, and each call passes the inferred or explicit type
+arguments so C++ instantiates it for the concrete types. constraints cover
+`any`, `comparable`, unions of basic types, and `~T` approximations; the checker
+uses them to gate operators, conversions, comparisons, and map keys, and to
+reject an argument that does not satisfy a bound. type parameters may nest in
+slices, arrays, maps, pointers, function types, and channels, and variadic
+generic functions, recursion through a generic call, generic helpers in imported
+packages, and explicit `f[int](x)` instantiations all work. generic types and
+generic methods are parsed but rejected until the next milestone. the design,
+scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
