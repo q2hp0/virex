@@ -1780,7 +1780,7 @@ m4c adds named results with bare `return`, `defer` with eager argument capture
 and last-in-first-out execution, panic unwinding through every frame, and
 `recover` as an `error`. address-taken locals are heap allocated so a deferred
 pointer stays valid. emitted code is compiled with `-Werror`. interfaces,
-embedded field promotion, concurrency, and generics follow in later milestones.
+concurrency, and generics follow in later milestones.
 m5 adds packages and multiple files. `compiler/link.vx` discovers every package
 reachable from the inputs, resolves `./x`, `../x`, and `go.mod` module paths,
 flattens the program into one synthetic file with per-package name prefixes,
@@ -1794,7 +1794,23 @@ to a case index and guarded blocks, so it composes with loops and with the
 defer frame machinery. m6b adds embedded fields: `u.ID` reaches a field of an
 embedded `Base`, embedded pointer fields are dereferenced where Go dereferences
 them, methods are promoted with the same shallowest-match rule, and ambiguous
-selectors are rejected. the design, scope matrix, and honest gaps are in
+selectors are rejected. m6c enforces package visibility, so an unexported name,
+method, or struct field from another package is rejected before emission.
+m7 adds function literals, closures, and function values. a captured local is
+lifted into a `shared_ptr` cell, so a closure that outlives its declaring frame
+keeps live storage; captured parameters, receivers, and named results are
+cell-ized the same way, and nested closures share the same cell. classic `for`
+loops give each iteration its own captured variable, matching Go 1.22, and
+`continue`, `break`, and multi-assignment posts are preserved. struct fields of
+function type are callable as methods, nil function values panic like Go, and
+deferred function values and literals run in LIFO order. m8 widens the standard
+library bridge: `sort.Slice`, `sort.SliceStable`, `sort.SliceIsSorted`, and
+`sort.Search`; the rune helpers `strings.Map`, `IndexFunc`, `FieldsFunc`,
+`ContainsRune`, `IndexRune`, and the byte and split variants; `strconv.ParseInt`,
+`ParseUint`, `FormatUint`, `ParseBool`, `ParseFloat`, and `QuoteRune`; more
+`math` functions; `bytes.Split`, `Join`, `Fields`, `TrimSpace`, and `Index`; and
+`rand.Perm` and `rand.Shuffle`. slices of `bool` compile through
+`std::vector<bool>` proxies. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

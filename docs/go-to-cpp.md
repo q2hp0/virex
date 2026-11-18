@@ -353,8 +353,6 @@ deviations in this milestone:
 - package level variable initialization inside one package follows declaration
   and file order rather than Go's dependency analysis. cross package order is
   exact
-- package visibility is not enforced: an unexported name from another package is
-  reachable when it is spelled through the import alias
 - dot imports are rejected, and a blank import of a standard library package is
   rejected. a blank import of a local package is supported and still runs that
   package's initialization
@@ -412,18 +410,126 @@ deviations in this milestone:
 - a promoted selector on a nil embedded pointer panics at the field access,
   matching Go's fault, but the panic text is goc's own
 
-#### m6c: concurrency (planned)
+#### m6c: package visibility (implemented)
+
+- every selector that crosses a package boundary is checked before emission.
+  an unexported function, variable, type, method, or keyed struct literal field
+  is rejected with a diagnostic naming the declaring package
+- a dotted type such as `util.point` is rejected the same way, so an
+  unexported type can never appear in an imported signature
+- the entry package keeps its unprefixed names, so `main`, `init`, and the
+  program's own helpers are untouched
+- the single file path is unaffected: visibility is only enforced when more
+  than one package is linked
+
+deviations in this milestone:
+
+- embedded fields of an imported struct are promoted by name only when the
+  field itself is exported, which matches Go, but an unexported embedded type
+  from another package cannot be constructed directly. Go allows the literal
+  through the promoted exported fields only, so the two agree on reads and
+  writes while rejecting the direct spelling
+
+### m7: function values and closures (implemented)
+
+- function literals parse as expressions and emit as `std::function` values
+- named functions convert to function values, and a declared function can be
+  called through a variable of function type
+- nil function values compare equal to `nil` and panic on call with a Go-style
+  message, rather than throwing `std::bad_function_call`
+- closures capture by reference. every captured local is lifted into a
+  `shared_ptr` cell, so a closure that outlives its declaring frame keeps live
+  storage instead of dangling
+- captured parameters, receivers, and named results are cell-ized through
+  per-signature renames, so `func (p *T) M() func() int { return func() int {
+  return p.N } }` is safe
+- nested closures re-capture cells by value and alias the pointee inside the
+  lambda body, so the inner closure sees the same storage the outer one does
+- a literal body gets its own block, so `x := ...` may shadow an outer `x`
+  without colliding with the capture alias
+- struct fields of function type are callable as methods, including promoted
+  fields. a real method with the same name shadows the field, as in Go
+- a function value prints as `<func>` or `<nil>`, because Go prints a code
+  address that cannot be reproduced
+
+deviations in this milestone:
+
+- two function values are only compared against `nil`. comparing two non-nil
+  function values is rejected, which matches Go's rule that function values are
+  not comparable except to `nil`
+- a closure that captures a variable which is later reassigned sees the new
+  value, as Go does, but the shared cell adds one indirection per access. that
+  is invisible in output and only measurable in generated code size
+
+#### m7b: Go 1.22 loop semantics (implemented)
+
+- `range` loops already bound a fresh variable per iteration, so a closure
+  appended inside the loop captures that iteration's value
+- classic `for i := ...; ...; ...` loops now do the same when `i` is captured:
+  the loop variable becomes a per-iteration cell, the init value is copied into
+  it, and the post statement copies the final value back before advancing
+- `continue` and `break` preserve the per-iteration copy, and a multi-assignment
+  post such as `i, j = i+1, j-1` evaluates every right side before any left
+  side is written
+- a loop variable that is not captured keeps the plain C++ loop form, so the
+  common case does not pay for cells
+
+deviations in this milestone:
+
+- the copy-back step is observable only through a closure that mutates the loop
+  variable. Go's exact ordering of the post statement and the copy is matched
+  for the forms the checker accepts
+
+### m8: wider standard library (implemented)
+
+the bridge keeps growing along the surface real programs use. every helper is
+pure C++17 over the standard library, with no external dependency.
+
+- `sort.Slice`, `sort.SliceStable`, `sort.SliceIsSorted`, and `sort.Search`
+  take a function value. the sort path permutes indices and then moves elements
+  through the slice header, so a `less` callback reads the original positions
+  and slice views keep their offset
+- `strings` adds `Map`, `IndexFunc`, `FieldsFunc`, `ContainsRune`, `IndexByte`,
+  `IndexRune`, `LastIndexByte`, `TrimPrefix`, `TrimSuffix`, `ContainsAny`,
+  `SplitAfter`, and `SplitAfterN`. the rune functions decode UTF-8, so multi-byte
+  input maps and indexes by rune, not by byte
+- `strconv` adds `ParseInt`, `ParseUint`, `FormatUint`, `ParseBool`,
+  `ParseFloat`, and `QuoteRune`. base inference for `0x`, `0b`, `0o`, and a
+  leading zero follows Go, including `_` separators and the exact
+  `invalid syntax` and `value out of range` messages
+- `math` adds `Round`, `Log10`, `Log2`, `Cbrt`, `Signbit`, `Copysign`,
+  `Remainder`, and `Dim`. a constant `-0.0` folds to zero, as Go's constant
+  arithmetic requires, so `math.Copysign(2, -0.0)` returns positive two
+- `bytes` adds `Split`, `Join`, `Fields`, `TrimSpace`, and `Index`
+- `rand` adds `Perm` and `Shuffle`. `Shuffle` runs the caller's swap function
+  for each Fisher-Yates step, so the observable swap sequence matches the Go
+  source
+- slices of `bool` compile: `Slice::operator[]` uses `decltype(auto)` so it
+  accepts `std::vector<bool>` proxies, and the sort path no longer depends on
+  `data()`
+
+deviations in this milestone:
+
+- `rand` cannot reproduce Go's generator. a case that seeds and then prints
+  random numbers will differ; tests assert structural properties instead
+- `strconv.ParseFloat` uses the host `strtod`, which rounds identically for the
+  values the subset accepts but may differ on hexadecimal float syntax, which
+  is rejected
+
+#### m9: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
 - generated code maps goroutines to host threads or a small scheduler,
   whichever the runtime milestone settles on
 
-### m7: generics and wider standard library
+### m10: interfaces and generics (planned)
 
-- type parameters on functions and types
-- instantiations emitted as c++ templates where possible
-- additional wrappers in the m4 bridge: `io`, `bufio`, `regexp`, `encoding/*`
-- `os` file basics over posix and more `time` and `net` helpers
+- general interfaces with a vtable per (type, interface) pair, so a nil
+  interface and a typed nil pointer stay distinguishable
+- type assertions, type switches, and `errors.As`/`errors.Is`
+- type parameters on functions and types, emitted as C++ templates
+- `io`, `bufio`, `regexp`, and `encoding/*` wrappers once interfaces exist
+- `os` file basics over POSIX and more `time` helpers
 
 ## printing compatibility
 
@@ -492,9 +598,10 @@ clean, so a broken program never produces c++.
   interfaces. the panic text becomes the message, and `nil` compares to `nil`
   exactly as in Go. formatting a recovered value with `%v` or `fmt.Sprint`
   matches the Go output for string panics.
-- `defer` is limited to named function, method, package, and builtin calls.
-  function literals and function values are not supported, so deferred cleanup
-  that would close over local state has to call a named helper.
+- `defer` accepts named function, method, package, builtin, function value, and
+  function literal calls. arguments are evaluated at the defer statement, so a
+  deferred closure sees the values captured at that point while a deferred
+  closure that captures a variable sees its later writes, exactly as Go does.
 - a local whose address escapes into a deferred call is heap allocated. this
   keeps the pointer valid, but its numeric address differs from Go and matches
   the existing pointer-address deviation. locals that are not address-taken
@@ -503,9 +610,10 @@ clean, so a broken program never produces c++.
   and file order, while Go orders it by dependency analysis. cross package order
   matches Go exactly. a package that depends on a variable declared later in the
   same file for its initializer can therefore differ.
-- package visibility is not enforced. an unexported name in another package is
-  reachable when it is spelled through the import alias, where Go would reject
-  it.
+- package visibility is enforced. an unexported top level name, method, or
+  struct field in another package is rejected with a diagnostic that names the
+  declaring package. only a leading ASCII upper case byte marks an exported
+  name, so unicode identifiers follow the same rule as Go's scanner.
 - dot imports, blank imports of standard library packages, `_test.go` files, and
   build constraints are not supported.
 - diagnostics for a program that spans files are labelled with the first input
@@ -656,8 +764,8 @@ m4c adds these checks on top of m4b:
 - recover returns the panic text through `error`, a second recover in the same
   panic returns nil, and `defer recover()` does not stop the panic
 - bare return without named results, mixed named and unnamed results, deferred
-  non-calls, parenthesized calls, conversions, blocked builtins, and deferred
-  function values are rejected with clear messages
+  non-calls, parenthesized calls, conversions, and blocked builtins are rejected
+  with clear messages, while deferred function values and literals run
 
 m5 adds these checks on top of m4c:
 
@@ -704,3 +812,37 @@ m6b adds these checks on top of m6a:
   match shadows a deeper one
 - an embedded pointer field is dereferenced through `->` and prints its own
   fields, not the pointer address
+
+m7 adds these checks on top of m6b:
+
+- a counter returned by a function keeps incrementing after the declaring frame
+  returns, so closures capture live storage rather than a copy
+- two closures created by the same factory have independent state
+- a closure can capture a parameter, a receiver, and a named result
+- nested closures share the same cell, so a write through one is visible
+  through the other
+- a nil function value compares equal to `nil` and panics with status 2 when
+  called, rather than throwing a host exception
+- a struct field of function type is callable, reassignable, and promoted
+  through embedding, and a real method shadows it
+- `range` and classic `for` loops give each iteration its own captured
+  variable, including `continue`, `break`, and a multi-assignment post
+- a deferred function value and a deferred literal both run in LIFO order and
+  observe later writes to captured variables
+
+m8 adds these checks on top of m7:
+
+- `sort.Slice` and `sort.SliceStable` order numbers, strings, and structs by a
+  caller-supplied `less`, and `sort.SliceIsSorted` agrees with the result
+- `sort.Search` returns the first index where the predicate holds, or `n`
+- `strings.Map` transforms runes, including a negative result that drops a rune,
+  and `strings.IndexFunc` and `strings.FieldsFunc` decode UTF-8
+- `strconv.ParseInt` and `ParseUint` infer `0x`, `0b`, `0o`, and leading-zero
+  bases and report invalid syntax and out-of-range with Go's messages
+- `strconv.ParseBool`, `ParseFloat`, `FormatUint`, and `QuoteRune` match Go
+- `math.Round`, `Log10`, `Log2`, `Cbrt`, `Signbit`, `Copysign`, `Remainder`,
+  and `Dim` match Go, including `Copysign(2, -0.0) == 2`
+- `bytes.Split`, `Join`, `Fields`, `TrimSpace`, and `Index` round-trip through
+  `[]byte`
+- `rand.Perm` returns a permutation and `rand.Shuffle` visits every index
+- a slice of `bool` compiles, ranges, indexes, and sorts
