@@ -1089,6 +1089,28 @@ fn gt_cpp(t) {
         if (t.name == "time.Location") {
             return "gocpp::GoLocation";
         }
+        # sync/atomic keeps its typed values as plain copyable records.
+        if (t.name == "atomic.Int32") {
+            return "gocpp::AtomicInt32";
+        }
+        if (t.name == "atomic.Int64") {
+            return "gocpp::AtomicInt64";
+        }
+        if (t.name == "atomic.Uint32") {
+            return "gocpp::AtomicUint32";
+        }
+        if (t.name == "atomic.Uint64") {
+            return "gocpp::AtomicUint64";
+        }
+        if (t.name == "atomic.Uintptr") {
+            return "gocpp::AtomicUintptr";
+        }
+        if (t.name == "atomic.Bool") {
+            return "gocpp::AtomicBool";
+        }
+        if (t.name == "atomic.Value") {
+            return "gocpp::AtomicValue";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

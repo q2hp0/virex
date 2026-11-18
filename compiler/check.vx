@@ -291,6 +291,13 @@ fn chk_stdlib_type(name) {
         || name == "time.Weekday" || name == "time.Location") {
         return gt_std(name);
     }
+    # sync/atomic typed values and the dynamic Value record.
+    if (name == "atomic.Int32" || name == "atomic.Int64"
+        || name == "atomic.Uint32" || name == "atomic.Uint64"
+        || name == "atomic.Uintptr" || name == "atomic.Bool"
+        || name == "atomic.Value") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -2188,6 +2195,46 @@ fn chk_walk_info_fn_type() {
         gt_basic("error")], [gt_basic("error")], 0);
 }
 
+fn chk_atomic_package_call(c, name, args, line, col) {
+    # the package level functions take a pointer to the scalar they update.
+    let ops = ["CompareAndSwap", "Add", "Load", "Store", "Swap"];
+    var i = 0;
+    while (i < len(ops)) {
+        let op = ops[i];
+        if (starts(name, op)) {
+            let suffix = slice(name, len(op), len(name));
+            let base = chk_atomic_scalar("atomic." + suffix);
+            if (base != "") {
+                let t = gt_basic(base);
+                let addr = gt_pointer(t);
+                let what = "atomic." + name;
+                if (op == "Add") {
+                    chk_fixed_call(c, args, [addr, t], line, col, what);
+                    return t;
+                }
+                if (op == "CompareAndSwap") {
+                    chk_fixed_call(c, args, [addr, t, t], line, col, what);
+                    return gt_basic("bool");
+                }
+                if (op == "Load") {
+                    chk_fixed_call(c, args, [addr], line, col, what);
+                    return t;
+                }
+                if (op == "Store") {
+                    chk_fixed_call(c, args, [addr, t], line, col, what);
+                    return gt_void();
+                }
+                if (op == "Swap") {
+                    chk_fixed_call(c, args, [addr, t], line, col, what);
+                    return t;
+                }
+            }
+        }
+        i += 1;
+    }
+    return null;
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2291,6 +2338,14 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_basic("error");
         }
         chk_error(c, line, col, "errors." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "sync/atomic") {
+        let result = chk_atomic_package_call(c, name, args, line, col);
+        if (result != null) {
+            return result;
+        }
+        chk_error(c, line, col, "atomic." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "strconv") {
@@ -4038,6 +4093,109 @@ fn chk_sync_method(c, kind, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_atomic_scalar(stdname) {
+    if (stdname == "atomic.Int32") {
+        return "int32";
+    }
+    if (stdname == "atomic.Int64") {
+        return "int64";
+    }
+    if (stdname == "atomic.Uint32") {
+        return "uint32";
+    }
+    if (stdname == "atomic.Uint64") {
+        return "uint64";
+    }
+    if (stdname == "atomic.Uintptr") {
+        return "uintptr";
+    }
+    return "";
+}
+
+fn chk_atomic_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let what = stdname + "." + name;
+    if (stdname == "atomic.Value") {
+        if (name == "Load") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("any");
+        }
+        if (name == "Store") {
+            chk_fixed_call(c, node.args, [gt_basic("any")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+        if (name == "Swap") {
+            chk_fixed_call(c, node.args, [gt_basic("any")], node.line,
+                node.col, what);
+            return gt_basic("any");
+        }
+        if (name == "CompareAndSwap") {
+            chk_fixed_call(c, node.args, [gt_basic("any"), gt_basic("any")],
+                node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on atomic.Value");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "atomic.Bool") {
+        if (name == "Load") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Store") {
+            chk_fixed_call(c, node.args, [gt_basic("bool")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+        if (name == "Swap") {
+            chk_fixed_call(c, node.args, [gt_basic("bool")], node.line,
+                node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "CompareAndSwap") {
+            chk_fixed_call(c, node.args, [gt_basic("bool"),
+                gt_basic("bool")], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on atomic.Bool");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    let base = chk_atomic_scalar(stdname);
+    if (base != "") {
+        let t = gt_basic(base);
+        if (name == "Add") {
+            chk_fixed_call(c, node.args, [t], node.line, node.col, what);
+            return t;
+        }
+        if (name == "Load") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return t;
+        }
+        if (name == "Store") {
+            chk_fixed_call(c, node.args, [t], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Swap") {
+            chk_fixed_call(c, node.args, [t], node.line, node.col, what);
+            return t;
+        }
+        if (name == "CompareAndSwap") {
+            chk_fixed_call(c, node.args, [t, t], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
+            + stdname);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    return null;
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4046,6 +4204,12 @@ fn chk_std_method(c, stdname, sel, node) {
     let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
     let info = gt_std("os.FileInfo");
     let gtime = gt_std("time.Time");
+    if (stdname == "atomic.Int32" || stdname == "atomic.Int64"
+        || stdname == "atomic.Uint32" || stdname == "atomic.Uint64"
+        || stdname == "atomic.Uintptr" || stdname == "atomic.Bool"
+        || stdname == "atomic.Value") {
+        return chk_atomic_method(c, stdname, sel, node);
+    }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {
             chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);

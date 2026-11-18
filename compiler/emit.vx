@@ -615,7 +615,10 @@ fn em_sem_type(e, node) {
                 || name == "bufio.Scanner" || name == "bufio.Writer"
                 || name == "strings.Builder" || name == "strings.Reader"
                 || name == "strings.Replacer" || name == "bytes.Buffer"
-                || name == "bytes.Reader") {
+                || name == "bytes.Reader" || name == "atomic.Int32"
+                || name == "atomic.Int64" || name == "atomic.Uint32"
+                || name == "atomic.Uint64" || name == "atomic.Uintptr"
+                || name == "atomic.Bool" || name == "atomic.Value") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1637,6 +1640,34 @@ fn em_package_call(e, path, name, node) {
         }
     }
     let args = em_call_args(e, node.args);
+    if (path == "sync/atomic") {
+        # the package level functions take a pointer to a plain scalar.
+        let ops = ["CompareAndSwap", "Add", "Load", "Store", "Swap"];
+        var i = 0;
+        while (i < len(ops)) {
+            let op = ops[i];
+            if (starts(name, op)) {
+                let suffix = slice(name, len(op), len(name));
+                var scalar = "";
+                if (suffix == "Int32") {
+                    scalar = "int32";
+                } else if (suffix == "Int64") {
+                    scalar = "int64";
+                } else if (suffix == "Uint32") {
+                    scalar = "uint32";
+                } else if (suffix == "Uint64") {
+                    scalar = "uint64";
+                } else if (suffix == "Uintptr") {
+                    scalar = "uintptr";
+                }
+                if (scalar != "") {
+                    return "gocpp::atomic_" + em_snake(op) + "_" + scalar
+                        + "(" + args + ")";
+                }
+            }
+            i += 1;
+        }
+    }
     if (path == "strconv") {
         if (name == "Itoa") {
             return "gocpp::itoa(" + args + ")";
@@ -2429,6 +2460,27 @@ fn em_std_prefix(name) {
     }
     if (name == "bytes.Reader") {
         return "bytes_reader_";
+    }
+    if (name == "atomic.Int32") {
+        return "atomic_int32_";
+    }
+    if (name == "atomic.Int64") {
+        return "atomic_int64_";
+    }
+    if (name == "atomic.Uint32") {
+        return "atomic_uint32_";
+    }
+    if (name == "atomic.Uint64") {
+        return "atomic_uint64_";
+    }
+    if (name == "atomic.Uintptr") {
+        return "atomic_uintptr_";
+    }
+    if (name == "atomic.Bool") {
+        return "atomic_bool_";
+    }
+    if (name == "atomic.Value") {
+        return "atomic_value_";
     }
     if (name == "time.Time") {
         return "time_";
