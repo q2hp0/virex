@@ -35,6 +35,9 @@ type LinkAliases {
 type LinkCtx {
     lk,
     pkg,
+    # the file the context is rewriting, so a visibility diagnostic names the
+    # file that actually contains the offending reference.
+    file,
     aliases,
     scopes,
 }
@@ -65,6 +68,16 @@ type LinkResult {
 fn lk_add_error(lk, file, line, col, message) {
     diag_add(lk.errors, file, line, col, message);
     return null;
+}
+
+# go exports a package level name only when its first character is an upper
+# case letter. an importer may not reach anything else, even through a type.
+fn lk_is_exported(name) {
+    if (len(name) == 0) {
+        return false;
+    }
+    let first = slice(name, 0, 1);
+    return first >= "A" && first <= "Z";
 }
 
 fn lk_is_go_source(name) {
@@ -597,6 +610,11 @@ fn lk_rename_type(ctx, t) {
             if (has(ctx.aliases.local, alias)) {
                 let target = get(ctx.aliases.local, alias);
                 let tpkg = ctx.lk.pkgs[target];
+                if (!lk_is_exported(base)) {
+                    lk_add_error(ctx.lk, ctx.file, t.line, t.col,
+                        "cannot refer to unexported name " + alias + "."
+                        + base);
+                }
                 t.name = tpkg.prefix + base;
             }
         } else if (!lk_local_has(ctx, name)
@@ -670,7 +688,26 @@ fn lk_type_is_struct(ctx, t) {
     return false;
 }
 
+# returns the import alias when a composite literal names an imported type,
+# and the type's name as written, so a diagnostic can quote the source form.
+fn lk_composite_origin(ctx, node) {
+    let t = node.typenode;
+    if (t == null || t.kind != "named") {
+        return ["", ""];
+    }
+    let parts = split(t.name, ".");
+    if (len(parts) < 2) {
+        return ["", ""];
+    }
+    let alias = parts[0];
+    if (!has(ctx.aliases.local, alias)) {
+        return ["", ""];
+    }
+    return [alias, parts[len(parts) - 1]];
+}
+
 fn lk_rename_composite(ctx, node) {
+    let origin = lk_composite_origin(ctx, node);
     lk_rename_type(ctx, node.typenode);
     let is_struct = lk_type_is_struct(ctx, node.typenode);
     var i = 0;
@@ -679,6 +716,12 @@ fn lk_rename_composite(ctx, node) {
         if (elem.kind == "keyvalue") {
             if (!is_struct) {
                 lk_rename_expr(ctx, elem.key);
+            } else if (origin[0] != "" && !lk_is_exported(elem.key.name)) {
+                # a keyed literal of an imported struct may only name its
+                # exported fields.
+                lk_add_error(ctx.lk, ctx.file, elem.key.line, elem.key.col,
+                    "cannot refer to unexported field " + elem.key.name
+                    + " in " + origin[0] + "." + origin[1]);
             }
             lk_rename_expr(ctx, elem.value);
         } else {
@@ -728,6 +771,11 @@ fn lk_rename_expr(ctx, node) {
                     let target = get(ctx.aliases.local, alias);
                     let tpkg = ctx.lk.pkgs[target];
                     let selected = node.name;
+                    if (!lk_is_exported(selected)) {
+                        lk_add_error(ctx.lk, ctx.file, node.line, node.col,
+                            "cannot refer to unexported name " + alias + "."
+                            + selected);
+                    }
                     node.kind = "ident";
                     node.name = tpkg.prefix + selected;
                     return null;
@@ -984,7 +1032,7 @@ fn lk_rename_decls(lk) {
         var f = 0;
         while (f < len(pkg.files)) {
             let file = pkg.files[f];
-            let ctx = LinkCtx(lk, pkg,
+            let ctx = LinkCtx(lk, pkg, pkg.paths[f],
                 get(lk.aliases_by_path, pkg.paths[f]), []);
             var d = 0;
             while (d < len(file.decls)) {
@@ -1088,7 +1136,7 @@ fn lk_rename_bodies(lk) {
         var f = 0;
         while (f < len(pkg.files)) {
             let file = pkg.files[f];
-            let ctx = LinkCtx(lk, pkg,
+            let ctx = LinkCtx(lk, pkg, pkg.paths[f],
                 get(lk.aliases_by_path, pkg.paths[f]), []);
             var d = 0;
             while (d < len(file.decls)) {

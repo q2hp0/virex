@@ -73,20 +73,34 @@ fn run_project(name, project, work_dir) {
     return 0;
 }
 
-fn check_failure(name, project) {
+fn check_failure(name, project, expected) {
     let result = capture(["./build/virex", "compiler/main.vx", "--",
         project, "--root", project, "-o", "/dev/null"]);
     if (result[0] == 0) {
         eprintln("FAIL " + name + ": compiler accepted a broken program");
         return 1;
     }
-    if (!contains(result[2], "import cycle")) {
-        eprintln("FAIL " + name + ": missing import cycle diagnostic");
+    if (!contains(result[2], expected)) {
+        eprintln("FAIL " + name + ": missing diagnostic " + expected);
         eprint(result[2]);
         return 1;
     }
     println("ok " + name);
     return 0;
+}
+
+# the directory name selects the diagnostic each broken project must produce.
+fn check_failure_expected(name) {
+    if (name == "cycle") {
+        return "import cycle";
+    }
+    if (name == "unexported" || name == "unexportedtype") {
+        return "cannot refer to unexported name";
+    }
+    if (name == "unexportedfield") {
+        return "cannot refer to unexported field";
+    }
+    return "";
 }
 
 fn main() {
@@ -124,7 +138,8 @@ fn main() {
             let project = path_join(fail_dir, name);
             if (dir_exists(project)) {
                 total += 1;
-                failed += check_failure(name, project);
+                failed += check_failure(name, project,
+                    check_failure_expected(name));
             }
         }
     }
