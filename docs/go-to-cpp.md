@@ -595,6 +595,39 @@ deviations in this milestone:
   integers. the `Read`/`Write` helpers over `io.Reader` and `io.Writer` wait
   for interfaces
 
+#### m9d: the empty interface and dynamic values
+
+- `any` (and `interface{}`) is a real dynamic value, `gocpp::Any`. it stores the
+  concrete payload, a stable per-type tag, and a formatting hook, so a value
+  keeps its dynamic type after it is boxed
+- every concrete value is assignable to `any`. untyped constants take their Go
+  default type at the boxing boundary (`int`, `rune`, `float64`, `string`), so
+  `var v any = 7` holds an `int` and matches `case int` in a type switch
+- `x.(T)` asserts a concrete type and panics with Go's message when the dynamic
+  type differs or the interface is nil. `x.(any)` unwraps a non-nil interface
+- `v, ok := x.(T)` returns the zero value and `false` instead of panicking
+- `switch v := x.(type)` supports `nil`, single types, type lists, `default` in
+  any position, and an optional init statement. the binding keeps the concrete
+  type when a clause names exactly one type, and the interface type otherwise
+- `any` compares with `nil`, with another interface, and with a concrete value
+  of comparable type. the comparison checks the dynamic type before the value
+- `fmt` prints an interface through its dynamic value for every verb, and
+  `%v` of a nil interface prints `<nil>`
+- composite literals, `append`, map values, struct fields, call arguments, and
+  return values all box into `any` with the right default type
+
+deviations in this milestone:
+
+- a dynamic type is identified by its C++ spelling, so Go types that collapse
+  to one C++ type (`int` and `int64`, `byte` and `uint8`, a named type and its
+  underlying type) cannot be told apart by an assertion or a type switch
+- comparing an interface holding a struct value panics as "comparing
+  uncomparable type", because generated structs do not define `operator==` yet.
+  interface values holding strings, numbers, booleans, and pointers compare
+  exactly as in Go
+- general interfaces with method sets are still rejected; only the empty
+  interface is a dynamic value today. `error` remains its own concrete value
+
 #### m10: concurrency (planned)
 
 - goroutines, channels, `select`, `sync` basics
@@ -673,10 +706,11 @@ clean, so a broken program never produces c++.
 - a numeric verb on an `error` formats the message as a string, so `%d` yields
   `%!d(string=boom)` where Go wraps the dynamic value as `&{%!d(string=boom)}`.
   The message verbs `%v`, `%s`, `%q`, and `%x` match exactly.
-- `recover` returns `error` instead of `any`, because the subset has no general
-  interfaces. the panic text becomes the message, and `nil` compares to `nil`
-  exactly as in Go. formatting a recovered value with `%v` or `fmt.Sprint`
-  matches the Go output for string panics.
+- `recover` returns `error` instead of `any`. the panic text becomes the
+  message, and `nil` compares to `nil` exactly as in Go. formatting a recovered
+  value with `%v` or `fmt.Sprint` matches the Go output for string panics.
+  recovering into `any` waits for the runtime panic value to carry a dynamic
+  type
 - `defer` accepts named function, method, package, builtin, function value, and
   function literal calls. arguments are evaluated at the defer statement, so a
   deferred closure sees the values captured at that point while a deferred

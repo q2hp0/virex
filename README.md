@@ -1832,7 +1832,14 @@ m9c adds more host helpers: `os.Hostname`, `UserHomeDir`, `Executable`,
 `Setenv`, `Unsetenv`, and `Environ`; `filepath.Split`, `SplitList`, and `Abs`;
 `encoding/binary` little and big endian integers; the `sort` `IsSorted` and
 search helpers for strings and floats; and a from-scratch `crypto/md5.Sum`.
-the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+m9d adds the empty interface: `any` and `interface{}` are real dynamic values
+backed by `gocpp::Any`, with type assertions, comma-ok assertions, and
+`switch v := x.(type)` including `nil`, type lists, and `default` in any
+position. untyped constants take their Go default type when boxed, interfaces
+compare with `nil`, other interfaces, and concrete values, and `fmt` prints the
+dynamic value for every verb. call arguments, returns, map values, struct
+fields, composite literals, and `append` all box correctly. the design, scope
+matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
