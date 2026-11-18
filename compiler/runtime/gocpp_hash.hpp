@@ -70,6 +70,53 @@ inline void crc32_table_check(const Crc32Table* tab) {
     }
 }
 
+// ------------------------------------------------------------- crc64 tables
+
+// go's crc64 table is 256 uint64 entries. ECMA and ISO are the two standard
+// polynomials, both written in reflected form.
+struct Crc64Table {
+    std::array<std::uint64_t, 256> t{};
+    std::uint64_t poly = 0;
+};
+
+inline Crc64Table* crc64_make_table(std::uint64_t poly) {
+    Crc64Table* tab = new Crc64Table();
+    tab->poly = poly;
+    std::uint64_t i = 0;
+    while (i < 256) {
+        std::uint64_t c = i;
+        int k = 0;
+        while (k < 8) {
+            if ((c & 1u) != 0) {
+                c = (c >> 1) ^ poly;
+            } else {
+                c >>= 1;
+            }
+            k += 1;
+        }
+        tab->t[static_cast<std::size_t>(i)] = c;
+        i += 1;
+    }
+    return tab;
+}
+
+inline Crc64Table* crc64_table_ecma() {
+    static Crc64Table* tab = crc64_make_table(0xc96c5795d7870f42ull);
+    return tab;
+}
+
+inline Crc64Table* crc64_table_iso() {
+    static Crc64Table* tab = crc64_make_table(0xd800000000000000ull);
+    return tab;
+}
+
+inline void crc64_table_check(const Crc64Table* tab) {
+    if (tab == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
 // ---------------------------------------------------------------- hash core
 
 // the dynamic kind of a hash. the first three share the 64 byte block layout.
@@ -78,6 +125,13 @@ enum HashKind {
     hash_kind_sha256 = 1,
     hash_kind_sha224 = 2,
     hash_kind_crc32 = 3,
+    hash_kind_crc64 = 4,
+    hash_kind_fnv32 = 5,
+    hash_kind_fnv32a = 6,
+    hash_kind_fnv64 = 7,
+    hash_kind_fnv64a = 8,
+    hash_kind_fnv128 = 9,
+    hash_kind_fnv128a = 10,
 };
 
 struct HashCore {
@@ -89,6 +143,12 @@ struct HashCore {
                               0x1f83d9abu, 0x5be0cd19u};
     std::uint32_t crc = 0xffffffffu;
     Crc32Table* crc_table = nullptr;
+    std::uint64_t crc64 = 0xffffffffffffffffull;
+    Crc64Table* crc64_table = nullptr;
+    // fnv keeps a 32 or 64 bit word in fnv, and the two 64 bit halves of the
+    // 128 bit variants in fnv_hi/fnv.
+    std::uint64_t fnv = 0;
+    std::uint64_t fnv_hi = 0;
     std::uint64_t total = 0;
     std::uint8_t buf[64] = {};
     std::size_t buf_len = 0;
@@ -275,8 +335,16 @@ inline void hash_reset_core(HashCore& c) {
             c.sha_h[i] = iv[i];
             i += 1;
         }
+    } else if (c.kind == hash_kind_fnv32 || c.kind == hash_kind_fnv32a) {
+        c.fnv = 2166136261u;
+    } else if (c.kind == hash_kind_fnv64 || c.kind == hash_kind_fnv64a) {
+        c.fnv = 14695981039346656037ull;
+    } else if (c.kind == hash_kind_fnv128 || c.kind == hash_kind_fnv128a) {
+        c.fnv_hi = 0x6c62272e07bb0142ull;
+        c.fnv = 0x62b821756295c58dull;
     } else {
         c.crc = 0xffffffffu;
+        c.crc64 = 0xffffffffffffffffull;
     }
 }
 
@@ -303,6 +371,35 @@ inline HashState crc32_new(Crc32Table* tab) {
 
 inline HashState crc32_new_ieee() { return crc32_new(crc32_table_ieee()); }
 
+inline HashState crc64_new(Crc64Table* tab) {
+    crc64_table_check(tab);
+    HashState h = hash_new(hash_kind_crc64);
+    h.core->crc64_table = tab;
+    return h;
+}
+
+// fnv-1 multiplies before the xor, fnv-1a xors before the multiply. the 128
+// bit variants work on a two word state and need a full 64x64 product.
+inline void fnv128_step(std::uint64_t& hi, std::uint64_t& lo,
+                        std::uint8_t c, bool xor_first) {
+    const std::uint64_t prime128_lower = 0x13bull;
+    if (xor_first) {
+        lo ^= static_cast<std::uint64_t>(c);
+    }
+    const unsigned __int128 product =
+        static_cast<unsigned __int128>(prime128_lower) * lo;
+    std::uint64_t new_hi = static_cast<std::uint64_t>(product >> 64);
+    const std::uint64_t new_lo = static_cast<std::uint64_t>(product);
+    new_hi += (lo << 24) + prime128_lower * hi;
+    hi = new_hi;
+    lo = new_lo;
+    if (!xor_first) {
+        lo ^= static_cast<std::uint64_t>(c);
+    }
+}
+
+inline HashState fnv_new(int kind) { return hash_new(kind); }
+
 inline void hash_reset(HashState h) {
     hash_check(h);
     hash_reset_core(*h.core);
@@ -327,6 +424,24 @@ inline std::uint32_t crc32_checksum(const Slice<std::uint8_t>& data,
     return crc32_update(0, tab, data);
 }
 
+inline std::uint64_t crc64_update(std::uint64_t crc, Crc64Table* tab,
+                                  const Slice<std::uint8_t>& data) {
+    crc64_table_check(tab);
+    crc = ~crc;
+    std::size_t i = 0;
+    while (i < data.len) {
+        crc = tab->t[static_cast<std::size_t>((crc ^ data[i]) & 0xffu)]
+            ^ (crc >> 8);
+        i += 1;
+    }
+    return ~crc;
+}
+
+inline std::uint64_t crc64_checksum(const Slice<std::uint8_t>& data,
+                                    Crc64Table* tab) {
+    return crc64_update(0, tab, data);
+}
+
 inline void hash_update(HashCore& c, const std::uint8_t* p, std::size_t n) {
     if (c.kind == hash_kind_crc32) {
         Crc32Table* tab = c.crc_table;
@@ -336,6 +451,88 @@ inline void hash_update(HashCore& c, const std::uint8_t* p, std::size_t n) {
             c.crc = tab->t[(c.crc ^ p[i]) & 0xffu] ^ (c.crc >> 8);
             i += 1;
         }
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_crc64) {
+        Crc64Table* tab = c.crc64_table;
+        crc64_table_check(tab);
+        std::size_t i = 0;
+        while (i < n) {
+            c.crc64 = tab->t[static_cast<std::size_t>(
+                (c.crc64 ^ p[i]) & 0xffu)] ^ (c.crc64 >> 8);
+            i += 1;
+        }
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv32) {
+        std::uint32_t h = static_cast<std::uint32_t>(c.fnv);
+        std::size_t i = 0;
+        while (i < n) {
+            h = (h * 16777619u) ^ static_cast<std::uint32_t>(p[i]);
+            i += 1;
+        }
+        c.fnv = h;
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv32a) {
+        std::uint32_t h = static_cast<std::uint32_t>(c.fnv);
+        std::size_t i = 0;
+        while (i < n) {
+            h = (h ^ static_cast<std::uint32_t>(p[i])) * 16777619u;
+            i += 1;
+        }
+        c.fnv = h;
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv64) {
+        std::uint64_t h = c.fnv;
+        std::size_t i = 0;
+        while (i < n) {
+            h = (h * 1099511628211ull) ^ static_cast<std::uint64_t>(p[i]);
+            i += 1;
+        }
+        c.fnv = h;
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv64a) {
+        std::uint64_t h = c.fnv;
+        std::size_t i = 0;
+        while (i < n) {
+            h = (h ^ static_cast<std::uint64_t>(p[i])) * 1099511628211ull;
+            i += 1;
+        }
+        c.fnv = h;
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv128) {
+        std::uint64_t hi = c.fnv_hi;
+        std::uint64_t lo = c.fnv;
+        std::size_t i = 0;
+        while (i < n) {
+            fnv128_step(hi, lo, p[i], false);
+            i += 1;
+        }
+        c.fnv_hi = hi;
+        c.fnv = lo;
+        c.total += n;
+        return;
+    }
+    if (c.kind == hash_kind_fnv128a) {
+        std::uint64_t hi = c.fnv_hi;
+        std::uint64_t lo = c.fnv;
+        std::size_t i = 0;
+        while (i < n) {
+            fnv128_step(hi, lo, p[i], true);
+            i += 1;
+        }
+        c.fnv_hi = hi;
+        c.fnv = lo;
         c.total += n;
         return;
     }
@@ -461,6 +658,40 @@ inline Slice<std::uint8_t> hash_sum(HashState h,
             out.push_back(static_cast<std::uint8_t>(c.sha_h[j] & 0xffu));
             j += 1;
         }
+    } else if (c.kind == hash_kind_crc64) {
+        const std::uint64_t v = ~c.crc64;
+        int shift = 56;
+        while (shift >= 0) {
+            out.push_back(static_cast<std::uint8_t>(
+                (v >> static_cast<unsigned>(shift)) & 0xffu));
+            shift -= 8;
+        }
+    } else if (c.kind == hash_kind_fnv32 || c.kind == hash_kind_fnv32a) {
+        const std::uint32_t v = static_cast<std::uint32_t>(c.fnv);
+        out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xffu));
+        out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xffu));
+        out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xffu));
+        out.push_back(static_cast<std::uint8_t>(v & 0xffu));
+    } else if (c.kind == hash_kind_fnv64 || c.kind == hash_kind_fnv64a) {
+        int shift = 56;
+        while (shift >= 0) {
+            out.push_back(static_cast<std::uint8_t>(
+                (c.fnv >> static_cast<unsigned>(shift)) & 0xffu));
+            shift -= 8;
+        }
+    } else if (c.kind == hash_kind_fnv128 || c.kind == hash_kind_fnv128a) {
+        int shift = 56;
+        while (shift >= 0) {
+            out.push_back(static_cast<std::uint8_t>(
+                (c.fnv_hi >> static_cast<unsigned>(shift)) & 0xffu));
+            shift -= 8;
+        }
+        shift = 56;
+        while (shift >= 0) {
+            out.push_back(static_cast<std::uint8_t>(
+                (c.fnv >> static_cast<unsigned>(shift)) & 0xffu));
+            shift -= 8;
+        }
     } else {
         const std::uint32_t v = ~c.crc;
         out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xffu));
@@ -483,12 +714,49 @@ inline std::int64_t hash_size(HashState h) {
     if (h.core->kind == hash_kind_sha256) {
         return 32;
     }
+    if (h.core->kind == hash_kind_crc64 || h.core->kind == hash_kind_fnv64
+        || h.core->kind == hash_kind_fnv64a) {
+        return 8;
+    }
+    if (h.core->kind == hash_kind_fnv128
+        || h.core->kind == hash_kind_fnv128a) {
+        return 16;
+    }
     return 4;
+}
+
+// the 32 and 64 bit hashes also expose the digest as an integer.
+inline std::uint32_t hash_sum32(HashState h) {
+    hash_check(h);
+    if (h.core->kind == hash_kind_crc32) {
+        return ~h.core->crc;
+    }
+    if (h.core->kind == hash_kind_fnv32 || h.core->kind == hash_kind_fnv32a) {
+        return static_cast<std::uint32_t>(h.core->fnv);
+    }
+    panic(std::string("runtime error: Sum32 on a non 32-bit hash"));
+}
+
+inline std::uint64_t hash_sum64(HashState h) {
+    hash_check(h);
+    if (h.core->kind == hash_kind_crc64) {
+        return ~h.core->crc64;
+    }
+    if (h.core->kind == hash_kind_fnv64 || h.core->kind == hash_kind_fnv64a) {
+        return h.core->fnv;
+    }
+    panic(std::string("runtime error: Sum64 on a non 64-bit hash"));
 }
 
 inline std::int64_t hash_block_size(HashState h) {
     hash_check(h);
-    if (h.core->kind == hash_kind_crc32) {
+    if (h.core->kind == hash_kind_crc32 || h.core->kind == hash_kind_crc64
+        || h.core->kind == hash_kind_fnv32
+        || h.core->kind == hash_kind_fnv32a
+        || h.core->kind == hash_kind_fnv64
+        || h.core->kind == hash_kind_fnv64a
+        || h.core->kind == hash_kind_fnv128
+        || h.core->kind == hash_kind_fnv128a) {
         return 1;
     }
     return 64;
@@ -523,6 +791,10 @@ inline void write_value(std::ostream& out, const HashState&) {
 }
 
 inline void write_value(std::ostream& out, const Crc32Table&) {
+    out << "{}";
+}
+
+inline void write_value(std::ostream& out, const Crc64Table&) {
     out << "{}";
 }
 
