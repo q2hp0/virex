@@ -706,6 +706,26 @@ fn main() {
         + "func main() { strings.Title(5) }\n",
         "argument 1 of strings.Title is int, want string");
 
-    println("128 diagnostic case(s) passed");
+    check_case("atomic_add_arg",
+        "package main\nimport \"sync/atomic\"\n"
+        + "func main() { var x int32; atomic.AddInt32(&x, \"one\") }\n",
+        "argument 2 of atomic.AddInt32 is string, want int32");
+
+    check_case("atomic_load_ptr",
+        "package main\nimport \"sync/atomic\"\n"
+        + "func main() { var x int32; atomic.LoadInt32(x) }\n",
+        "argument 1 of atomic.LoadInt32 is int32, want *int32");
+
+    check_case("atomic_unknown_method",
+        "package main\nimport \"sync/atomic\"\n"
+        + "func main() { var a atomic.Int32; a.Read() }\n",
+        "undefined method Read on atomic.Int32");
+
+    check_case("atomic_bool_add",
+        "package main\nimport \"sync/atomic\"\n"
+        + "func main() { var b atomic.Bool; b.Add(true) }\n",
+        "undefined method Add on atomic.Bool");
+
+    println("132 diagnostic case(s) passed");
     exit(0);
 }
