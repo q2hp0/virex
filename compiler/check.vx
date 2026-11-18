@@ -1943,6 +1943,23 @@ fn chk_package_constant(c, sel) {
             return gt_basic("int");
         }
     }
+    if (path == "crypto/sha1") {
+        if (sel.name == "Size" || sel.name == "BlockSize") {
+            return gt_basic("int");
+        }
+    }
+    if (path == "crypto/sha512") {
+        if (sel.name == "Size" || sel.name == "Size224"
+            || sel.name == "Size256" || sel.name == "Size384"
+            || sel.name == "BlockSize") {
+            return gt_basic("int");
+        }
+    }
+    if (path == "hash/adler32") {
+        if (sel.name == "Size") {
+            return gt_basic("int");
+        }
+    }
     if (path == "hash/crc32") {
         if (sel.name == "Size") {
             return gt_basic("int");
@@ -3635,6 +3652,62 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_std("hash.Hash");
         }
         chk_error(c, line, col, "sha256." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/sha1") {
+        if (name == "New") {
+            chk_fixed_call(c, args, [], line, col, "sha1.New");
+            return gt_std("hash.Hash");
+        }
+        if (name == "Sum") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha1.Sum");
+            return gt_array(20, gt_basic("byte"));
+        }
+        chk_error(c, line, col, "sha1." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/sha512") {
+        if (name == "New" || name == "New384" || name == "New512_224"
+            || name == "New512_256") {
+            chk_fixed_call(c, args, [], line, col, "sha512." + name);
+            return gt_std("hash.Hash");
+        }
+        if (name == "Sum512") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha512.Sum512");
+            return gt_array(64, gt_basic("byte"));
+        }
+        if (name == "Sum384") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha512.Sum384");
+            return gt_array(48, gt_basic("byte"));
+        }
+        if (name == "Sum512_224") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha512.Sum512_224");
+            return gt_array(28, gt_basic("byte"));
+        }
+        if (name == "Sum512_256") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "sha512.Sum512_256");
+            return gt_array(32, gt_basic("byte"));
+        }
+        chk_error(c, line, col, "sha512." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "hash/adler32") {
+        if (name == "New") {
+            chk_fixed_call(c, args, [], line, col, "adler32.New");
+            return gt_std("hash.Hash32");
+        }
+        if (name == "Checksum") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "adler32.Checksum");
+            return gt_basic("uint32");
+        }
+        chk_error(c, line, col, "adler32." + name
+            + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "crypto/md5") {

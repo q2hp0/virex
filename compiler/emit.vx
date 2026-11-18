@@ -2306,6 +2306,48 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::sha256_new(true)";
         }
     }
+    if (path == "crypto/sha1") {
+        if (name == "Sum") {
+            return "gocpp::sha1_sum(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::sha1_new()";
+        }
+    }
+    if (path == "crypto/sha512") {
+        if (name == "Sum512") {
+            return "gocpp::sha512_sum512(" + args + ")";
+        }
+        if (name == "Sum384") {
+            return "gocpp::sha512_sum384(" + args + ")";
+        }
+        if (name == "Sum512_224") {
+            return "gocpp::sha512_sum224(" + args + ")";
+        }
+        if (name == "Sum512_256") {
+            return "gocpp::sha512_sum256(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::sha512_new(gocpp::hash_kind_sha512)";
+        }
+        if (name == "New384") {
+            return "gocpp::sha512_new(gocpp::hash_kind_sha384)";
+        }
+        if (name == "New512_224") {
+            return "gocpp::sha512_new(gocpp::hash_kind_sha512_224)";
+        }
+        if (name == "New512_256") {
+            return "gocpp::sha512_new(gocpp::hash_kind_sha512_256)";
+        }
+    }
+    if (path == "hash/adler32") {
+        if (name == "Checksum") {
+            return "gocpp::adler32_checksum(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::adler32_new()";
+        }
+    }
     if (path == "crypto/md5") {
         if (name == "Sum") {
             return "gocpp::md5_sum(" + args + ")";
@@ -2553,6 +2595,36 @@ fn em_selector(e, node) {
             }
             if (node.name == "BlockSize") {
                 return "64";
+            }
+        }
+        if (path == "crypto/sha1") {
+            if (node.name == "Size") {
+                return "20";
+            }
+            if (node.name == "BlockSize") {
+                return "64";
+            }
+        }
+        if (path == "crypto/sha512") {
+            if (node.name == "Size") {
+                return "64";
+            }
+            if (node.name == "Size224") {
+                return "28";
+            }
+            if (node.name == "Size256") {
+                return "32";
+            }
+            if (node.name == "Size384") {
+                return "48";
+            }
+            if (node.name == "BlockSize") {
+                return "128";
+            }
+        }
+        if (path == "hash/adler32") {
+            if (node.name == "Size") {
+                return "4";
             }
         }
         if (path == "hash/crc32") {
