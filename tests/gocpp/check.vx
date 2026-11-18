@@ -791,6 +791,36 @@ fn main() {
         + "func main() { l := list.New(); l.Front().Jump() }\n",
         "undefined method Jump on list.Element");
 
-    println("145 diagnostic case(s) passed");
+    check_case("flag_string_arity",
+        "package main\nimport \"flag\"\n"
+        + "func main() { flag.String(\"x\") }\n",
+        "flag.String expects 3 arguments, got 1");
+
+    check_case("flag_int_default",
+        "package main\nimport \"flag\"\n"
+        + "func main() { flag.Int(\"x\", \"y\", \"u\") }\n",
+        "argument 2 of flag.Int is string, want int");
+
+    check_case("flag_intvar_ptr",
+        "package main\nimport \"flag\"\n"
+        + "func main() { var s string; flag.IntVar(&s, \"x\", 1, \"u\") }\n",
+        "argument 1 of flag.IntVar is *string, want *int");
+
+    check_case("flag_set_arity",
+        "package main\nimport \"flag\"\n"
+        + "func main() { flag.Set(\"x\") }\n",
+        "flag.Set expects 2 arguments, got 1");
+
+    check_case("flag_arg_type",
+        "package main\nimport \"flag\"\n"
+        + "func main() { flag.Arg(\"x\") }\n",
+        "argument 1 of flag.Arg is string, want int");
+
+    check_case("flag_lookup_unsupported",
+        "package main\nimport \"flag\"\n"
+        + "func main() { flag.Lookup(\"x\") }\n",
+        "flag.Lookup is not supported yet");
+
+    println("151 diagnostic case(s) passed");
     exit(0);
 }
