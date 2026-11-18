@@ -1935,7 +1935,9 @@ match Go byte for byte.
 `encoding/base64` now models the whole `Encoding` value: the four package
 encodings, `NewEncoding`, `WithPadding`, and `Strict`, with `Encode`,
 `EncodeToString`, `Decode`, `DecodeString`, `EncodedLen`, and `DecodedLen`,
-matching Go's error byte positions and newline tolerance. the design, scope
+matching Go's error byte positions and newline tolerance. `time.Parse` and
+`time.ParseInLocation` implement Go's full layout scanner, matching both the
+parsed instants and the error text. the design, scope
 matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

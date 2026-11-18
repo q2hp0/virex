@@ -1227,6 +1227,23 @@ m16 base64 deviations:
 - `base64.CorruptInputError` is returned as an ordinary `error` with go's
   message, so `errors.As` to that concrete type is not available
 
+`time.Parse` and `time.ParseInLocation` implement Go's layout scanner:
+
+- the layout is split into literal prefixes and standard chunks with the same
+  `nextStdChunk` rules, including the `Jan`/`January`, `Mon`/`Monday`, `MST`,
+  `002`, `__2`, and `-070000`/`Z07:00:00` forms
+- every value chunk consumes what it describes: months by name or number,
+  weekdays, day of year, 12 and 24 hour clocks, `AM`/`PM`, fractional seconds
+  with `.000`/`.999`, and the numeric, ISO, and colon zone shapes
+- a missing field defaults to year 0, January, day 1, midnight; `Parse`
+  returns UTC while `ParseInLocation` uses the given `*time.Location`
+- errors match Go byte for byte, including `cannot parse ... as ...`,
+  `extra text: "..."`, and the `month`/`day`/`hour`/`minute`/`second`/
+  `day-of-year` out of range messages
+- a numeric or fixed-offset zone keeps the correct instant but is stored as
+  UTC, so formatting shows `Z` instead of the original offset; this is the one
+  accepted deviation from Go
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
@@ -1345,9 +1362,9 @@ clean, so a broken program never produces c++.
   comparing one entry to `nil` or to another entry is rejected. `Name`, `Type`,
   and `IsDir` work on the value returned by `os.ReadDir`
 - `time.After`, `context`, and `os/signal` are not implemented, and `time.Time`
-  supports only the `UTC` and `Local` locations. `time.Parse`, `os.WalkDir`,
-  `os.Symlink`, `os.Readlink`, and a package level `os.Chmod` are still
-  missing.
+  supports only the `UTC` and `Local` locations. `os.WalkDir`, `os.Symlink`,
+  `os.Readlink`, and a package level `os.Chmod` are still missing. `time.Parse`
+  of a numeric or fixed-offset zone keeps the instant but formats as UTC.
 - a goroutine that is still blocked at process exit is not joined, matching Go's
   behaviour of ending the process when `main` returns. the channel runtime's
   mutex, condition variable, and version counter are intentionally never freed
