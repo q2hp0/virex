@@ -313,6 +313,9 @@ fn chk_stdlib_type(name) {
     if (name == "base64.Encoding") {
         return gt_std(name);
     }
+    if (name == "csv.Reader" || name == "csv.Writer") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -1980,6 +1983,13 @@ fn chk_package_constant(c, sel) {
             return gt_basic("uint64");
         }
     }
+    if (path == "encoding/csv") {
+        if (sel.name == "ErrBareQuote" || sel.name == "ErrQuote"
+            || sel.name == "ErrFieldCount"
+            || sel.name == "ErrTrailingComma") {
+            return gt_basic("error");
+        }
+    }
     if (path == "encoding/base64") {
         if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
             || sel.name == "RawStdEncoding" || sel.name == "RawURLEncoding") {
@@ -2171,6 +2181,31 @@ fn chk_field_selector(c, node) {
         # the exported Value field of container/list's element.
         node.typ = gt_basic("any");
         return node.typ;
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "csv.Reader") {
+        if (node.name == "Comma" || node.name == "Comment") {
+            node.typ = gt_basic("rune");
+            return node.typ;
+        }
+        if (node.name == "FieldsPerRecord") {
+            node.typ = gt_basic("int");
+            return node.typ;
+        }
+        if (node.name == "LazyQuotes" || node.name == "TrimLeadingSpace"
+            || node.name == "ReuseRecord" || node.name == "TrailingComma") {
+            node.typ = gt_basic("bool");
+            return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "csv.Writer") {
+        if (node.name == "Comma") {
+            node.typ = gt_basic("rune");
+            return node.typ;
+        }
+        if (node.name == "UseCRLF") {
+            node.typ = gt_basic("bool");
+            return node.typ;
+        }
     }
     let acc = [0, -1, [], null];
     chk_find_field(base, node.name, 0, [], [], acc);
@@ -3810,6 +3845,41 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "fnv." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "encoding/csv") {
+        if (name == "NewReader") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "csv.NewReader expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_io_readable(t)) {
+                    chk_error(c, args[0].line, args[0].col,
+                        "argument 1 of csv.NewReader is " + gt_display(t)
+                        + ", want an io.Reader");
+                }
+            }
+            return gt_pointer(gt_std("csv.Reader"));
+        }
+        if (name == "NewWriter") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "csv.NewWriter expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_io_writable(t)) {
+                    chk_error(c, args[0].line, args[0].col,
+                        "argument 1 of csv.NewWriter is " + gt_display(t)
+                        + ", want an io.Writer");
+                }
+            }
+            return gt_pointer(gt_std("csv.Writer"));
+        }
+        chk_error(c, line, col, "csv." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "encoding/base64") {
         if (name == "NewEncoding") {
             chk_fixed_call(c, args, [gt_basic("string")], line, col,
@@ -4927,6 +4997,59 @@ fn chk_base64_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_csv_reader_method(c, sel, node) {
+    let name = sel.name;
+    let what = "csv.Reader." + name;
+    let text = gt_basic("string");
+    if (name == "Read") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_tuple([gt_slice(text), gt_basic("error")]);
+    }
+    if (name == "ReadAll") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_tuple([gt_slice(gt_slice(text)), gt_basic("error")]);
+    }
+    if (name == "FieldPos") {
+        chk_fixed_call(c, node.args, [gt_basic("int")], node.line, node.col,
+            what);
+        return gt_tuple([gt_basic("int"), gt_basic("int")]);
+    }
+    if (name == "InputOffset") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int64");
+    }
+    chk_error(c, node.line, node.col,
+        "undefined method " + name + " on csv.Reader");
+    return gt_untyped("int");
+}
+
+fn chk_csv_writer_method(c, sel, node) {
+    let name = sel.name;
+    let what = "csv.Writer." + name;
+    let text = gt_basic("string");
+    if (name == "Write") {
+        chk_fixed_call(c, node.args, [gt_slice(text)], node.line, node.col,
+            what);
+        return gt_basic("error");
+    }
+    if (name == "WriteAll") {
+        chk_fixed_call(c, node.args, [gt_slice(gt_slice(text))], node.line,
+            node.col, what);
+        return gt_basic("error");
+    }
+    if (name == "Flush") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "Error") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("error");
+    }
+    chk_error(c, node.line, node.col,
+        "undefined method " + name + " on csv.Writer");
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4958,6 +5081,12 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
+    }
+    if (stdname == "csv.Reader") {
+        return chk_csv_reader_method(c, sel, node);
+    }
+    if (stdname == "csv.Writer") {
+        return chk_csv_writer_method(c, sel, node);
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {

@@ -623,7 +623,8 @@ fn em_sem_type(e, node) {
                 || name == "list.Element" || name == "hash.Hash"
                 || name == "hash.Hash32" || name == "hash.Hash64"
                 || name == "crc32.Table"
-                || name == "crc64.Table" || name == "base64.Encoding") {
+                || name == "crc64.Table" || name == "base64.Encoding"
+                || name == "csv.Reader" || name == "csv.Writer") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -2416,6 +2417,14 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::fnv_new(gocpp::hash_kind_fnv128a)";
         }
     }
+    if (path == "encoding/csv") {
+        if (name == "NewReader") {
+            return "gocpp::csv_new_reader(" + args + ")";
+        }
+        if (name == "NewWriter") {
+            return "gocpp::csv_new_writer(" + args + ")";
+        }
+    }
     if (path == "encoding/base64") {
         if (name == "NewEncoding") {
             return "gocpp::base64_new_encoding(" + args + ")";
@@ -2661,6 +2670,20 @@ fn em_selector(e, node) {
                 return "static_cast<std::uint64_t>(0xd800000000000000ull)";
             }
         }
+        if (path == "encoding/csv") {
+            if (node.name == "ErrBareQuote") {
+                return "gocpp::csv_err_bare_quote()";
+            }
+            if (node.name == "ErrQuote") {
+                return "gocpp::csv_err_quote()";
+            }
+            if (node.name == "ErrFieldCount") {
+                return "gocpp::csv_err_field_count()";
+            }
+            if (node.name == "ErrTrailingComma") {
+                return "gocpp::csv_err_trailing_comma()";
+            }
+        }
         if (path == "encoding/base64") {
             if (node.name == "StdEncoding") {
                 return "gocpp::base64_std_encoding()";
@@ -2795,6 +2818,46 @@ fn em_selector(e, node) {
         && node.name == "Value") {
         return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
     }
+    if (bu != null && bu.kind == "std" && bu.name == "csv.Reader") {
+        var field = "";
+        if (node.name == "Comma") {
+            field = "comma";
+        } else if (node.name == "Comment") {
+            field = "comment";
+        } else if (node.name == "FieldsPerRecord") {
+            field = "fields_per_record";
+        } else if (node.name == "LazyQuotes") {
+            field = "lazy_quotes";
+        } else if (node.name == "TrimLeadingSpace") {
+            field = "trim_leading_space";
+        } else if (node.name == "ReuseRecord") {
+            field = "reuse_record";
+        } else if (node.name == "TrailingComma") {
+            field = "trailing_comma";
+        }
+        if (field != "") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
+    if (bu != null && bu.kind == "std" && bu.name == "csv.Writer") {
+        var field = "";
+        if (node.name == "Comma") {
+            field = "comma";
+        } else if (node.name == "UseCRLF") {
+            field = "use_crlf";
+        }
+        if (field != "") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
     var path = node.path;
     if (len(path) == 0) {
         path = [node.name];
@@ -2889,6 +2952,12 @@ fn em_std_prefix(name) {
     }
     if (name == "base64.Encoding") {
         return "base64_";
+    }
+    if (name == "csv.Reader") {
+        return "csv_reader_";
+    }
+    if (name == "csv.Writer") {
+        return "csv_writer_";
     }
     if (name == "time.Time") {
         return "time_";
