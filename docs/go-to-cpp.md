@@ -868,10 +868,74 @@ remaining generic limits:
 - a generic alias over a container cannot satisfy a non-empty interface, as
   described above; use a struct body or an `Error` method instead
 
-planned:
+#### m13: standard library depth (implemented)
 
-- `errors.As`/`errors.Is`, `os` file basics over POSIX, and more `time`
-  helpers
+- `errors.Is` walks the `%w` chain, so a wrapped sentinel still matches. two
+  non-nil errors match when they are the same `errors.New`/`fmt.Errorf` value
+  or when both carry the same `errno`; a custom `Is` method is not consulted
+- `errors.As` walks the same chain and fills a `*T` target when an error in the
+  chain has dynamic type `T`. the checker requires the first argument to be an
+  error and the second to be the address of a declared variable, matching the
+  Go signature
+- `errors.Unwrap` returns the error a `%w` call wrapped and `nil` for an error
+  without a cause. the chain is the one `%w` builds, so a user defined
+  `Unwrap` method is not followed
+- `fmt.Errorf` keeps the first `%w` operand as the cause while formatting the
+  message exactly as Go does, including indexed and repeated verbs
+- `os.ErrNotExist`, `os.ErrExist`, and `os.ErrPermission` carry the POSIX errno
+  they name, so `errors.Is(err, os.ErrNotExist)` recognises a failed `os.Stat`.
+  `os.IsNotExist`, `os.IsExist`, and `os.IsPermission` inspect only the error
+  they are handed and do not follow a `%w` chain, which is what Go documents
+- `io.EOF` is a stable sentinel compared by identity, so `err == io.EOF` and
+  `errors.Is(err, io.EOF)` both report end of file after the last read
+- `os` files over POSIX: `Open`, `Create`, `OpenFile`, `Read`, `Write`,
+  `WriteString`, `Seek`, `Sync`, `Truncate`, `Stat`, `Chmod`, `Close`, and
+  `Name`. `Close` on the standard streams is ignored so printing keeps working
+- `os` paths and directories: `ReadFile`, `WriteFile`, `Mkdir`, `MkdirAll`,
+  `Remove`, `RemoveAll`, `Rename`, `Getwd`, `Chdir`, `TempDir`, `MkdirTemp`,
+  `CreateTemp`, `Stat`, `Lstat`, and a sorted `ReadDir`
+- `os.FileMode` keeps Go's bit layout: `IsDir`, `IsRegular`, `Perm`, and
+  `String` produce the same nine permission characters and type flags, and
+  `ModeDir | 0o755` prints as `drwxr-xr-x`
+- `os.FileInfo` exposes `Name`, `Size`, `Mode`, `ModTime`, and `IsDir`;
+  `os.DirEntry` exposes `Name`, `IsDir`, `Type`, and `Info`. `DirEntry.Type`
+  returns only the type bits, and `Info` stats the stored path, as Go's
+  directory reader does
+- the `time` package gained `Now`, `Unix`, `UnixMilli`, `UnixMicro`, `Since`,
+  and `Until`; `time.Time` gained `Date`, `Clock`, `Year`, `YearDay`, `Month`,
+  `Day`, `Weekday`, `Hour`, `Minute`, `Second`, `Nanosecond`, `Unix`,
+  `UnixMilli`, `UnixMicro`, `UnixNano`, `Add`, `Sub`, `Equal`, `Before`,
+  `After`, `Compare`, `IsZero`, `Round`, `Truncate`, `Format`, `String`,
+  `UTC`, and `Local`
+- `time.Date` takes the eight Go arguments, including a `time.Month` and a
+  `time.Location`. the runtime models `time.UTC` and `time.Local`; any other
+  location is not available
+- `time.Format` understands the reference layout, so `time.RFC3339`,
+  `time.RFC3339Nano`, `time.DateTime`, `time.DateOnly`, `time.TimeOnly`,
+  `time.ANSIC`, `time.RFC1123`, `time.Kitchen`, and the rest of the exported
+  layouts print exactly as Go does
+- `time.Duration` keeps its methods: `Hours`, `Minutes`, and `Seconds` return
+  `float64`, the smaller units return `int64`, and `Round`, `Truncate`, `Abs`,
+  and `String` follow Go's rounding and formatting rules. `ParseDuration`
+  reports `invalid duration`, `missing unit in duration`, and `unknown unit ...
+  in duration` with Go's text
+- `time.Duration` and `os.FileMode` now print through `String` in `fmt`, so
+  `fmt.Println(90*time.Minute)` shows `1h30m0s` and a file mode shows
+  `-rw-r--r--`
+
+m13 adds these checks on top of m12c:
+
+- `errors.As` rejects a non-pointer target and a first argument that is not an
+  error
+- `os.Stat`, `os.Open`, and the other `os` calls check their arity before
+  emission
+- an unknown method on `time.Time`, `time.Duration`, or `os.File` is a
+  diagnostic that names the receiver type
+- a duration whose rounding crosses the zero time still formats and rounds
+  correctly, because the intermediate arithmetic uses a 128-bit nanosecond
+  count
+- `os.IsNotExist` on a wrapped error stays `false` while `errors.Is` on the
+  same value is `true`, matching the documented split between the two APIs
 
 ## printing compatibility
 
@@ -890,8 +954,8 @@ formatting part of the contract, not an afterthought.
   `std::to_chars` and normalizes exponents to go's two digit form.
 - booleans print as `true` and `false`; nil prints as `<nil>` where it can
   reach the formatter.
-- an `error` prints as its message. `%w` behaves like `%v` in every `fmt` call,
-  so `fmt.Errorf` records the message without a wrapped chain; `%s`, `%q`, and
+- an `error` prints as its message. `fmt.Errorf` keeps the first `%w` operand
+  as the wrapped cause while the message formats like `%v`; `%s`, `%q`, and
   `%x` apply to the message text as if it were a string.
 - `fmt.Print`, `fmt.Println`, and `fmt.Printf` return the number of bytes they
   wrote and a nil error, so `n, err := fmt.Println(...)` matches Go.
@@ -927,9 +991,10 @@ clean, so a broken program never produces c++.
 - `error` is not a fully general interface. it can be embedded in a non-empty
   interface and asserted from `any`, but an assertion whose source is an
   `error` value is rejected because the adapter keeps the message rather than
-  the concrete payload. `errors.Is`, `errors.As`, `errors.Unwrap`, and custom
-  `Unwrap` chains are not implemented, so `%w` records the message only and
-  cannot be traversed later.
+  the concrete payload. `errors.Is`, `errors.As`, and `errors.Unwrap` walk the
+  chain a `fmt.Errorf` `%w` builds and recognise an `os` errno sentinel; a
+  custom `Is`/`As` method is not consulted, and only one `%w` operand is kept
+  as the cause.
 - an error value stores its message when it is assigned, which is why a typed
   nil pointer keeps the `<nil>` text and compares non-nil, matching Go.
 - calling `Error()` on a nil `error` panics in Go. goc panics too, but the
@@ -972,8 +1037,9 @@ clean, so a broken program never produces c++.
   status 2, but the Go goroutine stack trace is not reproduced.
 - a channel value prints as its state address, not as Go's `0xc000...` pointer
   form. `fmt.Println(ch)` is therefore never byte identical.
-- `time.Duration` prints as its nanosecond count, so `fmt.Println(time.Second)`
-  shows `1000000000` instead of `1s`.
+- `time.Duration` prints through its `String` method, so `fmt.Println(time.Second)`
+  shows `1s`; a `time.Time` prints as Go's default `2006-01-02 15:04:05.999999999
+  -0700 MST` form and `time.Month`/`time.Weekday` print their names.
 - `select` tries its cases in source order instead of choosing uniformly at
   random among ready cases, and a receive arm polls rather than registering as a
   waiting receiver. two `select` statements that must rendezvous on the same
@@ -983,8 +1049,13 @@ clean, so a broken program never produces c++.
   instead of panicking with Go's `all goroutines are asleep` text.
 - `sync` values share their state when copied, which is safer than Go's
   undefined behaviour but means a copy is not an independent lock.
-- `time.Now`, `time.Time`, `time.After`, `context`, and `os/signal` are not
-  implemented.
+- `os.DirEntry` is a value record in the runtime rather than an interface, so
+  comparing one entry to `nil` or to another entry is rejected. `Name`, `Type`,
+  and `IsDir` work on the value returned by `os.ReadDir`
+- `time.After`, `context`, and `os/signal` are not implemented, and `time.Time`
+  supports only the `UTC` and `Local` locations. `time.Parse`, `os.WalkDir`,
+  `os.Symlink`, `os.Readlink`, and a package level `os.Chmod` are still
+  missing.
 - a goroutine that is still blocked at process exit is not joined, matching Go's
   behaviour of ending the process when `main` returns. the channel runtime's
   mutex, condition variable, and version counter are intentionally never freed

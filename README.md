@@ -1891,7 +1891,16 @@ generic structs, recursive non-struct generic types through a nominal template
 wrapper, conversions between generic containers and their underlying types,
 `make`/`new` on an instantiation, and generic function values such as
 `f := Max[int]`. field selection on a type parameter stays rejected, matching
-Go. the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+Go. m13 adds standard library depth: `errors.Is`, `errors.As`, and
+`errors.Unwrap` walk the `%w` chain and recognise an `os` errno sentinel;
+`os.Open`, `Create`, `OpenFile`, `Read`, `Write`, `Seek`, `Stat`, `ReadDir`,
+and the path, directory, and temporary-file helpers work over POSIX with Go's
+error text; `os.FileMode` keeps Go's bit layout and prints as `-rw-r--r--`;
+and `time.Time` covers `Now`, `Date`, formatting through the exported layouts,
+arithmetic, rounding, and `Unix*`, while `time.Duration` gained its unit
+accessors, `Round`, `Truncate`, `Abs`, `String`, and a Go-compatible
+`ParseDuration`. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
