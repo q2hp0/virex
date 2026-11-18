@@ -462,6 +462,16 @@ fn em_const_int(node) {
     return 0;
 }
 
+# the semantic type of one parameter. a variadic parameter names its element
+# type in the source, but its storage and its c++ type are a slice.
+fn em_param_sem(e, p) {
+    let t = em_sem_type(e, p.typ);
+    if (p.variadic == 1) {
+        return gt_slice(t);
+    }
+    return t;
+}
+
 fn em_sem_type(e, node) {
     if (node == null) {
         return gt_basic("int");
@@ -522,7 +532,7 @@ fn em_sem_type(e, node) {
         let params = [];
         var i = 0;
         while (i < len(node.params)) {
-            push(params, em_sem_type(e, node.params[i].typ));
+            push(params, em_param_sem(e, node.params[i]));
             i += 1;
         }
         let results = [];
@@ -531,7 +541,7 @@ fn em_sem_type(e, node) {
             push(results, em_sem_type(e, node.results[i]));
             i += 1;
         }
-        return gt_func(params, results, 0);
+        return gt_func(params, results, node.variadic);
     }
     if (node.kind == "struct") {
         let fields = [];
@@ -828,38 +838,71 @@ fn em_find_func_decl(e, name) {
     return null;
 }
 
-fn em_call_args_types(e, args, types) {
+fn em_call_args_pack(e, args, types, variadic, ellipsis) {
+    var fixed = len(types);
+    if (variadic == 1 && fixed > 0) {
+        fixed -= 1;
+    }
     var names = [];
     var i = 0;
-    while (i < len(args)) {
+    while (i < fixed && i < len(args)) {
         let temp = em_tmp(e);
-        var value = "";
-        if (types != null && i < len(types)) {
-            value = em_value_for(e, args[i], types[i]);
-        } else {
-            value = em_expr(e, args[i]);
-        }
+        let value = em_value_for(e, args[i], types[i]);
         em_line(e, "auto " + temp + " = " + value + ";");
         push(names, temp);
         i += 1;
+    }
+    if (variadic == 1 && len(types) > 0) {
+        let st = gt_under(types[len(types) - 1]);
+        var elem = null;
+        if (st != null && st.kind == "slice") {
+            elem = st.elem;
+        }
+        if (ellipsis == 1 && i < len(args)) {
+            # f(xs...) forwards the slice without repacking it.
+            let temp = em_tmp(e);
+            em_line(e, "auto " + temp + " = " + em_expr(e, args[i]) + ";");
+            push(names, temp);
+            i += 1;
+        } else {
+            var items = [];
+            while (i < len(args)) {
+                let temp = em_tmp(e);
+                em_line(e, "auto " + temp + " = "
+                    + em_value_for(e, args[i], elem) + ";");
+                push(items, temp);
+                i += 1;
+            }
+            let packed = em_tmp(e);
+            em_line(e, "auto " + packed + " = gocpp::slice_lit<"
+                + gt_cpp(elem) + ">({" + join(items, ", ") + "});");
+            push(names, packed);
+        }
     }
     return join(names, ", ");
 }
 
 # like em_call_args, but each argument is emitted for the declared parameter
-# type. only boxing into the empty interface changes the text, because an
-# untyped literal must take its go default type before it is stored.
-fn em_call_args_typed(e, args, decl) {
+# type. an untyped literal must take its go default type before it is stored in
+# the empty interface, and trailing arguments of a variadic call are packed
+# into one slice.
+fn em_call_args_typed(e, args, decl, ellipsis) {
     if (decl == null) {
         return em_call_args(e, args);
     }
     var types = [];
     var i = 0;
     while (i < len(decl.params)) {
-        push(types, em_sem_type(e, decl.params[i].typ));
+        let p = decl.params[i];
+        let t = em_sem_type(e, p.typ);
+        if (p.variadic == 1) {
+            t = gt_slice(t);
+        }
+        push(types, t);
         i += 1;
     }
-    return em_call_args_types(e, args, types);
+    return em_call_args_pack(e, args, types, em_params_variadic(decl.params),
+        ellipsis);
 }
 
 fn em_conversion(e, name, node) {
@@ -1595,7 +1638,8 @@ fn em_method_call(e, node) {
         # holds the field value and it can be called like any function value.
         let field_type = gt_under(recv_type);
         if (field_type != null && field_type.kind == "func") {
-            return em_call_func_text(e, recv, node.args, recv_type);
+            return em_call_func_text(e, recv, node.args, recv_type,
+                node.ellipsis);
         }
         return "0 /* unsupported method " + sel.name + " */";
     }
@@ -1618,7 +1662,7 @@ fn em_method_call(e, node) {
     } else if (recv_pointer == 1) {
         recv = "(*" + recv + ")";
     }
-    let args = em_call_args_typed(e, node.args, decl);
+    let args = em_call_args_typed(e, node.args, decl, node.ellipsis);
     if (args == "") {
         return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ")";
     }
@@ -1650,13 +1694,15 @@ fn em_call(e, node) {
             # a variable, parameter, or field holds a function value. calling it
             # through call_func turns a nil value into the go panic instead of a
             # c++ bad_function_call.
-            return em_call_func_text(e, em_ident(name), node.args, fun.typ);
+            return em_call_func_text(e, em_ident(name), node.args, fun.typ,
+                node.ellipsis);
         }
         # qualify with the generated namespace. otherwise an argument of a std
         # type can make argument dependent lookup pick a std algorithm with the
         # same name, such as std::apply or std::sort.
         return "gopkg::" + em_ident(name) + "("
-            + em_call_args_typed(e, node.args, em_find_func_decl(e, name))
+            + em_call_args_typed(e, node.args, em_find_func_decl(e, name),
+                node.ellipsis)
             + ")";
     }
     if (fun.kind == "selector") {
@@ -1719,7 +1765,8 @@ fn em_call(e, node) {
         return em_method_call(e, node);
     }
     if (fun.typ != null && gt_under(fun.typ).kind == "func") {
-        return em_call_func_text(e, em_expr(e, fun), node.args, fun.typ);
+        return em_call_func_text(e, em_expr(e, fun), node.args, fun.typ,
+            node.ellipsis);
     }
     return "0 /* unsupported call target */";
 }
@@ -3137,6 +3184,20 @@ fn em_stmt(e, stmt) {
     return null;
 }
 
+fn em_params_variadic(params) {
+    if (len(params) == 0) {
+        return 0;
+    }
+    return params[len(params) - 1].variadic;
+}
+
+fn em_param_type_text(e, p) {
+    if (p.variadic == 1) {
+        return gt_cpp(gt_slice(em_sem_type(e, p.typ)));
+    }
+    return em_type_text(e, p.typ);
+}
+
 fn em_params(e, decl, with_names) {
     var out = "";
     var i = 0;
@@ -3145,7 +3206,7 @@ fn em_params(e, decl, with_names) {
             out += ", ";
         }
         let p = decl.params[i];
-        let type = em_type_text(e, p.typ);
+        let type = em_param_type_text(e, p);
         if (!with_names) {
             out += type;
         } else {
@@ -4333,7 +4394,7 @@ fn em_func_lit(e, node) {
         let p = node.params[i];
         if (p.name != "" && p.name != "_") {
             if (has(e.sig_renames, p.name)) {
-                em_cell_local(e, p.name, em_type_text(e, p.typ),
+                em_cell_local(e, p.name, em_param_type_text(e, p),
                     get(e.sig_renames, p.name), "");
             }
             em_define(e, p.name);
@@ -4388,16 +4449,23 @@ fn em_func_lit(e, node) {
     return tmp;
 }
 
-fn em_call_func_text(e, callee, args, ftype) {
+fn em_call_func_text(e, callee, args, ftype, ellipsis) {
     # the function value is evaluated before the arguments, as go requires.
     let tmp = em_tmp(e);
     em_line(e, "auto " + tmp + " = " + callee + ";");
     var types = null;
+    var variadic = 0;
     let fu = gt_under(ftype);
     if (fu != null && fu.kind == "func") {
         types = fu.params;
+        variadic = fu.variadic;
     }
-    let text = em_call_args_types(e, args, types);
+    var text = "";
+    if (types == null) {
+        text = em_call_args(e, args);
+    } else {
+        text = em_call_args_pack(e, args, types, variadic, ellipsis);
+    }
     if (text == "") {
         return "gocpp::call_func(" + tmp + ")";
     }
@@ -4447,7 +4515,7 @@ fn em_function(e, decl) {
         let p = decl.params[i];
         if (p.name != "" && p.name != "_") {
             if (has(e.sig_renames, p.name)) {
-                em_cell_local(e, p.name, em_type_text(e, p.typ),
+                em_cell_local(e, p.name, em_param_type_text(e, p),
                     get(e.sig_renames, p.name), "");
             }
             em_define(e, p.name);

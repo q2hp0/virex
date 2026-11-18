@@ -291,6 +291,26 @@ fn main() {
         + "func main() { c := C{}; println(c.Y) }\n",
         "undefined field Y in C");
 
-    println("51 diagnostic case(s) passed");
+    check_case("variadic_not_final",
+        "package main\nfunc f(xs ...int, y int) {}\n"
+        + "func main() { f(1, 2) }\n",
+        "variadic parameter must be the final parameter");
+
+    check_case("variadic_too_few",
+        "package main\nfunc f(a int, xs ...int) {}\n"
+        + "func main() { f() }\n",
+        "expects at least 1 arguments, got 0");
+
+    check_case("variadic_slice_without_ellipsis",
+        "package main\nfunc f(xs ...int) {}\n"
+        + "func main() { ys := []int{1}; f(ys) }\n",
+        "argument 1 of f is []int, want int");
+
+    check_case("ellipsis_non_variadic",
+        "package main\nfunc f(xs []int) {}\n"
+        + "func main() { ys := []int{1}; f(ys...) }\n",
+        "cannot use ... with non-variadic f");
+
+    println("55 diagnostic case(s) passed");
     exit(0);
 }

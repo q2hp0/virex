@@ -439,7 +439,7 @@ fn chk_type(c, node) {
         let params = [];
         var i = 0;
         while (i < len(node.params)) {
-            push(params, chk_type(c, node.params[i].typ));
+            push(params, chk_param_type(c, node.params[i]));
             i += 1;
         }
         let results = [];
@@ -485,11 +485,26 @@ fn chk_type(c, node) {
     return gt_basic("int");
 }
 
+fn chk_params_variadic(params) {
+    if (len(params) == 0) {
+        return 0;
+    }
+    return params[len(params) - 1].variadic;
+}
+
+fn chk_param_type(c, p) {
+    let t = chk_type(c, p.typ);
+    if (p.variadic == 1) {
+        return gt_slice(t);
+    }
+    return t;
+}
+
 fn chk_func_signature(c, decl) {
     let params = [];
     var i = 0;
     while (i < len(decl.params)) {
-        push(params, chk_type(c, decl.params[i].typ));
+        push(params, chk_param_type(c, decl.params[i]));
         i += 1;
     }
     let results = [];
@@ -498,7 +513,7 @@ fn chk_func_signature(c, decl) {
         push(results, chk_type(c, decl.results[i].typ));
         i += 1;
     }
-    return gt_func(params, results, 0);
+    return gt_func(params, results, chk_params_variadic(decl.params));
 }
 
 fn chk_register_funcs(c) {
@@ -2221,23 +2236,52 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
 }
 
 fn chk_call_signature(c, name, sig, node) {
-    if (node.ellipsis == 1) {
-        chk_error(c, node.line, node.col, "variadic calls are not supported yet");
+    let variadic = sig.variadic;
+    var fixed = len(sig.params);
+    if (variadic == 1 && fixed > 0) {
+        fixed -= 1;
     }
-    if (len(node.args) != len(sig.params)) {
+    if (node.ellipsis == 1) {
+        if (variadic != 1) {
+            chk_error(c, node.line, node.col,
+                "cannot use ... with non-variadic " + name);
+        } else if (len(node.args) != len(sig.params)) {
+            chk_error(c, node.line, node.col, name + " expects "
+                + str(len(sig.params)) + " arguments with ..., got "
+                + str(len(node.args)));
+        }
+    } else if (variadic == 1) {
+        if (len(node.args) < fixed) {
+            chk_error(c, node.line, node.col, name + " expects at least "
+                + str(fixed) + " arguments, got " + str(len(node.args)));
+        }
+    } else if (len(node.args) != fixed) {
         chk_error(c, node.line, node.col, name + " expects "
-            + str(len(sig.params)) + " arguments, got " + str(len(node.args)));
+            + str(fixed) + " arguments, got " + str(len(node.args)));
     }
     var i = 0;
     while (i < len(node.args)) {
         let t = chk_expr(c, node.args[i]);
+        var want = null;
+        if (i < fixed) {
+            want = sig.params[i];
+        } else if (variadic == 1 && i == len(sig.params) - 1
+            && node.ellipsis == 1) {
+            # the slice is passed through unchanged.
+            want = sig.params[i];
+        } else if (variadic == 1) {
+            let st = gt_under(sig.params[len(sig.params) - 1]);
+            if (st != null && st.kind == "slice") {
+                want = st.elem;
+            }
+        }
         if (gt_is_tuple(t)) {
             chk_error(c, node.args[i].line, node.args[i].col,
                 "multiple-result expression cannot be used as an argument");
-        } else if (i < len(sig.params) && !chk_assignable(c, sig.params[i], t)) {
+        } else if (want != null && !chk_assignable(c, want, t)) {
             chk_error(c, node.args[i].line, node.args[i].col, "argument "
                 + str(i + 1) + " of " + name + " is " + gt_display(t)
-                + ", want " + gt_display(sig.params[i]));
+                + ", want " + gt_display(want));
         }
         i += 1;
     }
@@ -2457,7 +2501,7 @@ fn chk_func_lit(c, node) {
     let params = [];
     var i = 0;
     while (i < len(node.params)) {
-        push(params, chk_type(c, node.params[i].typ));
+        push(params, chk_param_type(c, node.params[i]));
         i += 1;
     }
     let results = [];
@@ -2466,7 +2510,7 @@ fn chk_func_lit(c, node) {
         push(results, chk_type(c, node.results[i].typ));
         i += 1;
     }
-    let sig = gt_func(params, results, 0);
+    let sig = gt_func(params, results, chk_params_variadic(node.params));
     node.typ = sig;
     let frame = LitFrame(len(c.scopes), map());
     push(c.lit_stack, frame);

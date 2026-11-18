@@ -397,7 +397,11 @@ fn gt_key(t) {
         return "map[" + gt_key(t.key) + "]" + gt_key(t.elem);
     }
     if (t.kind == "func") {
-        return "func(" + gt_key_join(t.params) + ")->("
+        var mark = "";
+        if (t.variadic == 1) {
+            mark = "...";
+        }
+        return "func(" + mark + gt_key_join(t.params) + ")->("
             + gt_key_join(t.results) + ")";
     }
     if (t.kind == "struct") {
