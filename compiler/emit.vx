@@ -514,7 +514,44 @@ fn em_sem_type(e, node) {
         return gt_named_under(name, inner);
     }
     if (node.kind == "interface") {
-        return gt_basic("any");
+        let methods = [];
+        let seen = map();
+        var i = 0;
+        while (i < len(node.fields)) {
+            let f = node.fields[i];
+            if (f.name == "") {
+                # an embedded interface contributes its whole method set.
+                let eu = gt_under(em_sem_type(e, f.typ));
+                if (eu != null && eu.kind == "interface") {
+                    var j = 0;
+                    while (j < len(eu.fields)) {
+                        let m = eu.fields[j];
+                        if (!has(seen, m.name)) {
+                            set(seen, m.name, 1);
+                            push(methods, m);
+                        }
+                        j += 1;
+                    }
+                } else if (eu != null && eu.kind == "basic"
+                    && eu.name == "error") {
+                    if (!has(seen, "Error")) {
+                        set(seen, "Error", 1);
+                        push(methods, ast_param("Error",
+                            gt_func([], [gt_basic("string")], 0),
+                            f.line, f.col));
+                    }
+                }
+            } else if (!has(seen, f.name)) {
+                set(seen, f.name, 1);
+                push(methods, ast_param(f.name, em_sem_type(e, f.typ),
+                    f.line, f.col));
+            }
+            i += 1;
+        }
+        if (len(methods) == 0) {
+            return gt_basic("any");
+        }
+        return gt_interface("", methods);
     }
     if (node.kind == "slice") {
         return gt_slice(em_sem_type(e, node.elem));
@@ -548,8 +585,13 @@ fn em_sem_type(e, node) {
         var i = 0;
         while (i < len(node.fields)) {
             let f = node.fields[i];
-            push(fields, ast_param(f.name, em_sem_type(e, f.typ),
-                f.line, f.col));
+            if (f.embedded == 1) {
+                push(fields, ast_embedded(f.name, em_sem_type(e, f.typ),
+                    f.line, f.col));
+            } else {
+                push(fields, ast_param(f.name, em_sem_type(e, f.typ),
+                    f.line, f.col));
+            }
             i += 1;
         }
         return gt_struct("", fields);
@@ -593,6 +635,9 @@ fn em_zero(t) {
     if (u.kind == "basic" && u.name == "any") {
         return "gocpp::Any()";
     }
+    if (u.kind == "interface") {
+        return "gocpp::Iface()";
+    }
     if (u.kind == "slice" || u.kind == "array" || u.kind == "map"
         || u.kind == "pointer" || u.kind == "func") {
         return "{}";
@@ -606,6 +651,67 @@ fn em_zero(t) {
 fn em_is_any_type(t) {
     let u = gt_under(t);
     return u != null && u.kind == "basic" && u.name == "any";
+}
+
+# error is emitted as the dedicated gocpp::Error adapter, so assertions and
+# type switch cases on it need the dynamic error helpers.
+fn em_is_error_type(t) {
+    let u = gt_under(t);
+    return u != null && u.kind == "basic" && u.name == "error";
+}
+
+# the semantic type of a non-empty interface, or null for every other type.
+fn em_iface_under(t) {
+    let u = gt_under(t);
+    if (u != null && u.kind == "interface") {
+        return u;
+    }
+    return null;
+}
+
+# a value of either the empty interface or a non-empty interface can be
+# asserted, switched on, compared, and formatted dynamically.
+fn em_is_iface_value(t) {
+    return em_is_any_type(t) || em_iface_under(t) != null;
+}
+
+fn em_iface_method_type(t, name) {
+    let u = em_iface_under(t);
+    if (u == null) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(u.fields)) {
+        if (u.fields[i].name == name) {
+            return u.fields[i].typ;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+# the method names of an interface as a c++ initializer list, used by the
+# runtime method-set checks.
+fn em_iface_names_text(t) {
+    let u = em_iface_under(t);
+    if (u == null) {
+        return "{ }";
+    }
+    var parts = [];
+    var i = 0;
+    while (i < len(u.fields)) {
+        push(parts, "\"" + u.fields[i].name + "\"");
+        i += 1;
+    }
+    return "{ " + join(parts, ", ") + " }";
+}
+
+fn em_iface_display(t) {
+    let u = em_iface_under(t);
+    if (u != null && u.name != "") {
+        return u.name;
+    }
+    return gt_display(t);
 }
 
 # an untyped constant that is boxed into an interface takes its go default
@@ -637,7 +743,22 @@ fn em_any_default(e, node) {
 # through ordinary c++ conversion.
 fn em_value_for(e, node, dst) {
     if (em_is_any_type(dst)) {
+        if (node.typ != null && em_iface_under(node.typ) != null) {
+            # boxing an interface into the empty interface must keep the
+            # dynamic payload instead of wrapping the interface object itself.
+            return "gocpp::any_of(" + em_expr(e, node) + ")";
+        }
         return em_any_default(e, node);
+    }
+    if (em_iface_under(dst) != null) {
+        if (node.kind == "nillit") {
+            return "gocpp::Iface()";
+        }
+        var text = em_expr(e, node);
+        if (node.typ != null && node.typ.kind == "untyped") {
+            text = em_any_default(e, node);
+        }
+        return "gocpp::Iface(" + text + ")";
     }
     return em_expr(e, node);
 }
@@ -654,6 +775,21 @@ fn em_type_assert(e, node) {
             return "gocpp::any_assert_any_ok(" + inner + ")";
         }
         return "gocpp::any_assert_any(" + inner + ")";
+    }
+    if (em_iface_under(target) != null) {
+        let names = em_iface_names_text(target);
+        let label = "\"" + em_iface_display(target) + "\"";
+        if (ok) {
+            return "gocpp::iface_assert_ok(" + inner + ", " + names + ")";
+        }
+        return "gocpp::iface_assert(" + inner + ", " + label + ", " + names
+            + ")";
+    }
+    if (em_is_error_type(target)) {
+        if (ok) {
+            return "gocpp::error_assert_ok(" + inner + ")";
+        }
+        return "gocpp::error_from_any(" + inner + ")";
     }
     if (ok) {
         return "gocpp::any_assert_ok<" + gt_cpp(target) + ">(" + inner + ")";
@@ -1624,6 +1760,9 @@ fn em_method_call(e, node) {
         && sel.name == "Error") {
         return "gocpp::error_text(" + recv + ")";
     }
+    if (sel.iface == 1) {
+        return em_iface_method_call(e, node, recv, recv_type);
+    }
     let recv_name = em_struct_name_of(recv_type);
     var decl = null;
     if (recv_name != "") {
@@ -1668,6 +1807,405 @@ fn em_method_call(e, node) {
     }
     return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ", " + args
         + ")";
+}
+
+# one interface method call. the receiver is a dynamic value, so the method
+# table of its concrete type decides which function runs. arguments are boxed
+# into any and results are unboxed back to the declared types.
+# box one argument of an interface method call for its declared parameter
+# type. the callee unboxes to exactly that type, so an untyped literal and a
+# concrete error value must be adapted here rather than left to an implicit
+# conversion at a normal call site.
+fn em_iface_box(e, node, pt) {
+    if (em_is_any_type(pt)) {
+        return "gocpp::any_of(" + em_value_for(e, node, pt) + ")";
+    }
+    if (em_iface_under(pt) != null) {
+        return "gocpp::any_of(" + em_value_for(e, node, pt) + ")";
+    }
+    if (em_is_error_type(pt)) {
+        return "gocpp::any_of(gocpp::Error(" + em_expr(e, node) + "))";
+    }
+    # a concrete parameter keeps its declared c++ type. a temp makes that
+    # explicit for untyped constants and for defined types with conversions.
+    let tmp = em_tmp(e);
+    em_line(e, gt_cpp(pt) + " " + tmp + " = " + em_value_for(e, node, pt)
+        + ";");
+    return "gocpp::any_of(" + tmp + ")";
+}
+
+fn em_iface_args_vec(e, args, mt, ellipsis) {
+    var fixed = len(mt.params);
+    if (mt.variadic == 1 && fixed > 0) {
+        fixed -= 1;
+    }
+    var items = [];
+    var i = 0;
+    while (i < fixed && i < len(args)) {
+        push(items, em_iface_box(e, args[i], mt.params[i]));
+        i += 1;
+    }
+    if (mt.variadic == 1 && len(mt.params) > 0) {
+        let st = gt_under(mt.params[len(mt.params) - 1]);
+        var elem = null;
+        if (st != null && st.kind == "slice") {
+            elem = st.elem;
+        }
+        if (ellipsis == 1 && i < len(args)) {
+            push(items, "gocpp::any_of(" + em_expr(e, args[i]) + ")");
+            i += 1;
+        } else {
+            var parts = [];
+            while (i < len(args)) {
+                let temp = em_tmp(e);
+                em_line(e, gt_cpp(elem) + " " + temp + " = "
+                    + em_value_for(e, args[i], elem) + ";");
+                push(parts, temp);
+                i += 1;
+            }
+            push(items, "gocpp::any_of(gocpp::slice_lit<" + gt_cpp(elem)
+                + ">({" + join(parts, ", ") + "}))");
+        }
+    }
+    return "std::vector<gocpp::Any>{" + join(items, ", ") + "}";
+}
+
+fn em_iface_method_call(e, node, recv, recv_type) {
+    let sel = node.fun;
+    let mt = em_iface_method_type(recv_type, sel.name);
+    if (mt == null) {
+        return "0 /* missing interface method " + sel.name + " */";
+    }
+    # evaluate the receiver before the arguments so side effects keep go's
+    # left to right order even when an argument needs a typed temp.
+    let rt = em_tmp(e);
+    em_line(e, "auto " + rt + " = " + recv + ";");
+    let argtext = em_iface_args_vec(e, node.args, mt, node.ellipsis);
+    let name_text = "\"" + sel.name + "\"";
+    if (len(mt.results) == 0) {
+        return "gocpp::iface_call_void(" + rt + ", " + name_text + ", "
+            + argtext + ")";
+    }
+    if (len(mt.results) == 1) {
+        return "gocpp::iface_call1<" + gt_cpp(mt.results[0]) + ">(" + rt
+            + ", " + name_text + ", " + argtext + ")";
+    }
+    var types = [];
+    var i = 0;
+    while (i < len(mt.results)) {
+        push(types, gt_cpp(mt.results[i]));
+        i += 1;
+    }
+    return "gocpp::iface_calln<" + join(types, ", ") + ">(" + rt + ", "
+        + name_text + ", " + argtext + ")";
+}
+
+# resolve a method name on a concrete type, following embedded fields. the
+# result is [decl, path] where path names the embedded fields that lead to the
+# receiver, or null when the type has no such method.
+fn em_method_lookup(e, t, name, seen) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    let recv_name = em_struct_name_of(cur);
+    if (recv_name != "") {
+        let mkey = em_method_key(recv_name, name);
+        if (has(e.methods, mkey)) {
+            return [get(e.methods, mkey), []];
+        }
+    }
+    let u = gt_under(cur);
+    if (u == null || u.kind != "struct") {
+        return null;
+    }
+    let key = gt_key(u);
+    if (index_of(seen, key) >= 0) {
+        return null;
+    }
+    push(seen, key);
+    var found = null;
+    var i = 0;
+    while (i < len(u.fields) && found == null) {
+        let f = u.fields[i];
+        if (f.embedded == 1) {
+            let sub = em_method_lookup(e, f.typ, name, seen);
+            if (sub != null) {
+                var path = [f.name];
+                var j = 0;
+                while (j < len(sub[1])) {
+                    push(path, sub[1][j]);
+                    j += 1;
+                }
+                found = [sub[0], path];
+            }
+        }
+        i += 1;
+    }
+    remove(seen, len(seen) - 1);
+    return found;
+}
+
+# the names of every method in the type's method set, direct first and then
+# promoted through embedded fields. a name is kept once so the shallower
+# method wins, which matches go selector resolution.
+fn em_collect_method_names(e, t, seen, out, order) {
+    var cur = t;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    let recv_name = em_struct_name_of(cur);
+    if (recv_name != "") {
+        var i = 0;
+        while (i < len(e.file.decls)) {
+            let d = e.file.decls[i];
+            if (d.kind == "func" && d.recv != null
+                && em_type_base_name(d.recv.typ) == recv_name) {
+                if (!has(order, d.name)) {
+                    set(order, d.name, 1);
+                    push(out, d.name);
+                }
+            }
+            i += 1;
+        }
+    }
+    let u = gt_under(cur);
+    if (u == null || u.kind != "struct") {
+        return null;
+    }
+    let key = gt_key(u);
+    if (index_of(seen, key) >= 0) {
+        return null;
+    }
+    push(seen, key);
+    var i = 0;
+    while (i < len(u.fields)) {
+        let f = u.fields[i];
+        if (f.embedded == 1) {
+            em_collect_method_names(e, f.typ, seen, out, order);
+        }
+        i += 1;
+    }
+    remove(seen, len(seen) - 1);
+    return null;
+}
+
+fn em_iface_method_included(d, pointer_form) {
+    if (pointer_form == 1) {
+        return true;
+    }
+    return d.recv.typ.kind != "pointer";
+}
+
+# a pointer receiver method promoted through an embedded pointer is already in
+# the value method set, because the pointer is stored in the outer value.
+fn em_path_through_pointer(t, path) {
+    var cur = t;
+    var i = 0;
+    while (i < len(path)) {
+        let u = gt_under(cur);
+        if (u != null && u.kind == "pointer") {
+            return true;
+        }
+        if (u == null || u.kind != "struct") {
+            return false;
+        }
+        var found = null;
+        var j = 0;
+        while (j < len(u.fields)) {
+            if (u.fields[j].name == path[i]) {
+                found = u.fields[j];
+            }
+            j += 1;
+        }
+        if (found == null) {
+            return false;
+        }
+        cur = found.typ;
+        i += 1;
+    }
+    let last = gt_under(cur);
+    return last != null && last.kind == "pointer";
+}
+
+# call one method on a receiver expression, applying the embedded field path
+# and the pointer or value receiver adjustment the declared method needs.
+fn em_method_on(e, recv_text, recv_type, decl, path, args) {
+    var text = recv_text;
+    var cur = recv_type;
+    if (len(path) > 0) {
+        text = em_apply_path(e, text, cur, path);
+        cur = em_path_type(cur, path);
+    }
+    let cur_under = gt_under(cur);
+    var cur_pointer = cur_under != null && cur_under.kind == "pointer";
+    let method_pointer = decl.recv.typ.kind == "pointer";
+    if (method_pointer == 1) {
+        if (cur_pointer == 0) {
+            text = "&(" + text + ")";
+        }
+    } else if (cur_pointer == 1) {
+        text = "(*" + text + ")";
+    }
+    var parts = [text];
+    var i = 0;
+    while (i < len(args)) {
+        push(parts, args[i]);
+        i += 1;
+    }
+    return "gopkg::" + em_method_cpp_name(e, decl) + "(" + join(parts, ", ")
+        + ")";
+}
+
+fn em_iface_entries(e, sem, pointer_form) {
+    let names = [];
+    em_collect_method_names(e, sem, [], names, map());
+    let entries = [];
+    var i = 0;
+    while (i < len(names)) {
+        let found = em_method_lookup(e, sem, names[i], []);
+        if (found != null) {
+            let d = found[0];
+            var include = em_iface_method_included(d, pointer_form);
+            if (!include && em_path_through_pointer(sem, found[1])) {
+                include = true;
+            }
+            if (include) {
+                push(entries, [names[i], d, found[1]]);
+            }
+        }
+        i += 1;
+    }
+    return entries;
+}
+
+fn em_iface_invoke_body(e, cpp, sem, entries, pointer_form) {
+    if (pointer_form == 1) {
+        em_line(e, cpp + "* recv = *static_cast<" + cpp
+            + "* const*>(self);");
+        em_line(e, "if (recv == nullptr) {");
+        e.depth += 1;
+        em_line(e, "gocpp::panic(std::string(\"runtime error: invalid "
+            + "memory address or nil pointer dereference\"));");
+        e.depth -= 1;
+        em_line(e, "}");
+    } else {
+        em_line(e, "const " + cpp + "& recv = *static_cast<const " + cpp
+            + "*>(self);");
+    }
+    var recv_type = sem;
+    if (pointer_form == 1) {
+        recv_type = gt_pointer(sem);
+    }
+    var i = 0;
+    while (i < len(entries)) {
+        let entry = entries[i];
+        let d = entry[1];
+        em_line(e, "if (std::strcmp(method, \"" + entry[0] + "\") == 0) {");
+        e.depth += 1;
+        var call_args = [];
+        var k = 0;
+        while (k < len(d.params)) {
+            let p = d.params[k];
+            var pt = em_sem_type(e, p.typ);
+            if (p.variadic == 1) {
+                pt = gt_slice(pt);
+            }
+            push(call_args, "gocpp::any_unbox<" + gt_cpp(pt) + ">(args["
+                + str(k) + "])");
+            k += 1;
+        }
+        let call = em_method_on(e, "recv", recv_type, d, entry[2],
+            call_args);
+        if (len(d.results) == 0) {
+            em_line(e, call + ";");
+            em_line(e, "return std::vector<gocpp::Any>{};");
+        } else if (len(d.results) == 1) {
+            em_line(e, "return std::vector<gocpp::Any>{ gocpp::any_of("
+                + call + ") };");
+        } else {
+            em_line(e, "auto goc_res = " + call + ";");
+            var parts = [];
+            k = 0;
+            while (k < len(d.results)) {
+                push(parts, "gocpp::any_of(std::get<" + str(k)
+                    + ">(goc_res))");
+                k += 1;
+            }
+            em_line(e, "return std::vector<gocpp::Any>{"
+                + join(parts, ", ") + "};");
+        }
+        e.depth -= 1;
+        em_line(e, "}");
+        i += 1;
+    }
+    em_line(e, "gocpp::panic(std::string(\"interface method \") + method"
+        + " + \" not found\");");
+    return null;
+}
+
+fn em_iface_table_one(e, base, cpp, sem, pointer_form) {
+    let entries = em_iface_entries(e, sem, pointer_form);
+    if (len(entries) == 0) {
+        return null;
+    }
+    var suffix = base;
+    if (pointer_form == 1) {
+        suffix = base + "_ptr";
+    }
+    var names = [];
+    var i = 0;
+    while (i < len(entries)) {
+        push(names, "\"" + entries[i][0] + "\"");
+        i += 1;
+    }
+    em_line(e, "static const char* const goc_iface_names_" + suffix
+        + "[] = { " + join(names, ", ") + " };");
+    em_line(e, "static std::vector<gocpp::Any> goc_iface_invoke_" + suffix
+        + "(const void* self, const char* method,"
+        + " [[maybe_unused]] const std::vector<gocpp::Any>& args) {");
+    e.depth += 1;
+    em_iface_invoke_body(e, cpp, sem, entries, pointer_form);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, "static const gocpp::IfaceTable goc_iface_tab_" + suffix
+        + " = { goc_iface_names_" + suffix + ", " + str(len(entries))
+        + ", &goc_iface_invoke_" + suffix + " };");
+    var tag = "gocpp::any_tag<" + cpp + ">()";
+    if (pointer_form == 1) {
+        tag = "gocpp::any_tag<" + cpp + "*>()";
+    }
+    em_line(e, "[[maybe_unused]] static const bool goc_iface_reg_" + suffix
+        + " = gocpp::register_iface_table(" + tag + ", &goc_iface_tab_"
+        + suffix + ");");
+    em_blank(e);
+    return null;
+}
+
+fn em_iface_table_for_type(e, name) {
+    if (!has(e.types, name)) {
+        return null;
+    }
+    let sem = em_type_of_name(e, name);
+    let cpp = gt_cpp(sem);
+    let base = gt_ident(name);
+    em_iface_table_one(e, base, cpp, sem, 0);
+    em_iface_table_one(e, base, cpp, sem, 1);
+    return null;
+}
+
+fn em_iface_tables(e) {
+    let seen = map();
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let d = e.file.decls[i];
+        if (d.kind == "type" && !has(seen, d.name)) {
+            set(seen, d.name, 1);
+            em_iface_table_for_type(e, d.name);
+        }
+        i += 1;
+    }
+    return null;
 }
 
 fn em_call(e, node) {
@@ -1803,8 +2341,9 @@ fn em_binary(e, node) {
                 }
                 return "(!static_cast<bool>(" + value + "))";
             }
-            if (other_type.kind == "basic" && (other_type.name == "error"
-                || other_type.name == "any")) {
+            if ((other_type.kind == "basic" && (other_type.name == "error"
+                || other_type.name == "any"))
+                || other_type.kind == "interface") {
                 if (op == "!=") {
                     return "(!(" + value + ".is_nil()))";
                 }
@@ -1816,8 +2355,8 @@ fn em_binary(e, node) {
     # and value. the helper keeps the literal's go default type so an int
     # stored in the interface is not mistaken for an int32.
     if (op == "==" || op == "!=") {
-        let la = em_is_any_type(node.left.typ);
-        let ra = em_is_any_type(node.right.typ);
+        let la = em_is_iface_value(node.left.typ);
+        let ra = em_is_iface_value(node.right.typ);
         if (la || ra) {
             var left = em_expr(e, node.left);
             var right = em_expr(e, node.right);
@@ -3012,6 +3551,11 @@ fn em_type_switch(e, stmt) {
                     let t = em_sem_type(e, expr);
                     if (em_is_any_type(t)) {
                         one = "!(" + x + ".is_nil())";
+                    } else if (em_iface_under(t) != null) {
+                        one = "gocpp::iface_implements(" + x + ", "
+                            + em_iface_names_text(t) + ")";
+                    } else if (em_is_error_type(t)) {
+                        one = "gocpp::is_error_any(" + x + ")";
                     } else {
                         one = x + ".tag == gocpp::any_tag<" + gt_cpp(t)
                             + ">()";
@@ -3053,7 +3597,11 @@ fn em_type_switch(e, stmt) {
             var bind = x;
             if (len(clause.exprs) == 1 && clause.exprs[0].kind != "nillit") {
                 let t = em_sem_type(e, clause.exprs[0]);
-                if (!em_is_any_type(t)) {
+                if (em_iface_under(t) != null) {
+                    bind = "gocpp::iface_from_any(" + x + ")";
+                } else if (em_is_error_type(t)) {
+                    bind = "gocpp::error_from_any(" + x + ")";
+                } else if (!em_is_any_type(t)) {
                     bind = "gocpp::any_assert<" + gt_cpp(t) + ">(" + x + ")";
                 }
             }
@@ -3348,8 +3896,8 @@ fn em_struct_op_def(e, name) {
     if (t == null) {
         return null;
     }
-    em_line(e, "inline std::ostream& operator<<(std::ostream& out, const "
-        + gt_ident(name) + "& v) {");
+    em_line(e, "inline std::ostream& operator<<(std::ostream& out, "
+        + "[[maybe_unused]] const " + gt_ident(name) + "& v) {");
     e.depth += 1;
     em_line(e, "out << '{';");
     var i = 0;
@@ -4653,6 +5201,7 @@ fn emit_program(file, path) {
     em_structs(e);
     em_forward_decls(e);
     em_stringers(e);
+    em_iface_tables(e);
     em_globals(e);
     em_functions(e);
     e.depth = 0;
