@@ -27,6 +27,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -352,6 +353,198 @@ struct Error {
 
     bool is_nil() const { return nil; }
 };
+
+struct format_spec;
+
+// detects whether a stored type supports go equality. the test runs before
+// any is declared, so the any comparison helpers below cannot turn an
+// uncomparable type into a comparable one through an implicit conversion.
+template <typename T, typename = void>
+struct any_has_equals : std::false_type {};
+
+template <typename T>
+struct any_has_equals<
+    T, std::void_t<decltype(std::declval<const T&>()
+                            == std::declval<const T&>())>>
+    : std::true_type {};
+
+template <typename T>
+inline std::string any_format(const format_spec& spec, const T& value);
+
+struct Any;
+inline bool operator==(const Any& a, const Any& b);
+
+// a stable identity per c++ type. one generated translation unit holds every
+// go type, so the address of a local static is enough to tell dynamic types
+// apart without rtti.
+template <typename T>
+inline const void* any_tag() {
+    static const char marker = 0;
+    return &marker;
+}
+
+template <typename T>
+inline const char* any_type_name() {
+    using U = typename std::decay<T>::type;
+    if constexpr (std::is_same<U, bool>::value) {
+        return "bool";
+    } else if constexpr (std::is_same<U, std::string>::value) {
+        return "string";
+    } else if constexpr (std::is_same<U, Error>::value) {
+        return "error";
+    } else if constexpr (std::is_same<U, char>::value) {
+        return "int8";
+    } else if constexpr (std::is_same<U, signed char>::value) {
+        return "int8";
+    } else if constexpr (std::is_same<U, unsigned char>::value) {
+        return "uint8";
+    } else if constexpr (std::is_same<U, short>::value) {
+        return "int16";
+    } else if constexpr (std::is_same<U, unsigned short>::value) {
+        return "uint16";
+    } else if constexpr (std::is_same<U, int>::value) {
+        return "int32";
+    } else if constexpr (std::is_same<U, unsigned int>::value) {
+        return "uint32";
+    } else if constexpr (std::is_same<U, long>::value
+                         || std::is_same<U, long long>::value) {
+        return "int";
+    } else if constexpr (std::is_same<U, unsigned long>::value
+                         || std::is_same<U, unsigned long long>::value) {
+        return "uint";
+    } else if constexpr (std::is_same<U, float>::value) {
+        return "float32";
+    } else if constexpr (std::is_same<U, double>::value) {
+        return "float64";
+    } else if constexpr (std::is_pointer<U>::value) {
+        return "pointer";
+    } else {
+        return "value";
+    }
+}
+
+// any is go's empty interface. the payload is stored behind a shared pointer so
+// copies of an any value keep one dynamic object, and the tag identifies the
+// concrete go type for assertions and type switches. format_fn renders the
+// payload for the fmt verbs without a virtual table per type.
+struct Any {
+    std::shared_ptr<void> data;
+    const void* tag = nullptr;
+    const char* name = "value";
+    std::string (*format_fn)(const format_spec&, const void*) = nullptr;
+    bool (*equals_fn)(const void*, const void*) = nullptr;
+
+    Any() = default;
+    Any(std::nullptr_t) {}
+
+    template <typename T,
+              typename std::enable_if<
+                  !std::is_same<typename std::decay<T>::type, Any>::value
+                      && !std::is_same<typename std::decay<T>::type,
+                                       std::nullptr_t>::value,
+                  int>::type = 0>
+    Any(const T& value) {
+        using U = typename std::decay<T>::type;
+        data = std::make_shared<U>(value);
+        tag = any_tag<U>();
+        name = any_type_name<U>();
+        format_fn = +[](const format_spec& spec, const void* p) {
+            return any_format<U>(spec, *static_cast<const U*>(p));
+        };
+        if constexpr (any_has_equals<U>::value) {
+            equals_fn = +[](const void* a, const void* b) {
+                return *static_cast<const U*>(a) == *static_cast<const U*>(b);
+            };
+        }
+    }
+
+    bool is_nil() const { return data == nullptr; }
+
+    template <typename T>
+    bool holds() const {
+        return !is_nil()
+            && tag == any_tag<typename std::decay<T>::type>();
+    }
+
+    template <typename T>
+    bool equals_value(const T& value) const {
+        const Any other(value);
+        return *this == other;
+    }
+};
+
+template <typename T>
+inline std::string any_format(const format_spec& spec, const T& value);
+
+inline bool operator==(const Any& a, const Any& b) {
+    if (a.is_nil() || b.is_nil()) {
+        return a.is_nil() && b.is_nil();
+    }
+    if (a.tag != b.tag) {
+        return false;
+    }
+    if (a.equals_fn == nullptr) {
+        panic(std::string("comparing uncomparable type ") + a.name);
+    }
+    return a.equals_fn(a.data.get(), b.data.get());
+}
+
+inline bool operator!=(const Any& a, const Any& b) { return !(a == b); }
+
+// go allows comparing an interface value with a concrete value of a
+// comparable type. the emitter routes those comparisons here so the generic
+// operator== overloads do not interfere with compile time equality detection.
+inline bool any_equal(const Any& a, const Any& b) { return a == b; }
+
+template <typename T>
+inline bool any_equal(const Any& a, const T& b) {
+    return a.equals_value(b);
+}
+
+template <typename T>
+inline bool any_equal(const T& a, const Any& b) {
+    return b.equals_value(a);
+}
+
+// an assertion to a concrete type panics when the dynamic type differs, and a
+// nil interface always panics. comma ok assertions use the _ok form instead.
+template <typename T>
+inline T any_assert(const Any& a) {
+    using U = typename std::decay<T>::type;
+    if (a.is_nil()) {
+        panic(std::string("interface conversion: interface {} is nil, not ")
+              + any_type_name<U>());
+    }
+    if (a.tag != any_tag<U>()) {
+        panic(std::string("interface conversion: interface {} is ") + a.name
+              + ", not " + any_type_name<U>());
+    }
+    return *static_cast<const U*>(a.data.get());
+}
+
+inline Any any_assert_any(const Any& a) {
+    if (a.is_nil()) {
+        panic(std::string("interface conversion: interface {} is nil, not "
+                          "interface {}"));
+    }
+    return a;
+}
+
+template <typename T>
+inline std::tuple<T, bool> any_assert_ok(const Any& a) {
+    using U = typename std::decay<T>::type;
+    if (a.is_nil() || a.tag != any_tag<U>()) {
+        return std::tuple<T, bool>(T(), false);
+    }
+    return std::tuple<T, bool>(*static_cast<const U*>(a.data.get()), true);
+}
+
+inline std::tuple<Any, bool> any_assert_any_ok(const Any& a) {
+    if (a.is_nil()) {
+        return std::tuple<Any, bool>(Any(), false);
+    }
+    return std::tuple<Any, bool>(a, true);
+}
 
 inline Error new_error(const std::string& text) {
     Error e;
@@ -1617,6 +1810,29 @@ inline std::string format_value(const format_spec& spec,
         return format_string(spec, v.text);
     }
     return format_value(spec, v.raw);
+}
+
+// an any value formats as its dynamic value, exactly as fmt does once it has
+// unpacked the interface.
+inline std::string format_value(const format_spec& spec, const Any& v) {
+    if (v.is_nil()) {
+        return pad_field("<nil>", spec.left, false, spec.width);
+    }
+    return v.format_fn(spec, v.data.get());
+}
+
+template <typename T>
+inline std::string any_format(const format_spec& spec, const T& value) {
+    return format_value(spec, value);
+}
+
+inline void write_value(std::ostream& out, const Any& v) {
+    if (v.is_nil()) {
+        out << "<nil>";
+        return;
+    }
+    const format_spec spec;
+    out << v.format_fn(spec, v.data.get());
 }
 
 // %p always prints the address, even when the pointee has a String method.

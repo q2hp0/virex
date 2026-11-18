@@ -56,11 +56,15 @@ type Emitter {
     # captured by a literal. the signature keeps a private name and the body
     # binds the go name to a shared cell.
     sig_renames,
+    # resolved result types of the function or literal being emitted. a return
+    # statement needs them so an untyped constant returned into an interface
+    # result takes its go default type.
+    result_types,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
-        0, [], "", map(), map(), [], map(), map(), map(), map());
+        0, [], "", map(), map(), [], map(), map(), map(), map(), []);
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -499,6 +503,9 @@ fn em_sem_type(e, node) {
         }
         return gt_named_under(name, inner);
     }
+    if (node.kind == "interface") {
+        return gt_basic("any");
+    }
     if (node.kind == "slice") {
         return gt_slice(em_sem_type(e, node.elem));
     }
@@ -570,8 +577,11 @@ fn em_zero(t) {
         return "false";
     }
     let u = gt_under(t);
-    if (u.kind == "basic" && (u.name == "error" || u.name == "any")) {
+    if (u.kind == "basic" && u.name == "error") {
         return "gocpp::Error()";
+    }
+    if (u.kind == "basic" && u.name == "any") {
+        return "gocpp::Any()";
     }
     if (u.kind == "slice" || u.kind == "array" || u.kind == "map"
         || u.kind == "pointer" || u.kind == "func") {
@@ -581,6 +591,64 @@ fn em_zero(t) {
         return gt_cpp(u) + "{}";
     }
     return "0";
+}
+
+fn em_is_any_type(t) {
+    let u = gt_under(t);
+    return u != null && u.kind == "basic" && u.name == "any";
+}
+
+# an untyped constant that is boxed into an interface takes its go default
+# type. c++ would otherwise keep the narrow literal type and the dynamic type
+# seen by a type switch or an assertion would be wrong.
+fn em_any_default(e, node) {
+    let text = em_expr(e, node);
+    if (node == null || node.typ == null || node.typ.kind != "untyped") {
+        return text;
+    }
+    let n = node.typ.name;
+    if (n == "int") {
+        return "static_cast<std::int64_t>(" + text + ")";
+    }
+    if (n == "rune") {
+        return "static_cast<std::int32_t>(" + text + ")";
+    }
+    if (n == "float") {
+        return "static_cast<double>(" + text + ")";
+    }
+    if (n == "string") {
+        return "std::string(" + text + ")";
+    }
+    return text;
+}
+
+# value text for a destination type. only the empty interface needs a
+# conversion here, because every other destination already accepts the literal
+# through ordinary c++ conversion.
+fn em_value_for(e, node, dst) {
+    if (em_is_any_type(dst)) {
+        return em_any_default(e, node);
+    }
+    return em_expr(e, node);
+}
+
+fn em_type_assert(e, node) {
+    let inner = em_unwrap_expr(e, node.expr);
+    var target = gt_basic("any");
+    if (node.typenode != null) {
+        target = em_sem_type(e, node.typenode);
+    }
+    let ok = node.typ != null && node.typ.kind == "tuple";
+    if (em_is_any_type(target)) {
+        if (ok) {
+            return "gocpp::any_assert_any_ok(" + inner + ")";
+        }
+        return "gocpp::any_assert_any(" + inner + ")";
+    }
+    if (ok) {
+        return "gocpp::any_assert_ok<" + gt_cpp(target) + ">(" + inner + ")";
+    }
+    return "gocpp::any_assert<" + gt_cpp(target) + ">(" + inner + ")";
 }
 
 # a nominal wrapper stores its underlying value in v. operations that the
@@ -748,6 +816,52 @@ fn em_call_args(e, args) {
     return join(names, ", ");
 }
 
+fn em_find_func_decl(e, name) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "func" && decl.recv == null && decl.name == name) {
+            return decl;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn em_call_args_types(e, args, types) {
+    var names = [];
+    var i = 0;
+    while (i < len(args)) {
+        let temp = em_tmp(e);
+        var value = "";
+        if (types != null && i < len(types)) {
+            value = em_value_for(e, args[i], types[i]);
+        } else {
+            value = em_expr(e, args[i]);
+        }
+        em_line(e, "auto " + temp + " = " + value + ";");
+        push(names, temp);
+        i += 1;
+    }
+    return join(names, ", ");
+}
+
+# like em_call_args, but each argument is emitted for the declared parameter
+# type. only boxing into the empty interface changes the text, because an
+# untyped literal must take its go default type before it is stored.
+fn em_call_args_typed(e, args, decl) {
+    if (decl == null) {
+        return em_call_args(e, args);
+    }
+    var types = [];
+    var i = 0;
+    while (i < len(decl.params)) {
+        push(types, em_sem_type(e, decl.params[i].typ));
+        i += 1;
+    }
+    return em_call_args_types(e, args, types);
+}
+
 fn em_conversion(e, name, node) {
     let target = em_type_of_name(e, name);
     if (len(node.args) != 1) {
@@ -867,10 +981,17 @@ fn em_builtin(e, name, node) {
             built = "gocpp::append_slice(" + first + ", "
                 + em_unwrap_expr(e, args[1]) + ")";
         } else if (len(args) > 1) {
+            var elem = null;
+            if (args[0].typ != null) {
+                let st = gt_under(args[0].typ);
+                if (st != null && st.kind == "slice") {
+                    elem = st.elem;
+                }
+            }
             var rest = [];
             var i = 1;
             while (i < len(args)) {
-                push(rest, em_expr(e, args[i]));
+                push(rest, em_value_for(e, args[i], elem));
                 i += 1;
             }
             built = "gocpp::append(" + first + ", " + join(rest, ", ") + ")";
@@ -1474,7 +1595,7 @@ fn em_method_call(e, node) {
         # holds the field value and it can be called like any function value.
         let field_type = gt_under(recv_type);
         if (field_type != null && field_type.kind == "func") {
-            return em_call_func_text(e, recv, node.args);
+            return em_call_func_text(e, recv, node.args, recv_type);
         }
         return "0 /* unsupported method " + sel.name + " */";
     }
@@ -1497,7 +1618,7 @@ fn em_method_call(e, node) {
     } else if (recv_pointer == 1) {
         recv = "(*" + recv + ")";
     }
-    let args = em_call_args(e, node.args);
+    let args = em_call_args_typed(e, node.args, decl);
     if (args == "") {
         return "gopkg::" + em_method_cpp_name(e, decl) + "(" + recv + ")";
     }
@@ -1529,12 +1650,13 @@ fn em_call(e, node) {
             # a variable, parameter, or field holds a function value. calling it
             # through call_func turns a nil value into the go panic instead of a
             # c++ bad_function_call.
-            return em_call_func_text(e, em_ident(name), node.args);
+            return em_call_func_text(e, em_ident(name), node.args, fun.typ);
         }
         # qualify with the generated namespace. otherwise an argument of a std
         # type can make argument dependent lookup pick a std algorithm with the
         # same name, such as std::apply or std::sort.
-        return "gopkg::" + em_ident(name) + "(" + em_call_args(e, node.args)
+        return "gopkg::" + em_ident(name) + "("
+            + em_call_args_typed(e, node.args, em_find_func_decl(e, name))
             + ")";
     }
     if (fun.kind == "selector") {
@@ -1597,7 +1719,7 @@ fn em_call(e, node) {
         return em_method_call(e, node);
     }
     if (fun.typ != null && gt_under(fun.typ).kind == "func") {
-        return em_call_func_text(e, em_expr(e, fun), node.args);
+        return em_call_func_text(e, em_expr(e, fun), node.args, fun.typ);
     }
     return "0 /* unsupported call target */";
 }
@@ -1641,6 +1763,28 @@ fn em_binary(e, node) {
                 }
                 return "(" + value + ".is_nil())";
             }
+        }
+    }
+    # comparing an interface with a concrete value compares the dynamic type
+    # and value. the helper keeps the literal's go default type so an int
+    # stored in the interface is not mistaken for an int32.
+    if (op == "==" || op == "!=") {
+        let la = em_is_any_type(node.left.typ);
+        let ra = em_is_any_type(node.right.typ);
+        if (la || ra) {
+            var left = em_expr(e, node.left);
+            var right = em_expr(e, node.right);
+            if (la) {
+                right = em_any_default(e, node.right);
+            }
+            if (ra) {
+                left = em_any_default(e, node.left);
+            }
+            let text = "gocpp::any_equal(" + left + ", " + right + ")";
+            if (op == "!=") {
+                return "(!" + text + ")";
+            }
+            return text;
         }
     }
     # the right operand of && and || is only evaluated when the left side does
@@ -1789,11 +1933,13 @@ fn em_struct_literal(e, node, t) {
                 }
             }
             if (index >= 0) {
-                values[index] = em_expr(e, elem.value);
+                values[index] = em_value_for(e, elem.value,
+                    t.fields[index].typ);
             }
         } else {
             if (positional < len(values)) {
-                values[positional] = em_expr(e, elem);
+                values[positional] = em_value_for(e, elem,
+                    t.fields[positional].typ);
             }
             positional += 1;
         }
@@ -1843,6 +1989,9 @@ fn em_expr(e, node) {
     if (k == "call") {
         return em_call(e, node);
     }
+    if (k == "typeassert") {
+        return em_type_assert(e, node);
+    }
     if (k == "funclit") {
         return em_func_lit(e, node);
     }
@@ -1883,23 +2032,35 @@ fn em_expr(e, node) {
         } else if (t.kind == "struct") {
             built = em_struct_literal(e, node, t);
         } else if (t.kind == "slice") {
+            var elems = [];
+            var i = 0;
+            while (i < len(node.elems)) {
+                push(elems, em_value_for(e, node.elems[i], t.elem));
+                i += 1;
+            }
             built = "gocpp::slice_lit<" + gt_cpp(t.elem) + ">({"
-                + em_expr_list(e, node.elems) + "})";
+                + join(elems, ", ") + "})";
         } else if (t.kind == "map") {
             var pairs = [];
             var i = 0;
             while (i < len(node.elems)) {
                 let elem = node.elems[i];
                 if (elem.kind == "keyvalue") {
-                    push(pairs, "{" + em_expr(e, elem.key) + ", "
-                        + em_expr(e, elem.value) + "}");
+                    push(pairs, "{" + em_value_for(e, elem.key, t.key) + ", "
+                        + em_value_for(e, elem.value, t.elem) + "}");
                 }
                 i += 1;
             }
             built = "gocpp::map_lit<" + gt_cpp(t.key) + ", " + gt_cpp(t.elem)
                 + ">({" + join(pairs, ", ") + "})";
         } else {
-            built = gt_cpp(t) + "{" + em_expr_list(e, node.elems) + "}";
+            var elems = [];
+            var i = 0;
+            while (i < len(node.elems)) {
+                push(elems, em_expr(e, node.elems[i]));
+                i += 1;
+            }
+            built = gt_cpp(t) + "{" + join(elems, ", ") + "}";
         }
         if (wrapper != "") {
             return wrapper + "(" + built + ")";
@@ -1918,15 +2079,21 @@ fn em_assign_one(e, lhs, op, rhs_node) {
         return null;
     }
     if (em_is_map_index(lhs)) {
-        em_line(e, em_map_assign(e, lhs, op, em_expr(e, rhs_node)) + ";");
+        var elem = null;
+        let mt = gt_under(lhs.expr.typ);
+        if (mt != null && mt.kind == "map") {
+            elem = mt.elem;
+        }
+        em_line(e, em_map_assign(e, lhs, op,
+            em_value_for(e, rhs_node, elem)) + ";");
         return null;
     }
     let target = em_expr(e, lhs);
-    let rhs = em_expr(e, rhs_node);
     if (op == "=") {
-        em_line(e, target + " = " + rhs + ";");
+        em_line(e, target + " = " + em_value_for(e, rhs_node, lhs.typ) + ";");
         return null;
     }
+    let rhs = em_expr(e, rhs_node);
     let base_op = slice(op, 0, len(op) - 1);
     if (base_op == "&^") {
         em_line(e, target + " &= ~(" + rhs + ");");
@@ -2138,7 +2305,7 @@ fn em_decl_local(e, decl) {
         }
         var value = em_zero(sem);
         if (i < len(decl.values)) {
-            value = em_expr(e, decl.values[i]);
+            value = em_value_for(e, decl.values[i], sem);
         }
         var prefix = "";
         if (decl.kind == "const") {
@@ -2639,13 +2806,18 @@ fn em_switch_has_break(stmt) {
 
 # the disjunction of the case expressions. for a tag switch each expression is
 # compared with the tag, for a tagless switch each expression is already bool.
-fn em_case_cond(e, tag_text, exprs) {
+fn em_case_cond(e, tag_text, exprs, tag_any) {
     var text = "";
     var i = 0;
     while (i < len(exprs)) {
         var one = em_expr(e, exprs[i]);
         if (tag_text != "") {
-            one = "(" + tag_text + " == " + one + ")";
+            if (tag_any == 1) {
+                one = "gocpp::any_equal(" + tag_text + ", "
+                    + em_any_default(e, exprs[i]) + ")";
+            } else {
+                one = "(" + tag_text + " == " + one + ")";
+            }
         }
         if (i == 0) {
             text = one;
@@ -2680,10 +2852,14 @@ fn em_switch(e, stmt) {
         em_stmt(e, stmt.init);
     }
     var tag_text = "";
+    var tag_any = 0;
     if (stmt.tag != null) {
         em_line(e, "[[maybe_unused]] auto " + tag_var + " = "
             + em_expr(e, stmt.tag) + ";");
         tag_text = tag_var;
+        if (em_is_any_type(stmt.tag.typ)) {
+            tag_any = 1;
+        }
     }
     em_line(e, "[[maybe_unused]] std::int64_t " + case_var + " = -1;");
     var first = true;
@@ -2694,7 +2870,7 @@ fn em_switch(e, stmt) {
         if (len(clause.exprs) == 0) {
             default_index = i;
         } else {
-            let cond = em_case_cond(e, tag_text, clause.exprs);
+            let cond = em_case_cond(e, tag_text, clause.exprs, tag_any);
             if (first) {
                 em_line(e, "if (" + cond + ") { " + case_var + " = "
                     + str(i) + "; }");
@@ -2733,6 +2909,114 @@ fn em_switch(e, stmt) {
             } else {
                 em_stmt(e, inner);
             }
+            j += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        i += 1;
+    }
+    if (need_label) {
+        em_line(e, end_label + ":;");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    pop(e.break_targets);
+    return null;
+}
+
+# a type switch tests the dynamic tag of an interface value. the value is
+# evaluated once, every case is reduced to a tag comparison, and the binding
+# name is materialized inside the matching clause with the clause's type.
+fn em_type_switch(e, stmt) {
+    let n = e.counter;
+    e.counter += 1;
+    let x = "goc_tsx_" + str(n);
+    let case_var = "goc_case_" + str(n);
+    let run_var = "goc_run_" + str(n);
+    let end_label = "goc_switch_end_" + str(n);
+    let need_label = em_switch_has_break(stmt);
+    push(e.break_targets, end_label);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    em_line(e, "auto " + x + " = " + em_expr(e, stmt.expr) + ";");
+    em_line(e, "[[maybe_unused]] std::int64_t " + case_var + " = -1;");
+    var first = true;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        if (len(clause.exprs) == 0) {
+            default_index = i;
+        } else {
+            var conds = [];
+            var k = 0;
+            while (k < len(clause.exprs)) {
+                let expr = clause.exprs[k];
+                var one = "";
+                if (expr.kind == "nillit") {
+                    one = x + ".is_nil()";
+                } else {
+                    let t = em_sem_type(e, expr);
+                    if (em_is_any_type(t)) {
+                        one = "!(" + x + ".is_nil())";
+                    } else {
+                        one = x + ".tag == gocpp::any_tag<" + gt_cpp(t)
+                            + ">()";
+                    }
+                }
+                push(conds, one);
+                k += 1;
+            }
+            let cond = "(" + join(conds, " || ") + ")";
+            if (first) {
+                em_line(e, "if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+                first = false;
+            } else {
+                em_line(e, "else if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+            }
+        }
+        i += 1;
+    }
+    if (default_index >= 0) {
+        if (first) {
+            em_line(e, case_var + " = " + str(default_index) + ";");
+        } else {
+            em_line(e, "else { " + case_var + " = " + str(default_index)
+                + "; }");
+        }
+    }
+    em_line(e, "[[maybe_unused]] bool " + run_var + " = false;");
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        em_line(e, "if (!" + run_var + " && " + case_var + " == " + str(i)
+            + ") {");
+        e.depth += 1;
+        em_line(e, run_var + " = true;");
+        em_push_scope(e);
+        if (stmt.name != "" && stmt.name != "_") {
+            var bind = x;
+            if (len(clause.exprs) == 1 && clause.exprs[0].kind != "nillit") {
+                let t = em_sem_type(e, clause.exprs[0]);
+                if (!em_is_any_type(t)) {
+                    bind = "gocpp::any_assert<" + gt_cpp(t) + ">(" + x + ")";
+                }
+            }
+            em_line(e, "[[maybe_unused]] auto " + em_ident(stmt.name) + " = "
+                + bind + ";");
+            em_define(e, stmt.name);
+        }
+        var j = 0;
+        while (j < len(clause.body.stmts)) {
+            em_stmt(e, clause.body.stmts[j]);
             j += 1;
         }
         em_pop_scope(e);
@@ -2799,6 +3083,10 @@ fn em_stmt(e, stmt) {
         em_switch(e, stmt);
         return null;
     }
+    if (stmt.kind == "typeswitch") {
+        em_type_switch(e, stmt);
+        return null;
+    }
     if (stmt.kind == "defer") {
         em_defer(e, stmt);
         return null;
@@ -2810,10 +3098,24 @@ fn em_stmt(e, stmt) {
         if (len(stmt.results) == 0) {
             em_line(e, "return;");
         } else if (len(stmt.results) == 1) {
-            em_line(e, "return " + em_expr(e, stmt.results[0]) + ";");
+            var rt = null;
+            if (len(e.result_types) > 0) {
+                rt = e.result_types[0];
+            }
+            em_line(e, "return " + em_value_for(e, stmt.results[0], rt)
+                + ";");
         } else {
-            em_line(e, "return std::make_tuple(" + em_expr_list(e, stmt.results)
-                + ");");
+            var parts = [];
+            var k = 0;
+            while (k < len(stmt.results)) {
+                var rt = null;
+                if (k < len(e.result_types)) {
+                    rt = e.result_types[k];
+                }
+                push(parts, em_value_for(e, stmt.results[k], rt));
+                k += 1;
+            }
+            em_line(e, "return std::make_tuple(" + join(parts, ", ") + ");");
         }
         return null;
     }
@@ -3200,7 +3502,7 @@ fn em_global_decl(e, decl) {
         }
         var value = em_zero(sem);
         if (i < len(decl.values)) {
-            value = em_expr(e, decl.values[i]);
+            value = em_value_for(e, decl.values[i], sem);
         }
         var prefix = "";
         if (decl.kind == "const") {
@@ -3699,8 +4001,12 @@ fn em_frame_return(e, stmt) {
             return null;
         }
         if (n >= 1) {
-            em_line(e, e.frame_vars[0] + " = " + em_expr(e, stmt.results[0])
-                + ";");
+            var rt = null;
+            if (len(e.result_types) > 0) {
+                rt = e.result_types[0];
+            }
+            em_line(e, e.frame_vars[0] + " = "
+                + em_value_for(e, stmt.results[0], rt) + ";");
         }
         em_line(e, "return;");
         return null;
@@ -3711,7 +4017,12 @@ fn em_frame_return(e, stmt) {
     var i = 0;
     while (i < len(stmt.results)) {
         let temp = em_tmp(e);
-        em_line(e, "auto " + temp + " = " + em_expr(e, stmt.results[i]) + ";");
+        var rt = null;
+        if (i < len(e.result_types)) {
+            rt = e.result_types[i];
+        }
+        em_line(e, "auto " + temp + " = "
+            + em_value_for(e, stmt.results[i], rt) + ";");
         push(temps, temp);
         i += 1;
     }
@@ -3942,15 +4253,18 @@ fn em_func_lit(e, node) {
     let saved_captured = e.captured;
     let saved_cells = e.cells;
     let saved_sig = e.sig_renames;
-
-    # only literals nested in this body can force a local declared here to
-    # become a cell. the literal's own captures come from the enclosing frame
-    # and are already cells there.
+    let saved_result_types = e.result_types;
+    e.result_types = [];
+    var i = 0;
+    while (i < len(node.results)) {
+        push(e.result_types, em_sem_type(e, node.results[i].typ));
+        i += 1;
+    }
     let nested = map();
     em_lit_captures_block(node.body, nested);
     e.captured = nested;
     e.cells = map();
-    var i = 0;
+    i = 0;
     while (i < len(node.captures)) {
         set(e.cells, node.captures[i], 1);
         i += 1;
@@ -4070,14 +4384,20 @@ fn em_func_lit(e, node) {
     e.captured = saved_captured;
     e.cells = saved_cells;
     e.sig_renames = saved_sig;
+    e.result_types = saved_result_types;
     return tmp;
 }
 
-fn em_call_func_text(e, callee, args) {
+fn em_call_func_text(e, callee, args, ftype) {
     # the function value is evaluated before the arguments, as go requires.
     let tmp = em_tmp(e);
     em_line(e, "auto " + tmp + " = " + callee + ";");
-    let text = em_call_args(e, args);
+    var types = null;
+    let fu = gt_under(ftype);
+    if (fu != null && fu.kind == "func") {
+        types = fu.params;
+    }
+    let text = em_call_args_types(e, args, types);
     if (text == "") {
         return "gocpp::call_func(" + tmp + ")";
     }
@@ -4104,6 +4424,12 @@ fn em_function(e, decl) {
         i += 1;
     }
     let result = em_result_text(e, decl);
+    e.result_types = [];
+    i = 0;
+    while (i < len(decl.results)) {
+        push(e.result_types, em_sem_type(e, decl.results[i].typ));
+        i += 1;
+    }
     em_line(e, result + " " + em_method_cpp_name(e, decl) + "("
         + em_decl_params(e, decl, true) + ") {");
     e.depth += 1;

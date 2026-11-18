@@ -304,6 +304,31 @@ type Index {
     col,
 }
 
+# a type assertion x.(T). a nil typenode marks the .(type) guard of a type
+# switch, which is not an expression on its own.
+type TypeAssert {
+    kind,
+    expr,
+    typenode,
+    is_type,
+    typ,
+    line,
+    col,
+}
+
+# a type switch keeps the optional init statement, the optional binding name,
+# the asserted expression, and the clauses. each case expression is a type
+# node, or a nil literal for the nil case.
+type TypeSwitchStmt {
+    kind,
+    init,
+    name,
+    expr,
+    clauses,
+    line,
+    col,
+}
+
 type Paren {
     kind,
     expr,
@@ -431,6 +456,10 @@ fn ast_switch(init, tag, clauses, line, col) {
     return SwitchStmt("switch", init, tag, clauses, line, col);
 }
 
+fn ast_type_switch(init, name, expr, clauses, line, col) {
+    return TypeSwitchStmt("typeswitch", init, name, expr, clauses, line, col);
+}
+
 fn ast_empty(line, col) {
     return EmptyStmt("empty", line, col);
 }
@@ -461,6 +490,10 @@ fn ast_type_func(params, results, variadic, line, col) {
 
 fn ast_type_struct(fields, line, col) {
     return GoType("struct", "", null, null, null, null, null, 0, fields, line, col);
+}
+
+fn ast_type_interface(fields, line, col) {
+    return GoType("interface", "", null, null, null, null, null, 0, fields, line, col);
 }
 
 fn ast_ident(name, line, col) {
@@ -509,6 +542,10 @@ fn ast_selector(expr, name, line, col) {
 
 fn ast_index(expr, index, line, col) {
     return Index("index", expr, index, null, line, col);
+}
+
+fn ast_type_assert(expr, typenode, is_type, line, col) {
+    return TypeAssert("typeassert", expr, typenode, is_type, null, line, col);
 }
 
 fn ast_paren(expr, line, col) {

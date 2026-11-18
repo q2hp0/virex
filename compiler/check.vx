@@ -450,6 +450,13 @@ fn chk_type(c, node) {
         }
         return gt_func(params, results, node.variadic);
     }
+    if (node.kind == "interface") {
+        if (len(node.fields) > 0) {
+            chk_error(c, node.line, node.col,
+                "interfaces with methods are not supported yet");
+        }
+        return gt_basic("any");
+    }
     if (node.kind == "struct") {
         let fields = [];
         let seen = map();
@@ -582,6 +589,11 @@ fn chk_has_error_method(c, t) {
     return gt_is_string(info.sig.results[0]);
 }
 
+fn chk_is_any_type(t) {
+    let u = gt_under(t);
+    return u != null && u.kind == "basic" && u.name == "any";
+}
+
 fn chk_assignable(c, dst, src) {
     if (gt_assignable(dst, src)) {
         return true;
@@ -592,12 +604,52 @@ fn chk_assignable(c, dst, src) {
         }
         return chk_has_error_method(c, src);
     }
+    # every value fits in the empty interface. void and tuple are not values,
+    # so they stay rejected here.
+    if (chk_is_any_type(dst)) {
+        return src.kind != "void" && src.kind != "tuple";
+    }
     return false;
 }
 
 # a map read in a two value context yields the value and an ok flag. the node
 # keeps a tuple type so the emitter can pick the map_get_ok helper, while the
 # ordinary one value context keeps the element type.
+fn chk_type_assert(c, node) {
+    let src = gt_default(chk_expr(c, node.expr));
+    if (!chk_is_any_type(src)) {
+        chk_error(c, node.expr.line, node.expr.col,
+            "type assertion needs an interface value, not "
+            + gt_display(src));
+    }
+    if (node.is_type == 1) {
+        chk_error(c, node.line, node.col,
+            "use of .(type) outside a type switch");
+        node.typ = gt_basic("any");
+        return node.typ;
+    }
+    if (node.typenode == null) {
+        node.typ = gt_basic("any");
+        return node.typ;
+    }
+    let target = chk_type(c, node.typenode);
+    node.typ = target;
+    return target;
+}
+
+# the comma ok form of a type assertion yields the asserted value and a bool.
+fn chk_typeassert_ok(c, rhs, want) {
+    if (want != 2 || len(rhs) != 1 || rhs[0].kind != "typeassert"
+        || rhs[0].is_type == 1) {
+        return false;
+    }
+    if (rhs[0].typ == null) {
+        return false;
+    }
+    rhs[0].typ = gt_tuple([rhs[0].typ, gt_basic("bool")]);
+    return true;
+}
+
 fn chk_map_ok(c, rhs, want) {
     if (want != 2 || len(rhs) != 1 || rhs[0].kind != "index") {
         return false;
@@ -624,6 +676,16 @@ fn chk_rhs_types(c, rhs, want, line, col, allow_map_ok) {
         i += 1;
     }
     if (allow_map_ok == 1 && chk_map_ok(c, rhs, want)) {
+        let pair = rhs[0].typ;
+        let only = [];
+        var j = 0;
+        while (j < len(pair.params)) {
+            push(only, pair.params[j]);
+            j += 1;
+        }
+        return only;
+    }
+    if (allow_map_ok == 1 && chk_typeassert_ok(c, rhs, want)) {
         let pair = rhs[0].typ;
         let only = [];
         var j = 0;
@@ -824,6 +886,17 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
             if (!gt_is_nilable(other)) {
                 chk_error(c, line, col,
                     "cannot compare " + gt_display(other) + " with nil");
+            }
+            return gt_basic("bool");
+        }
+        # an interface may be compared with any comparable concrete value.
+        # the dynamic type and value decide the result at run time.
+        if (chk_is_any_type(lt) || chk_is_any_type(rt)) {
+            let other = chk_is_any_type(lt) ? rt : lt;
+            if (other.kind != "untyped" && !gt_is_comparable(other)
+                && !chk_is_any_type(other)) {
+                chk_error(c, line, col, "cannot compare "
+                    + gt_display(other) + " with an interface value");
             }
             return gt_basic("bool");
         }
@@ -2690,6 +2763,11 @@ fn chk_expr(c, node) {
         node.typ = t;
         return t;
     }
+    if (node.kind == "typeassert") {
+        let t = chk_type_assert(c, node);
+        node.typ = t;
+        return t;
+    }
     if (node.kind == "selector") {
         var t = gt_untyped("int");
         if (chk_package_name(c, node) != "") {
@@ -3178,7 +3256,7 @@ fn chk_terminates(stmt) {
     }
     # a switch only terminates when it has a default clause and every clause
     # ends in a terminating statement. fallthrough never terminates.
-    if (stmt.kind == "switch") {
+    if (stmt.kind == "switch" || stmt.kind == "typeswitch") {
         var has_default = 0;
         var i = 0;
         while (i < len(stmt.clauses)) {
@@ -3295,7 +3373,7 @@ fn chk_switch(c, stmt) {
     var tagt = null;
     if (stmt.tag != null) {
         tagt = gt_default(chk_expr(c, stmt.tag));
-        if (!gt_is_comparable(tagt)) {
+        if (!gt_is_comparable(tagt) && !chk_is_any_type(tagt)) {
             chk_error(c, stmt.tag.line, stmt.tag.col,
                 "switch tag " + gt_display(tagt) + " is not comparable");
         }
@@ -3329,6 +3407,77 @@ fn chk_switch(c, stmt) {
             k += 1;
         }
         chk_case_body(c, clause, i == len(stmt.clauses) - 1);
+        i += 1;
+    }
+    c.break_depth -= 1;
+    chk_pop(c);
+    return null;
+}
+
+fn chk_type_switch(c, stmt) {
+    chk_push(c);
+    c.break_depth += 1;
+    if (stmt.init != null) {
+        chk_stmt(c, stmt.init);
+    }
+    let src = gt_default(chk_expr(c, stmt.expr));
+    if (!chk_is_any_type(src)) {
+        chk_error(c, stmt.expr.line, stmt.expr.col,
+            "type switch needs an interface value, not " + gt_display(src));
+    }
+    var seen = map();
+    var seen_nil = 0;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        var types = [];
+        var k = 0;
+        while (k < len(clause.exprs)) {
+            let expr = clause.exprs[k];
+            if (expr.kind == "nillit") {
+                if (seen_nil == 1) {
+                    chk_error(c, expr.line, expr.col,
+                        "duplicate nil case in type switch");
+                }
+                seen_nil = 1;
+                push(types, null);
+            } else {
+                let t = chk_type(c, expr);
+                let key = gt_key(t);
+                if (has(seen, key)) {
+                    chk_error(c, expr.line, expr.col, "duplicate case "
+                        + gt_display(t) + " in type switch");
+                }
+                set(seen, key, 1);
+                push(types, t);
+            }
+            k += 1;
+        }
+        # with one concrete case the binding has that type; with several cases
+        # or a nil/default case it keeps the original interface type, as go
+        # specifies.
+        var bind_t = src;
+        if (len(clause.exprs) == 1 && len(types) == 1 && types[0] != null) {
+            bind_t = types[0];
+        }
+        chk_push(c);
+        if (stmt.name != "" && stmt.name != "_") {
+            chk_define(c, chk_sym("var", stmt.name, bind_t, null),
+                clause.line, clause.col);
+        }
+        let stmts = clause.body.stmts;
+        var j = 0;
+        while (j < len(stmts)) {
+            let inner = stmts[j];
+            if (inner.kind == "fallthrough") {
+                chk_error(c, inner.line, inner.col,
+                    "cannot fallthrough in a type switch");
+            } else {
+                chk_stmt(c, inner);
+            }
+            j += 1;
+        }
+        chk_pop(c);
         i += 1;
     }
     c.break_depth -= 1;
@@ -3386,6 +3535,9 @@ fn chk_stmt(c, stmt) {
     }
     if (stmt.kind == "switch") {
         return chk_switch(c, stmt);
+    }
+    if (stmt.kind == "typeswitch") {
+        return chk_type_switch(c, stmt);
     }
     if (stmt.kind == "for") {
         chk_push(c);

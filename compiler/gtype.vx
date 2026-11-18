@@ -335,7 +335,13 @@ fn gt_is_nilable(t) {
 # std::hash specialisation and stay outside this subset.
 fn gt_is_comparable(t) {
     let u = gt_under(t);
-    if (u.kind == "basic" || u.kind == "pointer") {
+    if (u.kind == "basic") {
+        # any is comparable in go, but only through a dynamic type that is
+        # itself comparable. it is not usable as a c++ map key, so the map
+        # checker asks for this narrower notion.
+        return u.name != "any";
+    }
+    if (u.kind == "pointer") {
         return true;
     }
     return false;
@@ -488,6 +494,9 @@ fn gt_cpp(t) {
         }
         if (n == "error") {
             return "gocpp::Error";
+        }
+        if (n == "any") {
+            return "gocpp::Any";
         }
     }
     if (t.kind == "tuple") {

@@ -175,7 +175,10 @@ fn p_parse_type(p) {
     if (token_is_kw(t, "struct")) {
         return p_parse_struct_fields(p);
     }
-    if (token_is_kw(t, "interface") || token_is_kw(t, "chan")) {
+    if (token_is_kw(t, "interface")) {
+        return p_parse_interface_fields(p);
+    }
+    if (token_is_kw(t, "chan")) {
         p_error(p, t, "type " + token_describe(t) + " is not supported yet");
     }
     if (token_is_op(t, "*")) {
@@ -509,6 +512,34 @@ fn p_parse_struct_fields(p) {
     }
     p_expect_op(p, "}");
     return ast_type_struct(fields, start.line, start.col);
+}
+
+# an interface body is a list of method specifications and embedded interface
+# names. both are stored as fields: a method keeps its name and a func type,
+# while an embedded interface has an empty name and the interface type.
+fn p_parse_interface_fields(p) {
+    let start = p_expect_kw(p, "interface");
+    p_expect_op(p, "{");
+    let fields = [];
+    p_skip_semis(p);
+    while (!p_check_op(p, "}")) {
+        if (p_check_kind(p, "eof")) {
+            p_error(p, p_cur(p), "interface declaration is not closed");
+        }
+        if (p_cur(p).kind == "ident" && token_is_op(p_peek_at(p, 1), "(")) {
+            let name = p_advance(p);
+            let params = p_parse_params(p);
+            let results = p_parse_results(p);
+            let typ = ast_type_func(params, results, 0, name.line, name.col);
+            push(fields, ast_param(name.text, typ, name.line, name.col));
+        } else {
+            let typ = p_parse_type(p);
+            push(fields, ast_embedded("", typ, typ.line, typ.col));
+        }
+        p_skip_semis(p);
+    }
+    p_expect_op(p, "}");
+    return ast_type_interface(fields, start.line, start.col);
 }
 
 fn p_type_base_name(node) {
@@ -870,18 +901,40 @@ fn p_parse_switch(p) {
     p.composite_ok = 0;
     var init = null;
     var tag = null;
+    var head = null;
     if (!p_check_op(p, "{")) {
-        let head = p_parse_simple_stmt(p);
+        let first = p_parse_simple_stmt(p);
         if (p_check_kind(p, "semi")) {
             p_advance(p);
-            init = head;
+            init = first;
             if (!p_check_op(p, "{")) {
-                tag = p_parse_expr(p);
+                head = p_parse_simple_stmt(p);
             }
         } else {
-            if (head.kind != "exprstmt") {
-                p_error(p, p_cur(p), "switch tag is not an expression");
+            head = first;
+        }
+    }
+    # a .(type) guard turns the switch into a type switch. the binding name
+    # comes from the short declaration in the guard, when there is one.
+    var ts_expr = null;
+    var ts_name = "";
+    if (head != null) {
+        if (head.kind == "assign" && head.op == ":="
+            && len(head.rhs) == 1 && head.rhs[0].kind == "typeassert"
+            && head.rhs[0].is_type == 1) {
+            ts_expr = head.rhs[0].expr;
+            if (len(head.lhs) == 1 && head.lhs[0].kind == "ident") {
+                ts_name = head.lhs[0].name;
+            } else {
+                p_error(p, p_cur(p),
+                    "type switch binding must be one identifier");
             }
+        } else if (head.kind == "exprstmt" && head.expr.kind == "typeassert"
+            && head.expr.is_type == 1) {
+            ts_expr = head.expr.expr;
+        } else if (head.kind != "exprstmt") {
+            p_error(p, p_cur(p), "switch tag is not an expression");
+        } else {
             tag = head.expr;
         }
     }
@@ -897,7 +950,24 @@ fn p_parse_switch(p) {
         let t = p_cur(p);
         if (token_is_kw(t, "case")) {
             p_advance(p);
-            let exprs = p_parse_expr_list(p);
+            var exprs = [];
+            if (ts_expr != null) {
+                while (true) {
+                    if (p_cur(p).kind == "ident"
+                        && p_cur(p).text == "nil") {
+                        let nil_token = p_advance(p);
+                        push(exprs, ast_nil_lit(nil_token.line,
+                            nil_token.col));
+                    } else {
+                        push(exprs, p_parse_type(p));
+                    }
+                    if (!p_match_op(p, ",")) {
+                        break;
+                    }
+                }
+            } else {
+                exprs = p_parse_expr_list(p);
+            }
             p_expect_op(p, ":");
             let body = p_parse_case_body(p);
             push(clauses, ast_case_clause(exprs, body, t.line, t.col));
@@ -917,6 +987,10 @@ fn p_parse_switch(p) {
         p_skip_semis(p);
     }
     p_expect_op(p, "}");
+    if (ts_expr != null) {
+        return ast_type_switch(init, ts_name, ts_expr, clauses, start.line,
+            start.col);
+    }
     return ast_switch(init, tag, clauses, start.line, start.col);
 }
 
@@ -1144,6 +1218,19 @@ fn p_parse_primary(p) {
         let t = p_cur(p);
         if (token_is_op(t, ".")) {
             p_advance(p);
+            if (p_check_op(p, "(")) {
+                p_advance(p);
+                if (p_check_kw(p, "type")) {
+                    p_advance(p);
+                    p_expect_op(p, ")");
+                    expr = ast_type_assert(expr, null, 1, t.line, t.col);
+                    continue;
+                }
+                let typ = p_parse_type(p);
+                p_expect_op(p, ")");
+                expr = ast_type_assert(expr, typ, 0, t.line, t.col);
+                continue;
+            }
             let name = p_expect_ident(p);
             expr = ast_selector(expr, name.text, t.line, t.col);
             continue;
