@@ -136,6 +136,8 @@ the first versions are deliberately concrete.
   introduce a reserved spelling.
 - the build command uses `-fwrapv`, because go integer overflow wraps and
   signed overflow in c++ is undefined otherwise.
+- the build command uses `-pthread`, because goroutines are host threads and
+  the `sync` and channel runtimes use the standard threading primitives.
 - call arguments are captured left to right in `auto` temporaries before the
   call, because c++ does not promise go's argument evaluation order.
 - every supported function gets a forward declaration, so declaration order in
@@ -648,11 +650,60 @@ deviations in this milestone:
   non-variadic function, too few fixed arguments, and a bare slice passed
   where one element is expected
 
-#### m10: concurrency (planned)
+#### m10: concurrency (implemented)
 
-- goroutines, channels, `select`, `sync` basics
-- generated code maps goroutines to host threads or a small scheduler,
-  whichever the runtime milestone settles on
+- `chan T`, `chan<- T`, and `<-chan T` are first class. a channel value wraps a
+  shared state object, so copies of a channel refer to the same channel, and a
+  nil channel is a zero handle
+- `make(chan T)` is unbuffered and `make(chan T, n)` is buffered. `len` reports
+  buffered items, `cap` reports the declared capacity, and both accept a
+  directional channel
+- `send`, receive, the comma-ok receive, `close`, `range` over a channel, and
+  the `v, ok := <-ch` form all work. receiving from a closed channel yields the
+  zero value; sending on a closed channel, closing a closed channel, and
+  closing a nil channel panic with Go's text
+- `select` supports send cases, receive cases with and without a binding, the
+  comma-ok receive, a `default`, and `break` inside a case body. channel
+  operands and send values are evaluated once, in source order, before any case
+  is attempted
+- `go f(args)` evaluates the callee and its arguments in the current goroutine
+  and runs the call on a detached host thread. arguments are captured by value,
+  so Go's pass-by-value rules and the per-iteration loop variable semantics of
+  Go 1.22 both hold
+- `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`, and `sync.Once` map to
+  runtime handles over `std::mutex`, `std::shared_mutex`, a condition variable,
+  and `std::call_once`. the state lives behind a shared pointer, so a handle
+  copied into a goroutine still guards the same lock
+- `time.Duration` is a named `int64` count of nanoseconds. `time.Nanosecond`
+  through `time.Hour` are typed `time.Duration` constants, so arithmetic such
+  as `50 * time.Millisecond` keeps the type, and `time.Sleep` accepts it
+- an uncaught panic in any goroutine reports the message and exits with status
+  2, matching the main goroutine
+
+deviations and limits in this milestone:
+
+- every channel shares one mutex and one condition variable, with a version
+  counter that `select` waits on. that keeps `select` simple and correct at the
+  cost of contention between unrelated channels
+- `select` tries its cases in source order rather than picking a ready case at
+  random. programs that depend on Go's random fairness will see a stable
+  choice instead
+- a `select` receive arm polls: it does not register itself as a waiting
+  receiver. two `select` statements that must rendezvous on the same unbuffered
+  channel can therefore deadlock. at least one side of such a rendezvous must
+  be a plain send or receive
+- there is no deadlock detector. a program that blocks every goroutine hangs
+  instead of panicking with Go's `all goroutines are asleep` message
+- printing a channel shows its state address, so the value is not comparable
+  with Go's `0xc000...` form
+- `time.Duration` prints as its nanosecond count instead of Go's `50ms` form
+- `time.Now`, `time.Time`, `time.After`, `context`, and `os/signal` are not
+  implemented
+- a detached goroutine can still be blocked on the channel condition variable
+  when the process exits. the runtime allocates its channel mutex, condition
+  variable, and version counter once and never frees them, so static
+  destructors cannot destroy a condition variable with live waiters. Go ends
+  the process without waiting for goroutines, and this reproduces that
 
 ### m11: interfaces (implemented)
 
@@ -780,10 +831,14 @@ clean, so a broken program never produces c++.
   function literal calls. arguments are evaluated at the defer statement, so a
   deferred closure sees the values captured at that point while a deferred
   closure that captures a variable sees its later writes, exactly as Go does.
-- a local whose address escapes into a deferred call is heap allocated. this
-  keeps the pointer valid, but its numeric address differs from Go and matches
-  the existing pointer-address deviation. locals that are not address-taken
-  keep ordinary value semantics.
+- every local whose address is taken is heap allocated, the way Go's escape
+  analysis treats a local whose pointer can outlive its frame. this keeps the
+  pointer valid whether it is handed to a deferred call, a goroutine, or a
+  package level variable, but its numeric address differs from Go and matches
+  the existing pointer-address deviation. locals that are never address-taken
+  keep ordinary value semantics. returning `&param` is still rejected by the
+  host compiler, so a function that returns the address of its own parameter
+  fails to build rather than producing a dangling pointer.
 - package level variable initialization inside one package follows declaration
   and file order, while Go orders it by dependency analysis. cross package order
   matches Go exactly. a package that depends on a variable declared later in the
@@ -798,6 +853,25 @@ clean, so a broken program never produces c++.
   path, so a reported line number may belong to another file.
 - an uncaught panic writes `panic: text` to standard error and exits with
   status 2, but the Go goroutine stack trace is not reproduced.
+- a channel value prints as its state address, not as Go's `0xc000...` pointer
+  form. `fmt.Println(ch)` is therefore never byte identical.
+- `time.Duration` prints as its nanosecond count, so `fmt.Println(time.Second)`
+  shows `1000000000` instead of `1s`.
+- `select` tries its cases in source order instead of choosing uniformly at
+  random among ready cases, and a receive arm polls rather than registering as a
+  waiting receiver. two `select` statements that must rendezvous on the same
+  unbuffered channel can deadlock; at least one side must be a plain send or
+  receive.
+- there is no deadlock detector. when every goroutine blocks, the program hangs
+  instead of panicking with Go's `all goroutines are asleep` text.
+- `sync` values share their state when copied, which is safer than Go's
+  undefined behaviour but means a copy is not an independent lock.
+- `time.Now`, `time.Time`, `time.After`, `context`, and `os/signal` are not
+  implemented.
+- a goroutine that is still blocked at process exit is not joined, matching Go's
+  behaviour of ending the process when `main` returns. the channel runtime's
+  mutex, condition variable, and version counter are intentionally never freed
+  so static destructors cannot destroy a condition variable with live waiters.
 
 ## differential testing
 
@@ -867,8 +941,8 @@ these came up while building goc and are useful feedback for the language:
 - `./build/virex_tests` and `ctest` stay green.
 - the compiler builds itself into a binary that runs on the virex vm.
 - at least fifteen differential cases pass against go 1.24 for each milestone.
-- emitted c++ builds with `g++ -std=c++17 -O2 -Wall -Wextra -Werror -fwrapv`
-  without warnings.
+- emitted c++ builds with `g++ -std=c++17 -O2 -Wall -Wextra -Werror -fwrapv
+  -pthread` without warnings.
 - diagnostics cover undefined names, wrong arity, wrong argument types, missing
   returns, and syntax errors.
 - `--no-jit`, `--opt`, and default execution produce identical compiler output.

@@ -1768,9 +1768,9 @@ unless `-o` or `--keep` keeps the binary:
 flags are `-o PATH`, `--build PATH`, `--run`, `--keep`, `--runtime DIR`,
 `--root DIR`, `--dump-tokens`, and `--dump-ast`. the positional arguments may be
 one file, several files, a package directory, or a mix. emitted code lives in
-`namespace gopkg`, uses `std::int64_t` for `int`, builds with `-fwrapv`, and
-prints through a runtime that follows go's `fmt` spacing and float formatting
-closely enough for byte for byte tests.
+`namespace gopkg`, uses `std::int64_t` for `int`, builds with `-fwrapv` and
+`-pthread`, and prints through a runtime that follows go's `fmt` spacing and
+float formatting closely enough for byte for byte tests.
 
 m1 covers one `package main` file, scalar types, functions with zero or one
 result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
@@ -1790,7 +1790,7 @@ m4c adds named results with bare `return`, `defer` with eager argument capture
 and last-in-first-out execution, panic unwinding through every frame, and
 `recover` as an `error`. address-taken locals are heap allocated so a deferred
 pointer stays valid. emitted code is compiled with `-Werror`. interfaces now
-have their own milestone, and concurrency and generics follow later.
+have their own milestone, and generics follow later.
 m5 adds packages and multiple files. `compiler/link.vx` discovers every package
 reachable from the inputs, resolves `./x`, `../x`, and `go.mod` module paths,
 flattens the program into one synthetic file with per-package name prefixes,
@@ -1846,6 +1846,17 @@ the body, trailing `any` arguments box with their default type, and the checker
 rejects a non-final variadic parameter, `xs...` on a non-variadic function, and
 too few fixed arguments. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
+m10 adds concurrency. channels are first class in all three directions, with
+unbuffered and buffered `make`, send, receive, comma-ok receive, `close`,
+`range` over a channel, and a `select` that supports send cases, receive cases,
+a `default`, and `break`. a `go` statement evaluates the callee and its
+arguments in the current goroutine and runs the call on a detached host thread,
+so Go's pass-by-value arguments and the Go 1.22 per-iteration loop variable both
+hold. `sync.Mutex`, `RWMutex`, `WaitGroup`, and `Once` map to runtime handles
+whose state is shared behind a pointer, so a handle copied into a goroutine
+guards the same lock. `time.Duration` is a named `int64` of nanoseconds, the
+duration constants are typed, and `time.Sleep` accepts them. the design, scope
+matrix, and honest gaps are in `docs/go-to-cpp.md`.
 m11 adds general interfaces: a non-empty interface is a dynamic `gocpp::Iface`
 with a per-type method table, so calls dispatch on the concrete value. the
 method set follows Go, including pointer receivers and methods promoted through
