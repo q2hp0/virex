@@ -2071,6 +2071,12 @@ fn em_package_call(e, path, name, node) {
         if (name == "ParseDuration") {
             return "gocpp::time_parse_duration(" + args + ")";
         }
+        if (name == "Parse") {
+            return "gocpp::time_parse(" + args + ")";
+        }
+        if (name == "ParseInLocation") {
+            return "gocpp::time_parse_in_location(" + args + ")";
+        }
         if (name == "Date") {
             return "gocpp::time_date_value(" + args + ")";
         }

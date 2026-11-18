@@ -3055,6 +3055,16 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_tuple([gt_named_under("time.Duration",
                 gt_basic("int64")), gt_basic("error")]);
         }
+        if (name == "Parse") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string")],
+                line, col, "time.Parse");
+            return gt_tuple([gt_std("time.Time"), gt_basic("error")]);
+        }
+        if (name == "ParseInLocation") {
+            chk_fixed_call(c, args, [gt_basic("string"), gt_basic("string"),
+                gt_std("time.Location")], line, col, "time.ParseInLocation");
+            return gt_tuple([gt_std("time.Time"), gt_basic("error")]);
+        }
         if (name == "Date") {
             if (len(args) != 8) {
                 chk_error(c, line, col,
