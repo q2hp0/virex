@@ -6181,3 +6181,6 @@ inline void rand_shuffle(
 
 // encoding/base64 keeps its alphabet and decode map in a value record.
 #include "gocpp_base64.hpp"
+
+// encoding/csv streams over the concrete readers and writers above.
+#include "gocpp_csv.hpp"
