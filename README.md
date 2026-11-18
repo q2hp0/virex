@@ -1912,8 +1912,12 @@ library containers: `strings.Builder`, `strings.Reader`, `strings.Replacer`,
 plus `strings.IndexAny`, `LastIndexAny`, `LastIndexFunc`, `TrimFunc`,
 `ToValidUTF8`, `Clone`, and the `bytes` functions over the same byte helpers.
 `io.ReadAll`, `io.Copy`, `io.WriteString`, and `fmt.Fprint*` now also accept
-the new in-memory readers and writers. the design, scope matrix, and honest
-gaps are in `docs/go-to-cpp.md`.
+the new in-memory readers and writers. m16 adds `sync/atomic`: the package
+functions for the integer and pointer sized scalars, the typed `Int32`,
+`Int64`, `Uint32`, `Uint64`, `Uintptr`, and `Bool` values with `Add`,
+`CompareAndSwap`, `Load`, `Store`, and `Swap`, and `atomic.Value` with its
+first-store type rule. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

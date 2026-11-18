@@ -1072,6 +1072,32 @@ m15 deviations:
 - `strings.ToValidUTF8` follows the standard library's one-replacement-per-run
   rule but uses the same restricted UTF-8 decoder as the rest of the runtime
 
+#### m16: sync/atomic, logging, io extras, lists, and flags (in progress)
+
+`sync/atomic` now covers both spellings of the package:
+
+- the package functions `Add`, `CompareAndSwap`, `Load`, `Store`, and `Swap`
+  for `Int32`, `Int64`, `Uint32`, `Uint64`, and `Uintptr`, each taking a
+  pointer to the scalar it updates
+- the typed values `atomic.Int32`, `atomic.Int64`, `atomic.Uint32`,
+  `atomic.Uint64`, `atomic.Uintptr`, and `atomic.Bool`, each with `Add` where
+  the type supports it, `CompareAndSwap`, `Load`, `Store`, and `Swap`
+- `atomic.Value` with `Load`, `Store`, `Swap`, and `CompareAndSwap`. the first
+  store fixes the dynamic type, a nil store panics with Go's message, and an
+  inconsistent later store panics the same way Go does
+
+the typed values are plain copyable records backed by the gcc `__atomic_*`
+builtins with sequential consistency, so they can live in ordinary structs and
+be copied along with them. every operation has a reference and a pointer
+overload, so a value receiver and a `*atomic.Int32` receiver reach the same
+code.
+
+m16 atomic deviations:
+
+- printing an atomic record shows its single value field (`{5}`) rather than
+  Go's internal `noCopy` and alignment fields (`{{} {} 5}`)
+- `atomic.Pointer[T]` is not supported yet
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
