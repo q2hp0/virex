@@ -257,6 +257,31 @@ fn main() {
         + "func main() { x := []int{1}; switch x { case nil: println(1) } }\n",
         "is not comparable");
 
-    println("48 diagnostic case(s) passed");
+    check_case("embed_ambiguous_field",
+        "package main\n"
+        + "type A struct { X int }\n"
+        + "type B struct { X int }\n"
+        + "type C struct { A; B }\n"
+        + "func main() { c := C{}; println(c.X) }\n",
+        "ambiguous selector X");
+
+    check_case("embed_ambiguous_method",
+        "package main\n"
+        + "type A struct{}\n"
+        + "func (a A) M() {}\n"
+        + "type B struct{}\n"
+        + "func (b B) M() {}\n"
+        + "type C struct { A; B }\n"
+        + "func main() { c := C{}; c.M() }\n",
+        "ambiguous selector M");
+
+    check_case("embed_undefined_field",
+        "package main\n"
+        + "type A struct { X int }\n"
+        + "type C struct { A }\n"
+        + "func main() { c := C{}; println(c.Y) }\n",
+        "undefined field Y in C");
+
+    println("51 diagnostic case(s) passed");
     exit(0);
 }
