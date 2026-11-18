@@ -1009,6 +1009,69 @@ m14 deviations:
 - `io` is not a general `Reader`/`Writer` interface. only the concrete
   `*os.File`, `*bufio.Reader`, and `*bufio.Writer` handles are accepted
 
+#### m15: strings and bytes builders, readers, and replacers (implemented)
+
+- `strings.Builder` with `Write`, `WriteString`, `WriteByte`, `WriteRune`,
+  `String`, `Len`, `Cap`, `Reset`, and `Grow`. the builder appends into a
+  `std::string`, so `String` returns the accumulated text and `Len` counts its
+  bytes; `Grow` reserves capacity and rejects a negative count with Go's
+  `strings: negative Builder.Grow count`
+- `strings.Reader` with `Read`, `ReadAt`, `ReadByte`, `ReadRune`, `UnreadByte`,
+  `UnreadRune`, `Seek`, `Len`, `Size`, `Reset`, and `WriteTo`. `Len` reports
+  the unread bytes and `Size` the original length; `ReadAt` leaves the cursor
+  alone; `UnreadByte` and `UnreadRune` step back exactly one byte or rune and
+  fail with the matching `bufio` sentinel otherwise
+- `bytes.Reader` is the same reader over a byte slice, sharing the runtime
+  implementation while its `Reset` takes `[]byte`
+- `strings.Replacer` built by `strings.NewReplacer`, with `Replace` and
+  `WriteString`. the first matching old string in argument order wins and
+  matches never overlap, and an odd argument count panics with Go's
+  `strings.NewReplacer: odd argument count`. a replacer with no pairs copies
+  its input unchanged
+- `bytes.Buffer` with `Write`, `WriteString`, `WriteByte`, `WriteRune`, `Read`,
+  `ReadByte`, `ReadRune`, `ReadString`, `ReadBytes`, `Next`, `Bytes`, `String`,
+  `Len`, `Cap`, `Available`, `Reset`, `Grow`, `Truncate`, `UnreadByte`,
+  `UnreadRune`, and `WriteTo`. the buffer keeps a read offset and compacts only
+  when a write needs the space, so a byte read that drains the buffer can still
+  be unread, exactly as in Go
+- `strings.NewReader`, `strings.NewReplacer`, `strings.IndexAny`,
+  `strings.LastIndexAny`, `strings.LastIndexFunc`, `strings.TrimFunc`,
+  `strings.TrimLeftFunc`, `strings.TrimRightFunc`, `strings.ToValidUTF8`, and
+  `strings.Clone`
+- `bytes.NewBuffer`, `bytes.NewBufferString`, `bytes.NewReader`,
+  `bytes.HasPrefix`, `HasSuffix`, `ContainsAny`, `ContainsRune`, `EqualFold`,
+  `IndexByte`, `LastIndexByte`, `IndexRune`, `IndexAny`, `SplitN`,
+  `SplitAfter`, `SplitAfterN`, `Replace`, `ReplaceAll`, `Trim`, `TrimLeft`,
+  `TrimRight`, `TrimPrefix`, `TrimSuffix`, `ToLower`, `ToUpper`, `Title`,
+  `Map`, `FieldsFunc`, `IndexFunc`, `Cut`, `CutPrefix`, `CutSuffix`, and
+  `Runes`
+- `io.ReadAll`, `io.Copy`, and `io.WriteString` also accept the new readers and
+  writers: `*strings.Reader`, `*bytes.Reader`, and `*bytes.Buffer` as sources,
+  and `*strings.Builder` and `*bytes.Buffer` as destinations
+- `fmt.Fprint`, `fmt.Fprintln`, and `fmt.Fprintf` also write to a
+  `*strings.Builder` or a `*bytes.Buffer`
+
+m15 adds these checks on top of m14:
+
+- `strings.NewReplacer` rejects an odd number of arguments
+- `strings.Builder.WriteString`, `strings.Reader.Reset`, `bytes.Reader.Reset`,
+  and `bytes.Buffer.Truncate` reject the wrong argument types
+- an unknown method on `strings.Builder` or `bytes.Buffer` names the receiver
+  in the diagnostic
+- `io.Copy` and `strings.Replacer.WriteString` reject a destination that is not
+  one of the accepted writers
+
+m15 deviations:
+
+- `bytes.Buffer.Cap` reports the current storage size rather than Go's
+  allocation class, because `std::string` does not expose its capacity classes.
+  the invariant `Cap >= Len` still holds
+- `strings.Reader.WriteTo` and `bytes.Buffer.WriteTo` dispatch on the concrete
+  sink (`*os.File` or `*bufio.Writer`) rather than an `io.Writer` interface,
+  since the subset has no general writer interface
+- `strings.ToValidUTF8` follows the standard library's one-replacement-per-run
+  rule but uses the same restricted UTF-8 decoder as the rest of the runtime
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

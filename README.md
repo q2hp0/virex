@@ -1906,8 +1906,14 @@ operations: `bufio.Reader`, `bufio.Scanner`, and `bufio.Writer` over an
 `Fprintln`, and `Fprintf`, `filepath.WalkDir` and `filepath.Walk` with
 `SkipDir`/`SkipAll`, and `os.Chmod`, `Chtimes`, `Truncate`, `Symlink`,
 `Readlink`, and `Link`. error values now compare with `==` and `!=` by dynamic
-identity, so `err == io.EOF` behaves like Go. the design, scope matrix, and
-honest gaps are in `docs/go-to-cpp.md`.
+identity, so `err == io.EOF` behaves like Go. m15 adds mutable standard
+library containers: `strings.Builder`, `strings.Reader`, `strings.Replacer`,
+`bytes.Buffer`, and `bytes.Reader` with Go's read/unread and seek semantics,
+plus `strings.IndexAny`, `LastIndexAny`, `LastIndexFunc`, `TrimFunc`,
+`ToValidUTF8`, `Clone`, and the `bytes` functions over the same byte helpers.
+`io.ReadAll`, `io.Copy`, `io.WriteString`, and `fmt.Fprint*` now also accept
+the new in-memory readers and writers. the design, scope matrix, and honest
+gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
