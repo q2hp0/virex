@@ -1114,6 +1114,13 @@ fn gt_cpp(t) {
         if (t.name == "log.Logger") {
             return "gocpp::GoLogger";
         }
+        # container/list keeps a sentinel root and stable element addresses.
+        if (t.name == "list.List") {
+            return "gocpp::GoList";
+        }
+        if (t.name == "list.Element") {
+            return "gocpp::ListElement";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

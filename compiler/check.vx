@@ -301,6 +301,9 @@ fn chk_stdlib_type(name) {
     if (name == "log.Logger") {
         return gt_std(name);
     }
+    if (name == "list.List" || name == "list.Element") {
+        return gt_std(name);
+    }
     return null;
 }
 
@@ -2092,6 +2095,17 @@ fn chk_find_method(c, t, name, depth, prefix, seen, acc) {
 
 fn chk_field_selector(c, node) {
     let base = chk_expr(c, node.expr);
+    let bu = gt_under(base);
+    var inner = bu;
+    if (bu != null && bu.kind == "pointer") {
+        inner = gt_under(bu.elem);
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "list.Element"
+        && node.name == "Value") {
+        # the exported Value field of container/list's element.
+        node.typ = gt_basic("any");
+        return node.typ;
+    }
     let acc = [0, -1, [], null];
     chk_find_field(base, node.name, 0, [], [], acc);
     if (acc[0] == 0) {
@@ -2333,6 +2347,14 @@ fn chk_log_package_call(c, name, args, line, col) {
     return null;
 }
 
+fn chk_list_package_call(c, name, args, line, col) {
+    if (name == "New") {
+        chk_fixed_call(c, args, [], line, col, "list.New");
+        return gt_pointer(gt_std("list.List"));
+    }
+    return null;
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2436,6 +2458,14 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_basic("error");
         }
         chk_error(c, line, col, "errors." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "container/list") {
+        let result = chk_list_package_call(c, name, args, line, col);
+        if (result != null) {
+            return result;
+        }
+        chk_error(c, line, col, "list." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "log") {
@@ -4402,6 +4432,66 @@ fn chk_log_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_list_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let what = stdname + "." + name;
+    let elem = gt_pointer(gt_std("list.Element"));
+    let list = gt_pointer(gt_std("list.List"));
+    if (stdname == "list.Element") {
+        if (name == "Next" || name == "Prev") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return elem;
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on list.Element");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (name == "Init") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return list;
+    }
+    if (name == "Len") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("int");
+    }
+    if (name == "Front" || name == "Back") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return elem;
+    }
+    if (name == "PushFront" || name == "PushBack") {
+        chk_fixed_call(c, node.args, [gt_basic("any")], node.line, node.col,
+            what);
+        return elem;
+    }
+    if (name == "InsertBefore" || name == "InsertAfter") {
+        chk_fixed_call(c, node.args, [gt_basic("any"), elem], node.line,
+            node.col, what);
+        return elem;
+    }
+    if (name == "Remove") {
+        chk_fixed_call(c, node.args, [elem], node.line, node.col, what);
+        return gt_basic("any");
+    }
+    if (name == "MoveToFront" || name == "MoveToBack") {
+        chk_fixed_call(c, node.args, [elem], node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "MoveBefore" || name == "MoveAfter") {
+        chk_fixed_call(c, node.args, [elem, elem], node.line, node.col,
+            what);
+        return gt_void();
+    }
+    if (name == "PushFrontList" || name == "PushBackList") {
+        chk_fixed_call(c, node.args, [list], node.line, node.col, what);
+        return gt_void();
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on list.List");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -4418,6 +4508,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "log.Logger") {
         return chk_log_method(c, sel, node);
+    }
+    if (stdname == "list.List" || stdname == "list.Element") {
+        return chk_list_method(c, stdname, sel, node);
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {

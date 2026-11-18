@@ -619,7 +619,8 @@ fn em_sem_type(e, node) {
                 || name == "atomic.Int64" || name == "atomic.Uint32"
                 || name == "atomic.Uint64" || name == "atomic.Uintptr"
                 || name == "atomic.Bool" || name == "atomic.Value"
-                || name == "log.Logger") {
+                || name == "log.Logger" || name == "list.List"
+                || name == "list.Element") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1640,6 +1641,11 @@ fn em_package_call(e, path, name, node) {
                 + em_expr(e, node.args[1]) + ")";
         }
     }
+    if (path == "container/list") {
+        if (name == "New") {
+            return "gocpp::list_new()";
+        }
+    }
     if (path == "log") {
         if (name == "New") {
             return "gocpp::log_new(" + em_call_args(e, node.args) + ")";
@@ -2501,6 +2507,14 @@ fn em_selector(e, node) {
             }
         }
     }
+    let bu = gt_under(node.expr.typ);
+    if (bu != null && bu.kind == "pointer") {
+        bu = gt_under(bu.elem);
+    }
+    if (bu != null && bu.kind == "std" && bu.name == "list.Element"
+        && node.name == "Value") {
+        return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
+    }
     var path = node.path;
     if (len(path) == 0) {
         path = [node.name];
@@ -2582,6 +2596,12 @@ fn em_std_prefix(name) {
     }
     if (name == "log.Logger") {
         return "log_logger_";
+    }
+    if (name == "list.List") {
+        return "list_";
+    }
+    if (name == "list.Element") {
+        return "list_element_";
     }
     if (name == "time.Time") {
         return "time_";
@@ -3959,6 +3979,19 @@ fn em_assign_one(e, lhs, op, rhs_node) {
         em_line(e, em_map_assign(e, lhs, op,
             em_value_for(e, rhs_node, elem)) + ";");
         return null;
+    }
+    if (lhs.kind == "selector" && lhs.name == "Value") {
+        let bu = gt_under(lhs.expr.typ);
+        var inner = bu;
+        if (bu != null && bu.kind == "pointer") {
+            inner = gt_under(bu.elem);
+        }
+        if (inner != null && inner.kind == "std"
+            && inner.name == "list.Element") {
+            em_line(e, "gocpp::list_element_set_value(" + em_expr(e, lhs.expr)
+                + ", " + em_value_for(e, rhs_node, gt_basic("any")) + ");");
+            return null;
+        }
     }
     let target = em_expr(e, lhs);
     if (op == "=") {
