@@ -1268,6 +1268,51 @@ m16 base64 deviations:
 - `ReuseRecord` and `TrailingComma` are accepted but do not change behaviour;
   records are always freshly allocated
 
+`bufio` buffer sizes and `ReadWriter`:
+
+- `bufio.NewReaderSize` clamps the requested size to Go's `minReadBufferSize`
+  of 16, and `Size`, `Buffered`, `Peek`, `Discard`, and `ReadSlice` all respect
+  the chosen size instead of a fixed 4096
+- `bufio.NewWriterSize` treats a non-positive size as the default 4096, and
+  `Size`, `Buffered`, `Available`, `Flush`, and `Write` follow Go's rule that a
+  large write into an empty buffer goes straight to the destination
+- `bufio.NewReadWriter` pairs one reader and one writer; every reader and
+  writer method forwards to the matching half, and `Buffered`/`Size` are
+  rejected as ambiguous selectors exactly as Go rejects the promoted conflict
+
+`os.File` gained positional and directory reads:
+
+- `ReadAt` and `WriteAt` use `pread`/`pwrite`, leave the file offset alone, and
+  report `readat <name>: negative offset` or `writeat <name>: negative offset`
+- `Readdir(n)` keeps a persistent `DIR*` so successive calls continue where the
+  previous one stopped; a positive `n` reports `io.EOF` when the directory ends
+  first, and `n <= 0` returns everything remaining with a nil error
+- `Readdirnames(n)` returns the same names as strings; both use `lstat`, so a
+  symlink is reported as a symlink rather than its target
+- reading a directory through `Read` and calling `Readdir` on a regular file
+  fail with the same errors Go produces
+
+`slices` and `cmp` implement the Go 1.21 generic helpers as C++ templates:
+
+- ordering and searching: `Sort`, `SortStable`, `SortFunc`, `SortStableFunc`,
+  `IsSorted`, `IsSortedFunc`, `BinarySearch`, `BinarySearchFunc`, `Index`,
+  `Contains`, `IndexFunc`, `ContainsFunc`, `Equal`, `EqualFunc`, `Compare`,
+  `CompareFunc`, `Max`, `Min`, `MaxFunc`, and `MinFunc`
+- editing: `Reverse`, `Clone`, `Compact`, `CompactFunc`, `Delete`,
+  `DeleteFunc`, `Insert`, `Replace`, `Grow`, `Clip`, `Repeat`, and `Concat`
+- the in-place helpers mirror Go: `Compact`, `Delete`, and `DeleteFunc` zero
+  the tail, `Insert` and `Replace` reuse the existing capacity when it fits,
+  and the panic texts match Go (`slices.Insert: index out of range`,
+  `slices.Max: empty list`, and so on)
+- `cmp.Compare` and `cmp.Less` work on the ordered basic types and named types
+  with an ordered underlying type
+
+m16 slices deviations:
+
+- `Insert`, `Replace`, and `Grow` choose a simple doubling growth policy, so a
+  resulting `cap` is not always the exact value Go's allocator would report;
+  the contents and `len` match
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

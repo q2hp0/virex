@@ -1939,8 +1939,14 @@ matching Go's error byte positions and newline tolerance. `time.Parse` and
 `time.ParseInLocation` implement Go's full layout scanner, matching both the
 parsed instants and the error text. `encoding/csv` adds a streaming reader and
 writer with Go's exact quoting, delimiter, comment, and field count rules, plus
-the parse error sentinels. the design, scope
-matrix, and honest gaps are in `docs/go-to-cpp.md`.
+the parse error sentinels. `bufio.NewReaderSize` and `NewWriterSize` honour
+the requested buffer sizes, and `bufio.ReadWriter` forwards each method to the
+matching half. `os.File` gains `ReadAt`, `WriteAt`, `Readdir`, and
+`Readdirnames` over `pread`/`pwrite` and a persistent directory stream. the
+`slices` and `cmp` packages are implemented as C++ templates over `Slice<T>`,
+covering sorting, searching, equality, comparison, and the in-place edit
+helpers with Go's zeroing and panic texts. the design, scope matrix, and honest
+gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
