@@ -1427,6 +1427,36 @@ fn main() {
         + "func main() { var r *zlib.Reader; r.Reset(bytes.NewReader(nil)) }\n",
         "zlib.Reader.Reset expects 2 arguments, got 1");
 
-    println("279 diagnostic case(s) passed");
+    check_case("strconv_formatfloat_arity",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.FormatFloat(1.5, 'f', 2) }\n",
+        "strconv.FormatFloat expects 4 arguments, got 3");
+
+    check_case("strconv_formatfloat_fmt",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.FormatFloat(1.5, \"f\", 2, 64) }\n",
+        "argument 2 of strconv.FormatFloat is string, want byte");
+
+    check_case("strconv_unquote_type",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.Unquote(1) }\n",
+        "argument 1 of strconv.Unquote is int, want string");
+
+    check_case("strconv_appendint_type",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.AppendInt([]byte(\"x\"), \"y\", 10) }\n",
+        "argument 2 of strconv.AppendInt is string, want int64");
+
+    check_case("strconv_isprint_type",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.IsPrint(\"x\") }\n",
+        "argument 1 of strconv.IsPrint is string, want rune");
+
+    check_case("strconv_appendrune_type",
+        "package main\nimport (\n\"strconv\"\n)\n"
+        + "func main() { strconv.AppendQuoteRuneToASCII([]byte(\"x\"), \"y\") }\n",
+        "argument 2 of strconv.AppendQuoteRuneToASCII is string, want rune");
+
+    println("285 diagnostic case(s) passed");
     exit(0);
 }
