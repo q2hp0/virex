@@ -92,8 +92,15 @@ inline std::tuple<std::int64_t, Error> cipher_stream_reader_read(
     }
     std::uint8_t* data = p.buf->data() + p.off;
     auto [n, err] = r->source(data, p.len);
+    if (n < 0 || static_cast<std::uint64_t>(n) > p.len) {
+        if (err.nil) {
+            err = new_error("invalid read result");
+        }
+        return std::make_tuple(std::int64_t(0), err);
+    }
     if (n > 0) {
-        Slice<std::uint8_t> part(p.buf, p.off, n, p.len);
+        Slice<std::uint8_t> part(p.buf, p.off,
+                                 static_cast<std::size_t>(n), p.len);
         cipher_stream_xor_key_stream(r->stream, part, part);
     }
     return std::make_tuple(n, err);
@@ -148,6 +155,13 @@ inline std::tuple<std::int64_t, Error> cipher_stream_writer_write(
     Slice<std::uint8_t> dst(buf, 0, p.len, p.len);
     cipher_stream_xor_key_stream(w->stream, dst, p);
     auto [n, err] = w->sink(buf->data(), p.len);
+    if (n < 0 || static_cast<std::uint64_t>(n) > p.len) {
+        if (err.nil) {
+            err = new_error("io: short write");
+        }
+        n = std::int64_t(0);
+        return std::make_tuple(n, err);
+    }
     if (n != static_cast<std::int64_t>(p.len) && err.is_nil()) {
         err = new_error("io: short write");
     }

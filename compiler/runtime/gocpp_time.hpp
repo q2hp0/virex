@@ -18,6 +18,7 @@ struct GoTimerState {
     std::uint64_t gen = 0;
     bool stopped = false;
     bool fired = false;
+    std::int64_t ns = 0;
     std::function<void()> callback;
 };
 
@@ -31,31 +32,33 @@ struct GoTickerState {
     Chan<GoTime> c;
     std::uint64_t gen = 0;
     bool stopped = false;
+    std::int64_t ns = 0;
 };
 
 struct GoTicker {
     std::shared_ptr<GoTickerState> st;
 };
 
-inline GoTimer* time_alloc_timer(std::int64_t ns,
-                                 std::function<void()> callback) {
-    auto state = std::make_shared<GoTimerState>();
-    state->c = make_chan<GoTime>(1);
-    state->callback = std::move(callback);
-    auto result = new GoTimer();
-    result->st = state;
-    spawn([state, ns]() {
-        std::unique_lock<std::mutex> lock(state->m);
+inline void time_timer_run(std::shared_ptr<GoTimerState> state) {
+    std::unique_lock<std::mutex> lock(state->m);
+    for (;;) {
+        if (state->stopped) {
+            return;
+        }
         const std::uint64_t gen = state->gen;
-        if (state->cv.wait_for(lock, std::chrono::nanoseconds(ns),
+        const std::int64_t wait_ns = state->ns;
+        if (state->cv.wait_for(lock, std::chrono::nanoseconds(wait_ns),
                                [&]() {
                                    return state->stopped
                                        || state->gen != gen;
                                })) {
-            return;
+            if (state->stopped) {
+                return;
+            }
+            continue;
         }
         if (state->stopped || state->gen != gen) {
-            return;
+            continue;
         }
         state->fired = true;
         std::function<void()> cb = state->callback;
@@ -64,7 +67,19 @@ inline GoTimer* time_alloc_timer(std::int64_t ns,
         if (cb) {
             cb();
         }
-    });
+        return;
+    }
+}
+
+inline GoTimer* time_alloc_timer(std::int64_t ns,
+                                 std::function<void()> callback) {
+    auto state = std::make_shared<GoTimerState>();
+    state->c = make_chan<GoTime>(1);
+    state->ns = ns;
+    state->callback = std::move(callback);
+    auto result = new GoTimer();
+    result->st = state;
+    spawn([state]() { time_timer_run(state); });
     return result;
 }
 
@@ -107,31 +122,20 @@ inline bool time_timer_reset(GoTimer* timer, std::int64_t ns) {
     }
     auto state = timer->st;
     bool was_active = false;
+    bool need_spawn = false;
     {
         std::lock_guard<std::mutex> lock(state->m);
         was_active = !state->stopped && !state->fired;
+        need_spawn = state->stopped || state->fired;
         state->stopped = false;
         state->fired = false;
+        state->ns = ns;
         state->gen += 1;
     }
     state->cv.notify_all();
-    spawn([state, ns]() {
-        std::unique_lock<std::mutex> lock(state->m);
-        const std::uint64_t gen = state->gen;
-        if (state->cv.wait_for(lock, std::chrono::nanoseconds(ns),
-                               [&]() {
-                                   return state->stopped
-                                       || state->gen != gen;
-                               })) {
-            return;
-        }
-        if (state->stopped || state->gen != gen) {
-            return;
-        }
-        state->fired = true;
-        lock.unlock();
-        chan_try_send(state->c, time_now());
-    });
+    if (need_spawn) {
+        spawn([state]() { time_timer_run(state); });
+    }
     return was_active;
 }
 
@@ -141,13 +145,19 @@ inline GoTicker* time_new_ticker(std::int64_t ns) {
     }
     auto state = std::make_shared<GoTickerState>();
     state->c = make_chan<GoTime>(1);
+    state->ns = ns;
     auto result = new GoTicker();
     result->st = state;
-    spawn([state, ns]() {
+    spawn([state]() {
         std::unique_lock<std::mutex> lock(state->m);
         while (!state->stopped) {
+            if (state->c.st && state->c.st.use_count() == 1) {
+                state->stopped = true;
+                return;
+            }
             const std::uint64_t gen = state->gen;
-            if (state->cv.wait_for(lock, std::chrono::nanoseconds(ns),
+            const std::int64_t interval = state->ns;
+            if (state->cv.wait_for(lock, std::chrono::nanoseconds(interval),
                                    [&]() {
                                        return state->stopped
                                            || state->gen != gen;
@@ -196,6 +206,7 @@ inline void time_ticker_reset(GoTicker* ticker, std::int64_t ns) {
     }
     {
         std::lock_guard<std::mutex> lock(ticker->st->m);
+        ticker->st->ns = ns;
         ticker->st->stopped = false;
         ticker->st->gen += 1;
     }

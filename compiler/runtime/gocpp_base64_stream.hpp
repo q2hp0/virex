@@ -153,6 +153,12 @@ inline void base64_reader_load(Base64Reader* r) {
     std::uint8_t chunk[8192];
     for (;;) {
         auto [n, err] = r->source(chunk, sizeof(chunk));
+        if (n < 0 || static_cast<std::uint64_t>(n) > sizeof(chunk)) {
+            if (r->source_err.is_nil()) {
+                r->source_err = err.nil ? new_error("invalid read result") : err;
+            }
+            break;
+        }
         if (n > 0) {
             all.insert(all.end(), chunk, chunk + static_cast<std::size_t>(n));
         }

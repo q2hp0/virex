@@ -73,8 +73,21 @@ struct IoTeeReader {
 
     std::tuple<std::int64_t, Error> read_raw(void* data, std::size_t len) {
         auto [n, err] = reader(data, len);
+        if (n < 0 || static_cast<std::uint64_t>(n) > len) {
+            if (err.nil) {
+                err = new_error("invalid read result");
+            }
+            return std::make_tuple(std::int64_t(0), err);
+        }
         if (n > 0) {
             auto [wn, werr] = writer(data, static_cast<std::size_t>(n));
+            if (wn < 0 || static_cast<std::uint64_t>(wn)
+                               > static_cast<std::uint64_t>(n)) {
+                if (werr.nil) {
+                    werr = new_error("io: short write");
+                }
+                return std::make_tuple(n, werr);
+            }
             if (!werr.nil) {
                 return std::make_tuple(n, werr);
             }
@@ -100,6 +113,12 @@ struct IoLimitReader {
             want = static_cast<std::size_t>(remaining);
         }
         auto [n, err] = reader(data, want);
+        if (n < 0 || static_cast<std::uint64_t>(n) > want) {
+            if (err.nil) {
+                err = new_error("invalid read result");
+            }
+            return std::make_tuple(std::int64_t(0), err);
+        }
         remaining -= n;
         return std::make_tuple(n, err);
     }
@@ -113,6 +132,12 @@ struct IoMultiReader {
     std::tuple<std::int64_t, Error> read_raw(void* data, std::size_t len) {
         while (index < readers.size()) {
             auto [n, err] = readers[index](data, len);
+            if (n < 0 || static_cast<std::uint64_t>(n) > len) {
+                if (err.nil) {
+                    err = new_error("invalid read result");
+                }
+                return std::make_tuple(std::int64_t(0), err);
+            }
             if (n > 0 || err.ident != -1) {
                 if (err.ident == -1) {
                     index += 1;
@@ -256,6 +281,16 @@ inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(Src* r) {
     std::uint8_t chunk[65536];
     for (;;) {
         auto [n, err] = io_read_raw(r, chunk, sizeof(chunk));
+        if (n < 0 || static_cast<std::uint64_t>(n) > sizeof(chunk)) {
+            if (err.nil) {
+                err = new_error("invalid read result");
+            }
+            auto part = std::make_shared<std::vector<std::uint8_t>>(
+                std::move(out));
+            const std::size_t pn = part->size();
+            return std::make_tuple(
+                Slice<std::uint8_t>(part, 0, pn, pn), err);
+        }
         if (n > 0) {
             out.insert(out.end(), chunk, chunk + static_cast<std::size_t>(n));
         }

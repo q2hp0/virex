@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -16,7 +17,9 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <climits>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -298,25 +301,29 @@ inline std::string exec_stream_read_all(Any& r) {
     return out;
 }
 
-// searches PATH exactly as go's LookPath does for a bare name.
+// searches PATH for a bare name. empty PATH components are ignored so the
+// current directory is never trusted implicitly through PATH.
 inline std::string exec_path_search(const std::string& file, bool* ok) {
-    const char* path_env = std::getenv("PATH");
-    std::string path = path_env != nullptr ? path_env : "";
+    std::string path;
+    {
+        std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
+        const char* path_env = std::getenv("PATH");
+        path = path_env != nullptr ? path_env : "";
+    }
     std::size_t start = 0;
     while (true) {
         std::size_t end = path.find(':', start);
         std::string dir = end == std::string::npos
             ? path.substr(start)
             : path.substr(start, end - start);
-        if (dir.empty()) {
-            dir = ".";
-        }
-        std::string candidate = dir + "/" + file;
-        struct stat st;
-        if (::stat(candidate.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)
-            && ::access(candidate.c_str(), X_OK) == 0) {
-            *ok = true;
-            return candidate;
+        if (!dir.empty()) {
+            std::string candidate = dir + "/" + file;
+            struct stat st;
+            if (::stat(candidate.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)
+                && ::access(candidate.c_str(), X_OK) == 0) {
+                *ok = true;
+                return candidate;
+            }
         }
         if (end == std::string::npos) {
             break;
@@ -404,9 +411,16 @@ inline Error exec_start(OsCmd* c) {
     c->waited = false;
     // go ignores SIGPIPE for everything but the standard streams. the writer
     // thread below can hit a closed pipe when the child exits early, and the
-    // default action would kill the whole program.
+    // default action would kill the whole program. keep the disposition once.
     static std::once_flag sigpipe_once;
-    std::call_once(sigpipe_once, []() { ::signal(SIGPIPE, SIG_IGN); });
+    std::call_once(sigpipe_once, []() {
+        struct sigaction sa;
+        std::memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = SIG_IGN;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        (void)::sigaction(SIGPIPE, &sa, nullptr);
+    });
     // go's standard streams are unbuffered. flush the c++ streams before the
     // child inherits the descriptor, so its output lands after ours.
     std::cout.flush();
@@ -516,8 +530,9 @@ inline Error exec_start(OsCmd* c) {
             ei += 1;
         }
     } else {
-        // capture the inherited environment before fork; the child must not
-        // walk environ after fork in a threaded process.
+        // capture the inherited environment before fork under the env lock;
+        // the child must not walk environ after fork in a threaded process.
+        std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
         char** p = ::environ;
         while (p != nullptr && *p != nullptr) {
             env_store.push_back(*p);
@@ -532,6 +547,32 @@ inline Error exec_start(OsCmd* c) {
     // execve does not search PATH. Go's Start passes the stored path straight
     // to the kernel too, so a manually set bare name fails exactly as it does
     // there; exec.Command has already resolved the name through LookPath.
+
+    // revalidate the executable just before fork to narrow TOCTOU races.
+    {
+        struct stat st;
+        if (::stat(c->path.c_str(), &st) != 0 || S_ISDIR(st.st_mode)
+            || ::access(c->path.c_str(), X_OK) != 0) {
+            Error e = new_sys_error("fork/exec " + c->path + ": "
+                + os_reason(errno == 0 ? EACCES : errno),
+                errno == 0 ? EACCES : errno);
+            ::close(exec_err_pipe[0]);
+            ::close(exec_err_pipe[1]);
+            if (own_in) {
+                ::close(in_pipe[0]);
+                ::close(in_pipe[1]);
+            }
+            if (own_out) {
+                ::close(out_pipe[0]);
+                ::close(out_pipe[1]);
+            }
+            if (own_err) {
+                ::close(err_pipe[0]);
+                ::close(err_pipe[1]);
+            }
+            return e;
+        }
+    }
 
     std::string stdin_data;
     if (own_in && c->stdin_any.data != nullptr) {
@@ -559,47 +600,24 @@ inline Error exec_start(OsCmd* c) {
         return e;
     }
     if (pid == 0) {
+        const int keep_fd = exec_err_pipe[1];
         ::close(exec_err_pipe[0]);
-        ::dup2(child_in >= 0 ? child_in : exec_open_null(O_RDONLY), 0);
-        ::dup2(child_out >= 0 ? child_out : exec_open_null(O_WRONLY), 1);
-        ::dup2(child_err >= 0 ? child_err : exec_open_null(O_WRONLY), 2);
-        // the child must not keep a copy of any pipe end past exec, or the
-        // parent's read never sees EOF.
-        if (own_in) {
-            if (in_pipe[0] > 2) {
-                ::close(in_pipe[0]);
-            }
-            if (in_pipe[1] > 2) {
-                ::close(in_pipe[1]);
-            }
-        }
-        if (own_out) {
-            if (out_pipe[0] > 2) {
-                ::close(out_pipe[0]);
-            }
-            if (out_pipe[1] > 2) {
-                ::close(out_pipe[1]);
-            }
-        }
-        if (own_err) {
-            if (err_pipe[0] > 2) {
-                ::close(err_pipe[0]);
-            }
-            if (err_pipe[1] > 2) {
-                ::close(err_pipe[1]);
-            }
-        }
+        ::dup2(child_in >= 0 ? child_in : exec_open_null(O_RDONLY | O_CLOEXEC), 0);
+        ::dup2(child_out >= 0 ? child_out : exec_open_null(O_WRONLY | O_CLOEXEC), 1);
+        ::dup2(child_err >= 0 ? child_err : exec_open_null(O_WRONLY | O_CLOEXEC), 2);
+        // close inherited descriptors except stdio and the exec-error pipe.
+        os_closefrom_except(3, keep_fd);
         if (!c->dir.empty()) {
             if (::chdir(c->dir.c_str()) != 0) {
                 int code = -errno;
-                ssize_t ignored = ::write(exec_err_pipe[1], &code, sizeof code);
+                ssize_t ignored = ::write(keep_fd, &code, sizeof code);
                 (void)ignored;
                 ::_exit(127);
             }
         }
         ::execve(c->path.c_str(), argv.data(), envp.data());
         int code = errno;
-        ssize_t ignored = ::write(exec_err_pipe[1], &code, sizeof code);
+        ssize_t ignored = ::write(keep_fd, &code, sizeof code);
         (void)ignored;
         ::_exit(127);
     }
@@ -654,10 +672,13 @@ inline Error exec_start(OsCmd* c) {
 }
 
 // drains both capture pipes in arrival order, so CombinedOutput keeps the
-// interleaving of stdout and stderr.
-inline void exec_drain(int* out_fd, int* err_fd, std::string* out,
-                       std::string* err) {
+// interleaving of stdout and stderr. output is capped to avoid unbounded
+// growth; on overflow the child is killed and a descriptive error is returned.
+inline Error exec_drain(pid_t pid, int* out_fd, int* err_fd, std::string* out,
+                        std::string* err) {
+    constexpr std::size_t limit = 64u * 1024u * 1024u;
     char buf[8192];
+    bool overflow = false;
     while (*out_fd >= 0 || *err_fd >= 0) {
         struct pollfd fds[2];
         int n = 0;
@@ -690,7 +711,25 @@ inline void exec_drain(int* out_fd, int* err_fd, std::string* out,
         if (oi >= 0 && (fds[oi].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = ::read(*out_fd, buf, sizeof buf);
             if (got > 0) {
-                out->append(buf, static_cast<std::size_t>(got));
+                if (!overflow) {
+                    const std::size_t total = out->size() + err->size()
+                        + static_cast<std::size_t>(got);
+                    if (out == err) {
+                        if (out->size() + static_cast<std::size_t>(got) > limit) {
+                            overflow = true;
+                            (void)::kill(pid, SIGKILL);
+                        } else {
+                            out->append(buf, static_cast<std::size_t>(got));
+                        }
+                    } else {
+                        if (total > limit) {
+                            overflow = true;
+                            (void)::kill(pid, SIGKILL);
+                        } else {
+                            out->append(buf, static_cast<std::size_t>(got));
+                        }
+                    }
+                }
             } else if (got == 0 || (got < 0 && errno != EINTR)) {
                 ::close(*out_fd);
                 *out_fd = -1;
@@ -699,13 +738,35 @@ inline void exec_drain(int* out_fd, int* err_fd, std::string* out,
         if (ei >= 0 && (fds[ei].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t got = ::read(*err_fd, buf, sizeof buf);
             if (got > 0) {
-                err->append(buf, static_cast<std::size_t>(got));
+                if (!overflow) {
+                    const std::size_t total = out->size() + err->size()
+                        + static_cast<std::size_t>(got);
+                    if (out == err) {
+                        if (err->size() + static_cast<std::size_t>(got) > limit) {
+                            overflow = true;
+                            (void)::kill(pid, SIGKILL);
+                        } else {
+                            err->append(buf, static_cast<std::size_t>(got));
+                        }
+                    } else {
+                        if (total > limit) {
+                            overflow = true;
+                            (void)::kill(pid, SIGKILL);
+                        } else {
+                            err->append(buf, static_cast<std::size_t>(got));
+                        }
+                    }
+                }
             } else if (got == 0 || (got < 0 && errno != EINTR)) {
                 ::close(*err_fd);
                 *err_fd = -1;
             }
         }
     }
+    if (overflow) {
+        return new_error("exec: output is larger than 67108864 bytes");
+    }
+    return Error{};
 }
 
 inline Error exec_wait(OsCmd* c) {
@@ -750,10 +811,13 @@ inline Error exec_wait(OsCmd* c) {
     int err_fd = c->err_fd;
     c->out_fd = -1;
     c->err_fd = -1;
+    Error drain_err;
     if (c->combine) {
-        exec_drain(&out_fd, &err_fd, &out, &out);
+        drain_err = exec_drain(static_cast<pid_t>(c->pid), &out_fd, &err_fd,
+                               &out, &out);
     } else {
-        exec_drain(&out_fd, &err_fd, &out, &err);
+        drain_err = exec_drain(static_cast<pid_t>(c->pid), &out_fd, &err_fd,
+                               &out, &err);
     }
     if (writer.joinable()) {
         writer.join();
@@ -791,6 +855,9 @@ inline Error exec_wait(OsCmd* c) {
         }
     }
 
+    if (!drain_err.nil) {
+        return drain_err;
+    }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
         return Error{};
     }
@@ -885,6 +952,7 @@ inline Slice<std::string> exec_environ(OsCmd* c) {
         return c->env;
     }
     auto out = std::make_shared<std::vector<std::string>>();
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     char** p = ::environ;
     while (p != nullptr && *p != nullptr) {
         out->push_back(*p);

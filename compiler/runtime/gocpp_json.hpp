@@ -345,11 +345,14 @@ inline std::string json_format_int(std::int64_t v) {
 // ---------------------------------------------------------------------------
 // parsing
 
+inline constexpr int json_max_nesting_depth = 10000;
+
 struct JsonParser {
     const std::string& src;
     std::size_t i = 0;
     std::string err;
     bool failed = false;
+    int depth = 0;
 
     explicit JsonParser(const std::string& s) : src(s) {}
 
@@ -565,6 +568,15 @@ struct JsonParser {
     }
 
     bool parse_value(JsonValue& out) {
+        if (depth > json_max_nesting_depth) {
+            fail("exceeded max depth");
+            return false;
+        }
+        struct DepthGuard {
+            int& depth;
+            explicit DepthGuard(int& d) : depth(d) { depth += 1; }
+            ~DepthGuard() { depth -= 1; }
+        } guard(depth);
         skip_space();
         if (eof()) {
             fail("unexpected end of JSON input");

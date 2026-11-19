@@ -574,8 +574,15 @@ inline Slice<T> slices_repeat(const Slice<T>& s, std::int64_t count) {
     if (count == 0 || s.len == 0) {
         return Slice<T>();
     }
-    const std::size_t total = s.len * static_cast<std::size_t>(count);
+    const std::size_t n = static_cast<std::size_t>(count);
+    if (s.len > std::numeric_limits<std::size_t>::max() / n) {
+        panic(std::string("slices: Repeat count causes overflow"));
+    }
+    const std::size_t total = s.len * n;
     auto out = std::make_shared<std::vector<T>>();
+    if (total > out->max_size()) {
+        panic(std::string("slices: Repeat count causes overflow"));
+    }
     out->reserve(total);
     std::int64_t c = 0;
     while (c < count) {

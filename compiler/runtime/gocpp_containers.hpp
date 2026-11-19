@@ -1488,9 +1488,21 @@ inline std::tuple<std::int64_t, Error> io_copy_n(Dst* dst, Src* src,
             want = static_cast<std::size_t>(n - total);
         }
         auto [r, rerr] = io_read_raw(src, chunk, want);
+        if (r < 0 || static_cast<std::uint64_t>(r) > want) {
+            if (rerr.nil) {
+                rerr = new_error("invalid read result");
+            }
+            return std::make_tuple(total, rerr);
+        }
         if (r > 0) {
             auto [w, werr] = io_write_raw(dst, chunk,
                                           static_cast<std::size_t>(r));
+            if (w < 0 || w > r) {
+                if (werr.nil) {
+                    werr = new_error("io: short write");
+                }
+                return std::make_tuple(total, werr);
+            }
             total += w;
             if (!werr.nil) {
                 return std::make_tuple(total, werr);
@@ -1527,9 +1539,14 @@ inline std::tuple<std::int64_t, Error> io_read_at_least(
     std::int64_t n = 0;
     Error err;
     while (n < min && err.nil) {
+        const std::size_t want = buf.len - static_cast<std::size_t>(n);
         auto [r, rerr] = io_read_raw(
             src, buf.buf->data() + buf.off + static_cast<std::size_t>(n),
-            buf.len - static_cast<std::size_t>(n));
+            want);
+        if (r < 0 || static_cast<std::uint64_t>(r) > want) {
+            err = rerr.nil ? new_error("invalid read result") : rerr;
+            break;
+        }
         n += r;
         err = rerr;
     }

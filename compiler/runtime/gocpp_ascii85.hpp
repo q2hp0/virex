@@ -151,8 +151,16 @@ inline std::tuple<std::int64_t, std::int64_t, Error> ascii85_decode(
                 v = v * 85 + 84;
                 k += 1;
             }
+            std::int64_t avail = dlen - ndst;
+            if (avail < 0) {
+                avail = 0;
+            }
+            std::int64_t outn = nb - 1;
+            if (outn > avail) {
+                outn = avail;
+            }
             k = 0;
-            while (k < nb - 1) {
+            while (k < outn) {
                 d[ndst] = static_cast<std::uint8_t>(v >> 24);
                 v <<= 8;
                 ndst += 1;

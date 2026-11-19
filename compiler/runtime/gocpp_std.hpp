@@ -13,7 +13,11 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <climits>
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
@@ -21,7 +25,6 @@
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
@@ -33,7 +36,74 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__)
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <linux/close_range.h>
+#endif
+
+// the process environment, synchronized for concurrent readers and writers.
+extern char** environ;
+
 namespace gocpp {
+
+// process-wide lock for all environment access in the runtime headers and
+// native helpers that share this mechanism. recursive so callers may compose
+// helpers safely.
+inline std::recursive_mutex& os_env_mutex() {
+    static std::recursive_mutex m;
+    return m;
+}
+
+inline std::string os_getenv_locked(const char* key) {
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
+    const char* value = std::getenv(key);
+    return value != nullptr ? std::string(value) : std::string();
+}
+
+inline std::string os_getenv_locked(const std::string& key) {
+    return os_getenv_locked(key.c_str());
+}
+
+// close every file descriptor >= low, preserving except_fd when it is >= low.
+// used in child processes between fork and exec, so it avoids allocation and
+// non-async-signal-safe library calls as much as the platform allows.
+inline void os_closefrom_except(int low, int except_fd) {
+    if (low < 0) {
+        low = 0;
+    }
+#if defined(__linux__)
+    auto try_close_range = [](unsigned int first, unsigned int last) {
+        if (first > last) {
+            return;
+        }
+#if defined(__NR_close_range)
+        (void)::syscall(__NR_close_range, first, last, 0u);
+#else
+        (void)first;
+        (void)last;
+#endif
+    };
+    const unsigned int lo = static_cast<unsigned int>(low);
+    if (except_fd < low) {
+        try_close_range(lo, ~0u);
+    } else {
+        const unsigned int ex = static_cast<unsigned int>(except_fd);
+        if (ex > lo) {
+            try_close_range(lo, ex - 1u);
+        }
+        if (ex < ~0u) {
+            try_close_range(ex + 1u, ~0u);
+        }
+    }
+#endif
+    for (int fd = low; fd < 65536; ++fd) {
+        if (fd == except_fd) {
+            continue;
+        }
+        (void)::close(fd);
+    }
+}
 
 // keeps key and value types tied to the map, so an untyped go constant can
 // convert to the stored type without breaking template argument deduction.
@@ -356,7 +426,14 @@ inline std::string strings_repeat(const std::string& s, std::int64_t count) {
         return out;
     }
     const std::size_t n = static_cast<std::size_t>(count);
-    out.reserve(s.size() * n);
+    if (s.size() > std::numeric_limits<std::size_t>::max() / n) {
+        panic("strings: Repeat count causes overflow");
+    }
+    const std::size_t total = s.size() * n;
+    if (total > out.max_size()) {
+        panic("strings: Repeat count causes overflow");
+    }
+    out.reserve(total);
     std::size_t i = 0;
     while (i < n) {
         out += s;
@@ -986,7 +1063,14 @@ inline Slice<std::uint8_t> bytes_repeat(const Slice<std::uint8_t>& s,
         return bytes_from_vector(std::move(out));
     }
     const std::size_t n = static_cast<std::size_t>(count);
-    out.reserve(once.size() * n);
+    if (once.size() > std::numeric_limits<std::size_t>::max() / n) {
+        panic("bytes: Repeat count causes overflow");
+    }
+    const std::size_t total = once.size() * n;
+    if (total > out.max_size()) {
+        panic("bytes: Repeat count causes overflow");
+    }
+    out.reserve(total);
     std::size_t i = 0;
     while (i < n) {
         out.insert(out.end(), once.begin(), once.end());
@@ -1135,7 +1219,8 @@ inline std::tuple<Slice<std::uint8_t>, Error> os_read_file(
 inline Error os_write_file(const std::string& name,
                            const Slice<std::uint8_t>& data,
                            std::int64_t perm) {
-    const int fd = ::open(name.c_str(), O_WRONLY | O_CREAT | O_TRUNC,
+    const int fd = ::open(name.c_str(),
+                          O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
                           static_cast<mode_t>(perm));
     if (fd < 0) {
         return os_error("open", name, errno);
@@ -1281,6 +1366,7 @@ inline Error os_chdir(const std::string& path) {
 }
 
 inline std::string os_temp_dir() {
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     const char* value = std::getenv("TMPDIR");
     return value != nullptr && value[0] != '\0' ? std::string(value)
                                                 : std::string("/tmp");
@@ -1317,6 +1403,7 @@ inline std::tuple<std::string, Error> os_hostname() {
 }
 
 inline std::tuple<std::string, Error> os_user_home_dir() {
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     const char* home = std::getenv("HOME");
     if (home == nullptr || home[0] == '\0') {
         return std::make_tuple(std::string(),
@@ -1346,8 +1433,10 @@ inline Error os_setenv(const std::string& key, const std::string& value) {
         || key.find('\0') != std::string::npos) {
         return new_error("setenv: invalid argument");
     }
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     if (::setenv(key.c_str(), value.c_str(), 1) != 0) {
-        return os_error("setenv", key, errno);
+        const int code = errno;
+        return os_error("setenv", key, code);
     }
     return Error{};
 }
@@ -1357,14 +1446,17 @@ inline Error os_unsetenv(const std::string& key) {
         || key.find('\0') != std::string::npos) {
         return new_error("unsetenv: invalid argument");
     }
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     if (::unsetenv(key.c_str()) != 0) {
-        return os_error("unsetenv", key, errno);
+        const int code = errno;
+        return os_error("unsetenv", key, code);
     }
     return Error{};
 }
 
 inline Slice<std::string> os_environ() {
     auto buf = std::make_shared<std::vector<std::string>>();
+    std::lock_guard<std::recursive_mutex> lock(os_env_mutex());
     char** entry = ::environ;
     while (entry != nullptr && *entry != nullptr) {
         buf->push_back(std::string(*entry));
@@ -3676,7 +3768,7 @@ inline OsFile* os_stderr() {
 }
 
 inline std::tuple<OsFile*, Error> os_open(const std::string& name) {
-    const int fd = ::open(name.c_str(), O_RDONLY);
+    const int fd = ::open(name.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         return std::make_tuple(static_cast<OsFile*>(nullptr),
                                os_error("open", name, errno));
@@ -3685,7 +3777,8 @@ inline std::tuple<OsFile*, Error> os_open(const std::string& name) {
 }
 
 inline std::tuple<OsFile*, Error> os_create(const std::string& name) {
-    const int fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const int fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC,
+                          0666);
     if (fd < 0) {
         return std::make_tuple(static_cast<OsFile*>(nullptr),
                                os_error("open", name, errno));
@@ -3696,7 +3789,8 @@ inline std::tuple<OsFile*, Error> os_create(const std::string& name) {
 inline std::tuple<OsFile*, Error> os_open_file(const std::string& name,
                                                std::int64_t flag,
                                                std::uint32_t perm) {
-    const int fd = ::open(name.c_str(), static_cast<int>(flag),
+    const int fd = ::open(name.c_str(),
+                          static_cast<int>(flag) | O_CLOEXEC,
                           os_mode_to_stat(perm));
     if (fd < 0) {
         return std::make_tuple(static_cast<OsFile*>(nullptr),
@@ -4102,19 +4196,62 @@ inline bool os_is_permission(const Error& err) {
 }
 
 inline std::string os_random_suffix() {
-    static std::mutex guard;
-    static std::mt19937_64 rng(
-        static_cast<std::uint64_t>(std::random_device{}())
-        ^ static_cast<std::uint64_t>(
-            std::chrono::steady_clock::now().time_since_epoch().count()));
-    static const char alphabet[36] = { '0', '1', '2', '3', '4', '5', '6',
-        '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j',
-        'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w',
-        'x', 'y', 'z' };
-    std::lock_guard<std::mutex> lock(guard);
+    static const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    unsigned char buf[9];
+    bool ok = false;
+#if defined(__linux__)
+    std::size_t off = 0;
+    while (off < sizeof(buf)) {
+        ssize_t n = -1;
+#if defined(SYS_getrandom)
+        n = ::syscall(SYS_getrandom, buf + off, sizeof(buf) - off, 0u);
+#else
+        n = -1;
+        errno = ENOSYS;
+#endif
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        off += static_cast<std::size_t>(n);
+    }
+    ok = off == sizeof(buf);
+#endif
+    if (!ok) {
+        const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            std::size_t off = 0;
+            while (off < sizeof(buf)) {
+                const ssize_t n = ::read(fd, buf + off, sizeof(buf) - off);
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0) {
+                    break;
+                }
+                off += static_cast<std::size_t>(n);
+            }
+            ::close(fd);
+            ok = off == sizeof(buf);
+        }
+    }
+    if (!ok) {
+        const std::uint64_t mix = static_cast<std::uint64_t>(::getpid())
+            ^ static_cast<std::uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+        for (std::size_t i = 0; i < sizeof(buf); ++i) {
+            buf[i] = static_cast<unsigned char>((mix >> ((i * 7) % 57))
+                                               ^ (mix >> i));
+        }
+    }
     std::string out;
     for (int i = 0; i < 9; i += 1) {
-        out.push_back(alphabet[rng() % 36]);
+        out.push_back(alphabet[buf[static_cast<std::size_t>(i)] % 36]);
     }
     return out;
 }
@@ -4152,7 +4289,8 @@ inline std::tuple<OsFile*, Error> os_create_temp(
     const std::string base = dir.empty() ? os_temp_dir() : dir;
     for (int attempt = 0; attempt < 10000; attempt += 1) {
         const std::string path = base + "/" + os_temp_pattern(pattern);
-        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
+        const int fd = ::open(path.c_str(),
+                              O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd >= 0) {
             return std::make_tuple(os_file_new(fd, path, false), Error{});
         }
@@ -4916,7 +5054,7 @@ inline BufReadWriter* bufio_new_read_writer(BufReader* r, BufWriter* w) {
 // descriptor is opened once and never closed, matching the package value.
 inline OsFile* io_discard() {
     static OsFile* discard = [] {
-        const int fd = ::open("/dev/null", O_WRONLY);
+        const int fd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
         return os_file_new(fd, "/dev/null", false);
     }();
     return discard;
@@ -6988,7 +7126,16 @@ inline std::string strconv_shortest_typed(F v, char form) {
 }
 
 inline std::string strconv_float_prec(double v, char form, std::int64_t prec) {
-    const int width = static_cast<int>(prec);
+    std::int64_t safe_prec = prec;
+    if (safe_prec < 0) {
+        safe_prec = 0;
+    }
+    // cap precision to keep formatting and allocation bounded.
+    const std::int64_t cap = 1000000;
+    if (safe_prec > cap) {
+        safe_prec = cap;
+    }
+    const int width = static_cast<int>(safe_prec);
     std::vector<char> buf(static_cast<std::size_t>(width) + 400);
     for (;;) {
         int n = 0;
@@ -7746,3 +7893,7 @@ inline std::int64_t sort_search(
 // context builds on timers for deadlines and on channels for Done, so it comes
 // after the timer layer.
 #include "gocpp_context.hpp"
+
+// os/signal uses a self-pipe dispatcher and context cancellation, so it comes
+// after both the context and channel layers.
+#include "gocpp_signal.hpp"

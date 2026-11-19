@@ -25,6 +25,22 @@
 
 namespace gocpp {
 
+// a reader materializes the whole decoded stream in memory, so every append
+// is bounded by a caller configurable cap. 64 MiB is the default, matching the
+// largest payload a typical Go program reads in one go.
+inline constexpr std::size_t compress_default_max_output =
+    64u * 1024u * 1024u;
+
+inline Error compress_output_limit() {
+    return new_error(std::string("flate: decompressed data too large"));
+}
+
+// true when current + extra fits in max_output without wrapping around.
+inline bool compress_output_fits(std::size_t current, std::size_t extra,
+                                 std::size_t max_output) {
+    return extra <= max_output && current <= max_output - extra;
+}
+
 // ------------------------------------------------------------- inflate core
 
 struct InflateBits {
@@ -186,10 +202,13 @@ inline const InflateHuff& inflate_fixed_dist() {
 }
 
 // inflate_decode_codes runs one huffman block body until the end-of-block
-// symbol. the return value is an error, or a default Error on success.
+// symbol. the return value is an error, or a default Error on success. every
+// append is checked against max_output before it can grow out.
 inline Error inflate_decode_codes(InflateBits& b, const InflateHuff& lit,
                                   const InflateHuff& dist,
-                                  std::vector<std::uint8_t>& out) {
+                                  std::vector<std::uint8_t>& out,
+                                  std::size_t max_output =
+                                      compress_default_max_output) {
     for (;;) {
         const int sym = inflate_decode(b, lit);
         if (sym < 0) {
@@ -199,6 +218,9 @@ inline Error inflate_decode_codes(InflateBits& b, const InflateHuff& lit,
             return compress_corrupt();
         }
         if (sym < 256) {
+            if (!compress_output_fits(out.size(), 1, max_output)) {
+                return compress_output_limit();
+            }
             out.push_back(static_cast<std::uint8_t>(sym));
             continue;
         }
@@ -241,6 +263,13 @@ inline Error inflate_decode_codes(InflateBits& b, const InflateHuff& lit,
             return new_error(std::string("flate: invalid distance too far "
                                          "back"));
         }
+        // bound the whole repeat up front, so a short back-reference cannot
+        // expand into an unbounded allocation one byte at a time.
+        if (!compress_output_fits(out.size(),
+                                  static_cast<std::size_t>(length),
+                                  max_output)) {
+            return compress_output_limit();
+        }
         // copy one byte at a time so a distance shorter than the length
         // repeats the pattern, exactly as deflate specifies.
         std::size_t from = out.size() - d;
@@ -255,10 +284,13 @@ inline Error inflate_decode_codes(InflateBits& b, const InflateHuff& lit,
 
 // inflate_raw decodes one raw deflate stream starting at byte offset start.
 // used receives the byte offset just past the final block, so a container
-// format can find its trailer. partial output stays in out on error.
+// format can find its trailer. partial output stays in out on error. the
+// decoded bytes never exceed max_output.
 inline Error inflate_raw(const std::uint8_t* in, std::size_t size,
                          std::size_t start, std::vector<std::uint8_t>& out,
-                         std::size_t& used) {
+                         std::size_t& used,
+                         std::size_t max_output =
+                             compress_default_max_output) {
     InflateBits b;
     b.in = in;
     b.size = size;
@@ -288,13 +320,18 @@ inline Error inflate_raw(const std::uint8_t* in, std::size_t size,
             if (b.pos + len > b.size) {
                 return io_err_unexpected_eof();
             }
+            if (!compress_output_fits(out.size(),
+                                      static_cast<std::size_t>(len),
+                                      max_output)) {
+                return compress_output_limit();
+            }
             out.insert(out.end(), in + b.pos, in + b.pos + len);
             b.pos += len;
             continue;
         }
         if (type == 1) {
             const Error err = inflate_decode_codes(
-                b, inflate_fixed_lit(), inflate_fixed_dist(), out);
+                b, inflate_fixed_lit(), inflate_fixed_dist(), out, max_output);
             if (!err.nil) {
                 return err;
             }
@@ -374,7 +411,8 @@ inline Error inflate_raw(const std::uint8_t* in, std::size_t size,
             if (inflate_huff_build(dist, lengths.data() + hlit, hdist) < 0) {
                 return compress_corrupt();
             }
-            const Error err = inflate_decode_codes(b, lit, dist, out);
+            const Error err = inflate_decode_codes(b, lit, dist, out,
+                                                    max_output);
             if (!err.nil) {
                 return err;
             }
@@ -400,6 +438,7 @@ struct CompressReader {
     Error term;
     bool closed = false;
     bool multistream = false;
+    std::size_t max_output = compress_default_max_output;
     // gzip members after the first are decoded on demand, so Multistream can
     // still be turned off after the reader is built.
     std::vector<std::uint8_t> raw;
@@ -434,6 +473,11 @@ inline std::tuple<std::vector<std::uint8_t>, Error> compress_read_all_raw(
     std::uint8_t chunk[65536];
     for (;;) {
         auto [n, err] = io_read_raw(src, chunk, sizeof(chunk));
+        if (n < 0 || n > static_cast<std::int64_t>(sizeof(chunk))) {
+            return std::make_tuple(
+                std::move(out),
+                new_error(std::string("flate: invalid read result")));
+        }
         if (n > 0) {
             out.insert(out.end(), chunk,
                        chunk + static_cast<std::size_t>(n));
@@ -551,13 +595,20 @@ inline Slice<std::uint8_t> compress_byte_slice(
 }
 
 // gzip_member inflates one member and validates its crc32 and isize. end
-// receives the byte offset just past the member trailer.
+// receives the byte offset just past the member trailer. the accumulated
+// output, including earlier members, never exceeds max_output.
 inline Error compress_gzip_member(const std::vector<std::uint8_t>& in,
                                   std::size_t pos, std::vector<std::uint8_t>& out,
-                                  std::size_t& end) {
+                                  std::size_t& end,
+                                  std::size_t max_output =
+                                      compress_default_max_output) {
     std::size_t used = 0;
-    std::vector<std::uint8_t> member;
-    const Error err = inflate_raw(in.data(), in.size(), pos, member, used);
+    const std::size_t base = out.size();
+    std::size_t room = 0;
+    if (max_output >= base) {
+        room = max_output - base;
+    }
+    const Error err = inflate_raw(in.data(), in.size(), pos, out, used, room);
     if (!err.nil) {
         return err;
     }
@@ -566,15 +617,17 @@ inline Error compress_gzip_member(const std::vector<std::uint8_t>& in,
     }
     const std::uint32_t want_crc = compress_le32(in, used);
     const std::uint32_t want_size = compress_le32(in, used + 4);
-    const std::uint32_t got_crc =
-        crc32_checksum(compress_byte_slice(member), crc32_table_ieee());
+    auto member = std::make_shared<std::vector<std::uint8_t>>(
+        out.begin() + static_cast<std::ptrdiff_t>(base), out.end());
+    const std::uint32_t got_crc = crc32_checksum(
+        Slice<std::uint8_t>(member, 0, member->size(), member->size()),
+        crc32_table_ieee());
     if (got_crc != want_crc) {
         return new_error(std::string("gzip: invalid checksum"));
     }
-    if (static_cast<std::uint32_t>(member.size()) != want_size) {
+    if (static_cast<std::uint32_t>(member->size()) != want_size) {
         return new_error(std::string("gzip: invalid checksum"));
     }
-    out.insert(out.end(), member.begin(), member.end());
     end = used + 8;
     return Error{};
 }
@@ -591,7 +644,8 @@ inline Error compress_gzip_next(CompressReader* r) {
         return herr;
     }
     std::size_t end = 0;
-    const Error berr = compress_gzip_member(r->raw, pos, r->data, end);
+    const Error berr = compress_gzip_member(r->raw, pos, r->data, end,
+                                            r->max_output);
     if (!berr.nil) {
         return berr;
     }
@@ -601,7 +655,8 @@ inline Error compress_gzip_next(CompressReader* r) {
 
 template <typename Src>
 inline std::tuple<CompressReader*, Error> compress_reader_new(
-    int kind, Src* src, bool multistream) {
+    int kind, Src* src, bool multistream,
+    std::size_t max_output = compress_default_max_output) {
     auto [raw, rerr] = compress_read_all_raw(src);
     if (!rerr.nil) {
         return std::make_tuple(static_cast<CompressReader*>(nullptr), rerr);
@@ -609,10 +664,11 @@ inline std::tuple<CompressReader*, Error> compress_reader_new(
     CompressReader* r = new CompressReader();
     r->kind = kind;
     r->multistream = multistream;
+    r->max_output = max_output;
     if (kind == compress_kind_flate) {
         std::size_t used = 0;
         const Error err = inflate_raw(raw.data(), raw.size(), 0, r->data,
-                                      used);
+                                      used, max_output);
         if (!err.nil) {
             r->term = err;
         }
@@ -635,7 +691,7 @@ inline std::tuple<CompressReader*, Error> compress_reader_new(
         }
         std::size_t used = 0;
         const Error err = inflate_raw(raw.data(), raw.size(), 2, r->data,
-                                      used);
+                                      used, max_output);
         if (!err.nil) {
             r->term = err;
             return std::make_tuple(r, Error{});
@@ -659,7 +715,8 @@ inline std::tuple<CompressReader*, Error> compress_reader_new(
     }
     r->raw = raw;
     std::size_t end = 0;
-    const Error berr = compress_gzip_member(raw, pos, r->data, end);
+    const Error berr = compress_gzip_member(raw, pos, r->data, end,
+                                            max_output);
     if (!berr.nil) {
         r->term = berr;
         r->next_pos = raw.size();
@@ -717,8 +774,13 @@ inline void compress_reader_multistream(CompressReader* r, bool on) {
 }
 
 template <typename Src>
-inline Error compress_reader_reset(CompressReader* r, Src* src) {
+inline Error compress_reader_reset(CompressReader* r, Src* src,
+                                   std::size_t max_output =
+                                       static_cast<std::size_t>(-1)) {
     compress_reader_check(r);
+    if (max_output == static_cast<std::size_t>(-1)) {
+        max_output = r->max_output;
+    }
     auto [raw, rerr] = compress_read_all_raw(src);
     if (!rerr.nil) {
         return rerr;
@@ -726,10 +788,12 @@ inline Error compress_reader_reset(CompressReader* r, Src* src) {
     CompressReader fresh;
     fresh.kind = r->kind;
     fresh.multistream = r->multistream;
+    fresh.max_output = max_output;
     Error err{};
     if (fresh.kind == compress_kind_flate) {
         std::size_t used = 0;
-        err = inflate_raw(raw.data(), raw.size(), 0, fresh.data, used);
+        err = inflate_raw(raw.data(), raw.size(), 0, fresh.data, used,
+                          max_output);
     } else if (fresh.kind == compress_kind_zlib) {
         if (raw.size() < 2) {
             return io_err_unexpected_eof();
@@ -741,7 +805,8 @@ inline Error compress_reader_reset(CompressReader* r, Src* src) {
             return compress_bad_header(std::string("zlib: invalid header"));
         }
         std::size_t used = 0;
-        err = inflate_raw(raw.data(), raw.size(), 2, fresh.data, used);
+        err = inflate_raw(raw.data(), raw.size(), 2, fresh.data, used,
+                          max_output);
         if (err.nil) {
             if (used + 4 > raw.size()) {
                 err = io_err_unexpected_eof();
@@ -758,7 +823,7 @@ inline Error compress_reader_reset(CompressReader* r, Src* src) {
         }
         fresh.raw = raw;
         std::size_t end = 0;
-        err = compress_gzip_member(raw, pos, fresh.data, end);
+        err = compress_gzip_member(raw, pos, fresh.data, end, max_output);
         if (err.nil) {
             fresh.next_pos = end;
         } else {
@@ -769,6 +834,7 @@ inline Error compress_reader_reset(CompressReader* r, Src* src) {
     r->pos = 0;
     r->term = err;
     r->closed = false;
+    r->max_output = max_output;
     r->raw = std::move(fresh.raw);
     r->next_pos = fresh.next_pos;
     r->name = fresh.name;

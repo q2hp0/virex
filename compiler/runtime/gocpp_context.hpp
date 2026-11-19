@@ -64,6 +64,8 @@ inline void context_cancel_state(std::shared_ptr<ContextState> state,
     }
     std::vector<std::shared_ptr<ContextState>> children;
     std::vector<std::function<void()>> callbacks;
+    Chan<EmptyStruct> done;
+    Error err;
     {
         std::lock_guard<std::mutex> lock(state->m);
         if (state->canceled) {
@@ -71,9 +73,8 @@ inline void context_cancel_state(std::shared_ptr<ContextState> state,
         }
         state->canceled = true;
         state->err = std::move(cause);
-        if (state->done.st) {
-            chan_close(state->done);
-        }
+        err = state->err;
+        done = state->done;
         children = state->children;
         for (const auto& entry : state->after_funcs) {
             if (*entry.first) {
@@ -81,11 +82,15 @@ inline void context_cancel_state(std::shared_ptr<ContextState> state,
             }
         }
     }
+    state->cv.notify_all();
+    if (done.st) {
+        chan_close(done);
+    }
     for (const auto& fn : callbacks) {
         fn();
     }
     for (const auto& child : children) {
-        context_cancel_state(child, state->err);
+        context_cancel_state(child, err);
     }
 }
 
@@ -116,7 +121,8 @@ inline void context_start_deadline_with_cause(
             if (remaining <= 0) {
                 break;
             }
-            state->cv.wait_for(lock, std::chrono::nanoseconds(remaining));
+            state->cv.wait_for(lock, std::chrono::nanoseconds(remaining),
+                               [&]() { return state->canceled; });
         }
         const bool canceled = state->canceled;
         lock.unlock();

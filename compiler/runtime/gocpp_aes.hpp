@@ -1,6 +1,9 @@
 #ifndef GOCPP_AES_HPP
 #define GOCPP_AES_HPP
 
+#include <cstdint>
+#include <limits>
+
 // crypto/aes and crypto/cipher support.
 //
 // go models these as interfaces (cipher.Block, cipher.BlockMode,
@@ -702,37 +705,40 @@ inline void gcm_auth(const AesBlock& b, const std::uint8_t* tag_mask,
     }
 }
 
-inline std::tuple<GcmAead, Error> cipher_gcm_new(AesBlock b, int nonce_size,
-                                                 int tag_size) {
+inline std::tuple<GcmAead, Error> cipher_gcm_new(AesBlock b,
+                                                 std::int64_t nonce_size,
+                                                 std::int64_t tag_size) {
     if (tag_size < 12 || tag_size > 16) {
         return std::make_tuple(
             GcmAead{},
             new_error("cipher: incorrect tag size given to GCM"));
     }
-    if (nonce_size <= 0) {
+    if (nonce_size <= 0
+        || nonce_size
+            > static_cast<std::int64_t>(std::numeric_limits<int>::max())) {
         return std::make_tuple(
             GcmAead{},
             new_error("cipher: the nonce can't have zero length"));
     }
     GcmAead g;
     g.block = b;
-    g.nonce_size = nonce_size;
-    g.tag_size = tag_size;
+    g.nonce_size = static_cast<int>(nonce_size);
+    g.tag_size = static_cast<int>(tag_size);
     return std::make_tuple(g, Error{});
 }
 
 inline std::tuple<GcmAead, Error> cipher_new_gcm(AesBlock b) {
-    return cipher_gcm_new(b, 12, 16);
+    return cipher_gcm_new(b, std::int64_t(12), std::int64_t(16));
 }
 
 inline std::tuple<GcmAead, Error> cipher_new_gcm_nonce(AesBlock b,
                                                        std::int64_t size) {
-    return cipher_gcm_new(b, static_cast<int>(size), 16);
+    return cipher_gcm_new(b, size, std::int64_t(16));
 }
 
 inline std::tuple<GcmAead, Error> cipher_new_gcm_tag(AesBlock b,
                                                      std::int64_t size) {
-    return cipher_gcm_new(b, 12, static_cast<int>(size));
+    return cipher_gcm_new(b, std::int64_t(12), size);
 }
 
 inline int cipher_aead_nonce_size(GcmAead g) {

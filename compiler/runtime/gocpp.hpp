@@ -67,7 +67,9 @@ inline thread_local Panic* active_panic = nullptr;
 [[noreturn]] inline void report_panic(const Panic& p) {
     std::cerr << "panic: " << p.text << '\n';
     std::cerr.flush();
-    std::exit(2);
+    // _Exit avoids running static destructors from a detached goroutine thread,
+    // where destruction can race live channel waiters and deadlock shutdown.
+    _Exit(2);
 }
 
 // a panic can escape from a global initializer before main runs. installing a
@@ -218,6 +220,28 @@ struct Slice {
           std::size_t c)
         : buf(std::move(b)), off(o), len(n), cap(c) {}
 
+    // assigns a slice header after validating it against the backing buffer. a
+    // reader or decoder callback that reports n elements must not be allowed to
+    // describe a window that reaches past the buffer it supplied.
+    void assign_checked(std::size_t o, std::size_t n, std::size_t c) {
+        if (buf == nullptr) {
+            if (o == 0 && n == 0 && c == 0) {
+                off = 0;
+                len = 0;
+                cap = 0;
+                return;
+            }
+            panic("slice bounds out of range");
+        }
+        const std::size_t total = buf->size();
+        if (o > total || c > total - o || n > c) {
+            panic("slice bounds out of range");
+        }
+        off = o;
+        len = n;
+        cap = c;
+    }
+
     // assigning nil is how a returned or cleared slice is spelled. resetting
     // the header gives the same zero slice the constructor produces.
     Slice& operator=(std::nullptr_t) {
@@ -235,6 +259,34 @@ struct Slice {
 
     std::size_t size() const { return len; }
 };
+
+// constructs a slice header only when the window [o, o+c) lies inside b and n
+// fits within c. used to safely wrap lengths returned by external readers.
+template <typename T>
+inline Slice<T> slice_checked(std::shared_ptr<std::vector<T>> b, std::size_t o,
+                              std::size_t n, std::size_t c) {
+    Slice<T> s(std::move(b), 0, 0, 0);
+    s.assign_checked(o, n, c);
+    return s;
+}
+
+// clamps an untrusted element count to the slice header and buffer so helpers
+// that index by s[i] cannot walk past either bound.
+template <typename T>
+inline std::size_t slice_read_limit(const Slice<T>& s, std::size_t n) {
+    std::size_t limit = n < s.len ? n : s.len;
+    if (s.buf == nullptr) {
+        return limit == 0 ? 0 : static_cast<std::size_t>(panic("slice bounds out of range"), 0);
+    }
+    if (s.off > s.buf->size()) {
+        panic("slice bounds out of range");
+    }
+    const std::size_t avail = s.buf->size() - s.off;
+    if (limit > avail) {
+        limit = avail;
+    }
+    return limit;
+}
 
 // emitted structs provide operator<<, but the print and format templates need
 // a way to select it without competing with the scalar and collection writers.
@@ -1274,8 +1326,29 @@ inline void chan_changed() {
     chan_cv().notify_all();
 }
 
+struct ChanProbeReg {
+    std::shared_ptr<void> state;
+    void (*undo)(const std::shared_ptr<void>&) = nullptr;
+};
+
+inline thread_local std::vector<ChanProbeReg> chan_probe_regs;
+inline thread_local bool chan_probe_active = false;
+
+inline void chan_clear_probe_regs_locked() {
+    for (auto& r : chan_probe_regs) {
+        if (r.undo) {
+            r.undo(r.state);
+        }
+    }
+    chan_probe_regs.clear();
+}
+
 inline std::uint64_t chan_mark() {
     std::lock_guard<std::mutex> lock(chan_mutex());
+    // a new select probe round replaces any registrations left by the previous
+    // round. this keeps probe waiters active only while a select is armed.
+    chan_clear_probe_regs_locked();
+    chan_probe_active = true;
     return chan_version();
 }
 
@@ -1308,6 +1381,10 @@ struct ChanState {
     std::size_t cap = 0;
     bool closed = false;
     std::size_t recv_waiters = 0;
+    // select probes advertise interest without blocking. an unbuffered probe
+    // receiver must be visible so a probe sender can rendezvous, and both sides
+    // must wake the other to recheck.
+    std::size_t probe_recv_waiters = 0;
     // unbuffered senders waiting for a receiver. buffered channels never use
     // this queue, so its presence costs nothing for them.
     std::deque<std::shared_ptr<ChanItem<T>>> pending;
@@ -1378,6 +1455,8 @@ inline int chan_try_recv(Chan<T> c, T& out) {
     if (!c.st->buf.empty()) {
         out = std::move(c.st->buf.front().value);
         c.st->buf.pop_front();
+        chan_clear_probe_regs_locked();
+        chan_probe_active = false;
         chan_changed();
         return 1;
     }
@@ -1386,12 +1465,31 @@ inline int chan_try_recv(Chan<T> c, T& out) {
         c.st->pending.pop_front();
         out = std::move(item->value);
         item->taken = true;
+        chan_clear_probe_regs_locked();
+        chan_probe_active = false;
         chan_changed();
         return 1;
     }
     if (c.st->closed) {
         out = T{};
+        chan_clear_probe_regs_locked();
+        chan_probe_active = false;
         return 2;
+    }
+    if (chan_probe_active) {
+        c.st->probe_recv_waiters += 1;
+        std::shared_ptr<ChanState<T>> st = c.st;
+        chan_probe_regs.push_back(ChanProbeReg{
+            std::shared_ptr<void>(st, st.get()),
+            [](const std::shared_ptr<void>& p) {
+                auto s = static_cast<ChanState<T>*>(p.get());
+                if (s->probe_recv_waiters > 0) {
+                    s->probe_recv_waiters -= 1;
+                }
+            }});
+        // advertise receiver presence so a select/probe sender on an unbuffered
+        // channel can rendezvous, then wake peers to recheck.
+        chan_changed();
     }
     return 0;
 }
@@ -1488,7 +1586,7 @@ inline void chan_send(Chan<T> c, T value) {
 }
 
 // the non blocking send used by a select arm. an unbuffered send is only ready
-// when a receiver is already waiting.
+// when a receiver is already waiting or a select probe has advertised one.
 template <typename T>
 inline bool chan_try_send(Chan<T> c, T value) {
     if (!c.st) {
@@ -1496,15 +1594,19 @@ inline bool chan_try_send(Chan<T> c, T value) {
     }
     std::lock_guard<std::mutex> lock(chan_mutex());
     if (c.st->closed) {
+        chan_clear_probe_regs_locked();
+        chan_probe_active = false;
         panic("send on closed channel");
     }
     if (c.st->cap == 0) {
-        if (c.st->recv_waiters == 0) {
+        if (c.st->recv_waiters == 0 && c.st->probe_recv_waiters == 0) {
             return false;
         }
         auto item = std::make_shared<ChanItem<T>>();
         item->value = std::move(value);
         c.st->pending.push_back(item);
+        chan_clear_probe_regs_locked();
+        chan_probe_active = false;
         chan_changed();
         return true;
     }
@@ -1514,6 +1616,8 @@ inline bool chan_try_send(Chan<T> c, T value) {
     ChanItem<T> item;
     item.value = std::move(value);
     c.st->buf.push_back(std::move(item));
+    chan_clear_probe_regs_locked();
+    chan_probe_active = false;
     chan_changed();
     return true;
 }

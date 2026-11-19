@@ -141,6 +141,15 @@ inline bool csv_fill(CsvReader* r) {
     }
     std::uint8_t chunk[4096];
     auto [n, err] = r->read(chunk, sizeof(chunk));
+    if (n < 0 || static_cast<std::uint64_t>(n) > sizeof(chunk)) {
+        r->eof = true;
+        if (err.nil) {
+            r->err = error_from_string("invalid read result");
+        } else {
+            r->err = err;
+        }
+        return false;
+    }
     if (n > 0) {
         r->buf.append(reinterpret_cast<const char*>(chunk),
                       static_cast<std::size_t>(n));
