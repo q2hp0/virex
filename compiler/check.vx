@@ -272,7 +272,7 @@ fn chk_stdlib_type(name) {
         return gt_std(name);
     }
     if (name == "bufio.Reader" || name == "bufio.Scanner"
-        || name == "bufio.Writer") {
+        || name == "bufio.Writer" || name == "bufio.ReadWriter") {
         return gt_std(name);
     }
     # mutable standard library values that own their storage.
@@ -2182,6 +2182,17 @@ fn chk_field_selector(c, node) {
         node.typ = gt_basic("any");
         return node.typ;
     }
+    if (inner != null && inner.kind == "std"
+        && inner.name == "bufio.ReadWriter") {
+        if (node.name == "Reader") {
+            node.typ = gt_pointer(gt_std("bufio.Reader"));
+            return node.typ;
+        }
+        if (node.name == "Writer") {
+            node.typ = gt_pointer(gt_std("bufio.Writer"));
+            return node.typ;
+        }
+    }
     if (inner != null && inner.kind == "std" && inner.name == "csv.Reader") {
         if (node.name == "Comma" || node.name == "Comment") {
             node.typ = gt_basic("rune");
@@ -2558,6 +2569,50 @@ fn chk_flag_package_call(c, name, args, line, col) {
     return null;
 }
 
+# slices and cmp only sort and search ordered values. the ordered set is the
+# basic integer, float, and string types; a named type with one of those
+# underlying types is accepted through gt_under.
+fn chk_ordered_type(t) {
+    let u = gt_under(t);
+    if (u == null) {
+        return false;
+    }
+    # an untyped constant is ordered when it is numeric or a string; the
+    # literal is converted at the call site by the emitter.
+    if (u.kind == "untyped") {
+        return u.name == "int" || u.name == "rune" || u.name == "float"
+            || u.name == "string";
+    }
+    if (u.kind != "basic") {
+        return false;
+    }
+    let n = u.name;
+    return n == "int" || n == "int8" || n == "int16" || n == "int32"
+        || n == "int64" || n == "uint" || n == "uint8" || n == "uint16"
+        || n == "uint32" || n == "uint64" || n == "uintptr"
+        || n == "float32" || n == "float64" || n == "string"
+        || n == "byte" || n == "rune";
+}
+
+fn chk_slice_elem(t) {
+    let u = gt_under(t);
+    if (u != null && u.kind == "slice") {
+        return u.elem;
+    }
+    return null;
+}
+
+fn chk_slices_want_slice(c, arg, what) {
+    let t = chk_expr(c, arg);
+    let elem = chk_slice_elem(t);
+    if (elem == null) {
+        chk_error(c, arg.line, arg.col, what + " is " + gt_display(t)
+            + ", want a slice");
+        return null;
+    }
+    return elem;
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2910,6 +2965,51 @@ fn chk_package_call(c, sel, args, line, col) {
         return gt_untyped("int");
     }
     if (path == "bufio") {
+        if (name == "NewReaderSize" || name == "NewWriterSize") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "bufio." + name
+                    + " expects 2 arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_std_ptr(t, "os.File")) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + "bufio." + name + " is " + gt_display(t)
+                        + ", want *os.File");
+                }
+                let st = chk_expr(c, args[1]);
+                if (!chk_assignable(c, gt_basic("int"), st)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + "bufio." + name + " is " + gt_display(st)
+                        + ", want int");
+                }
+            }
+            if (name == "NewReaderSize") {
+                return gt_pointer(gt_std("bufio.Reader"));
+            }
+            return gt_pointer(gt_std("bufio.Writer"));
+        }
+        if (name == "NewReadWriter") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "bufio.NewReadWriter expects 2 "
+                    + "arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let rt = chk_expr(c, args[0]);
+                if (!chk_std_ptr(rt, "bufio.Reader")) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + "bufio.NewReadWriter is " + gt_display(rt)
+                        + ", want *bufio.Reader");
+                }
+                let wt = chk_expr(c, args[1]);
+                if (!chk_std_ptr(wt, "bufio.Writer")) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + "bufio.NewReadWriter is " + gt_display(wt)
+                        + ", want *bufio.Writer");
+                }
+            }
+            return gt_pointer(gt_std("bufio.ReadWriter"));
+        }
         if (name == "NewReader" || name == "NewScanner"
             || name == "NewWriter") {
             if (len(args) != 1) {
@@ -3285,6 +3385,455 @@ fn chk_package_call(c, sel, args, line, col) {
             return text;
         }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "cmp") {
+        if (name == "Compare" || name == "Less") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "cmp." + name + " expects 2 "
+                    + "arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let a = chk_expr(c, args[0]);
+                let b = chk_expr(c, args[1]);
+                if (!chk_assignable(c, a, b)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + "cmp." + name + " is " + gt_display(b) + ", want "
+                        + gt_display(a));
+                }
+                if (!chk_ordered_type(a)) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + "cmp." + name + " is " + gt_display(a)
+                        + ", want an ordered type");
+                }
+            }
+            if (name == "Less") {
+                return gt_basic("bool");
+            }
+            return number;
+        }
+        chk_error(c, line, col, "cmp." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "slices") {
+        let what = "slices." + name;
+        if (name == "Sort" || name == "SortStable") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            if (elem != null && !chk_ordered_type(elem)) {
+                chk_error(c, args[0].line, args[0].col, what
+                    + " has element type " + gt_display(elem)
+                    + ", want an ordered type");
+            }
+            return gt_void();
+        }
+        if (name == "SortFunc" || name == "SortStableFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let ct = chk_expr(c, args[1]);
+            if (elem != null) {
+                let want = gt_func([elem, elem], [number], 0);
+                if (!chk_assignable(c, want, ct)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + what + " is " + gt_display(ct) + ", want "
+                        + gt_display(want));
+                }
+            }
+            return gt_void();
+        }
+        if (name == "IsSorted") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("bool");
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            if (elem != null && !chk_ordered_type(elem)) {
+                chk_error(c, args[0].line, args[0].col, what
+                    + " has element type " + gt_display(elem)
+                    + ", want an ordered type");
+            }
+            return gt_basic("bool");
+        }
+        if (name == "IsSortedFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("bool");
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let ct = chk_expr(c, args[1]);
+            if (elem != null) {
+                let want = gt_func([elem, elem], [number], 0);
+                if (!chk_assignable(c, want, ct)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + what + " is " + gt_display(ct) + ", want "
+                        + gt_display(want));
+                }
+            }
+            return gt_basic("bool");
+        }
+        if (name == "BinarySearch") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([number, gt_basic("bool")]);
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let tt = chk_expr(c, args[1]);
+            if (elem != null) {
+                if (!chk_ordered_type(elem)) {
+                    chk_error(c, args[0].line, args[0].col, what
+                        + " has element type " + gt_display(elem)
+                        + ", want an ordered type");
+                }
+                if (!chk_assignable(c, elem, tt)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + what + " is " + gt_display(tt) + ", want "
+                        + gt_display(elem));
+                }
+            }
+            return gt_tuple([number, gt_basic("bool")]);
+        }
+        if (name == "BinarySearchFunc") {
+            if (len(args) != 3) {
+                chk_error(c, line, col, what + " expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_tuple([number, gt_basic("bool")]);
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            chk_expr(c, args[1]);
+            let ct = chk_expr(c, args[2]);
+            if (elem != null) {
+                let want = gt_func([elem, elem], [number], 0);
+                if (!chk_assignable(c, want, ct)) {
+                    chk_error(c, args[2].line, args[2].col, "argument 3 of "
+                        + what + " is " + gt_display(ct) + ", want "
+                        + gt_display(want));
+                }
+            }
+            return gt_tuple([number, gt_basic("bool")]);
+        }
+        if (name == "Index" || name == "Contains") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                if (name == "Contains") {
+                    return gt_basic("bool");
+                }
+                return number;
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let vt = chk_expr(c, args[1]);
+            if (elem != null && !chk_assignable(c, elem, vt)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(vt) + ", want " + gt_display(elem));
+            }
+            if (name == "Contains") {
+                return gt_basic("bool");
+            }
+            return number;
+        }
+        if (name == "IndexFunc" || name == "ContainsFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                if (name == "ContainsFunc") {
+                    return gt_basic("bool");
+                }
+                return number;
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let ft = chk_expr(c, args[1]);
+            if (elem != null) {
+                let want = gt_func([elem], [gt_basic("bool")], 0);
+                if (!chk_assignable(c, want, ft)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + what + " is " + gt_display(ft) + ", want "
+                        + gt_display(want));
+                }
+            }
+            if (name == "ContainsFunc") {
+                return gt_basic("bool");
+            }
+            return number;
+        }
+        if (name == "Equal" || name == "Compare") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                if (name == "Compare") {
+                    return number;
+                }
+                return gt_basic("bool");
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            let bt = chk_expr(c, args[1]);
+            if (chk_slice_elem(bt) == null) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(bt) + ", want a slice");
+            }
+            if (elem != null && name == "Compare"
+                && !chk_ordered_type(elem)) {
+                chk_error(c, args[0].line, args[0].col, what
+                    + " has element type " + gt_display(elem)
+                    + ", want an ordered type");
+            }
+            if (name == "Compare") {
+                return number;
+            }
+            return gt_basic("bool");
+        }
+        if (name == "EqualFunc" || name == "CompareFunc") {
+            if (len(args) != 3) {
+                chk_error(c, line, col, what + " expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                if (name == "CompareFunc") {
+                    return number;
+                }
+                return gt_basic("bool");
+            }
+            let elem = chk_slices_want_slice(c, args[0], what + " argument 1");
+            chk_expr(c, args[1]);
+            let ct = chk_expr(c, args[2]);
+            if (elem != null) {
+                var result = gt_basic("bool");
+                if (name == "CompareFunc") {
+                    result = number;
+                }
+                let want = gt_func([elem, elem], [result], 0);
+                if (!chk_assignable(c, want, ct)) {
+                    chk_error(c, args[2].line, args[2].col, "argument 3 of "
+                        + what + " is " + gt_display(ct) + ", want "
+                        + gt_display(want));
+                }
+            }
+            if (name == "CompareFunc") {
+                return number;
+            }
+            return gt_basic("bool");
+        }
+        if (name == "Max" || name == "Min") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            let elem = chk_slice_elem(t);
+            if (elem == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+                return gt_untyped("int");
+            }
+            if (!chk_ordered_type(elem)) {
+                chk_error(c, args[0].line, args[0].col, what
+                    + " has element type " + gt_display(elem)
+                    + ", want an ordered type");
+            }
+            return elem;
+        }
+        if (name == "MaxFunc" || name == "MinFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            let elem = chk_slice_elem(t);
+            let ct = chk_expr(c, args[1]);
+            if (elem == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+                return gt_untyped("int");
+            }
+            let want = gt_func([elem, elem], [number], 0);
+            if (!chk_assignable(c, want, ct)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(ct) + ", want " + gt_display(want));
+            }
+            return elem;
+        }
+        if (name == "Reverse") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            chk_slices_want_slice(c, args[0], what + " argument 1");
+            return gt_void();
+        }
+        if (name == "Clone" || name == "Clip" || name == "Compact") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            if (chk_slice_elem(t) == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+            }
+            return t;
+        }
+        if (name == "CompactFunc" || name == "DeleteFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            let elem = chk_slice_elem(t);
+            let ft = chk_expr(c, args[1]);
+            if (elem == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+                return t;
+            }
+            let want = gt_func([elem, elem], [gt_basic("bool")], 0);
+            if (name == "DeleteFunc") {
+                want = gt_func([elem], [gt_basic("bool")], 0);
+            }
+            if (!chk_assignable(c, want, ft)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(ft) + ", want " + gt_display(want));
+            }
+            return t;
+        }
+        if (name == "Delete") {
+            if (len(args) != 3) {
+                chk_error(c, line, col, what + " expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            if (chk_slice_elem(t) == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+            }
+            let it = chk_expr(c, args[1]);
+            let jt = chk_expr(c, args[2]);
+            if (!chk_assignable(c, number, it)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(it) + ", want int");
+            }
+            if (!chk_assignable(c, number, jt)) {
+                chk_error(c, args[2].line, args[2].col, "argument 3 of " + what
+                    + " is " + gt_display(jt) + ", want int");
+            }
+            return t;
+        }
+        if (name == "Insert" || name == "Replace") {
+            let least = 2;
+            if (name == "Replace") {
+                least = 3;
+            }
+            if (len(args) < least) {
+                chk_error(c, line, col, what + " expects at least "
+                    + str(least) + " arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            let elem = chk_slice_elem(t);
+            if (elem == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+            }
+            var at = 1;
+            while (at < least) {
+                let it = chk_expr(c, args[at]);
+                if (!chk_assignable(c, number, it)) {
+                    chk_error(c, args[at].line, args[at].col, "argument "
+                        + str(at + 1) + " of " + what + " is "
+                        + gt_display(it) + ", want int");
+                }
+                at += 1;
+            }
+            while (at < len(args)) {
+                let vt = chk_expr(c, args[at]);
+                if (elem != null && !chk_assignable(c, elem, vt)) {
+                    chk_error(c, args[at].line, args[at].col, "argument "
+                        + str(at + 1) + " of " + what + " is "
+                        + gt_display(vt) + ", want " + gt_display(elem));
+                }
+                at += 1;
+            }
+            return t;
+        }
+        if (name == "Grow" || name == "Repeat") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            if (chk_slice_elem(t) == null) {
+                chk_error(c, args[0].line, args[0].col, what + " is "
+                    + gt_display(t) + ", want a slice");
+            }
+            let nt = chk_expr(c, args[1]);
+            if (!chk_assignable(c, number, nt)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(nt) + ", want int");
+            }
+            return t;
+        }
+        if (name == "Concat") {
+            if (len(args) == 0) {
+                chk_error(c, line, col, "slices.Concat needs at least one "
+                    + "slice argument");
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            let elem = chk_slice_elem(t);
+            if (elem == null) {
+                chk_error(c, args[0].line, args[0].col, "slices.Concat "
+                    + "argument 1 is " + gt_display(t) + ", want a slice");
+            }
+            var at = 1;
+            while (at < len(args)) {
+                let ot = chk_expr(c, args[at]);
+                let oe = chk_slice_elem(ot);
+                if (oe == null) {
+                    chk_error(c, args[at].line, args[at].col, "slices.Concat "
+                        + "argument " + str(at + 1) + " is " + gt_display(ot)
+                        + ", want a slice");
+                } else if (elem != null && !chk_assignable(c, elem, oe)) {
+                    chk_error(c, args[at].line, args[at].col, "slices.Concat "
+                        + "argument " + str(at + 1) + " has element type "
+                        + gt_display(oe) + ", want " + gt_display(elem));
+                }
+                at += 1;
+            }
+            return t;
+        }
+        chk_error(c, line, col, "slices." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "sort") {
@@ -5125,6 +5674,22 @@ fn chk_std_method(c, stdname, sel, node) {
                 what);
             return gt_basic("error");
         }
+        if (name == "ReadAt" || name == "WriteAt") {
+            chk_fixed_call(c, node.args, [bytes, gt_basic("int64")], node.line,
+                node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Readdir") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_tuple([gt_slice(info), gt_basic("error")]);
+        }
+        if (name == "Readdirnames") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_tuple([gt_slice(gt_basic("string")),
+                gt_basic("error")]);
+        }
     }
     if (stdname == "os.FileInfo") {
         if (name == "Name") {
@@ -5165,6 +5730,27 @@ fn chk_std_method(c, stdname, sel, node) {
             chk_fixed_call(c, node.args, [], node.line, node.col, what);
             return gt_tuple([info, gt_basic("error")]);
         }
+    }
+    if (stdname == "bufio.ReadWriter") {
+        let writers = ["Write", "WriteByte", "WriteRune", "WriteString",
+            "Flush", "ReadFrom"];
+        if (index_of(writers, name) >= 0) {
+            return chk_std_method(c, "bufio.Writer", sel, node);
+        }
+        let readers = ["Read", "ReadByte", "ReadBytes", "ReadLine",
+            "ReadRune", "ReadSlice", "ReadString", "Peek", "Discard",
+            "UnreadByte", "UnreadRune", "WriteTo"];
+        if (index_of(readers, name) >= 0) {
+            return chk_std_method(c, "bufio.Reader", sel, node);
+        }
+        if (name == "Buffered" || name == "Size") {
+            chk_error(c, node.line, node.col,
+                "ambiguous selector " + name + " on bufio.ReadWriter");
+            return gt_untyped("int");
+        }
+        chk_error(c, node.line, node.col,
+            "undefined method " + name + " on bufio.ReadWriter");
+        return gt_untyped("int");
     }
     if (stdname == "bufio.Reader") {
         if (name == "ReadString" || name == "ReadBytes") {

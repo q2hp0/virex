@@ -613,6 +613,7 @@ fn em_sem_type(e, node) {
                 || name == "time.Month" || name == "time.Weekday"
                 || name == "time.Location" || name == "bufio.Reader"
                 || name == "bufio.Scanner" || name == "bufio.Writer"
+                || name == "bufio.ReadWriter"
                 || name == "strings.Builder" || name == "strings.Reader"
                 || name == "strings.Replacer" || name == "bytes.Buffer"
                 || name == "bytes.Reader" || name == "atomic.Int32"
@@ -1769,6 +1770,26 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::log_output(" + em_call_args(e, node.args) + ")";
         }
     }
+    # slices.Insert and slices.Replace take a trailing braced value list, so
+    # the leading arguments and the values are evaluated in two groups instead
+    # of joining every argument into one comma list.
+    if (path == "slices" && (name == "Insert" || name == "Replace")) {
+        var lead = 2;
+        if (name == "Replace") {
+            lead = 3;
+        }
+        var text = "gocpp::slices_" + em_snake(name) + "("
+            + em_call_args(e, slice(node.args, 0, lead));
+        if (len(node.args) > lead) {
+            text += ", {"
+                + em_call_args(e, slice(node.args, lead, len(node.args)))
+                + "}";
+        }
+        return text + ")";
+    }
+    if (path == "slices" && name == "Concat") {
+        return "gocpp::slices_concat({" + em_call_args(e, node.args) + "})";
+    }
     let args = em_call_args(e, node.args);
     if (path == "sync/atomic") {
         # the package level functions take a pointer to a plain scalar.
@@ -2012,6 +2033,15 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "bufio") {
+        if (name == "NewReaderSize") {
+            return "gocpp::bufio_new_reader_size(" + args + ")";
+        }
+        if (name == "NewWriterSize") {
+            return "gocpp::bufio_new_writer_size(" + args + ")";
+        }
+        if (name == "NewReadWriter") {
+            return "gocpp::bufio_new_read_writer(" + args + ")";
+        }
         if (name == "NewReader") {
             return "gocpp::bufio_new_reader(" + args + ")";
         }
@@ -2110,6 +2140,17 @@ fn em_package_call(e, path, name, node) {
             }
             i += 1;
         }
+    }
+    if (path == "cmp") {
+        if (name == "Compare") {
+            return "gocpp::cmp_compare(" + args + ")";
+        }
+        if (name == "Less") {
+            return "gocpp::cmp_less(" + args + ")";
+        }
+    }
+    if (path == "slices") {
+        return "gocpp::slices_" + em_snake(name) + "(" + args + ")";
     }
     if (path == "sort") {
         if (name == "Ints") {
@@ -2818,6 +2859,19 @@ fn em_selector(e, node) {
         && node.name == "Value") {
         return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
     }
+    if (bu != null && bu.kind == "std" && bu.name == "bufio.ReadWriter") {
+        if (node.name == "Reader" || node.name == "Writer") {
+            var field = "writer";
+            if (node.name == "Reader") {
+                field = "reader";
+            }
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
     if (bu != null && bu.kind == "std" && bu.name == "csv.Reader") {
         var field = "";
         if (node.name == "Comma") {
@@ -2901,6 +2955,9 @@ fn em_std_prefix(name) {
     if (name == "bufio.Writer") {
         return "bufio_writer_";
     }
+    if (name == "bufio.ReadWriter") {
+        return "bufio_rw_";
+    }
     if (name == "strings.Builder") {
         return "strings_builder_";
     }
@@ -2975,6 +3032,21 @@ fn em_std_prefix(name) {
 # passed first, so a nil *os.File still reaches the helper and panics with the
 # go message instead of dereferencing a null pointer.
 fn em_std_method_call(e, prefix, method, recv, node) {
+    var pfx = prefix;
+    var rc = recv;
+    # bufio.ReadWriter embeds a reader and a writer; forward each method to the
+    # matching half through the runtime pair.
+    if (prefix == "bufio_rw_") {
+        let writers = ["Write", "WriteByte", "WriteRune", "WriteString",
+            "Flush", "ReadFrom"];
+        if (index_of(writers, method) >= 0) {
+            pfx = "bufio_writer_";
+            rc = recv + "->writer";
+        } else {
+            pfx = "bufio_reader_";
+            rc = recv + "->reader";
+        }
+    }
     var snake = em_snake(method);
     # the camel case splitter would spell the UTC acronym u_t_c.
     if (method == "UTC") {
@@ -2999,7 +3071,7 @@ fn em_std_method_call(e, prefix, method, recv, node) {
         }
     }
     var args = "";
-    if (prefix == "log_logger_") {
+    if (pfx == "log_logger_") {
         # log printing follows fmt's argument rules, so reuse the fmt wrapper.
         var skip = 0;
         if (method == "Printf" || method == "Fatalf" || method == "Panicf") {
@@ -3009,7 +3081,7 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     } else {
         args = em_call_args(e, node.args);
     }
-    var text = "gocpp::" + prefix + snake + "(" + recv;
+    var text = "gocpp::" + pfx + snake + "(" + rc;
     if (args != "") {
         text += ", " + args;
     }
