@@ -5990,24 +5990,29 @@ inline std::string filepath_base(const std::string& path) {
 }
 
 inline std::string filepath_dir(const std::string& path) {
-    const std::string cleaned = filepath_clean(path);
-    const std::size_t pos = cleaned.rfind('/');
-    if (pos == std::string::npos) {
+    // port of the unix branch of go's Dir: walk back to the separator that
+    // follows the last element, then clean everything through it.
+    std::int64_t i = static_cast<std::int64_t>(path.size()) - 1;
+    while (i >= 0 && path[static_cast<std::size_t>(i)] != '/') {
+        i -= 1;
+    }
+    if (i < 0) {
         return ".";
     }
-    if (pos == 0) {
-        return "/";
-    }
-    return cleaned.substr(0, pos);
+    return filepath_clean(path.substr(0, static_cast<std::size_t>(i + 1)));
 }
 
 inline std::string filepath_ext(const std::string& path) {
-    const std::string base = filepath_base(path);
-    const std::size_t pos = base.rfind('.');
-    if (pos == std::string::npos) {
-        return "";
+    // go looks for the final dot before the final separator, not in the
+    // cleaned base, so a trailing separator never contributes an extension.
+    std::int64_t i = static_cast<std::int64_t>(path.size()) - 1;
+    while (i >= 0 && path[static_cast<std::size_t>(i)] != '/') {
+        if (path[static_cast<std::size_t>(i)] == '.') {
+            return path.substr(static_cast<std::size_t>(i));
+        }
+        i -= 1;
     }
-    return base.substr(pos);
+    return "";
 }
 
 inline std::tuple<std::string, std::string> filepath_split(
@@ -6068,7 +6073,11 @@ inline bool filepath_has_prefix(const std::string& p,
 }
 
 inline Error filepath_bad_pattern() {
-    return new_error("syntax error in pattern");
+    Error e;
+    e.nil = false;
+    e.msg = "syntax error in pattern";
+    e.ident = -31;
+    return e;
 }
 
 // scan_chunk splits a glob pattern into a run of leading stars and the next
@@ -6593,48 +6602,36 @@ inline std::string path_join(const Slice<std::string>& parts) {
     return filepath_join(parts);
 }
 
-// unicode/utf8 package, built on the core rune decoder.
-inline std::int64_t utf8_rune_count_in_string(const std::string& s) {
-    std::size_t i = 0;
-    std::int64_t total = 0;
-    while (i < s.size()) {
-        std::int64_t cp = 0;
-        const std::size_t width = decode_rune(s, i, cp);
-        i += width == 0 ? 1 : width;
-        total += 1;
-    }
-    return total;
+// path.Split splits after the final slash, which matches filepath on unix.
+inline std::tuple<std::string, std::string> path_split(const std::string& p) {
+    return filepath_split(p);
 }
 
-inline bool utf8_valid_string(const std::string& s) {
-    std::size_t i = 0;
-    while (i < s.size()) {
-        std::int64_t cp = 0;
-        const std::size_t width = decode_rune(s, i, cp);
-        if (width == 0) {
-            return false;
-        }
-        i += width;
-    }
-    return true;
+inline bool path_is_abs(const std::string& p) {
+    return filepath_is_abs(p);
 }
 
-inline std::int64_t utf8_rune_len(std::int64_t r) {
-    if (r < 0 || r > 0x10ffff
-        || (r >= 0xd800 && r <= 0xdfff)) {
-        return -1;
-    }
-    if (r < 0x80) {
-        return 1;
-    }
-    if (r < 0x800) {
-        return 2;
-    }
-    if (r < 0x10000) {
-        return 3;
-    }
-    return 4;
+// path.ErrBadPattern is a distinct sentinel from filepath.ErrBadPattern, so it
+// carries its own identity for errors.Is.
+inline Error path_err_bad_pattern() {
+    Error e;
+    e.nil = false;
+    e.msg = "syntax error in pattern";
+    e.ident = -30;
+    return e;
 }
+
+inline std::tuple<bool, Error> path_match(const std::string& pattern,
+                                          const std::string& name) {
+    const std::tuple<bool, Error> got = filepath_match(pattern, name);
+    if (std::get<1>(got).nil) {
+        return got;
+    }
+    return std::make_tuple(false, path_err_bad_pattern());
+}
+
+// unicode/utf8 package lives in gocpp_unicode.hpp, included at the end of
+// this file, so the table-driven decoder is shared with unicode/utf16.
 
 // strconv formatters used by generated code. go prints digits in lower case
 // for bases above ten, which matches the table below.
@@ -7767,3 +7764,7 @@ inline void rand_shuffle(
 // sort.Interface and container/heap drive user types through the dynamic
 // interface dispatch layer.
 #include "gocpp_sort.hpp"
+
+// unicode/utf8 and unicode/utf16 are pure table-driven byte and rune
+// transforms over the core slice type.
+#include "gocpp_unicode.hpp"
