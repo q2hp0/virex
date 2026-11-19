@@ -252,6 +252,11 @@ fn chk_register_types(c) {
     return null;
 }
 
+# the channel returned by context.Context.Done carries no value.
+fn chk_done_chan() {
+    return gt_chan(ast_type_struct([], 0, 0), 2);
+}
+
 # the standard library types the subset models. the parser keeps the package
 # qualifier on a type name, so the dotted spelling is what arrives here.
 fn chk_stdlib_type(name) {
@@ -302,7 +307,11 @@ fn chk_stdlib_type(name) {
         return gt_named_under("os.FileMode", gt_basic("uint32"));
     }
     if (name == "time.Time" || name == "time.Month"
-        || name == "time.Weekday" || name == "time.Location") {
+        || name == "time.Weekday" || name == "time.Location"
+        || name == "time.Timer" || name == "time.Ticker") {
+        return gt_std(name);
+    }
+    if (name == "context.Context") {
         return gt_std(name);
     }
     # sync/atomic typed values and the dynamic Value record.
@@ -2185,6 +2194,11 @@ fn chk_package_constant(c, sel) {
             i += 1;
         }
     }
+    if (path == "context") {
+        if (sel.name == "Canceled" || sel.name == "DeadlineExceeded") {
+            return gt_basic("error");
+        }
+    }
     chk_error(c, sel.line, sel.col,
         "unsupported package value " + sel.name);
     return gt_untyped("int");
@@ -2340,6 +2354,12 @@ fn chk_field_selector(c, node) {
     var inner = bu;
     if (bu != null && bu.kind == "pointer") {
         inner = gt_under(bu.elem);
+    }
+    if (inner != null && inner.kind == "std"
+        && (inner.name == "time.Timer" || inner.name == "time.Ticker")
+        && node.name == "C") {
+        node.typ = gt_chan(gt_std("time.Time"), 2);
+        return node.typ;
     }
     if (inner != null && inner.kind == "std" && inner.name == "list.Element"
         && node.name == "Value") {
@@ -3827,7 +3847,84 @@ fn chk_package_call(c, sel, args, line, col) {
             }
             return gt_std("time.Time");
         }
+        if (name == "After" || name == "Tick") {
+            chk_fixed_call(c, args, [gt_named_under("time.Duration",
+                gt_basic("int64"))], line, col, "time." + name);
+            return gt_chan(gt_std("time.Time"), 2);
+        }
+        if (name == "NewTimer") {
+            chk_fixed_call(c, args, [gt_named_under("time.Duration",
+                gt_basic("int64"))], line, col, "time.NewTimer");
+            return gt_pointer(gt_std("time.Timer"));
+        }
+        if (name == "NewTicker") {
+            chk_fixed_call(c, args, [gt_named_under("time.Duration",
+                gt_basic("int64"))], line, col, "time.NewTicker");
+            return gt_pointer(gt_std("time.Ticker"));
+        }
+        if (name == "AfterFunc") {
+            chk_fixed_call(c, args, [gt_named_under("time.Duration",
+                gt_basic("int64")), gt_func([], [], 0)], line, col,
+                "time.AfterFunc");
+            return gt_pointer(gt_std("time.Timer"));
+        }
         chk_error(c, line, col, "time." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "context") {
+        let ctx_type = gt_std("context.Context");
+        let cancel = gt_func([], [], 0);
+        let duration_type = gt_named_under("time.Duration", gt_basic("int64"));
+        if (name == "Background" || name == "TODO") {
+            chk_fixed_call(c, args, [], line, col, "context." + name);
+            return ctx_type;
+        }
+        if (name == "WithCancel") {
+            chk_fixed_call(c, args, [ctx_type], line, col,
+                "context.WithCancel");
+            return gt_tuple([ctx_type, cancel]);
+        }
+        if (name == "WithCancelCause") {
+            chk_fixed_call(c, args, [ctx_type], line, col,
+                "context.WithCancelCause");
+            return gt_tuple([ctx_type,
+                gt_func([gt_basic("error")], [], 0)]);
+        }
+        if (name == "WithTimeout") {
+            chk_fixed_call(c, args, [ctx_type, duration_type], line, col,
+                "context.WithTimeout");
+            return gt_tuple([ctx_type, cancel]);
+        }
+        if (name == "WithDeadline") {
+            chk_fixed_call(c, args, [ctx_type, gt_std("time.Time")], line,
+                col, "context.WithDeadline");
+            return gt_tuple([ctx_type, cancel]);
+        }
+        if (name == "WithDeadlineCause") {
+            chk_fixed_call(c, args, [ctx_type, gt_std("time.Time"),
+                gt_basic("error")], line, col, "context.WithDeadlineCause");
+            return gt_tuple([ctx_type, cancel]);
+        }
+        if (name == "WithValue") {
+            chk_fixed_call(c, args, [ctx_type, gt_basic("any"),
+                gt_basic("any")], line, col, "context.WithValue");
+            return ctx_type;
+        }
+        if (name == "WithoutCancel") {
+            chk_fixed_call(c, args, [ctx_type], line, col,
+                "context.WithoutCancel");
+            return ctx_type;
+        }
+        if (name == "Cause") {
+            chk_fixed_call(c, args, [ctx_type], line, col, "context.Cause");
+            return gt_basic("error");
+        }
+        if (name == "AfterFunc") {
+            chk_fixed_call(c, args, [ctx_type, gt_func([], [], 0)], line,
+                col, "context.AfterFunc");
+            return gt_func([], [gt_basic("bool")], 0);
+        }
+        chk_error(c, line, col, "context." + name + " is not supported yet");
         return gt_untyped("int");
     }
     let text = gt_basic("string");
@@ -8535,6 +8632,47 @@ fn chk_std_method(c, stdname, sel, node) {
             return gt_basic("string");
         }
     }
+    if (stdname == "time.Timer") {
+        if (name == "Stop") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Reset") {
+            chk_fixed_call(c, node.args, [duration], node.line, node.col,
+                what);
+            return gt_basic("bool");
+        }
+    }
+    if (stdname == "time.Ticker") {
+        if (name == "Stop") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Reset") {
+            chk_fixed_call(c, node.args, [duration], node.line, node.col,
+                what);
+            return gt_void();
+        }
+    }
+    if (stdname == "context.Context") {
+        if (name == "Deadline") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gtime, gt_basic("bool")]);
+        }
+        if (name == "Done") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return chk_done_chan();
+        }
+        if (name == "Err") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Value") {
+            chk_fixed_call(c, node.args, [gt_basic("any")], node.line,
+                node.col, what);
+            return gt_basic("any");
+        }
+    }
     chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
         + stdname);
     chk_any_args(c, node.args);
@@ -10348,7 +10486,12 @@ fn chk_stmt(c, stmt) {
     }
     if (stmt.kind == "exprstmt") {
         let t = chk_expr(c, stmt.expr);
-        if (stmt.expr.kind != "call" && stmt.expr.kind != "paren") {
+        let expr = stmt.expr;
+        if (expr.kind == "paren") {
+            expr = expr.expr;
+        }
+        let recv_stmt = expr.kind == "unary" && expr.op == "<-";
+        if (expr.kind != "call" && !recv_stmt) {
             chk_error(c, stmt.line, stmt.col,
                 "expression is not a statement");
         }

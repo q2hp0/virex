@@ -29,6 +29,7 @@ struct GoTickerState {
     std::mutex m;
     std::condition_variable cv;
     Chan<GoTime> c;
+    std::uint64_t gen = 0;
     bool stopped = false;
 };
 
@@ -145,12 +146,19 @@ inline GoTicker* time_new_ticker(std::int64_t ns) {
     spawn([state, ns]() {
         std::unique_lock<std::mutex> lock(state->m);
         while (!state->stopped) {
+            const std::uint64_t gen = state->gen;
             if (state->cv.wait_for(lock, std::chrono::nanoseconds(ns),
-                                   [&]() { return state->stopped; })) {
-                return;
+                                   [&]() {
+                                       return state->stopped
+                                           || state->gen != gen;
+                                   })) {
+                if (state->stopped) {
+                    return;
+                }
+                continue;
             }
-            if (state->stopped) {
-                return;
+            if (state->stopped || state->gen != gen) {
+                continue;
             }
             lock.unlock();
             chan_try_send(state->c, time_now());
@@ -174,6 +182,22 @@ inline void time_ticker_stop(GoTicker* ticker) {
     {
         std::lock_guard<std::mutex> lock(ticker->st->m);
         ticker->st->stopped = true;
+        ticker->st->gen += 1;
+    }
+    ticker->st->cv.notify_all();
+}
+
+inline void time_ticker_reset(GoTicker* ticker, std::int64_t ns) {
+    if (ticker == nullptr || !ticker->st) {
+        panic("time: Reset called on nil Ticker");
+    }
+    if (ns <= 0) {
+        panic("time: Reset called with non-positive interval");
+    }
+    {
+        std::lock_guard<std::mutex> lock(ticker->st->m);
+        ticker->st->stopped = false;
+        ticker->st->gen += 1;
     }
     ticker->st->cv.notify_all();
 }

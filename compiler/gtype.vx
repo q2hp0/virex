@@ -1161,6 +1161,15 @@ fn gt_cpp(t) {
         if (t.name == "time.Location") {
             return "gocpp::GoLocation";
         }
+        if (t.name == "time.Timer") {
+            return "gocpp::GoTimer";
+        }
+        if (t.name == "time.Ticker") {
+            return "gocpp::GoTicker";
+        }
+        if (t.name == "context.Context") {
+            return "gocpp::Context";
+        }
         # sync/atomic keeps its typed values as plain copyable records.
         if (t.name == "atomic.Int32") {
             return "gocpp::AtomicInt32";
@@ -1339,6 +1348,10 @@ fn gt_cpp(t) {
         }
         return "std::function<" + result + "(" + gt_cpp_join(t.params)
             + ")>";
+    }
+    if (t.kind == "struct" && len(t.fields) == 0) {
+        # the empty struct is the element of every context Done channel.
+        return "gocpp::EmptyStruct";
     }
     if (t.kind == "struct" && t.name != "") {
         return gt_ident(t.name);

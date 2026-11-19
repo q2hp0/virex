@@ -95,19 +95,21 @@ inline void context_attach(std::shared_ptr<ContextState> parent,
         return;
     }
     bool already = false;
+    Error parent_err;
     {
         std::lock_guard<std::mutex> lock(parent->m);
         parent->children.push_back(child);
         already = parent->canceled;
+        parent_err = parent->err;
     }
     if (already) {
-        context_cancel_state(child, parent->err);
+        context_cancel_state(child, parent_err);
     }
 }
 
-inline void context_start_deadline(std::shared_ptr<ContextState> state,
-                                   const GoTime& deadline) {
-    spawn([state, deadline]() {
+inline void context_start_deadline_with_cause(
+    std::shared_ptr<ContextState> state, const GoTime& deadline, Error cause) {
+    spawn([state, deadline, cause]() {
         std::unique_lock<std::mutex> lock(state->m);
         while (!state->canceled) {
             const std::int64_t remaining = time_until(deadline);
@@ -119,9 +121,15 @@ inline void context_start_deadline(std::shared_ptr<ContextState> state,
         const bool canceled = state->canceled;
         lock.unlock();
         if (!canceled) {
-            context_cancel_state(state, context_deadline_exceeded());
+            context_cancel_state(state, cause);
         }
     });
+}
+
+inline void context_start_deadline(std::shared_ptr<ContextState> state,
+                                   const GoTime& deadline) {
+    context_start_deadline_with_cause(state, deadline,
+                                      context_deadline_exceeded());
 }
 
 inline Context context_background() {
@@ -161,7 +169,11 @@ context_with_cancel_cause(Context parent) {
             if (err.is_nil()) {
                 err = context_canceled();
             }
-            context_cancel_state(state, err);
+            // Err still reports context.Canceled, while the custom cause is
+            // carried in the unwrap chain so context.Cause can find it.
+            Error wrapped = context_canceled();
+            wrapped.causes.push_back(std::make_shared<Error>(err));
+            context_cancel_state(state, wrapped);
         }
     };
     return std::make_tuple(child, cancel);
@@ -201,6 +213,35 @@ inline std::tuple<Context, std::function<void()>> context_with_timeout(
     return result;
 }
 
+inline std::tuple<Context, std::function<void()>>
+context_with_deadline_cause(Context parent, GoTime deadline, Error cause) {
+    if (!parent.st) {
+        panic("context: WithDeadlineCause called with nil parent Context");
+    }
+    Context child = context_alloc("context.WithDeadlineCause", parent.st,
+                                  true);
+    {
+        std::lock_guard<std::mutex> lock(parent.st->m);
+        if (parent.st->has_deadline
+            && time_before(parent.st->deadline, deadline)) {
+            deadline = parent.st->deadline;
+        }
+    }
+    child.st->deadline = deadline;
+    child.st->has_deadline = true;
+    context_attach(parent.st, child.st);
+    Error wrapped = context_deadline_exceeded();
+    wrapped.causes.push_back(std::make_shared<Error>(cause));
+    context_start_deadline_with_cause(child.st, deadline, wrapped);
+    std::weak_ptr<ContextState> weak = child.st;
+    std::function<void()> cancel = [weak]() {
+        if (auto state = weak.lock()) {
+            context_cancel_state(state, context_canceled());
+        }
+    };
+    return std::make_tuple(child, cancel);
+}
+
 inline Context context_with_value(Context parent, Any key, Any value) {
     if (!parent.st) {
         panic("context: WithValue called with nil parent Context");
@@ -229,23 +270,54 @@ inline std::tuple<GoTime, bool> context_deadline(Context ctx) {
     if (!ctx.st) {
         panic("context: Deadline called on nil Context");
     }
-    std::lock_guard<std::mutex> lock(ctx.st->m);
-    return std::make_tuple(ctx.st->deadline, ctx.st->has_deadline);
+    std::shared_ptr<ContextState> cur = ctx.st;
+    while (cur) {
+        GoTime deadline;
+        bool has = false;
+        {
+            std::lock_guard<std::mutex> lock(cur->m);
+            deadline = cur->deadline;
+            has = cur->has_deadline;
+        }
+        if (has) {
+            return std::make_tuple(deadline, true);
+        }
+        cur = cur->parent;
+    }
+    return std::make_tuple(GoTime{}, false);
 }
 
 inline Chan<EmptyStruct> context_done(Context ctx) {
     if (!ctx.st) {
         panic("context: Done called on nil Context");
     }
-    return ctx.st->done;
+    std::shared_ptr<ContextState> cur = ctx.st;
+    while (cur) {
+        if (cur->done.st) {
+            return cur->done;
+        }
+        cur = cur->parent;
+    }
+    return Chan<EmptyStruct>();
 }
 
 inline Error context_err(Context ctx) {
     if (!ctx.st) {
         panic("context: Err called on nil Context");
     }
-    std::lock_guard<std::mutex> lock(ctx.st->m);
-    return ctx.st->err;
+    std::shared_ptr<ContextState> cur = ctx.st;
+    while (cur) {
+        Error err;
+        {
+            std::lock_guard<std::mutex> lock(cur->m);
+            err = cur->err;
+        }
+        if (!err.is_nil()) {
+            return err;
+        }
+        cur = cur->parent;
+    }
+    return Error();
 }
 
 inline Any context_value(Context ctx, Any key) {
@@ -277,30 +349,58 @@ inline std::string context_string(Context ctx) {
     return ctx.st->name;
 }
 
-inline std::function<void()> context_after_func(Context ctx,
+inline std::function<bool()> context_after_func(Context ctx,
                                                 std::function<void()> fn) {
     if (!ctx.st) {
         panic("context: AfterFunc called with nil Context");
     }
+    std::shared_ptr<ContextState> target = ctx.st;
+    while (target && !target->done.st) {
+        target = target->parent;
+    }
+    // a Background or TODO has no Done channel and can never be cancelled,
+    // but its stop handle still has to report that it registered the callback.
+    if (!target) {
+        target = ctx.st;
+    }
     auto active = std::make_shared<bool>(true);
-    {
-        std::lock_guard<std::mutex> lock(ctx.st->m);
-        if (ctx.st->canceled) {
+    if (target) {
+        std::weak_ptr<ContextState> weak = target;
+        std::lock_guard<std::mutex> lock(target->m);
+        if (target->canceled) {
             *active = false;
         } else {
-            ctx.st->after_funcs.push_back(std::make_pair(active, fn));
-            return [active]() {
-                *active = false;
+            target->after_funcs.push_back(std::make_pair(active, fn));
+            return [weak, active]() {
+                bool was = false;
+                if (auto state = weak.lock()) {
+                    std::lock_guard<std::mutex> lock(state->m);
+                    was = *active;
+                    *active = false;
+                }
+                return was;
             };
         }
     }
     fn();
-    return []() {};
+    return []() { return false; };
 }
 
-inline Error context_cause(Error err) {
+inline std::string virex_go_string(const Context& ctx) {
+    return context_string(ctx);
+}
+
+inline std::ostream& operator<<(std::ostream& out, const Context& ctx) {
+    out << context_string(ctx);
+    return out;
+}
+
+inline Error context_cause_error(Error err) {
     if (err.is_nil()) {
         return Error();
+    }
+    if (!err.multi && err.causes.size() == 1) {
+        return context_cause_error(*err.causes[0]);
     }
     if (errors_is(err, context_canceled())) {
         return context_canceled();
@@ -308,10 +408,14 @@ inline Error context_cause(Error err) {
     if (errors_is(err, context_deadline_exceeded())) {
         return context_deadline_exceeded();
     }
-    if (!err.multi && err.causes.size() == 1) {
-        return context_cause(*err.causes[0]);
-    }
     return err;
+}
+
+inline Error context_cause(Context ctx) {
+    if (!ctx.st) {
+        return Error();
+    }
+    return context_cause_error(context_err(ctx));
 }
 
 } // namespace gocpp

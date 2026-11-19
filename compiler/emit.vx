@@ -670,6 +670,8 @@ fn em_sem_type(e, node) {
             }
             if (name == "os.File" || name == "os.FileInfo"
                 || name == "os.DirEntry" || name == "time.Time"
+                || name == "time.Timer" || name == "time.Ticker"
+                || name == "context.Context"
                 || name == "time.Month" || name == "time.Weekday"
                 || name == "time.Location" || name == "bufio.Reader"
                 || name == "bufio.Scanner" || name == "bufio.Writer"
@@ -2881,6 +2883,56 @@ fn em_package_call(e, path, name, node) {
         if (name == "Date") {
             return "gocpp::time_date_value(" + args + ")";
         }
+        if (name == "After") {
+            return "gocpp::time_after(" + args + ")";
+        }
+        if (name == "Tick") {
+            return "gocpp::time_tick(" + args + ")";
+        }
+        if (name == "NewTimer") {
+            return "gocpp::time_new_timer(" + args + ")";
+        }
+        if (name == "NewTicker") {
+            return "gocpp::time_new_ticker(" + args + ")";
+        }
+        if (name == "AfterFunc") {
+            return "gocpp::time_after_func(" + args + ")";
+        }
+    }
+    if (path == "context") {
+        if (name == "Background") {
+            return "gocpp::context_background()";
+        }
+        if (name == "TODO") {
+            return "gocpp::context_todo()";
+        }
+        if (name == "WithCancel") {
+            return "gocpp::context_with_cancel(" + args + ")";
+        }
+        if (name == "WithCancelCause") {
+            return "gocpp::context_with_cancel_cause(" + args + ")";
+        }
+        if (name == "WithTimeout") {
+            return "gocpp::context_with_timeout(" + args + ")";
+        }
+        if (name == "WithDeadline") {
+            return "gocpp::context_with_deadline(" + args + ")";
+        }
+        if (name == "WithDeadlineCause") {
+            return "gocpp::context_with_deadline_cause(" + args + ")";
+        }
+        if (name == "WithValue") {
+            return "gocpp::context_with_value(" + args + ")";
+        }
+        if (name == "WithoutCancel") {
+            return "gocpp::context_without_cancel(" + args + ")";
+        }
+        if (name == "Cause") {
+            return "gocpp::context_cause(" + args + ")";
+        }
+        if (name == "AfterFunc") {
+            return "gocpp::context_after_func(" + args + ")";
+        }
     }
     if (path == "strings") {
         if (name == "NewReader") {
@@ -3987,6 +4039,26 @@ fn em_selector(e, node) {
     if (bu != null && bu.kind == "pointer") {
         bu = gt_under(bu.elem);
     }
+    if (node.expr.kind == "ident") {
+        let cpath = em_import_path(e, node.expr.name);
+        if (cpath == "context") {
+            if (node.name == "Canceled") {
+                return "gocpp::context_canceled()";
+            }
+            if (node.name == "DeadlineExceeded") {
+                return "gocpp::context_deadline_exceeded()";
+            }
+        }
+    }
+    if (bu != null && bu.kind == "std"
+        && (bu.name == "time.Timer" || bu.name == "time.Ticker")
+        && node.name == "C") {
+        let helper = "gocpp::timer_c(";
+        if (bu.name == "time.Ticker") {
+            helper = "gocpp::ticker_c(";
+        }
+        return helper + em_expr(e, node.expr) + ")";
+    }
     if (bu != null && bu.kind == "std" && bu.name == "list.Element"
         && node.name == "Value") {
         return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
@@ -4341,6 +4413,15 @@ fn em_std_prefix(name) {
     }
     if (name == "io.NopCloser") {
         return "io_nop_closer_";
+    }
+    if (name == "time.Timer") {
+        return "time_timer_";
+    }
+    if (name == "time.Ticker") {
+        return "time_ticker_";
+    }
+    if (name == "context.Context") {
+        return "context_";
     }
     if (name == "time.Time") {
         return "time_";

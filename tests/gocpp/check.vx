@@ -2155,6 +2155,56 @@ fn main() {
         + "func main() { var x = cipher.StreamWriter{S: nil, W: nil}; io.ReadAll(x) }\n",
         "argument 1 of io.ReadAll is cipher.StreamWriter");
 
-    println("422 diagnostic case(s) passed");
+    check_case("context_unknown_call",
+        "package main\nimport \"context\"\n"
+        + "func main() { context.Nope() }\n",
+        "context.Nope is not supported yet");
+
+    check_case("context_with_cancel_arity",
+        "package main\nimport \"context\"\n"
+        + "func main() { context.WithCancel() }\n",
+        "context.WithCancel expects 1 arguments, got 0");
+
+    check_case("context_with_value_arity",
+        "package main\nimport \"context\"\n"
+        + "func main() { ctx := context.Background(); context.WithValue(ctx, 1) }\n",
+        "context.WithValue expects 3 arguments, got 2");
+
+    check_case("context_unknown_method",
+        "package main\nimport \"context\"\n"
+        + "func main() { ctx := context.Background(); ctx.Nope() }\n",
+        "undefined method Nope on context.Context");
+
+    check_case("context_done_arity",
+        "package main\nimport \"context\"\n"
+        + "func main() { ctx := context.Background(); ctx.Done(1) }\n",
+        "context.Context.Done expects 0 arguments, got 1");
+
+    check_case("context_unknown_constant",
+        "package main\nimport \"context\"\n"
+        + "func main() { _ = context.Nope }\n",
+        "unsupported package value Nope");
+
+    check_case("time_new_timer_type",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.NewTimer(\"x\") }\n",
+        "is string, want time.Duration");
+
+    check_case("time_timer_reset_type",
+        "package main\nimport \"time\"\n"
+        + "func main() { t := time.NewTimer(1); t.Reset(\"x\") }\n",
+        "is string, want time.Duration");
+
+    check_case("time_ticker_unknown_method",
+        "package main\nimport \"time\"\n"
+        + "func main() { t := time.NewTicker(1); t.Read(nil) }\n",
+        "undefined method Read on time.Ticker");
+
+    check_case("time_unknown_call",
+        "package main\nimport \"time\"\n"
+        + "func main() { time.Nope() }\n",
+        "time.Nope is not supported yet");
+
+    println("432 diagnostic case(s) passed");
     exit(0);
 }
