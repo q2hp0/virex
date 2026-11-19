@@ -2805,6 +2805,40 @@ fn chk_bits_call(c, name, args, line, col) {
     return gt_untyped("int");
 }
 
+# the constructors hmac.New accepts, keyed by the hash kind the runtime needs.
+fn chk_hmac_ctor(c, node) {
+    if (node.kind != "selector") {
+        return "";
+    }
+    let path = chk_package_name(c, node);
+    let name = node.name;
+    if (path == "crypto/md5" && name == "New") {
+        return "md5";
+    }
+    if (path == "crypto/sha1" && name == "New") {
+        return "sha1";
+    }
+    if (path == "crypto/sha256" && name == "New") {
+        return "sha256";
+    }
+    if (path == "crypto/sha256" && name == "New224") {
+        return "sha224";
+    }
+    if (path == "crypto/sha512" && name == "New") {
+        return "sha512";
+    }
+    if (path == "crypto/sha512" && name == "New384") {
+        return "sha384";
+    }
+    if (path == "crypto/sha512" && name == "New512_224") {
+        return "sha512_224";
+    }
+    if (path == "crypto/sha512" && name == "New512_256") {
+        return "sha512_256";
+    }
+    return "";
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -4504,6 +4538,38 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [text], line, col, "filepath.Abs");
             return gt_tuple([text, gt_basic("error")]);
         }
+        if (name == "Match") {
+            chk_fixed_call(c, args, [text, text], line, col,
+                "filepath.Match");
+            return gt_tuple([gt_basic("bool"), gt_basic("error")]);
+        }
+        if (name == "Glob") {
+            chk_fixed_call(c, args, [text], line, col, "filepath.Glob");
+            return gt_tuple([gt_slice(text), gt_basic("error")]);
+        }
+        if (name == "Rel") {
+            chk_fixed_call(c, args, [text, text], line, col, "filepath.Rel");
+            return gt_tuple([text, gt_basic("error")]);
+        }
+        if (name == "EvalSymlinks") {
+            chk_fixed_call(c, args, [text], line, col,
+                "filepath.EvalSymlinks");
+            return gt_tuple([text, gt_basic("error")]);
+        }
+        if (name == "IsAbs" || name == "HasPrefix") {
+            if (name == "IsAbs") {
+                chk_fixed_call(c, args, [text], line, col, "filepath.IsAbs");
+            } else {
+                chk_fixed_call(c, args, [text, text], line, col,
+                    "filepath.HasPrefix");
+            }
+            return gt_basic("bool");
+        }
+        if (name == "VolumeName" || name == "ToSlash"
+            || name == "FromSlash") {
+            chk_fixed_call(c, args, [text], line, col, "filepath." + name);
+            return text;
+        }
         if (name == "WalkDir") {
             chk_fixed_call(c, args, [text, chk_walk_fn_type()], line, col,
                 "filepath.WalkDir");
@@ -4734,6 +4800,43 @@ fn chk_package_call(c, sel, args, line, col) {
             return gt_array(32, gt_basic("byte"));
         }
         chk_error(c, line, col, "sha512." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/hmac") {
+        let bytes = gt_slice(gt_basic("byte"));
+        if (name == "New") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "hmac.New expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_std("hash.Hash");
+            }
+            if (chk_hmac_ctor(c, args[0]) == "") {
+                chk_error(c, args[0].line, args[0].col,
+                    "argument 1 of hmac.New must be a hash constructor such as sha256.New");
+            }
+            let key = chk_expr(c, args[1]);
+            if (!chk_assignable(c, bytes, key)) {
+                chk_error(c, args[1].line, args[1].col,
+                    "argument 2 of hmac.New is " + gt_display(key)
+                    + ", want []byte");
+            }
+            return gt_std("hash.Hash");
+        }
+        if (name == "Equal") {
+            chk_fixed_call(c, args, [bytes, bytes], line, col, "hmac.Equal");
+            return gt_basic("bool");
+        }
+        chk_error(c, line, col, "hmac." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/rand") {
+        if (name == "Read") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "rand.Read");
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        chk_error(c, line, col, "rand." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "hash/adler32") {

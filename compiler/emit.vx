@@ -1710,6 +1710,40 @@ fn em_builtin(e, name, node) {
     return "0 /* unsupported builtin " + name + " */";
 }
 
+# maps the constructor selector hmac.New accepts to the runtime hash kind.
+fn em_hmac_kind(node) {
+    if (node.kind != "selector" || node.expr.kind != "ident") {
+        return "sha256";
+    }
+    let p = node.expr.name;
+    let n = node.name;
+    if (p == "md5" && n == "New") {
+        return "md5";
+    }
+    if (p == "sha1" && n == "New") {
+        return "sha1";
+    }
+    if (p == "sha256" && n == "New") {
+        return "sha256";
+    }
+    if (p == "sha256" && n == "New224") {
+        return "sha224";
+    }
+    if (p == "sha512" && n == "New") {
+        return "sha512";
+    }
+    if (p == "sha512" && n == "New384") {
+        return "sha384";
+    }
+    if (p == "sha512" && n == "New512_224") {
+        return "sha512_224";
+    }
+    if (p == "sha512" && n == "New512_256") {
+        return "sha512_256";
+    }
+    return "sha256";
+}
+
 fn em_package_call(e, path, name, node) {
     if (path == "fmt") {
         if (name == "Print") {
@@ -1944,7 +1978,21 @@ fn em_package_call(e, path, name, node) {
                 [gt_basic("string"), gt_slice(gt_basic("string"))], 1, 0)
             + ")";
     }
+    if (path == "crypto/hmac" && name == "New") {
+        # the first argument is a constructor selector, not a value. it only
+        # chooses which hash kind the hmac core wraps.
+        let kind = em_hmac_kind(node.args[0]);
+        let key = em_tmp(e);
+        em_line(e, "auto " + key + " = " + em_expr(e, node.args[1]) + ";");
+        return "gocpp::hmac_new(gocpp::hash_kind_" + kind + ", " + key + ")";
+    }
     let args = em_call_args(e, node.args);
+    if (path == "crypto/hmac" && name == "Equal") {
+        return "gocpp::hmac_equal(" + args + ")";
+    }
+    if (path == "crypto/rand" && name == "Read") {
+        return "gocpp::crypto_rand_read(" + args + ")";
+    }
     if (path == "os/exec" && name == "LookPath") {
         return "gocpp::exec_look_path(" + args + ")";
     }
@@ -2348,6 +2396,33 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Abs") {
             return "gocpp::filepath_abs(" + args + ")";
+        }
+        if (name == "Match") {
+            return "gocpp::filepath_match(" + args + ")";
+        }
+        if (name == "Glob") {
+            return "gocpp::filepath_glob(" + args + ")";
+        }
+        if (name == "Rel") {
+            return "gocpp::filepath_rel(" + args + ")";
+        }
+        if (name == "EvalSymlinks") {
+            return "gocpp::filepath_eval_symlinks(" + args + ")";
+        }
+        if (name == "IsAbs") {
+            return "gocpp::filepath_is_abs(" + args + ")";
+        }
+        if (name == "HasPrefix") {
+            return "gocpp::filepath_has_prefix(" + args + ")";
+        }
+        if (name == "VolumeName") {
+            return "gocpp::filepath_volume_name(" + args + ")";
+        }
+        if (name == "ToSlash") {
+            return "gocpp::filepath_to_slash(" + args + ")";
+        }
+        if (name == "FromSlash") {
+            return "gocpp::filepath_from_slash(" + args + ")";
         }
         if (name == "WalkDir") {
             return "gocpp::os_walk_dir(" + args + ")";
