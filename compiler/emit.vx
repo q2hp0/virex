@@ -2994,16 +2994,39 @@ fn em_package_call(e, path, name, node) {
         if (name == "Dir") {
             return "gocpp::path_dir(" + args + ")";
         }
+        if (name == "Split") {
+            return "gocpp::path_split(" + args + ")";
+        }
+        if (name == "IsAbs") {
+            return "gocpp::path_is_abs(" + args + ")";
+        }
+        if (name == "Match") {
+            return "gocpp::path_match(" + args + ")";
+        }
     }
     if (path == "unicode/utf8") {
-        if (name == "RuneCountInString") {
-            return "gocpp::utf8_rune_count_in_string(" + args + ")";
+        let fns = ["FullRune", "FullRuneInString", "DecodeRune",
+            "DecodeRuneInString", "DecodeLastRune", "DecodeLastRuneInString",
+            "RuneLen", "EncodeRune", "AppendRune", "RuneCount",
+            "RuneCountInString", "RuneStart", "Valid", "ValidString",
+            "ValidRune"];
+        var ui = 0;
+        while (ui < len(fns)) {
+            if (name == fns[ui]) {
+                return "gocpp::utf8_" + em_snake(name) + "(" + args + ")";
+            }
+            ui += 1;
         }
-        if (name == "ValidString") {
-            return "gocpp::utf8_valid_string(" + args + ")";
-        }
-        if (name == "RuneLen") {
-            return "gocpp::utf8_rune_len(" + args + ")";
+    }
+    if (path == "unicode/utf16") {
+        let fns = ["IsSurrogate", "DecodeRune", "EncodeRune", "RuneLen",
+            "Encode", "AppendRune", "Decode"];
+        var wi = 0;
+        while (wi < len(fns)) {
+            if (name == fns[wi]) {
+                return "gocpp::utf16_" + em_snake(name) + "(" + args + ")";
+            }
+            wi += 1;
         }
     }
     if (path == "math/bits") {
@@ -3686,6 +3709,26 @@ fn em_selector(e, node) {
             }
             if (node.name == "SkipAll") {
                 return "gocpp::filepath_skip_all()";
+            }
+            if (node.name == "ErrBadPattern") {
+                return "gocpp::filepath_bad_pattern()";
+            }
+        }
+        if (path == "path" && node.name == "ErrBadPattern") {
+            return "gocpp::path_err_bad_pattern()";
+        }
+        if (path == "unicode/utf8") {
+            if (node.name == "RuneError") {
+                return "gocpp::utf8_rune_error";
+            }
+            if (node.name == "RuneSelf") {
+                return "gocpp::utf8_rune_self";
+            }
+            if (node.name == "MaxRune") {
+                return "gocpp::utf8_max_rune";
+            }
+            if (node.name == "UTFMax") {
+                return "gocpp::utf8_utf_max";
             }
         }
         if (path == "time") {

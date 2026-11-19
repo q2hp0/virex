@@ -1980,8 +1980,22 @@ fn chk_package_constant(c, sel) {
         }
     }
     if (path == "path/filepath") {
-        if (sel.name == "SkipDir" || sel.name == "SkipAll") {
+        if (sel.name == "SkipDir" || sel.name == "SkipAll"
+            || sel.name == "ErrBadPattern") {
             return gt_basic("error");
+        }
+    }
+    if (path == "path") {
+        if (sel.name == "ErrBadPattern") {
+            return gt_basic("error");
+        }
+    }
+    if (path == "unicode/utf8") {
+        if (sel.name == "RuneError" || sel.name == "MaxRune") {
+            return gt_untyped("rune");
+        }
+        if (sel.name == "RuneSelf" || sel.name == "UTFMax") {
+            return gt_untyped("int");
         }
     }
     if (path == "crypto/md5") {
@@ -4719,23 +4733,114 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [text], line, col, "path." + name);
             return text;
         }
+        if (name == "Split") {
+            chk_fixed_call(c, args, [text], line, col, "path.Split");
+            return gt_tuple([text, text]);
+        }
+        if (name == "IsAbs") {
+            chk_fixed_call(c, args, [text], line, col, "path.IsAbs");
+            return gt_basic("bool");
+        }
+        if (name == "Match") {
+            chk_fixed_call(c, args, [text, text], line, col, "path.Match");
+            return gt_tuple([gt_basic("bool"), gt_basic("error")]);
+        }
         chk_error(c, line, col, "path." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "unicode/utf8") {
-        if (name == "RuneCountInString") {
+        let bytes = gt_slice(gt_basic("byte"));
+        let rune_t = gt_basic("rune");
+        let number = gt_basic("int");
+        if (name == "RuneCountInString" || name == "ValidString") {
             chk_fixed_call(c, args, [text], line, col, "utf8." + name);
-            return number;
+            return name == "ValidString" ? gt_basic("bool") : number;
         }
-        if (name == "ValidString") {
-            chk_fixed_call(c, args, [text], line, col, "utf8." + name);
+        if (name == "RuneCount" || name == "Valid") {
+            chk_fixed_call(c, args, [bytes], line, col, "utf8." + name);
+            return name == "Valid" ? gt_basic("bool") : number;
+        }
+        if (name == "FullRuneInString") {
+            chk_fixed_call(c, args, [text], line, col, "utf8.FullRuneInString");
             return gt_basic("bool");
         }
+        if (name == "FullRune") {
+            chk_fixed_call(c, args, [bytes], line, col, "utf8.FullRune");
+            return gt_basic("bool");
+        }
+        if (name == "DecodeRuneInString"
+            || name == "DecodeLastRuneInString") {
+            chk_fixed_call(c, args, [text], line, col, "utf8." + name);
+            return gt_tuple([rune_t, number]);
+        }
+        if (name == "DecodeRune" || name == "DecodeLastRune") {
+            chk_fixed_call(c, args, [bytes], line, col, "utf8." + name);
+            return gt_tuple([rune_t, number]);
+        }
         if (name == "RuneLen") {
-            chk_fixed_call(c, args, [number], line, col, "utf8." + name);
+            chk_fixed_call(c, args, [rune_t], line, col, "utf8.RuneLen");
             return number;
         }
+        if (name == "EncodeRune") {
+            chk_fixed_call(c, args, [bytes, rune_t], line, col,
+                "utf8.EncodeRune");
+            return number;
+        }
+        if (name == "AppendRune") {
+            chk_fixed_call(c, args, [bytes, rune_t], line, col,
+                "utf8.AppendRune");
+            return bytes;
+        }
+        if (name == "RuneStart") {
+            chk_fixed_call(c, args, [gt_basic("byte")], line, col,
+                "utf8.RuneStart");
+            return gt_basic("bool");
+        }
+        if (name == "ValidRune") {
+            chk_fixed_call(c, args, [rune_t], line, col, "utf8.ValidRune");
+            return gt_basic("bool");
+        }
         chk_error(c, line, col, "utf8." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "unicode/utf16") {
+        let rune_t = gt_basic("rune");
+        let number = gt_basic("int");
+        let runes = gt_slice(rune_t);
+        let words = gt_slice(gt_basic("uint16"));
+        if (name == "IsSurrogate") {
+            chk_fixed_call(c, args, [rune_t], line, col,
+                "utf16.IsSurrogate");
+            return gt_basic("bool");
+        }
+        if (name == "DecodeRune") {
+            chk_fixed_call(c, args, [rune_t, rune_t], line, col,
+                "utf16.DecodeRune");
+            return rune_t;
+        }
+        if (name == "EncodeRune") {
+            chk_fixed_call(c, args, [rune_t], line, col,
+                "utf16.EncodeRune");
+            return gt_tuple([rune_t, rune_t]);
+        }
+        if (name == "RuneLen") {
+            chk_fixed_call(c, args, [rune_t], line, col, "utf16.RuneLen");
+            return number;
+        }
+        if (name == "Encode") {
+            chk_fixed_call(c, args, [runes], line, col, "utf16.Encode");
+            return words;
+        }
+        if (name == "AppendRune") {
+            chk_fixed_call(c, args, [words, rune_t], line, col,
+                "utf16.AppendRune");
+            return words;
+        }
+        if (name == "Decode") {
+            chk_fixed_call(c, args, [words], line, col, "utf16.Decode");
+            return runes;
+        }
+        chk_error(c, line, col, "utf16." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "math/bits") {
