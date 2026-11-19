@@ -7734,3 +7734,7 @@ inline std::int64_t sort_search(
 // base32 and ascii85 streaming handles use the same io adapters.
 #include "gocpp_base32_stream.hpp"
 #include "gocpp_ascii85_stream.hpp"
+
+// cipher stream readers and writers wrap a cipher.Stream around the io
+// adapters, so they come after both the block ciphers and the io layer.
+#include "gocpp_cipher_stream.hpp"
