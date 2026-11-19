@@ -1394,6 +1394,45 @@ m18 deviations:
 - `math.Log2E` and `math.Log10E` use correctly rounded literals, matching Go's
   arbitrary precision constant arithmetic rather than a runtime division
 
+#### m19: sort.Interface, container/heap, and dynamic type identity
+
+`sort.Interface` and `heap.Interface` are modelled as ordinary interfaces, so
+boxing, assertion, and method dispatch reuse the same dynamic layer a user
+declared interface uses:
+
+- `sort.Sort`, `sort.Stable`, and `sort.IsSorted` drive `Len`, `Less`, and
+  `Swap` through the interface. `sort.Sort` is an introsort with insertion sort
+  for short ranges and a heapsort fallback; `sort.Stable` is a bottom-up merge
+  sort over an index array, so equal keys keep their original order
+- `sort.Reverse` returns an adapter whose `Less` swaps its arguments, and the
+  adapter itself satisfies `sort.Interface`
+- `container/heap` implements `Init`, `Push`, `Pop`, `Fix`, and `Remove` on the
+  `heap.Interface` method set (`Len`, `Less`, `Swap`, `Push`, `Pop`), including
+  the standard sift-up and sift-down rules
+- a defined type over a shared C++ spelling keeps its own Go identity. `type
+  ByAge []Person` and `type ByName []Person` both lower to
+  `gocpp::Slice<Person>`, so each declaration emits a distinct marker tag.
+  Boxing, interface dispatch, type assertions, and type switches all compare
+  that tag, and `sort.Sort(ByAge(people))` runs `ByAge.Less` while
+  `sort.Sort(ByName(people))` runs `ByName.Less`
+- a generic function threads the concrete argument's tag through a trailing
+  template parameter, so a value of a type parameter boxes with the Go dynamic
+  type. `Show[MyInt](x)` therefore dispatches `MyInt.String`, and a type
+  parameter constrained by an interface still formats through that interface's
+  method
+
+m19 deviations:
+
+- the sort implementations are not Go's exact pdqsort sequence, so the
+  intermediate swaps differ. The final ordering matches for every strict weak
+  ordering, and `sort.Sort` leaves equal elements in an unspecified order just
+  as Go documents
+- `sort.Reverse` is a runtime adapter rather than a generic wrapper type; its
+  printed form is the wrapped value, matching Go because the adapter has no
+  `String` method of its own
+- heap operations call `Push` and `Pop` through the interface, so a receiver
+  that stores state behind a pointer sees the same mutations Go performs
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

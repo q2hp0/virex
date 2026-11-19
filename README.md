@@ -1955,8 +1955,15 @@ constant set and the common function families (rounding, roots, exponents,
 logarithms, trigonometry, hyperbolics, special values, decomposition, and bit
 access), and implements every exported `math/bits` helper across the 8, 16, 32,
 and 64 bit widths, including carry aware add/subtract, full width multiply and
-divide, rotations, reversals, and population counts. the design, scope matrix,
-and honest gaps are in `docs/go-to-cpp.md`.
+divide, rotations, reversals, and population counts. m19 implements
+`sort.Interface` and `container/heap` as real dynamic interfaces: `sort.Sort`,
+`sort.Stable`, `sort.IsSorted`, and `sort.Reverse` drive `Len`, `Less`, and
+`Swap`, and `heap.Init`, `Push`, `Pop`, `Fix`, and `Remove` drive the full
+`heap.Interface` set. defined non-struct types now carry their own dynamic tag,
+so `ByAge` and `ByName` over the same `[]Person` dispatch to different methods,
+and a generic function forwards its concrete argument's tag so a type
+parameter boxes with its Go identity. the design, scope matrix, and honest
+gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
