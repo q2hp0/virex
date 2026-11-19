@@ -2498,9 +2498,82 @@ fn chk_package_constant_type(path, name) {
     return null;
 }
 
+fn chk_math_func_value_type(name) {
+    let f64 = gt_basic("float64");
+    let unary = ["Abs", "Acos", "Acosh", "Asin", "Asinh", "Atan", "Atanh",
+        "Cbrt", "Ceil", "Cos", "Cosh", "Erf", "Erfc", "Exp", "Exp2",
+        "Expm1", "Floor", "Gamma", "J0", "J1", "Log", "Log10", "Log1p",
+        "Log2", "Round", "RoundToEven", "Sin", "Sinh", "Sqrt", "Tan",
+        "Tanh", "Trunc", "Y0", "Y1"];
+    if (index_of(unary, name) >= 0) {
+        return gt_func([f64], [f64], 0);
+    }
+    let binary = ["Atan2", "Copysign", "Dim", "Hypot", "Max", "Min", "Mod",
+        "Pow", "Remainder"];
+    if (index_of(binary, name) >= 0) {
+        return gt_func([f64, f64], [f64], 0);
+    }
+    if (name == "Signbit" || name == "IsNaN") {
+        return gt_func([f64], [gt_basic("bool")], 0);
+    }
+    if (name == "IsInf") {
+        return gt_func([f64, gt_basic("int")], [gt_basic("bool")], 0);
+    }
+    if (name == "Inf") {
+        return gt_func([gt_basic("int")], [f64], 0);
+    }
+    if (name == "NaN") {
+        return gt_func([], [f64], 0);
+    }
+    if (name == "Pow10") {
+        return gt_func([gt_basic("int")], [f64], 0);
+    }
+    if (name == "Ldexp") {
+        return gt_func([f64, gt_basic("int")], [f64], 0);
+    }
+    if (name == "Modf") {
+        return gt_func([f64], [f64, f64], 0);
+    }
+    if (name == "Frexp") {
+        return gt_func([f64], [f64, gt_basic("int")], 0);
+    }
+    if (name == "Float32bits") {
+        return gt_func([gt_basic("float32")], [gt_basic("uint32")], 0);
+    }
+    if (name == "Float32frombits") {
+        return gt_func([gt_basic("uint32")], [gt_basic("float32")], 0);
+    }
+    if (name == "Float64bits") {
+        return gt_func([f64], [gt_basic("uint64")], 0);
+    }
+    if (name == "Float64frombits") {
+        return gt_func([gt_basic("uint64")], [f64], 0);
+    }
+    return null;
+}
+
+fn chk_stdlib_func_value_type(path, name) {
+    if (path == "math") {
+        return chk_math_func_value_type(name);
+    }
+    return null;
+}
+
+fn chk_package_value_type(c, path, name) {
+    let ct = chk_package_constant_type(path, name);
+    if (ct != null) {
+        return ct;
+    }
+    let ft = chk_stdlib_func_value_type(path, name);
+    if (ft != null) {
+        return ft;
+    }
+    return null;
+}
+
 fn chk_package_constant(c, sel) {
     let path = chk_package_name(c, sel);
-    let t = chk_package_constant_type(path, sel.name);
+    let t = chk_package_value_type(c, path, sel.name);
     if (t != null) {
         return t;
     }
@@ -2516,8 +2589,8 @@ fn chk_dot_stdlib_qual(path, name) {
     return chk_import_base(path) + "." + name;
 }
 
-# returns [path, type, ambiguous] for a constant/value name from dot-imported
-# standard packages. type is null when not found or ambiguous.
+# returns [path, type, ambiguous] for a constant or function value name from
+# dot-imported standard packages. type is null when not found or ambiguous.
 fn chk_dot_constant_lookup(c, name) {
     var found_path = "";
     var found_t = null;
@@ -2526,6 +2599,9 @@ fn chk_dot_constant_lookup(c, name) {
     while (i < len(c.dot_imports)) {
         let path = c.dot_imports[i];
         let t = chk_package_constant_type(path, name);
+        if (t == null) {
+            t = chk_stdlib_func_value_type(path, name);
+        }
         if (t != null) {
             if (found_t != null) {
                 amb = 1;

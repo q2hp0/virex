@@ -4234,6 +4234,30 @@ fn em_iface_method_expr_value(e, node, recv_type) {
     return tmp;
 }
 
+fn em_stdlib_func_value(e, path, name) {
+    if (path == "math") {
+        if (name == "IsNaN") {
+            return "gocpp::math_is_nan";
+        }
+        if (name == "NaN") {
+            return "gocpp::math_nan";
+        }
+        let funcs = ["Abs", "Acos", "Acosh", "Asin", "Asinh", "Atan", "Atan2",
+            "Atanh", "Cbrt", "Ceil", "Copysign", "Cos", "Cosh", "Dim",
+            "Erf", "Erfc", "Exp", "Exp2", "Expm1", "Float32bits",
+            "Float32frombits", "Float64bits", "Float64frombits", "Floor",
+            "Frexp", "Gamma", "Hypot", "Inf", "IsInf", "J0", "J1", "Ldexp",
+            "Log", "Log10", "Log1p", "Log2", "Max", "Min", "Mod", "Modf",
+            "Pow", "Pow10", "Remainder", "Round", "RoundToEven", "Signbit",
+            "Sin", "Sinh", "Sqrt", "Tan", "Tanh", "Trunc", "Y0", "Y1"];
+        if (index_of(funcs, name) >= 0) {
+            return "gocpp::math_" + em_snake(name);
+        }
+        return null;
+    }
+    return null;
+}
+
 fn em_package_selector_value(e, path, name) {
     let sel = ast_selector(ast_ident(em_import_base(path), 1, 1), name, 1, 1);
     let text = em_selector(e, sel);
@@ -4938,6 +4962,15 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "->stderr_bytes";
         }
         return em_expr(e, node.expr) + ".stderr_bytes";
+    }
+    if (node.expr.kind == "ident") {
+        let ipath = em_import_path(e, node.expr.name);
+        if (ipath != "") {
+            let fv = em_stdlib_func_value(e, ipath, node.name);
+            if (fv != null) {
+                return fv;
+            }
+        }
     }
     var path = node.path;
     if (len(path) == 0) {
