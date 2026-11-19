@@ -7717,6 +7717,9 @@ inline void rand_shuffle(
 // this file stays a readable bridge to the os and time layer.
 #include "gocpp_containers.hpp"
 
+// encoding/binary reads and writes fixed-size values over those streams.
+#include "gocpp_binary.hpp"
+
 // container/list builds on the dynamic Any value.
 #include "gocpp_list.hpp"
 
