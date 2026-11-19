@@ -1341,6 +1341,57 @@ fn main() {
         + "func main() { var c *exec.Cmd; c.Path = 1 }\n",
         "cannot use int as string");
 
-    println("262 diagnostic case(s) passed");
+    check_case("filepath_match_arity",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.Match(\"*\") }\n",
+        "filepath.Match expects 2 arguments, got 1");
+
+    check_case("filepath_match_type",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.Match(\"*\", 1) }\n",
+        "argument 2 of filepath.Match is int, want string");
+
+    check_case("filepath_glob_type",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.Glob(1) }\n",
+        "argument 1 of filepath.Glob is int, want string");
+
+    check_case("filepath_rel_arity",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.Rel(\"a\") }\n",
+        "filepath.Rel expects 2 arguments, got 1");
+
+    check_case("filepath_eval_type",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.EvalSymlinks(1) }\n",
+        "argument 1 of filepath.EvalSymlinks is int, want string");
+
+    check_case("filepath_isabs_type",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.IsAbs(1) }\n",
+        "argument 1 of filepath.IsAbs is int, want string");
+
+    check_case("filepath_vol_type",
+        "package main\nimport (\n\"path/filepath\"\n)\n"
+        + "func main() { filepath.VolumeName(1) }\n",
+        "argument 1 of filepath.VolumeName is int, want string");
+
+    check_case("hmac_new_arity",
+        "package main\nimport (\n\"crypto/hmac\"\n"
+        + "\"crypto/sha256\"\n)\n"
+        + "func main() { hmac.New(sha256.New) }\n",
+        "hmac.New expects 2 arguments, got 1");
+
+    check_case("hmac_new_ctor",
+        "package main\nimport (\n\"crypto/hmac\"\n)\n"
+        + "func main() { hmac.New(1, nil) }\n",
+        "argument 1 of hmac.New must be a hash constructor such as sha256.New");
+
+    check_case("rand_read_type",
+        "package main\nimport (\n\"crypto/rand\"\n)\n"
+        + "func main() { rand.Read(\"x\") }\n",
+        "argument 1 of rand.Read is string, want []byte");
+
+    println("272 diagnostic case(s) passed");
     exit(0);
 }
