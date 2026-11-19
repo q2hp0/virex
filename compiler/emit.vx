@@ -83,6 +83,8 @@ type Emitter {
     # break/continue targets for user-labeled constructs, keyed by Go label.
     label_break,
     label_continue,
+    # standard library package paths imported with dot (.) in this file.
+    dot_std_imports,
 }
 
 # one exported field of a struct after embedded structs have been flattened.
@@ -104,7 +106,7 @@ type JsonFlat {
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
         0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
-        map(), map(), map(), map(), [], map(), map());
+        map(), map(), map(), map(), [], map(), map(), []);
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -140,12 +142,19 @@ fn em_make(file, path) {
     i = 0;
     while (i < len(file.imports)) {
         let imp = file.imports[i];
+        if (imp.alias == ".") {
+            push(e.dot_std_imports, imp.path);
+        }
         var name = imp.alias;
-        if (name == "") {
+        if (name == ".") {
+            name = em_import_base(imp.path);
+        } else if (name == "") {
             name = em_import_base(imp.path);
         }
         if (name != "_") {
-            set(e.imports, name, imp.path);
+            if (!has(e.imports, name)) {
+                set(e.imports, name, imp.path);
+            }
         }
         i += 1;
     }
@@ -3574,6 +3583,14 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::json_valid(" + args + ")";
         }
     }
+    if (len(node.args) == 1) {
+        let qname = em_import_base(path) + "." + name;
+        let st = em_sem_type(e, ast_type_named(qname, 0, 0));
+        # em_sem_type returns gt_basic("int") for unknown dotted std types.
+        if (!(st.kind == "basic" && st.name == "int")) {
+            return em_conversion_to(e, st, node);
+        }
+    }
     return "0 /* unsupported call " + path + "." + name + " */";
 }
 
@@ -4212,6 +4229,20 @@ fn em_iface_method_expr_value(e, node, recv_type) {
     if (len(sig.results) > 0) { body = "return " + call + ";"; }
     em_line(e, gt_cpp(sig) + " " + tmp + " = [](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
     return tmp;
+}
+
+fn em_package_selector_value(e, path, name) {
+    let sel = ast_selector(ast_ident(em_import_base(path), 1, 1), name, 1, 1);
+    let text = em_selector(e, sel);
+    # em_selector returns field access "expr.name" for unresolved selectors;
+    # a package constant/value resolves to a runtime/helper expression.
+    if (starts(text, "gocpp::") || starts(text, "static_cast")
+        || starts(text, "std::") || text == "true" || text == "false"
+        || (len(text) > 0 && ((text[0] >= 48 && text[0] <= 57) || text[0] == 45
+            || text[0] == 34))) {
+        return text;
+    }
+    return null;
 }
 
 fn em_selector(e, node) {
@@ -6543,6 +6574,35 @@ fn em_expr(e, node) {
     }
     let k = node.kind;
     if (k == "ident") {
+        # unqualified names from dot-imported standard packages. calls and most
+        # type uses are rewritten by the checker; constants may remain idents.
+        var localish = 0;
+        if (has(e.outer_names, node.name) || has(e.captured, node.name)
+            || has(e.cells, node.name) || has(e.funcs, node.name)
+            || has(e.imports, node.name)) {
+            localish = 1;
+        }
+        if (localish == 0) {
+            var si = 0;
+            while (si < len(e.scopes)) {
+                if (has(e.scopes[si], node.name)) {
+                    localish = 1;
+                    break;
+                }
+                si += 1;
+            }
+        }
+        if (localish == 0) {
+            var di = 0;
+            while (di < len(e.dot_std_imports)) {
+                let pv = em_package_selector_value(e, e.dot_std_imports[di],
+                    node.name);
+                if (pv != null) {
+                    return pv;
+                }
+                di += 1;
+            }
+        }
         return em_ident(node.name);
     }
     if (k == "intlit") {

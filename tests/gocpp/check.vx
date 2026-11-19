@@ -2323,6 +2323,16 @@ fn main() {
         "package main\nconst (\n\tA\n)\nfunc main() {}\n",
         "missing value in const declaration");
 
-    println("456 diagnostic case(s) passed");
+    check_case("dot_import_ambiguous_call",
+        "package main\nimport . \"strings\"\nimport . \"bytes\"\n"
+        + "func main() { _ = Contains(\"a\", \"a\") }\n",
+        "ambiguous selector Contains");
+
+    check_case("dot_import_ambiguous_redeclared",
+        "package main\nimport . \"fmt\"\nimport . \"fmt\"\n"
+        + "func main() { Println(1) }\n",
+        "ambiguous selector Println");
+
+    println("458 diagnostic case(s) passed");
     exit(0);
 }

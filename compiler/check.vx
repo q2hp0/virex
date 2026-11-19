@@ -84,6 +84,8 @@ type Checker {
     label_stack,
     # iota value for the const spec currently being checked, or -1.
     iota_value,
+    # standard library package paths imported with dot (.) in this file.
+    dot_imports,
 }
 
 type CheckResult {
@@ -226,7 +228,11 @@ fn chk_imports(c) {
             name = chk_import_base(imp.path);
         }
         if (name == ".") {
-            chk_error(c, imp.line, imp.col, "dot imports are not supported");
+            push(c.dot_imports, imp.path);
+            let base = chk_import_base(imp.path);
+            if (!has(c.imports, base)) {
+                set(c.imports, base, imp.path);
+            }
         } else if (name == "_") {
             # a blank import makes no name visible. local packages still run
             # their init through linking; standard library packages are provided
@@ -465,6 +471,14 @@ fn chk_lookup_type(c, name, line, col) {
     }
     let sym = chk_lookup(c, name);
     if (sym == null) {
+        let dt = chk_dot_type_lookup(c, name);
+        if (dt[2] == 1) {
+            chk_error(c, line, col, "ambiguous selector " + name);
+            return gt_basic("int");
+        }
+        if (dt[1] != null) {
+            return dt[1];
+        }
         chk_error(c, line, col, "undefined type: " + name);
         return gt_basic("int");
     }
@@ -749,6 +763,15 @@ fn chk_type(c, node) {
         return gt_basic("int");
     }
     if (node.kind == "named") {
+        if (index_of(node.name, ".") < 0) {
+            let sym = chk_lookup(c, node.name);
+            if (sym == null || sym.kind != "type") {
+                let dt = chk_dot_type_lookup(c, node.name);
+                if (dt[1] != null && dt[2] == 0) {
+                    node.name = chk_dot_stdlib_qual(dt[0], node.name);
+                }
+            }
+        }
         if (node.typeargs != null && len(node.typeargs) > 0) {
             let args = [];
             var i = 0;
@@ -1611,6 +1634,11 @@ fn chk_int_literal(c, node) {
     return null;
 }
 
+fn chk_rewrite_ident_to_selector(node, path) {
+    return ast_selector(ast_ident(chk_import_base(path), node.line, node.col),
+        node.name, node.line, node.col);
+}
+
 fn chk_expr_ident(c, node) {
     if (node.name == "_") {
         chk_error(c, node.line, node.col, "cannot use _ as a value");
@@ -1619,6 +1647,26 @@ fn chk_expr_ident(c, node) {
     let found = chk_lookup_at(c, node.name);
     let sym = found[0];
     if (sym == null) {
+        let dc = chk_dot_constant_lookup(c, node.name);
+        if (dc[2] == 1) {
+            chk_error(c, node.line, node.col, "ambiguous selector " + node.name);
+            return gt_untyped("int");
+        }
+        if (dc[1] != null) {
+            # rewritten in chk_expr for emission; type-check as selector here.
+            let sel = chk_make_pkg_selector(dc[0], node.name, node.line, node.col);
+            return chk_selector_value(c, sel);
+        }
+        let dt = chk_dot_type_lookup(c, node.name);
+        if (dt[2] == 1) {
+            chk_error(c, node.line, node.col, "ambiguous selector " + node.name);
+            return gt_untyped("int");
+        }
+        if (dt[1] != null) {
+            chk_error(c, node.line, node.col,
+                "type " + node.name + " is not an expression");
+            return gt_untyped("int");
+        }
         chk_error(c, node.line, node.col, "undefined: " + node.name);
         return gt_untyped("int");
     }
@@ -2178,38 +2226,37 @@ fn chk_package_name(c, sel) {
     return get(c.imports, name);
 }
 
-fn chk_package_constant(c, sel) {
-    let path = chk_package_name(c, sel);
+fn chk_package_constant_type(path, name) {
     if (path == "math") {
         let floats = ["Pi", "E", "Phi", "Sqrt2", "SqrtE", "SqrtPi",
             "SqrtPhi", "Ln2", "Log2E", "Ln10", "Log10E", "MaxFloat32",
             "SmallestNonzeroFloat32", "MaxFloat64",
             "SmallestNonzeroFloat64"];
-        if (index_of(floats, sel.name) >= 0) {
+        if (index_of(floats, name) >= 0) {
             return gt_untyped("float");
         }
         let ints = ["MaxInt", "MinInt", "MaxInt8", "MinInt8", "MaxInt16",
             "MinInt16", "MaxInt32", "MinInt32", "MaxInt64", "MinInt64",
             "MaxUint", "MaxUint8", "MaxUint16", "MaxUint32", "MaxUint64"];
-        if (index_of(ints, sel.name) >= 0) {
+        if (index_of(ints, name) >= 0) {
             return gt_untyped("int");
         }
     }
-    if (path == "math/bits" && sel.name == "UintSize") {
+    if (path == "math/bits" && name == "UintSize") {
         return gt_untyped("int");
     }
-    if (path == "os/exec" && (sel.name == "ErrNotFound"
-        || sel.name == "ErrWaitDelay")) {
+    if (path == "os/exec" && (name == "ErrNotFound"
+        || name == "ErrWaitDelay")) {
         return gt_basic("error");
     }
     if (path == "compress/flate" || path == "compress/gzip") {
         let levels = ["NoCompression", "BestSpeed", "BestCompression",
             "DefaultCompression", "HuffmanOnly"];
-        if (index_of(levels, sel.name) >= 0) {
+        if (index_of(levels, name) >= 0) {
             return gt_untyped("int");
         }
     }
-    if (path == "os" && sel.name == "Args") {
+    if (path == "os" && name == "Args") {
         return gt_slice(gt_basic("string"));
     }
     if (path == "os") {
@@ -2218,170 +2265,170 @@ fn chk_package_constant(c, sel) {
             "O_RSYNC", "O_NONBLOCK"];
         var i = 0;
         while (i < len(flags)) {
-            if (flags[i] == sel.name) {
+            if (flags[i] == name) {
                 return gt_basic("int");
             }
             i += 1;
         }
-        if (sel.name == "DevNull") {
+        if (name == "DevNull") {
             return gt_basic("string");
         }
-        if (sel.name == "ErrNotExist" || sel.name == "ErrExist"
-            || sel.name == "ErrPermission") {
+        if (name == "ErrNotExist" || name == "ErrExist"
+            || name == "ErrPermission") {
             return gt_basic("error");
         }
-        if (sel.name == "Stdin" || sel.name == "Stdout"
-            || sel.name == "Stderr") {
+        if (name == "Stdin" || name == "Stdout"
+            || name == "Stderr") {
             return gt_pointer(gt_std("os.File"));
         }
-        if (sel.name == "ModeDir" || sel.name == "ModeSymlink"
-            || sel.name == "ModePerm" || sel.name == "ModeNamedPipe"
-            || sel.name == "ModeSocket" || sel.name == "ModeDevice"
-            || sel.name == "ModeCharDevice" || sel.name == "ModeSetuid"
-            || sel.name == "ModeSetgid" || sel.name == "ModeSticky"
-            || sel.name == "ModeIrregular") {
+        if (name == "ModeDir" || name == "ModeSymlink"
+            || name == "ModePerm" || name == "ModeNamedPipe"
+            || name == "ModeSocket" || name == "ModeDevice"
+            || name == "ModeCharDevice" || name == "ModeSetuid"
+            || name == "ModeSetgid" || name == "ModeSticky"
+            || name == "ModeIrregular") {
             return gt_named_under("os.FileMode", gt_basic("uint32"));
         }
     }
     if (path == "log") {
-        if (sel.name == "Ldate" || sel.name == "Ltime"
-            || sel.name == "Lmicroseconds" || sel.name == "Llongfile"
-            || sel.name == "Lshortfile" || sel.name == "LUTC"
-            || sel.name == "Lmsgprefix" || sel.name == "LstdFlags") {
+        if (name == "Ldate" || name == "Ltime"
+            || name == "Lmicroseconds" || name == "Llongfile"
+            || name == "Lshortfile" || name == "LUTC"
+            || name == "Lmsgprefix" || name == "LstdFlags") {
             return gt_basic("int");
         }
     }
     if (path == "io") {
-        if (sel.name == "EOF") {
+        if (name == "EOF") {
             return gt_basic("error");
         }
-        if (sel.name == "ErrUnexpectedEOF" || sel.name == "ErrShortBuffer") {
+        if (name == "ErrUnexpectedEOF" || name == "ErrShortBuffer") {
             return gt_basic("error");
         }
-        if (sel.name == "Discard") {
+        if (name == "Discard") {
             # io.Discard is a writer; the runtime spells it as /dev/null.
             return gt_pointer(gt_std("os.File"));
         }
-        if (sel.name == "SeekStart" || sel.name == "SeekCurrent"
-            || sel.name == "SeekEnd") {
+        if (name == "SeekStart" || name == "SeekCurrent"
+            || name == "SeekEnd") {
             return gt_basic("int");
         }
     }
     if (path == "bufio") {
-        if (sel.name == "ScanLines" || sel.name == "ScanWords"
-            || sel.name == "ScanRunes" || sel.name == "ScanBytes") {
+        if (name == "ScanLines" || name == "ScanWords"
+            || name == "ScanRunes" || name == "ScanBytes") {
             # a split function is modelled as one of four built-in modes.
             return gt_basic("int");
         }
-        if (sel.name == "ErrBufferFull" || sel.name == "ErrNegativeCount"
-            || sel.name == "ErrInvalidUnreadByte"
-            || sel.name == "ErrInvalidUnreadRune") {
+        if (name == "ErrBufferFull" || name == "ErrNegativeCount"
+            || name == "ErrInvalidUnreadByte"
+            || name == "ErrInvalidUnreadRune") {
             return gt_basic("error");
         }
     }
     if (path == "path/filepath") {
-        if (sel.name == "SkipDir" || sel.name == "SkipAll"
-            || sel.name == "ErrBadPattern") {
+        if (name == "SkipDir" || name == "SkipAll"
+            || name == "ErrBadPattern") {
             return gt_basic("error");
         }
     }
     if (path == "path") {
-        if (sel.name == "ErrBadPattern") {
+        if (name == "ErrBadPattern") {
             return gt_basic("error");
         }
     }
     if (path == "unicode/utf8") {
-        if (sel.name == "RuneError" || sel.name == "MaxRune") {
+        if (name == "RuneError" || name == "MaxRune") {
             return gt_untyped("rune");
         }
-        if (sel.name == "RuneSelf" || sel.name == "UTFMax") {
+        if (name == "RuneSelf" || name == "UTFMax") {
             return gt_untyped("int");
         }
     }
     if (path == "crypto/md5") {
-        if (sel.name == "Size" || sel.name == "BlockSize") {
+        if (name == "Size" || name == "BlockSize") {
             return gt_basic("int");
         }
     }
     if (path == "crypto/aes") {
-        if (sel.name == "BlockSize") {
+        if (name == "BlockSize") {
             return gt_basic("int");
         }
     }
     if (path == "crypto/sha256") {
-        if (sel.name == "Size" || sel.name == "Size224"
-            || sel.name == "BlockSize") {
+        if (name == "Size" || name == "Size224"
+            || name == "BlockSize") {
             return gt_basic("int");
         }
     }
     if (path == "crypto/sha1") {
-        if (sel.name == "Size" || sel.name == "BlockSize") {
+        if (name == "Size" || name == "BlockSize") {
             return gt_basic("int");
         }
     }
     if (path == "crypto/sha512") {
-        if (sel.name == "Size" || sel.name == "Size224"
-            || sel.name == "Size256" || sel.name == "Size384"
-            || sel.name == "BlockSize") {
+        if (name == "Size" || name == "Size224"
+            || name == "Size256" || name == "Size384"
+            || name == "BlockSize") {
             return gt_basic("int");
         }
     }
     if (path == "hash/adler32") {
-        if (sel.name == "Size") {
+        if (name == "Size") {
             return gt_basic("int");
         }
     }
     if (path == "hash/crc32") {
-        if (sel.name == "Size") {
+        if (name == "Size") {
             return gt_basic("int");
         }
-        if (sel.name == "IEEE" || sel.name == "Castagnoli"
-            || sel.name == "Koopman") {
+        if (name == "IEEE" || name == "Castagnoli"
+            || name == "Koopman") {
             return gt_basic("uint32");
         }
-        if (sel.name == "IEEETable") {
+        if (name == "IEEETable") {
             return gt_pointer(gt_std("crc32.Table"));
         }
     }
     if (path == "hash/crc64") {
-        if (sel.name == "Size") {
+        if (name == "Size") {
             return gt_basic("int");
         }
-        if (sel.name == "ECMA" || sel.name == "ISO") {
+        if (name == "ECMA" || name == "ISO") {
             return gt_basic("uint64");
         }
     }
     if (path == "encoding/csv") {
-        if (sel.name == "ErrBareQuote" || sel.name == "ErrQuote"
-            || sel.name == "ErrFieldCount"
-            || sel.name == "ErrTrailingComma") {
+        if (name == "ErrBareQuote" || name == "ErrQuote"
+            || name == "ErrFieldCount"
+            || name == "ErrTrailingComma") {
             return gt_basic("error");
         }
     }
     if (path == "encoding/binary") {
-        if (sel.name == "MaxVarintLen16" || sel.name == "MaxVarintLen32"
-            || sel.name == "MaxVarintLen64") {
+        if (name == "MaxVarintLen16" || name == "MaxVarintLen32"
+            || name == "MaxVarintLen64") {
             return gt_basic("int");
         }
-        if (sel.name == "BigEndian" || sel.name == "LittleEndian"
-            || sel.name == "NativeEndian") {
+        if (name == "BigEndian" || name == "LittleEndian"
+            || name == "NativeEndian") {
             return gt_std("binary.ByteOrder");
         }
     }
     if (path == "encoding/base64") {
-        if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
-            || sel.name == "RawStdEncoding" || sel.name == "RawURLEncoding") {
+        if (name == "StdEncoding" || name == "URLEncoding"
+            || name == "RawStdEncoding" || name == "RawURLEncoding") {
             return gt_pointer(gt_std("base64.Encoding"));
         }
-        if (sel.name == "StdPadding" || sel.name == "NoPadding") {
+        if (name == "StdPadding" || name == "NoPadding") {
             return gt_basic("rune");
         }
     }
     if (path == "encoding/base32") {
-        if (sel.name == "StdEncoding" || sel.name == "HexEncoding") {
+        if (name == "StdEncoding" || name == "HexEncoding") {
             return gt_pointer(gt_std("base32.Encoding"));
         }
-        if (sel.name == "StdPadding" || sel.name == "NoPadding") {
+        if (name == "StdPadding" || name == "NoPadding") {
             return gt_basic("rune");
         }
     }
@@ -2390,7 +2437,7 @@ fn chk_package_constant(c, sel) {
             "Minute", "Hour"];
         var i = 0;
         while (i < len(names)) {
-            if (names[i] == sel.name) {
+            if (names[i] == name) {
                 # go declares these as typed time.Duration constants, so
                 # arithmetic on them keeps the duration type.
                 return gt_named_under("time.Duration", gt_basic("int64"));
@@ -2401,7 +2448,7 @@ fn chk_package_constant(c, sel) {
             "July", "August", "September", "October", "November", "December"];
         i = 0;
         while (i < len(months)) {
-            if (months[i] == sel.name) {
+            if (months[i] == name) {
                 return gt_std("time.Month");
             }
             i += 1;
@@ -2410,12 +2457,12 @@ fn chk_package_constant(c, sel) {
             "Friday", "Saturday"];
         i = 0;
         while (i < len(weekdays)) {
-            if (weekdays[i] == sel.name) {
+            if (weekdays[i] == name) {
                 return gt_std("time.Weekday");
             }
             i += 1;
         }
-        if (sel.name == "UTC" || sel.name == "Local") {
+        if (name == "UTC" || name == "Local") {
             return gt_std("time.Location");
         }
         let layouts = ["Layout", "ANSIC", "UnixDate", "RubyDate", "RFC822",
@@ -2424,13 +2471,13 @@ fn chk_package_constant(c, sel) {
             "StampNano", "DateTime", "DateOnly", "TimeOnly"];
         i = 0;
         while (i < len(layouts)) {
-            if (layouts[i] == sel.name) {
+            if (layouts[i] == name) {
                 return gt_basic("string");
             }
             i += 1;
         }
     }
-    if (path == "os" && sel.name == "Interrupt") {
+    if (path == "os" && name == "Interrupt") {
         return chk_signal_type();
     }
     if (path == "syscall") {
@@ -2439,18 +2486,125 @@ fn chk_package_constant(c, sel) {
             "SIGPIPE", "SIGALRM", "SIGCHLD", "SIGCONT", "SIGURG",
             "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH",
             "SIGIO"];
-        if (index_of(signals, sel.name) >= 0) {
+        if (index_of(signals, name) >= 0) {
             return chk_signal_type();
         }
     }
     if (path == "context") {
-        if (sel.name == "Canceled" || sel.name == "DeadlineExceeded") {
+        if (name == "Canceled" || name == "DeadlineExceeded") {
             return gt_basic("error");
         }
+    }
+    return null;
+}
+
+fn chk_package_constant(c, sel) {
+    let path = chk_package_name(c, sel);
+    let t = chk_package_constant_type(path, sel.name);
+    if (t != null) {
+        return t;
     }
     chk_error(c, sel.line, sel.col,
         "unsupported package value " + sel.name);
     return gt_untyped("int");
+}
+
+fn chk_dot_stdlib_qual(path, name) {
+    if (path == "math/rand/v2") {
+        return "randv2." + name;
+    }
+    return chk_import_base(path) + "." + name;
+}
+
+# returns [path, type, ambiguous] for a constant/value name from dot-imported
+# standard packages. type is null when not found or ambiguous.
+fn chk_dot_constant_lookup(c, name) {
+    var found_path = "";
+    var found_t = null;
+    var amb = 0;
+    var i = 0;
+    while (i < len(c.dot_imports)) {
+        let path = c.dot_imports[i];
+        let t = chk_package_constant_type(path, name);
+        if (t != null) {
+            if (found_t != null) {
+                amb = 1;
+            } else {
+                found_path = path;
+                found_t = t;
+            }
+        }
+        i += 1;
+    }
+    return [found_path, found_t, amb];
+}
+
+# returns [path, type, ambiguous] for a type name from dot-imported standard
+# packages.
+fn chk_dot_type_lookup(c, name) {
+    var found_path = "";
+    var found_t = null;
+    var amb = 0;
+    var i = 0;
+    while (i < len(c.dot_imports)) {
+        let path = c.dot_imports[i];
+        let qual = chk_dot_stdlib_qual(path, name);
+        let t = chk_stdlib_type(qual);
+        if (t != null) {
+            if (found_t != null) {
+                amb = 1;
+            } else {
+                found_path = path;
+                found_t = t;
+            }
+        }
+        i += 1;
+    }
+    return [found_path, found_t, amb];
+}
+
+fn chk_make_pkg_selector(path, name, line, col) {
+    return ast_selector(ast_ident(chk_import_base(path), line, col), name,
+        line, col);
+}
+
+# probe whether a dot-imported standard package provides a callable name.
+# this temporarily checks the call and rolls back any diagnostics it adds.
+fn chk_dot_call_candidate(c, path, name) {
+    let sel = chk_make_pkg_selector(path, name, 0, 0);
+    let nerr = len(c.errors);
+    chk_package_call(c, sel, [], 0, 0);
+    var handled = 1;
+    var i = nerr;
+    while (i < len(c.errors)) {
+        let msg = c.errors[i].message;
+        if (index_of(msg, " is not supported yet") >= 0) {
+            handled = 0;
+        }
+        i += 1;
+    }
+    while (len(c.errors) > nerr) {
+        remove(c.errors, len(c.errors) - 1);
+    }
+    return handled;
+}
+
+fn chk_dot_call_lookup(c, name) {
+    var found_path = "";
+    var amb = 0;
+    var i = 0;
+    while (i < len(c.dot_imports)) {
+        let path = c.dot_imports[i];
+        if (chk_dot_call_candidate(c, path, name) == 1) {
+            if (found_path != "") {
+                amb = 1;
+            } else {
+                found_path = path;
+            }
+        }
+        i += 1;
+    }
+    return [found_path, amb];
 }
 
 fn chk_type_key(t) {
@@ -2609,6 +2763,10 @@ fn chk_type_base_ident(c, name) {
         return 1;
     }
     if (em_is_basic_name_chk(name)) {
+        return 1;
+    }
+    let dt = chk_dot_type_lookup(c, name);
+    if (dt[1] != null && dt[2] == 0) {
         return 1;
     }
     return 0;
@@ -10723,7 +10881,13 @@ fn chk_call(c, node) {
         return gt_untyped("int");
     }
     if (fun.kind == "selector") {
-        if (chk_package_name(c, fun) != "") {
+        let pkg_path = chk_package_name(c, fun);
+        if (pkg_path != "") {
+            let std_qual = chk_dot_stdlib_qual(pkg_path, fun.name);
+            if (chk_stdlib_type(std_qual) != null) {
+                return chk_type_conversion(c, std_qual, node.args, node.line,
+                    node.col);
+            }
             if (fun.expr.kind == "ident"
                 && chk_stdlib_type(fun.expr.name + "." + fun.name) != null) {
                 return chk_type_conversion(c,
@@ -10753,6 +10917,27 @@ fn chk_call(c, node) {
             return chk_generic_call(c, name, sym.decl, node, null);
         }
         if (sym == null) {
+            let dt = chk_dot_type_lookup(c, name);
+            if (dt[2] == 1) {
+                chk_error(c, node.line, node.col, "ambiguous selector " + name);
+                chk_any_args(c, node.args);
+                return gt_untyped("int");
+            }
+            if (dt[1] != null) {
+                let qual = chk_dot_stdlib_qual(dt[0], name);
+                node.fun = chk_rewrite_ident_to_selector(fun, dt[0]);
+                return chk_type_conversion(c, qual, node.args, node.line, node.col);
+            }
+            let dc = chk_dot_call_lookup(c, name);
+            if (dc[1] == 1) {
+                chk_error(c, node.line, node.col, "ambiguous selector " + name);
+                chk_any_args(c, node.args);
+                return gt_untyped("int");
+            }
+            if (dc[0] != "") {
+                node.fun = chk_rewrite_ident_to_selector(fun, dc[0]);
+                return chk_package_call(c, node.fun, node.args, node.line, node.col);
+            }
             chk_error(c, node.line, node.col, "undefined function: " + name);
             chk_any_args(c, node.args);
             return gt_untyped("int");
@@ -12682,7 +12867,7 @@ fn chk_program_shape(c) {
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
         map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map(),
-        map(), map(), [], -1);
+        map(), map(), [], -1, []);
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

@@ -368,9 +368,12 @@ deviations in this milestone:
 - package level variable initialization inside one package follows declaration
   and file order rather than Go's dependency analysis. cross package order is
   exact
-- dot imports are rejected. a blank import of a local package is supported and
-  still runs that package's initialization; a blank import of a standard
-  library package is accepted as a no-op
+- dot imports are supported for local packages and for supported standard
+  library packages. unqualified exported names, types, constants, and calls are
+  resolved with the usual shadowing rules; ambiguous unqualified names are
+  rejected. a blank import of a local package is supported and still runs that
+  package's initialization; a blank import of a standard library package is
+  accepted as a no-op
 - `_test.go` files and build constraints are ignored
 - diagnostics for a merged program are labelled with the first input path, so a
   reported line number may belong to a different file
