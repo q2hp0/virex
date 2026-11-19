@@ -617,10 +617,13 @@ fn lk_build_stdlib(lk) {
                 let imp = file.imports[k];
                 let dir = lk_resolve_import(lk, pkg.dir, imp, pkg.paths[f]);
                 if (dir == "") {
-                    if (imp.alias == "." || imp.alias == "_") {
+                    if (imp.alias == ".") {
                         lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
-                            "dot and blank imports of standard packages are not supported");
+                            "dot imports of standard packages are not supported");
                     } else {
+                        # a blank import has no local alias but still names the
+                        # package, so it must be registered like any other
+                        # standard library import.
                         lk_canonical_alias(lk, imp.path);
                     }
                 }

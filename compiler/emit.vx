@@ -144,7 +144,9 @@ fn em_make(file, path) {
         if (name == "") {
             name = em_import_base(imp.path);
         }
-        set(e.imports, name, imp.path);
+        if (name != "_") {
+            set(e.imports, name, imp.path);
+        }
         i += 1;
     }
     i = 0;

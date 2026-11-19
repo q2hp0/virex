@@ -226,7 +226,9 @@ fn chk_imports(c) {
         if (name == ".") {
             chk_error(c, imp.line, imp.col, "dot imports are not supported");
         } else if (name == "_") {
-            chk_error(c, imp.line, imp.col, "blank imports are not supported");
+            # a blank import makes no name visible. local packages still run
+            # their init through linking; standard library packages are provided
+            # by the runtime and are accepted as no-ops here.
         } else if (has(c.imports, name)) {
             chk_error(c, imp.line, imp.col, "package " + name + " is imported twice");
         } else {

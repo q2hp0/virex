@@ -355,9 +355,9 @@ deviations in this milestone:
 - package level variable initialization inside one package follows declaration
   and file order rather than Go's dependency analysis. cross package order is
   exact
-- dot imports are rejected, and a blank import of a standard library package is
-  rejected. a blank import of a local package is supported and still runs that
-  package's initialization
+- dot imports are rejected. a blank import of a local package is supported and
+  still runs that package's initialization; a blank import of a standard
+  library package is accepted as a no-op
 - `_test.go` files and build constraints are ignored
 - diagnostics for a merged program are labelled with the first input path, so a
   reported line number may belong to a different file
@@ -2300,7 +2300,7 @@ clean, so a broken program never produces c++.
   struct field in another package is rejected with a diagnostic that names the
   declaring package. only a leading ASCII upper case byte marks an exported
   name, so unicode identifiers follow the same rule as Go's scanner.
-- dot imports, blank imports of standard library packages, `_test.go` files, and
+- dot imports, `_test.go` files, and
   build constraints are not supported.
 - diagnostics for a program that spans files are labelled with the first input
   path, so a reported line number may belong to another file.
