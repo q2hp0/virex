@@ -1183,6 +1183,54 @@ fn main() {
         "package main\nimport (\n\"os\"\n)\nfunc main() { f, _ := os.Open(\"x\"); f.ReadDir(\"s\") }\n",
         "argument 1 of os.File.ReadDir is string, want int");
 
-    println("226 diagnostic case(s) passed");
+    check_case("math_sqrt_type",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Sqrt(\"x\") }\n",
+        "argument 1 of math.Sqrt is string, want float64");
+
+    check_case("math_sqrt_arity",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Sqrt() }\n",
+        "math.Sqrt expects 1 arguments, got 0");
+
+    check_case("math_atan2_arity",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Atan2(1) }\n",
+        "math.Atan2 expects 2 arguments, got 1");
+
+    check_case("math_inf_type",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Inf(1.5) }\n",
+        "argument 1 of math.Inf is float, want int");
+
+    check_case("math_isinf_arity",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.IsInf(1) }\n",
+        "math.IsInf expects 2 arguments, got 1");
+
+    check_case("math_pow10_type",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Pow10(\"x\") }\n",
+        "argument 1 of math.Pow10 is string, want int");
+
+    check_case("math_modf_arg",
+        "package main\nimport (\n\"math\"\n)\nfunc main() { math.Modf(\"x\") }\n",
+        "argument 1 of math.Modf is string, want float64");
+
+    check_case("bits_count_type",
+        "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.OnesCount8(1.5) }\n",
+        "argument 1 of bits.OnesCount8 is float, want uint8");
+
+    check_case("bits_rotate_arity",
+        "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.RotateLeft8(1) }\n",
+        "bits.RotateLeft8 expects 2 arguments, got 1");
+
+    check_case("bits_add_type",
+        "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.Add32(1, 2, 3.5) }\n",
+        "argument 3 of bits.Add32 is float, want uint32");
+
+    check_case("bits_add8",
+        "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.Add8(1, 2, 3) }\n",
+        "bits.Add8 is not supported");
+
+    check_case("bits_rotateright",
+        "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.RotateRight8(1, 2) }\n",
+        "bits.RotateRight8 is not supported yet");
+
+    println("238 diagnostic case(s) passed");
     exit(0);
 }
