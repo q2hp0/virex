@@ -574,35 +574,55 @@ fn em_is_basic_name(name) {
 
 fn em_const_int(node) {
     if (node == null) {
-        return 0;
+        return [0, 0];
     }
     if (node.kind == "intlit") {
         let parsed = text_parse_int(node.text);
         if (parsed[0] == 1) {
-            return parsed[1];
+            return [1, parsed[1]];
         }
-        return 0;
+        return [0, 0];
     }
     if (node.kind == "paren") {
         return em_const_int(node.expr);
     }
-    if (node.kind == "unary" && node.op == "-") {
-        return 0 - em_const_int(node.expr);
+    if (node.kind == "unary") {
+        let inner = em_const_int(node.expr);
+        if (inner[0] == 0) {
+            return [0, 0];
+        }
+        if (node.op == "-") {
+            return text_checked_neg(inner[1]);
+        }
+        if (node.op == "+") {
+            return inner;
+        }
+        return [0, 0];
     }
     if (node.kind == "binary") {
         let a = em_const_int(node.left);
         let b = em_const_int(node.right);
+        if (a[0] == 0 || b[0] == 0) {
+            return [0, 0];
+        }
         if (node.op == "+") {
-            return a + b;
+            return text_checked_add(a[1], b[1]);
         }
         if (node.op == "-") {
-            return a - b;
+            return text_checked_sub(a[1], b[1]);
         }
         if (node.op == "*") {
-            return a * b;
+            return text_checked_mul(a[1], b[1]);
         }
+        if (node.op == "/") {
+            return text_checked_div(a[1], b[1]);
+        }
+        if (node.op == "%") {
+            return text_checked_mod(a[1], b[1]);
+        }
+        return [0, 0];
     }
-    return 0;
+    return [0, 0];
 }
 
 # the semantic type of one parameter. a variadic parameter names its element
@@ -672,6 +692,7 @@ fn em_sem_type(e, node) {
                 || name == "os.DirEntry" || name == "time.Time"
                 || name == "time.Timer" || name == "time.Ticker"
                 || name == "context.Context"
+                || name == "os.Signal" || name == "syscall.Signal"
                 || name == "time.Month" || name == "time.Weekday"
                 || name == "time.Location" || name == "bufio.Reader"
                 || name == "bufio.Scanner" || name == "bufio.Writer"
@@ -801,7 +822,12 @@ fn em_sem_type(e, node) {
         return gt_slice(em_sem_type(e, node.elem));
     }
     if (node.kind == "array") {
-        return gt_array(em_const_int(node.length), em_sem_type(e, node.elem));
+        let len = em_const_int(node.length);
+        var n = 0;
+        if (len[0] == 1) {
+            n = len[1];
+        }
+        return gt_array(n, em_sem_type(e, node.elem));
     }
     if (node.kind == "pointer") {
         return gt_pointer(em_sem_type(e, node.elem));
@@ -2197,7 +2223,55 @@ fn em_bin_write_call(e, node) {
         + em_bin_error(bad) + ")";
 }
 
+fn em_call_args_range(a, start, end) {
+    if (a == "") {
+        return "";
+    }
+    let parts = split(a, ", ");
+    var out = "";
+    var i = start;
+    while (i < end && i < len(parts)) {
+        if (i > start) {
+            out += ", ";
+        }
+        out += parts[i];
+        i += 1;
+    }
+    return out;
+}
+
+fn em_signal_vector(a, start) {
+    if (a == "") {
+        return "std::vector<gocpp::GoSignal>{}";
+    }
+    return "std::vector<gocpp::GoSignal>{"
+        + em_call_args_range(a, start, len(split(a, ", "))) + "}";
+}
+
 fn em_package_call(e, path, name, node) {
+    if (path == "os/signal") {
+        let a = em_call_args(e, node.args);
+        if (name == "Notify") {
+            return "gocpp::signal_notify(" + em_call_args_range(a, 0, 1)
+                + ", " + em_signal_vector(a, 1) + ")";
+        }
+        if (name == "Stop") {
+            return "gocpp::signal_stop(" + a + ")";
+        }
+        if (name == "Ignore") {
+            return "gocpp::signal_ignore(" + em_signal_vector(a, 0) + ")";
+        }
+        if (name == "Reset") {
+            return "gocpp::signal_reset(" + em_signal_vector(a, 0) + ")";
+        }
+        if (name == "Ignored") {
+            return "gocpp::signal_ignored(" + a + ")";
+        }
+        if (name == "NotifyContext") {
+            return "gocpp::signal_notify_context(" + em_call_args_range(a, 0, 1)
+                + ", " + em_signal_vector(a, 1) + ")";
+        }
+    }
     if (path == "encoding/binary") {
         if (name == "Size") {
             return em_bin_size_call(e, node);
@@ -2538,6 +2612,12 @@ fn em_package_call(e, path, name, node) {
     }
     if (path == "os/exec" && name == "LookPath") {
         return "gocpp::exec_look_path(" + args + ")";
+    }
+    if (path == "os" && name == "Getpid") {
+        return "gocpp::os_get_pid()";
+    }
+    if (path == "syscall" && name == "Kill") {
+        return "gocpp::syscall_kill(" + args + ")";
     }
     if (path == "sync/atomic") {
         # the package level functions take a pointer to a plain scalar.
@@ -3638,6 +3718,31 @@ fn em_selector(e, node) {
         }
         if (path == "os" && node.name == "Args") {
             return "gocpp::os_args()";
+        }
+        if (path == "os" && node.name == "Interrupt") {
+            return "gocpp::go_signal_interrupt()";
+        }
+        if (path == "syscall") {
+            let names = ["SIGHUP", "SIGINT", "SIGQUIT", "SIGABRT",
+                "SIGTERM", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGUSR1",
+                "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGCHLD", "SIGCONT",
+                "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF",
+                "SIGWINCH", "SIGIO"];
+            let ctors = ["go_signal_hangup", "go_signal_interrupt",
+                "go_signal_quit", "go_signal_abrt", "go_signal_terminated",
+                "go_signal_tstp", "go_signal_ttin", "go_signal_ttou",
+                "go_signal_usr1", "go_signal_usr2", "go_signal_pipe",
+                "go_signal_alrm", "go_signal_chld", "go_signal_cont",
+                "go_signal_urg", "go_signal_xcpu", "go_signal_xfsz",
+                "go_signal_vtalrm", "go_signal_prof", "go_signal_winchn",
+                "go_signal_io"];
+            var k = 0;
+            while (k < len(names)) {
+                if (names[k] == node.name) {
+                    return "gocpp::" + ctors[k] + "()";
+                }
+                k += 1;
+            }
         }
         if (path == "os") {
             let flags = [["O_RDONLY", "0"], ["O_WRONLY", "1"],

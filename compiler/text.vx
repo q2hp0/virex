@@ -117,6 +117,103 @@ fn text_valid_int(raw) {
     return true;
 }
 
+fn text_int_max() {
+    return 4611686018427387903;
+}
+
+fn text_int_min() {
+    return 0 - 4611686018427387903 - 1;
+}
+
+fn text_checked_neg(a) {
+    if (a == text_int_min()) {
+        return [0, 0];
+    }
+    return [1, 0 - a];
+}
+
+fn text_checked_add(a, b) {
+    if (b > 0 && a > text_int_max() - b) {
+        return [0, 0];
+    }
+    if (b < 0 && a < text_int_min() - b) {
+        return [0, 0];
+    }
+    return [1, a + b];
+}
+
+fn text_checked_sub(a, b) {
+    if (b < 0 && a > text_int_max() + b) {
+        return [0, 0];
+    }
+    if (b > 0 && a < text_int_min() + b) {
+        return [0, 0];
+    }
+    return [1, a - b];
+}
+
+fn text_checked_mul(a, b) {
+    if (a == 0 || b == 0) {
+        return [1, 0];
+    }
+    if (a == text_int_min()) {
+        if (b == 1) {
+            return [1, a];
+        }
+        return [0, 0];
+    }
+    if (b == text_int_min()) {
+        if (a == 1) {
+            return [1, b];
+        }
+        return [0, 0];
+    }
+    let max = text_int_max();
+    let min = text_int_min();
+    if (a > 0) {
+        if (b > 0) {
+            if (a > max / b) {
+                return [0, 0];
+            }
+        } else {
+            if (b < min / a) {
+                return [0, 0];
+            }
+        }
+    } else {
+        if (b > 0) {
+            if (a < min / b) {
+                return [0, 0];
+            }
+        } else {
+            if (a < max / b) {
+                return [0, 0];
+            }
+        }
+    }
+    return [1, a * b];
+}
+
+fn text_checked_div(a, b) {
+    if (b == 0) {
+        return [0, 0];
+    }
+    if (a == text_int_min() && b == -1) {
+        return [0, 0];
+    }
+    return [1, a / b];
+}
+
+fn text_checked_mod(a, b) {
+    if (b == 0) {
+        return [0, 0];
+    }
+    if (a == text_int_min() && b == -1) {
+        return [0, 0];
+    }
+    return [1, a % b];
+}
+
 # c++ string literal with octal escapes for every byte outside printable
 # ascii. three octal digits always follow a backslash, so a following digit
 # cannot be absorbed into the escape.

@@ -15,6 +15,7 @@ type Parser {
     i,
     file,
     composite_ok,
+    depth,
 }
 
 type ParseResult {
@@ -158,6 +159,7 @@ fn p_starts_type(p) {
 }
 
 fn p_parse_type(p) {
+    p_enter_depth(p);
     let t = p_cur(p);
     if (token_is_kw(t, "map")) {
         p_advance(p);
@@ -165,20 +167,26 @@ fn p_parse_type(p) {
         let key = p_parse_type(p);
         p_expect_op(p, "]");
         let elem = p_parse_type(p);
+        p_leave_depth(p);
         return ast_type_map(key, elem, t.line, t.col);
     }
     if (token_is_kw(t, "func")) {
         p_advance(p);
         let params = p_parse_params(p);
         let results = p_parse_results(p);
+        p_leave_depth(p);
         return ast_type_func(params, results, p_params_variadic(params),
             t.line, t.col);
     }
     if (token_is_kw(t, "struct")) {
-        return p_parse_struct_fields(p);
+        let node = p_parse_struct_fields(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "interface")) {
-        return p_parse_interface_fields(p);
+        let node = p_parse_interface_fields(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "chan")) {
         p_advance(p);
@@ -186,9 +194,11 @@ fn p_parse_type(p) {
         if (p_check_op(p, "<-")) {
             p_advance(p);
             let elem = p_parse_type(p);
+            p_leave_depth(p);
             return ast_type_chan(elem, 1, t.line, t.col);
         }
         let elem = p_parse_type(p);
+        p_leave_depth(p);
         return ast_type_chan(elem, 0, t.line, t.col);
     }
     if (token_is_op(t, "<-")) {
@@ -198,28 +208,33 @@ fn p_parse_type(p) {
         p_advance(p);
         p_expect_kw(p, "chan");
         let elem = p_parse_type(p);
+        p_leave_depth(p);
         return ast_type_chan(elem, 2, t.line, t.col);
     }
     if (token_is_op(t, "*")) {
         p_advance(p);
         let elem = p_parse_type(p);
+        p_leave_depth(p);
         return ast_type_pointer(elem, t.line, t.col);
     }
     if (token_is_op(t, "[")) {
         p_advance(p);
         if (p_match_op(p, "]")) {
             let elem = p_parse_type(p);
+            p_leave_depth(p);
             return ast_type_slice(elem, t.line, t.col);
         }
         let length = p_parse_expr(p);
         p_expect_op(p, "]");
         let elem = p_parse_type(p);
+        p_leave_depth(p);
         return ast_type_array(length, elem, t.line, t.col);
     }
     if (token_is_op(t, "(")) {
         p_advance(p);
         let inner = p_parse_type(p);
         p_expect_op(p, ")");
+        p_leave_depth(p);
         return inner;
     }
     if (t.kind == "ident") {
@@ -240,9 +255,11 @@ fn p_parse_type(p) {
         if (p_check_op(p, "[")) {
             node.typeargs = p_parse_type_args(p);
         }
+        p_leave_depth(p);
         return node;
     }
     p_error(p, t, "expected type, found " + token_describe(t));
+    p_leave_depth(p);
     return null;
 }
 
@@ -770,6 +787,7 @@ fn p_parse_elem_value(p, typ) {
 }
 
 fn p_parse_composite_literal(p, typ, start) {
+    p_enter_depth(p);
     p_expect_op(p, "{");
     let elems = [];
     let elem_type = p_literal_elem_type(typ);
@@ -824,6 +842,7 @@ fn p_parse_composite_literal(p, typ, start) {
     p.composite_ok = old_composite;
     p_skip_semis(p);
     p_expect_op(p, "}");
+    p_leave_depth(p);
     return ast_composite(typ, elems, start.line, start.col);
 }
 
@@ -899,6 +918,7 @@ fn p_parse_decl(p) {
 }
 
 fn p_parse_block(p) {
+    p_enter_depth(p);
     let start = p_expect_op(p, "{");
     let stmts = [];
     p_skip_semis(p);
@@ -913,55 +933,80 @@ fn p_parse_block(p) {
         p_skip_semis(p);
     }
     p_expect_op(p, "}");
+    p_leave_depth(p);
     return ast_block(stmts, start.line, start.col);
 }
 
 fn p_parse_stmt(p) {
+    p_enter_depth(p);
     let t = p_cur(p);
     if (token_is_op(t, "{")) {
-        return p_parse_block(p);
+        let node = p_parse_block(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "if")) {
-        return p_parse_if(p);
+        let node = p_parse_if(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "for")) {
-        return p_parse_for(p);
+        let node = p_parse_for(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "return")) {
-        return p_parse_return(p);
+        let node = p_parse_return(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "defer")) {
-        return p_parse_defer(p);
+        let node = p_parse_defer(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "break") || token_is_kw(t, "continue")
         || token_is_kw(t, "fallthrough") || token_is_kw(t, "goto")) {
-        return p_parse_branch(p);
+        let node = p_parse_branch(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "var") || token_is_kw(t, "const")
         || token_is_kw(t, "type")) {
         let decls = p_parse_decl(p);
+        p_leave_depth(p);
         return ast_decl_stmt(decls, t.line, t.col);
     }
     if (token_is_kw(t, "switch")) {
-        return p_parse_switch(p);
+        let node = p_parse_switch(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "go")) {
-        return p_parse_go(p);
+        let node = p_parse_go(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "select")) {
-        return p_parse_select(p);
+        let node = p_parse_select(p);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "chan")) {
         p_error(p, t, "chan is a type and cannot start a statement");
     }
     if (t.kind == "semi") {
         p_advance(p);
+        p_leave_depth(p);
         return ast_empty(t.line, t.col);
     }
-    return p_parse_simple_stmt(p);
+    let node = p_parse_simple_stmt(p);
+    p_leave_depth(p);
+    return node;
 }
 
 fn p_parse_if(p) {
+    p_enter_depth(p);
     let start = p_expect_kw(p, "if");
     if (p_check_op(p, "{")) {
         p_error(p, p_cur(p), "if needs a condition");
@@ -994,6 +1039,7 @@ fn p_parse_if(p) {
             els = p_parse_block(p);
         }
     }
+    p_leave_depth(p);
     return ast_if(init, cond, then, els, start.line, start.col);
 }
 
@@ -1336,10 +1382,14 @@ fn p_parse_expr_list(p) {
 }
 
 fn p_parse_expr(p) {
-    return p_parse_binary(p, 1);
+    p_enter_depth(p);
+    let node = p_parse_binary(p, 1);
+    p_leave_depth(p);
+    return node;
 }
 
 fn p_parse_binary(p, min_prec) {
+    p_enter_depth(p);
     var left = p_parse_unary(p);
     while (true) {
         let t = p_cur(p);
@@ -1354,37 +1404,47 @@ fn p_parse_binary(p, min_prec) {
         let right = p_parse_binary(p, prec + 1);
         left = ast_binary(t.text, left, right, t.line, t.col);
     }
+    p_leave_depth(p);
     return left;
 }
 
 fn p_parse_unary(p) {
+    p_enter_depth(p);
     let t = p_cur(p);
     if (token_is_op(t, "+") || token_is_op(t, "-") || token_is_op(t, "!")
         || token_is_op(t, "^") || token_is_op(t, "*") || token_is_op(t, "&")
         || token_is_op(t, "<-")) {
         p_advance(p);
         let inner = p_parse_unary(p);
+        p_leave_depth(p);
         return ast_unary(t.text, inner, t.line, t.col);
     }
-    return p_parse_primary(p);
+    let node = p_parse_primary(p);
+    p_leave_depth(p);
+    return node;
 }
 
 fn p_parse_operand(p) {
+    p_enter_depth(p);
     let t = p_cur(p);
     if (t.kind == "int") {
         p_advance(p);
+        p_leave_depth(p);
         return ast_int_lit(t.text, t.line, t.col);
     }
     if (t.kind == "float") {
         p_advance(p);
+        p_leave_depth(p);
         return ast_float_lit(t.text, t.line, t.col);
     }
     if (t.kind == "string") {
         p_advance(p);
+        p_leave_depth(p);
         return ast_string_lit(t.text, t.line, t.col);
     }
     if (t.kind == "char") {
         p_advance(p);
+        p_leave_depth(p);
         return ast_char_lit(t.text, t.num, t.line, t.col);
     }
     if (t.kind == "ident") {
@@ -1398,30 +1458,39 @@ fn p_parse_operand(p) {
             let sel = p_advance(p);
             let typ = ast_type_named(name.text + "." + sel.text, name.line,
                 name.col);
-            return p_parse_composite_literal(p, typ, name);
+            let node = p_parse_composite_literal(p, typ, name);
+            p_leave_depth(p);
+            return node;
         }
         if (p.composite_ok == 1 && t.text != "true" && t.text != "false"
             && t.text != "nil" && token_is_op(p_peek_at(p, 1), "{")) {
             let name = p_advance(p);
             let typ = ast_type_named(name.text, name.line, name.col);
-            return p_parse_composite_literal(p, typ, name);
+            let node = p_parse_composite_literal(p, typ, name);
+            p_leave_depth(p);
+            return node;
         }
         p_advance(p);
         if (t.text == "true") {
+            p_leave_depth(p);
             return ast_bool_lit(1, t.line, t.col);
         }
         if (t.text == "false") {
+            p_leave_depth(p);
             return ast_bool_lit(0, t.line, t.col);
         }
         if (t.text == "nil") {
+            p_leave_depth(p);
             return ast_nil_lit(t.line, t.col);
         }
+        p_leave_depth(p);
         return ast_ident(t.text, t.line, t.col);
     }
     if (token_is_op(t, "(")) {
         p_advance(p);
         let inner = p_parse_expr(p);
         p_expect_op(p, ")");
+        p_leave_depth(p);
         return ast_paren(inner, t.line, t.col);
     }
     if (token_is_op(t, "[")) {
@@ -1429,22 +1498,29 @@ fn p_parse_operand(p) {
         # keep the type node when no literal body follows.
         let typ = p_parse_type(p);
         if (!p_check_op(p, "{")) {
+            p_leave_depth(p);
             return typ;
         }
-        return p_parse_composite_literal(p, typ, t);
+        let node = p_parse_composite_literal(p, typ, t);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_kw(t, "struct") || token_is_kw(t, "map")
         || token_is_kw(t, "chan")) {
         let typ = p_parse_type(p);
         if (!p_check_op(p, "{")) {
+            p_leave_depth(p);
             return typ;
         }
-        return p_parse_composite_literal(p, typ, t);
+        let node = p_parse_composite_literal(p, typ, t);
+        p_leave_depth(p);
+        return node;
     }
     if (token_is_op(t, "<-")) {
         # <-chan T in expression position only happens inside make, because a
         # bare <- is the receive operator and p_parse_unary takes that first.
         let typ = p_parse_type(p);
+        p_leave_depth(p);
         return typ;
     }
     if (token_is_kw(t, "func")) {
@@ -1454,12 +1530,14 @@ fn p_parse_operand(p) {
         let params = p_parse_params(p);
         let results = p_parse_func_results(p);
         let body = p_parse_block(p);
+        p_leave_depth(p);
         return ast_func_lit(params, results, body, t.line, t.col);
     }
     if (token_is_op(t, "{")) {
         p_error(p, t, "unexpected block in expression");
     }
     p_error(p, t, "expected expression, found " + token_describe(t));
+    p_leave_depth(p);
     return null;
 }
 
@@ -1540,6 +1618,7 @@ fn p_inst_type_node(inst) {
 }
 
 fn p_parse_primary(p) {
+    p_enter_depth(p);
     var expr = p_parse_operand(p);
     while (true) {
         let t = p_cur(p);
@@ -1592,6 +1671,7 @@ fn p_parse_primary(p) {
         }
         break;
     }
+    p_leave_depth(p);
     return expr;
 }
 
@@ -1630,13 +1710,31 @@ fn p_parse_file(p) {
     return ast_file(name.text, imports, decls);
 }
 
+fn p_depth_limit() {
+    return 512;
+}
+
+fn p_enter_depth(p) {
+    p.depth += 1;
+    if (p.depth > p_depth_limit()) {
+        let t = p_cur(p);
+        p_error(p, t, "nesting too deep");
+    }
+    return null;
+}
+
+fn p_leave_depth(p) {
+    p.depth -= 1;
+    return null;
+}
+
 fn parse_source(src, file) {
     let lexed = lex_run(src, file);
     let errors = lexed.errors;
     if (len(errors) > 0) {
         return ParseResult(null, errors);
     }
-    let p = Parser(lexed.tokens, 0, file, 1);
+    let p = Parser(lexed.tokens, 0, file, 1, 0);
     var tree = null;
     var failed = 0;
     try {

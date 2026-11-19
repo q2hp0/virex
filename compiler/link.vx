@@ -44,6 +44,7 @@ type LinkCtx {
 
 type Linker {
     root,
+    canon_root,
     module,
     pkgs,
     by_dir,
@@ -68,6 +69,45 @@ type LinkResult {
 fn lk_add_error(lk, file, line, col, message) {
     diag_add(lk.errors, file, line, col, message);
     return null;
+}
+
+# resolve symlinks and normalize a path. existing paths are fully canonicalized;
+# missing paths fall back to lexical normalization so containment checks can
+# still fail closed without depending on filesystem state.
+fn lk_canon(path) {
+    if (path == "") {
+        return "";
+    }
+    try {
+        return fs_realpath(path);
+    } catch (e) {
+        return normalize_path(path);
+    }
+}
+
+# component wise prefix containment check. both inputs should be canonical or at
+# least lexically normalized in the same form.
+fn lk_is_within(root, path) {
+    if (root == "" || path == "") {
+        return false;
+    }
+    let nr = normalize_path(root);
+    let np = normalize_path(path);
+    if (nr == np) {
+        return true;
+    }
+    if (nr == "/") {
+        return starts(np, "/") && np != "/";
+    }
+    return starts(np, nr + "/");
+}
+
+fn lk_require_within(lk, root, path, where) {
+    if (lk_is_within(root, path)) {
+        return true;
+    }
+    lk_add_error(lk, where, 1, 1, "path escapes module root");
+    return false;
 }
 
 # go exports a package level name only when its first character is an upper
@@ -137,32 +177,92 @@ fn lk_find_root(start) {
 }
 
 fn lk_new(root) {
-    return Linker(root, lk_read_module(root), [], map(), [], map(), map(),
+    let nr = normalize_path(root);
+    let cr = "";
+    if (nr != "") {
+        cr = lk_canon(nr);
+    }
+    return Linker(nr, cr, lk_read_module(root), [], map(), [], map(), map(),
         map(), -1, [], map(), map(), map(), 0, map());
 }
 
 # resolve an import path to a local package directory. an empty result means
-# the import is a standard library package.
-fn lk_resolve_import(lk, from_dir, path) {
+# the import is a standard library package. invalid local import specs are
+# rejected with a diagnostic and also return an empty result so callers do not
+# treat them as loadable local packages.
+fn lk_resolve_import(lk, from_dir, imp, file) {
+    let path = imp.path;
+    if (path == "" || starts(path, "/")) {
+        lk_add_error(lk, file, imp.line, imp.col,
+            "invalid import path " + path);
+        return "";
+    }
+    let cfrom = lk_canon(from_dir);
+    let croot = lk.canon_root;
     if (starts(path, "./") || starts(path, "../")) {
-        return normalize_path(path_join(from_dir, path));
+        if (croot == "") {
+            lk_add_error(lk, file, imp.line, imp.col,
+                "relative import outside module root");
+            return "";
+        }
+        let joined = normalize_path(path_join(cfrom, path));
+        let canon = lk_canon(joined);
+        if (!lk_is_within(croot, canon)) {
+            lk_add_error(lk, file, imp.line, imp.col,
+                "import path escapes module root");
+            return "";
+        }
+        # also reject lexical escape before canonicalization quirks matter.
+        let lex = normalize_path(path_join(from_dir, path));
+        if (!lk_is_within(lk.root, lex) && !lk_is_within(croot, lex)) {
+            lk_add_error(lk, file, imp.line, imp.col,
+                "import path escapes module root");
+            return "";
+        }
+        return canon;
     }
     if (lk.module != "") {
         if (path == lk.module) {
-            return normalize_path(lk.root);
+            return croot;
         }
         let pre = lk.module + "/";
         if (starts(path, pre)) {
             let rest = slice(path, len(pre), len(path));
-            return normalize_path(path_join(lk.root, rest));
+            if (starts(rest, "/") || starts(rest, "../") || rest == ".."
+                || contains(rest, "/../") || ends(rest, "/..")) {
+                lk_add_error(lk, file, imp.line, imp.col,
+                    "import path escapes module root");
+                return "";
+            }
+            let joined = normalize_path(path_join(lk.root, rest));
+            let canon = lk_canon(joined);
+            if (croot != "" && !lk_is_within(croot, canon)) {
+                lk_add_error(lk, file, imp.line, imp.col,
+                    "import path escapes module root");
+                return "";
+            }
+            return canon;
         }
         return "";
     }
     if (lk.root != "") {
-        let candidate = normalize_path(path_join(lk.root, path));
-        if (dir_exists(candidate)) {
-            return candidate;
+        if (starts(path, "../") || path == ".." || contains(path, "/../")
+            || ends(path, "/..")) {
+            lk_add_error(lk, file, imp.line, imp.col,
+                "import path escapes module root");
+            return "";
         }
+        let joined = normalize_path(path_join(lk.root, path));
+        let canon = lk_canon(joined);
+        if (croot != "" && !lk_is_within(croot, canon)) {
+            lk_add_error(lk, file, imp.line, imp.col,
+                "import path escapes module root");
+            return "";
+        }
+        if (dir_exists(canon) || dir_exists(joined)) {
+            return canon;
+        }
+        return "";
     }
     return "";
 }
@@ -180,23 +280,29 @@ fn lk_has_path(pkg, path) {
 
 fn lk_parse_file(lk, idx, path) {
     let pkg = lk.pkgs[idx];
-    if (lk_has_path(pkg, path)) {
+    let np = normalize_path(path);
+    let cp = lk_canon(np);
+    if (lk.canon_root != "" && !lk_is_within(lk.canon_root, cp)) {
+        lk_add_error(lk, np, 1, 1, "path escapes module root");
+        return null;
+    }
+    if (lk_has_path(pkg, cp)) {
         return null;
     }
     # the same file can be named twice on the command line. parse it once so a
     # broken file reports its diagnostics once.
-    if (has(lk.seen_paths, path)) {
+    if (has(lk.seen_paths, cp)) {
         return null;
     }
-    set(lk.seen_paths, path, 1);
+    set(lk.seen_paths, cp, 1);
     var src = "";
     try {
-        src = read_file(path);
+        src = read_file(cp);
     } catch (e) {
-        lk_add_error(lk, path, 1, 1, "cannot read file: " + str(e));
+        lk_add_error(lk, cp, 1, 1, "cannot read file: " + str(e));
         return null;
     }
-    let parsed = parse_source(src, path);
+    let parsed = parse_source(src, cp);
     var i = 0;
     while (i < len(parsed.errors)) {
         push(lk.errors, parsed.errors[i]);
@@ -209,10 +315,10 @@ fn lk_parse_file(lk, idx, path) {
     if (pkg.name == "") {
         pkg.name = file.package_name;
     } else if (pkg.name != file.package_name) {
-        lk_add_error(lk, path, 1, 1, "found packages " + pkg.name + " and "
+        lk_add_error(lk, cp, 1, 1, "found packages " + pkg.name + " and "
             + file.package_name + " in " + pkg.dir);
     }
-    push(pkg.paths, path);
+    push(pkg.paths, cp);
     push(pkg.files, file);
     i = 0;
     while (i < len(file.imports)) {
@@ -224,22 +330,27 @@ fn lk_parse_file(lk, idx, path) {
 
 fn lk_load_dir(lk, dir) {
     let nd = normalize_path(dir);
-    if (has(lk.by_dir, nd)) {
-        return get(lk.by_dir, nd);
+    let cd = lk_canon(nd);
+    if (lk.canon_root != "" && !lk_is_within(lk.canon_root, cd)) {
+        lk_add_error(lk, nd, 1, 1, "path escapes module root");
+        return -1;
     }
-    if (!dir_exists(nd)) {
-        lk_add_error(lk, nd, 1, 1, "package directory does not exist");
+    if (has(lk.by_dir, cd)) {
+        return get(lk.by_dir, cd);
+    }
+    if (!dir_exists(cd)) {
+        lk_add_error(lk, cd, 1, 1, "package directory does not exist");
         return -1;
     }
     let idx = len(lk.pkgs);
-    push(lk.pkgs, LinkPkg("pkg", nd, "", "", 0, [], [], [], map(), map(),
+    push(lk.pkgs, LinkPkg("pkg", cd, "", "", 0, [], [], [], map(), map(),
         []));
-    set(lk.by_dir, nd, idx);
+    set(lk.by_dir, cd, idx);
     var names = [];
     try {
-        names = list_dir(nd);
+        names = list_dir(cd);
     } catch (e) {
-        lk_add_error(lk, nd, 1, 1, "cannot read directory: " + str(e));
+        lk_add_error(lk, cd, 1, 1, "cannot read directory: " + str(e));
         return idx;
     }
     var count = 0;
@@ -247,27 +358,38 @@ fn lk_load_dir(lk, dir) {
     while (i < len(names)) {
         let name = names[i];
         if (lk_is_go_source(name)) {
-            count += 1;
-            lk_parse_file(lk, idx, normalize_path(path_join(nd, name)));
+            let child = normalize_path(path_join(cd, name));
+            let cchild = lk_canon(child);
+            if (lk.canon_root != "" && !lk_is_within(lk.canon_root, cchild)) {
+                lk_add_error(lk, child, 1, 1, "path escapes module root");
+            } else {
+                count += 1;
+                lk_parse_file(lk, idx, cchild);
+            }
         }
         i += 1;
     }
     if (count == 0) {
-        lk_add_error(lk, nd, 1, 1, "no go files in " + nd);
+        lk_add_error(lk, cd, 1, 1, "no go files in " + cd);
     }
     return idx;
 }
 
 fn lk_load_files(lk, dir, paths) {
     let nd = normalize_path(dir);
+    let cd = lk_canon(nd);
+    if (lk.canon_root != "" && !lk_is_within(lk.canon_root, cd)) {
+        lk_add_error(lk, nd, 1, 1, "path escapes module root");
+        return -1;
+    }
     var idx = -1;
-    if (has(lk.by_dir, nd)) {
-        idx = get(lk.by_dir, nd);
+    if (has(lk.by_dir, cd)) {
+        idx = get(lk.by_dir, cd);
     } else {
         idx = len(lk.pkgs);
-        push(lk.pkgs, LinkPkg("pkg", nd, "", "", 0, [], [], [], map(), map(),
+        push(lk.pkgs, LinkPkg("pkg", cd, "", "", 0, [], [], [], map(), map(),
             []));
-        set(lk.by_dir, nd, idx);
+        set(lk.by_dir, cd, idx);
     }
     var i = 0;
     while (i < len(paths)) {
@@ -286,7 +408,7 @@ fn lk_scan_imports(lk, idx) {
     let pkg = lk.pkgs[idx];
     var i = 0;
     while (i < len(pkg.imports)) {
-        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i].path);
+        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i], pkg.dir);
         if (dir != "" && !has(lk.by_dir, dir)) {
             lk_load_dir(lk, dir);
         }
@@ -493,7 +615,7 @@ fn lk_build_stdlib(lk) {
             var k = 0;
             while (k < len(file.imports)) {
                 let imp = file.imports[k];
-                let dir = lk_resolve_import(lk, pkg.dir, imp.path);
+                let dir = lk_resolve_import(lk, pkg.dir, imp, pkg.paths[f]);
                 if (dir == "") {
                     if (imp.alias == "." || imp.alias == "_") {
                         lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
@@ -523,7 +645,7 @@ fn lk_build_aliases(lk) {
             var k = 0;
             while (k < len(file.imports)) {
                 let imp = file.imports[k];
-                let dir = lk_resolve_import(lk, pkg.dir, imp.path);
+                let dir = lk_resolve_import(lk, pkg.dir, imp, pkg.paths[f]);
                 if (dir != "") {
                     if (!has(lk.by_dir, dir)) {
                         lk_add_error(lk, pkg.paths[f], imp.line, imp.col,
@@ -1225,7 +1347,7 @@ fn lk_deps(lk, idx) {
     let seen = map();
     var i = 0;
     while (i < len(pkg.imports)) {
-        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i].path);
+        let dir = lk_resolve_import(lk, pkg.dir, pkg.imports[i], pkg.dir);
         if (dir != "" && has(lk.by_dir, dir)) {
             let target = get(lk.by_dir, dir);
             if (!has(seen, target)) {

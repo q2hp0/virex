@@ -1170,6 +1170,9 @@ fn gt_cpp(t) {
         if (t.name == "context.Context") {
             return "gocpp::Context";
         }
+        if (t.name == "os.Signal" || t.name == "syscall.Signal") {
+            return "gocpp::GoSignal";
+        }
         # sync/atomic keeps its typed values as plain copyable records.
         if (t.name == "atomic.Int32") {
             return "gocpp::AtomicInt32";

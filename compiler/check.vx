@@ -257,6 +257,46 @@ fn chk_done_chan() {
     return gt_chan(ast_type_struct([], 0, 0), 2);
 }
 
+# os.Signal and syscall.Signal share one runtime spelling.
+fn chk_signal_type() {
+    return gt_std("os.Signal");
+}
+
+fn chk_is_signal_type(t) {
+    if (t == null) {
+        return false;
+    }
+    return gt_same(gt_under(t), chk_signal_type());
+}
+
+fn chk_signal_chan_arg(c, arg, what) {
+    let t = gt_under(chk_expr(c, arg));
+    if (t == null || t.kind != "chan") {
+        chk_error(c, arg.line, arg.col, "argument 1 of " + what + " is "
+            + gt_display(t) + ", want chan os.Signal");
+        return null;
+    }
+    if (!gt_same(gt_under(t.elem), chk_signal_type())) {
+        chk_error(c, arg.line, arg.col, "argument 1 of " + what + " is "
+            + gt_display(t) + ", want chan os.Signal");
+    }
+    return null;
+}
+
+fn chk_signal_list(c, args, start, what) {
+    var i = start;
+    while (i < len(args)) {
+        let t = chk_expr(c, args[i]);
+        if (!gt_same(gt_under(t), chk_signal_type())) {
+            chk_error(c, args[i].line, args[i].col, "argument " + str(i + 1)
+                + " of " + what + " is " + gt_display(t)
+                + ", want os.Signal");
+        }
+        i += 1;
+    }
+    return null;
+}
+
 # the standard library types the subset models. the parser keeps the package
 # qualifier on a type name, so the dotted spelling is what arrives here.
 fn chk_stdlib_type(name) {
@@ -313,6 +353,9 @@ fn chk_stdlib_type(name) {
     }
     if (name == "context.Context") {
         return gt_std(name);
+    }
+    if (name == "os.Signal" || name == "syscall.Signal") {
+        return gt_std("os.Signal");
     }
     # sync/atomic typed values and the dynamic Value record.
     if (name == "atomic.Int32" || name == "atomic.Int64"
@@ -1720,6 +1763,13 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
             }
             return gt_basic("bool");
         }
+        if (chk_is_signal_type(lt) && chk_is_signal_type(rt)) {
+            if (op != "==" && op != "!=") {
+                chk_error(c, line, col,
+                    "signal values only support == and !=");
+            }
+            return gt_basic("bool");
+        }
         if (chk_is_numericish(lt) && chk_is_numericish(rt)) {
             chk_unify(c, line, col, lt, rt);
             return gt_basic("bool");
@@ -1782,7 +1832,7 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
 
 # folds the integer constant expressions that matter for diagnostics. the
 # result is [known, value]; anything involving a name or an unrepresentable
-# literal is unknown, so callers never guess.
+# literal or an overflow is unknown, so callers never guess.
 fn chk_const_int(node) {
     if (node == null) {
         return [0, 0];
@@ -1803,7 +1853,7 @@ fn chk_const_int(node) {
             return [0, 0];
         }
         if (node.op == "-") {
-            return [1, 0 - inner[1]];
+            return text_checked_neg(inner[1]);
         }
         if (node.op == "+") {
             return inner;
@@ -1817,19 +1867,19 @@ fn chk_const_int(node) {
             return [0, 0];
         }
         if (node.op == "+") {
-            return [1, a[1] + b[1]];
+            return text_checked_add(a[1], b[1]);
         }
         if (node.op == "-") {
-            return [1, a[1] - b[1]];
+            return text_checked_sub(a[1], b[1]);
         }
         if (node.op == "*") {
-            return [1, a[1] * b[1]];
+            return text_checked_mul(a[1], b[1]);
         }
-        if (node.op == "/" && b[1] != 0) {
-            return [1, a[1] / b[1]];
+        if (node.op == "/") {
+            return text_checked_div(a[1], b[1]);
         }
-        if (node.op == "%" && b[1] != 0) {
-            return [1, a[1] % b[1]];
+        if (node.op == "%") {
+            return text_checked_mod(a[1], b[1]);
         }
         return [0, 0];
     }
@@ -2192,6 +2242,19 @@ fn chk_package_constant(c, sel) {
                 return gt_basic("string");
             }
             i += 1;
+        }
+    }
+    if (path == "os" && sel.name == "Interrupt") {
+        return chk_signal_type();
+    }
+    if (path == "syscall") {
+        let signals = ["SIGHUP", "SIGINT", "SIGQUIT", "SIGABRT", "SIGTERM",
+            "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGUSR1", "SIGUSR2",
+            "SIGPIPE", "SIGALRM", "SIGCHLD", "SIGCONT", "SIGURG",
+            "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH",
+            "SIGIO"];
+        if (index_of(signals, sel.name) >= 0) {
+            return chk_signal_type();
         }
     }
     if (path == "context") {
@@ -3516,7 +3579,70 @@ fn chk_package_call(c, sel, args, line, col) {
                 "os.Readlink");
             return gt_tuple([gt_basic("string"), gt_basic("error")]);
         }
+        if (name == "Getpid") {
+            chk_fixed_call(c, args, [], line, col, "os.Getpid");
+            return gt_basic("int");
+        }
         chk_error(c, line, col, "os." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "syscall") {
+        if (name == "Kill") {
+            chk_fixed_call(c, args, [gt_basic("int"), chk_signal_type()],
+                line, col, "syscall.Kill");
+            return gt_basic("error");
+        }
+        chk_error(c, line, col, "syscall." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "os/signal") {
+        let ctx_type = gt_std("context.Context");
+        if (name == "Notify") {
+            if (len(args) < 1) {
+                chk_error(c, line, col, "signal.Notify needs a channel");
+            } else {
+                chk_signal_chan_arg(c, args[0], "signal.Notify");
+                chk_signal_list(c, args, 1, "signal.Notify");
+            }
+            return gt_void();
+        }
+        if (name == "Stop") {
+            chk_fixed_call(c, args, [gt_chan(chk_signal_type(), 0)], line,
+                col, "signal.Stop");
+            let t = gt_under(chk_expr(c, args[0]));
+            if (t != null && t.kind == "chan"
+                && !gt_same(gt_under(t.elem), chk_signal_type())) {
+                chk_error(c, args[0].line, args[0].col,
+                    "argument 1 of signal.Stop is chan "
+                    + gt_display(t.elem) + ", want chan os.Signal");
+            }
+            return gt_void();
+        }
+        if (name == "Ignore" || name == "Reset") {
+            chk_signal_list(c, args, 0, "signal." + name);
+            return gt_void();
+        }
+        if (name == "Ignored") {
+            chk_fixed_call(c, args, [chk_signal_type()], line, col,
+                "signal.Ignored");
+            return gt_basic("bool");
+        }
+        if (name == "NotifyContext") {
+            if (len(args) < 1) {
+                chk_error(c, line, col,
+                    "signal.NotifyContext needs a parent context");
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!gt_same(gt_under(t), ctx_type)) {
+                    chk_error(c, args[0].line, args[0].col,
+                        "argument 1 of signal.NotifyContext is "
+                        + gt_display(t) + ", want context.Context");
+                }
+                chk_signal_list(c, args, 1, "signal.NotifyContext");
+            }
+            return gt_tuple([ctx_type, gt_func([], [], 0)]);
+        }
+        chk_error(c, line, col, "signal." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "bufio") {
