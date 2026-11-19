@@ -7680,6 +7680,11 @@ inline std::int64_t sort_search(
 // encoding/base64 keeps its alphabet and decode map in a value record.
 #include "gocpp_base64.hpp"
 
+// encoding/base32 and encoding/ascii85 are the m29 encoders. they build on the
+// same Slice and Error types as base64.
+#include "gocpp_base32.hpp"
+#include "gocpp_ascii85.hpp"
+
 // encoding/json turns values into a tree and back, driven by descriptors the
 // compiler emits for each struct.
 #include "gocpp_json.hpp"
