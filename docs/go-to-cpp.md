@@ -1607,6 +1607,45 @@ m23 deviations:
 - corrupt-input errors omit Go's `before offset N` suffix for Huffman damage,
   and the differential case compares only that decoding failed
 
+#### m24: strconv formatting, quoting, and unquoting
+
+`strconv.FormatFloat` implements the `f`, `e`, `E`, `g`, and `G` formats for
+both bit sizes. With a negative precision it reuses the shortest round-trip
+digits and re-renders them in the requested notation, so `'f'` keeps fixed
+notation for very large and very small values while `'g'` switches to an
+exponent at Go's `-4` and `6` thresholds. With a non-negative precision it uses
+the host's correctly rounded `printf` conversions, which agree with Go,
+including negative zero and the `+Inf`, `-Inf`, and `NaN` spellings. A 32-bit
+size narrows to `float32` before the digits are chosen, so
+`FormatFloat(float64(float32(0.1)), 'g', -1, 32)` is `0.1`.
+
+The same helpers back the `Append` family: `AppendInt`, `AppendUint`,
+`AppendBool`, `AppendFloat`, `AppendQuote`, `AppendQuoteToASCII`,
+`AppendQuoteRune`, and `AppendQuoteRuneToASCII` grow the destination slice once
+and write into its backing array, like Go's `append`.
+
+`QuoteToASCII` and `QuoteRuneToASCII` escape every non-ASCII rune as `\uXXXX`
+or `\UXXXXXXXX`, while `Quote` leaves printable runes as UTF-8. The printable
+test is shared with `fmt`'s `%q`, so both now escape non-printable Unicode
+instead of writing it raw.
+
+`Unquote` accepts interpreted strings, rune literals, and raw strings. `\x`
+and octal escapes append a raw byte, `\u` and `\U` append UTF-8, surrogate and
+out-of-range escapes report `invalid syntax`, and carriage returns are removed
+from raw strings as the Go spec requires. `QuotedPrefix` returns the leading
+literal, `CanBackquote` follows Go's raw-string rules, and `IsPrint` and
+`IsGraphic` cover the common Unicode categories.
+
+m24 deviations:
+
+- `FormatFloat` does not implement the `'x'` and `'X'` hexadecimal formats and
+  panics with Go's illegal-format message if asked for one
+- `IsPrint` and `IsGraphic` approximate Unicode's category tables with a
+  range-based test rather than the full generated tables, so unassigned code
+  points and some format characters may be classified differently
+- `UnquoteChar`, `FormatComplex`, `ParseComplex`, and the `Append*ToGraphic`
+  helpers are not implemented
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

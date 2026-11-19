@@ -1988,8 +1988,12 @@ per-component `lstat` errors, plus `IsAbs`, `VolumeName`, `ToSlash`,
 `compress/gzip`: a full RFC 1951 inflater for stored, fixed, and dynamic
 Huffman blocks, header and checksum validation for zlib and gzip, concatenated
 gzip members with `Multistream`, and writers that emit stored deflate blocks
-readable by Go. the design, scope matrix, and honest gaps are in
-`docs/go-to-cpp.md`.
+readable by Go. m24 adds the remaining `strconv` text helpers: `FormatFloat`
+for `f`, `e`, `E`, `g`, and `G` at both bit sizes, the `Append*` family,
+`QuoteToASCII`/`QuoteRuneToASCII`, and `Unquote`, `QuotedPrefix`,
+`CanBackquote`, `IsPrint`, and `IsGraphic`. `fmt`'s `%q` now shares the same
+printable table, so non-printable Unicode is escaped instead of written raw.
+the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
