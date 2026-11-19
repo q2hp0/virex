@@ -1174,6 +1174,9 @@ fn gt_cpp(t) {
         if (t.name == "base64.Encoding") {
             return "gocpp::Base64Encoding";
         }
+        if (t.name == "base32.Encoding") {
+            return "gocpp::Base32Encoding";
+        }
         if (t.name == "binary.ByteOrder") {
             return "gocpp::ByteOrder";
         }

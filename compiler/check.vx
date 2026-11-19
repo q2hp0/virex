@@ -310,7 +310,7 @@ fn chk_stdlib_type(name) {
         || name == "crc64.Table") {
         return gt_std(name);
     }
-    if (name == "base64.Encoding") {
+    if (name == "base64.Encoding" || name == "base32.Encoding") {
         return gt_std(name);
     }
     if (name == "binary.ByteOrder") {
@@ -2078,6 +2078,14 @@ fn chk_package_constant(c, sel) {
         if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
             || sel.name == "RawStdEncoding" || sel.name == "RawURLEncoding") {
             return gt_pointer(gt_std("base64.Encoding"));
+        }
+        if (sel.name == "StdPadding" || sel.name == "NoPadding") {
+            return gt_basic("rune");
+        }
+    }
+    if (path == "encoding/base32") {
+        if (sel.name == "StdEncoding" || sel.name == "HexEncoding") {
+            return gt_pointer(gt_std("base32.Encoding"));
         }
         if (sel.name == "StdPadding" || sel.name == "NoPadding") {
             return gt_basic("rune");
@@ -5363,6 +5371,38 @@ fn chk_package_call(c, sel, args, line, col) {
             + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "encoding/base32") {
+        if (name == "NewEncoding") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "base32.NewEncoding");
+            return gt_pointer(gt_std("base32.Encoding"));
+        }
+        chk_error(c, line, col, "base32." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "encoding/ascii85") {
+        let bytes = gt_slice(gt_basic("byte"));
+        let num = gt_basic("int");
+        if (name == "Encode") {
+            chk_fixed_call(c, args, [bytes, bytes], line, col,
+                "ascii85.Encode");
+            return num;
+        }
+        if (name == "Decode") {
+            chk_fixed_call(c, args, [bytes, bytes, gt_basic("bool")], line,
+                col, "ascii85.Decode");
+            return gt_tuple([num, num, gt_basic("error")]);
+        }
+        if (name == "MaxEncodedLen") {
+            chk_fixed_call(c, args, [num], line, col,
+                "ascii85.MaxEncodedLen");
+            return num;
+        }
+        chk_error(c, line, col, "ascii85." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "encoding/json") {
         if (name == "Marshal") {
             if (len(args) != 1) {
@@ -6637,6 +6677,56 @@ fn chk_base64_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_base32_method(c, sel, node) {
+    let name = sel.name;
+    let what = "base32.Encoding." + name;
+    let bytes = gt_slice(gt_basic("byte"));
+    let enc = gt_pointer(gt_std("base32.Encoding"));
+    if (name == "Encode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return gt_void();
+    }
+    if (name == "EncodeToString") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    if (name == "Decode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return gt_tuple([gt_basic("int"), gt_basic("error")]);
+    }
+    if (name == "DecodeString") {
+        chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+            node.col, what);
+        return gt_tuple([bytes, gt_basic("error")]);
+    }
+    if (name == "EncodedLen" || name == "DecodedLen") {
+        chk_fixed_call(c, node.args, [gt_basic("int")], node.line, node.col,
+            what);
+        return gt_basic("int");
+    }
+    if (name == "WithPadding") {
+        chk_fixed_call(c, node.args, [gt_basic("rune")], node.line, node.col,
+            what);
+        return enc;
+    }
+    if (name == "AppendEncode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return bytes;
+    }
+    if (name == "AppendDecode") {
+        chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+            what);
+        return gt_tuple([bytes, gt_basic("error")]);
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on base32.Encoding");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_byte_order_method(c, sel, node) {
     let name = sel.name;
     let what = "binary.ByteOrder." + name;
@@ -6877,6 +6967,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
+    }
+    if (stdname == "base32.Encoding") {
+        return chk_base32_method(c, sel, node);
     }
     if (stdname == "rand.Rand" || stdname == "rand.Source"
         || stdname == "rand.Source64" || stdname == "rand.Zipf") {

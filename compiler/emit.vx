@@ -663,6 +663,7 @@ fn em_sem_type(e, node) {
                 || name == "hash.Hash32" || name == "hash.Hash64"
                 || name == "crc32.Table"
                 || name == "crc64.Table" || name == "base64.Encoding"
+                || name == "base32.Encoding"
                 || name == "binary.ByteOrder"
                 || name == "cipher.Block" || name == "cipher.BlockMode"
                 || name == "cipher.Stream" || name == "cipher.AEAD"
@@ -3244,6 +3245,22 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::base64_new_encoding(" + args + ")";
         }
     }
+    if (path == "encoding/base32") {
+        if (name == "NewEncoding") {
+            return "gocpp::base32_new_encoding(" + args + ")";
+        }
+    }
+    if (path == "encoding/ascii85") {
+        if (name == "Encode") {
+            return "gocpp::ascii85_encode(" + args + ")";
+        }
+        if (name == "Decode") {
+            return "gocpp::ascii85_decode(" + args + ")";
+        }
+        if (name == "MaxEncodedLen") {
+            return "gocpp::ascii85_max_encoded_len(" + args + ")";
+        }
+    }
     if (path == "encoding/json") {
         if (name == "Marshal") {
             return "gocpp::json_marshal(" + args + ")";
@@ -3673,6 +3690,20 @@ fn em_selector(e, node) {
                 return "gocpp::base64_no_padding";
             }
         }
+        if (path == "encoding/base32") {
+            if (node.name == "StdEncoding") {
+                return "gocpp::base32_std_encoding()";
+            }
+            if (node.name == "HexEncoding") {
+                return "gocpp::base32_hex_encoding()";
+            }
+            if (node.name == "StdPadding") {
+                return "gocpp::base32_std_padding";
+            }
+            if (node.name == "NoPadding") {
+                return "gocpp::base32_no_padding";
+            }
+        }
         if (path == "bufio") {
             if (node.name == "ScanLines") {
                 return "gocpp::bufio_scan_lines";
@@ -3992,6 +4023,9 @@ fn em_std_prefix(name) {
     }
     if (name == "base64.Encoding") {
         return "base64_";
+    }
+    if (name == "base32.Encoding") {
+        return "base32_";
     }
     if (name == "binary.ByteOrder") {
         return "binary_order_";
