@@ -1176,6 +1176,14 @@ fn gt_cpp(t) {
         if (t.name == "exec.ExitError") {
             return "gocpp::ExecExitError";
         }
+        if (t.name == "flate.Reader" || t.name == "zlib.Reader"
+            || t.name == "gzip.Reader") {
+            return "gocpp::CompressReader";
+        }
+        if (t.name == "flate.Writer" || t.name == "zlib.Writer"
+            || t.name == "gzip.Writer") {
+            return "gocpp::CompressWriter";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {

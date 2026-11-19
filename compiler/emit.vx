@@ -664,7 +664,10 @@ fn em_sem_type(e, node) {
                 || name == "crc32.Table"
                 || name == "crc64.Table" || name == "base64.Encoding"
                 || name == "csv.Reader" || name == "csv.Writer"
-                || name == "exec.Cmd" || name == "exec.ExitError") {
+                || name == "exec.Cmd" || name == "exec.ExitError"
+                || name == "flate.Reader" || name == "zlib.Reader"
+                || name == "gzip.Reader" || name == "flate.Writer"
+                || name == "zlib.Writer" || name == "gzip.Writer") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1986,6 +1989,45 @@ fn em_package_call(e, path, name, node) {
         em_line(e, "auto " + key + " = " + em_expr(e, node.args[1]) + ";");
         return "gocpp::hmac_new(gocpp::hash_kind_" + kind + ", " + key + ")";
     }
+    if (path == "compress/flate" || path == "compress/zlib"
+        || path == "compress/gzip") {
+        var kind = "flate";
+        if (path == "compress/zlib") {
+            kind = "zlib";
+        }
+        if (path == "compress/gzip") {
+            kind = "gzip";
+        }
+        if (name == "NewReader") {
+            let src = em_tmp(e);
+            em_line(e, "auto " + src + " = " + em_expr(e, node.args[0])
+                + ";");
+            var multi = "false";
+            if (path == "compress/gzip") {
+                multi = "true";
+            }
+            let call = "gocpp::compress_reader_new(gocpp::compress_kind_"
+                + kind + ", " + src + ", " + multi + ")";
+            if (path == "compress/flate") {
+                # flate.NewReader returns a single io.ReadCloser in go.
+                return "std::get<0>(" + call + ")";
+            }
+            return call;
+        }
+        if (name == "NewWriter" || name == "NewWriterLevel") {
+            let dst = em_tmp(e);
+            em_line(e, "auto " + dst + " = " + em_expr(e, node.args[0])
+                + ";");
+            let call = "gocpp::compress_writer_new(gocpp::compress_kind_"
+                + kind + ", " + dst + ")";
+            if (path == "compress/flate" || name == "NewWriterLevel") {
+                # flate.NewWriter and every NewWriterLevel report an error.
+                return "std::make_tuple(" + call + ", gocpp::Error{})";
+            }
+            # zlib.NewWriter and gzip.NewWriter return the writer alone.
+            return call;
+        }
+    }
     let args = em_call_args(e, node.args);
     if (path == "crypto/hmac" && name == "Equal") {
         return "gocpp::hmac_equal(" + args + ")";
@@ -3059,6 +3101,23 @@ fn em_selector(e, node) {
                 return "gocpp::exec_err_wait_delay()";
             }
         }
+        if (path == "compress/flate" || path == "compress/gzip") {
+            if (node.name == "NoCompression") {
+                return "0";
+            }
+            if (node.name == "BestSpeed") {
+                return "1";
+            }
+            if (node.name == "BestCompression") {
+                return "9";
+            }
+            if (node.name == "DefaultCompression") {
+                return "-1";
+            }
+            if (node.name == "HuffmanOnly") {
+                return "-2";
+            }
+        }
         if (path == "encoding/base64") {
             if (node.name == "StdEncoding") {
                 return "gocpp::base64_std_encoding()";
@@ -3391,6 +3450,14 @@ fn em_std_prefix(name) {
     if (name == "exec.ExitError") {
         return "exec_exit_";
     }
+    if (name == "flate.Reader" || name == "zlib.Reader"
+        || name == "gzip.Reader") {
+        return "compress_reader_";
+    }
+    if (name == "flate.Writer" || name == "zlib.Writer"
+        || name == "gzip.Writer") {
+        return "compress_writer_";
+    }
     if (name == "time.Time") {
         return "time_";
     }
@@ -3446,7 +3513,14 @@ fn em_std_method_call(e, prefix, method, recv, node) {
         }
     }
     var args = "";
-    if (pfx == "log_logger_") {
+    if (pfx == "compress_reader_" && method == "Reset"
+        && len(node.args) == 2) {
+        # zlib.Reader.Reset carries a preset dictionary that this runtime does
+        # not use; the argument is still evaluated for its side effects.
+        em_line(e, "[[maybe_unused]] auto " + em_tmp(e) + " = "
+            + em_expr(e, node.args[1]) + ";");
+        args = em_expr(e, node.args[0]);
+    } else if (pfx == "log_logger_") {
         # log printing follows fmt's argument rules, so reuse the fmt wrapper.
         var skip = 0;
         if (method == "Printf" || method == "Fatalf" || method == "Panicf") {

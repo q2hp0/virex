@@ -319,6 +319,11 @@ fn chk_stdlib_type(name) {
     if (name == "exec.Cmd" || name == "exec.ExitError") {
         return gt_std(name);
     }
+    if (name == "flate.Reader" || name == "zlib.Reader"
+        || name == "gzip.Reader" || name == "flate.Writer"
+        || name == "zlib.Writer" || name == "gzip.Writer") {
+        return gt_std(name);
+    }
     # sort and heap are driven through their interfaces, so they resolve to the
     # same semantic interface types a user declared interface would have.
     if (name == "sort.Interface") {
@@ -1890,6 +1895,13 @@ fn chk_package_constant(c, sel) {
         || sel.name == "ErrWaitDelay")) {
         return gt_basic("error");
     }
+    if (path == "compress/flate" || path == "compress/gzip") {
+        let levels = ["NoCompression", "BestSpeed", "BestCompression",
+            "DefaultCompression", "HuffmanOnly"];
+        if (index_of(levels, sel.name) >= 0) {
+            return gt_untyped("int");
+        }
+    }
     if (path == "os" && sel.name == "Args") {
         return gt_slice(gt_basic("string"));
     }
@@ -2404,13 +2416,17 @@ fn chk_std_ptr(t, name) {
 fn chk_io_readable(t) {
     return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Reader")
         || chk_std_ptr(t, "strings.Reader") || chk_std_ptr(t, "bytes.Reader")
-        || chk_std_ptr(t, "bytes.Buffer");
+        || chk_std_ptr(t, "bytes.Buffer")
+        || chk_std_ptr(t, "flate.Reader") || chk_std_ptr(t, "zlib.Reader")
+        || chk_std_ptr(t, "gzip.Reader");
 }
 
 fn chk_io_writable(t) {
     return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Writer")
         || chk_std_ptr(t, "strings.Builder")
-        || chk_std_ptr(t, "bytes.Buffer");
+        || chk_std_ptr(t, "bytes.Buffer")
+        || chk_std_ptr(t, "flate.Writer") || chk_std_ptr(t, "zlib.Writer")
+        || chk_std_ptr(t, "gzip.Writer");
 }
 
 # the walk callback is func(path string, d os.DirEntry, err error) error.
@@ -5082,6 +5098,79 @@ fn chk_package_call(c, sel, args, line, col) {
             + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "compress/flate" || path == "compress/zlib"
+        || path == "compress/gzip") {
+        let pkg = path;
+        if (name == "NewReader") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, pkg + ".NewReader expects 1 "
+                    + "argument, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_io_readable(t)) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + pkg + ".NewReader is " + gt_display(t)
+                        + ", want an io.Reader");
+                }
+            }
+            var rt = gt_std("flate.Reader");
+            if (pkg == "compress/zlib") {
+                rt = gt_std("zlib.Reader");
+            }
+            if (pkg == "compress/gzip") {
+                rt = gt_std("gzip.Reader");
+            }
+            if (pkg == "compress/flate") {
+                return gt_pointer(rt);
+            }
+            return gt_tuple([gt_pointer(rt), gt_basic("error")]);
+        }
+        if (name == "NewWriter" || name == "NewWriterLevel") {
+            var need_level = (name == "NewWriterLevel");
+            if (pkg == "compress/flate") {
+                need_level = true;
+            }
+            var want = 1;
+            if (need_level) {
+                want = 2;
+            }
+            if (len(args) != want) {
+                chk_error(c, line, col, pkg + "." + name + " expects "
+                    + str(want) + " arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let t = chk_expr(c, args[0]);
+                if (!chk_io_writable(t)) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + pkg + "." + name + " is " + gt_display(t)
+                        + ", want an io.Writer");
+                }
+                if (need_level) {
+                    let lt = chk_expr(c, args[1]);
+                    if (!chk_assignable(c, gt_basic("int"), lt)) {
+                        chk_error(c, args[1].line, args[1].col, "argument 2 "
+                            + "of " + pkg + "." + name + " is "
+                            + gt_display(lt) + ", want int");
+                    }
+                }
+            }
+            var wt = gt_std("flate.Writer");
+            if (pkg == "compress/zlib") {
+                wt = gt_std("zlib.Writer");
+            }
+            if (pkg == "compress/gzip") {
+                wt = gt_std("gzip.Writer");
+            }
+            if (pkg == "compress/flate" || name == "NewWriterLevel") {
+                return gt_tuple([gt_pointer(wt), gt_basic("error")]);
+            }
+            return gt_pointer(wt);
+        }
+        chk_error(c, line, col, pkg + "." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     chk_error(c, line, col, "package " + path + " is not supported yet");
     return gt_untyped("int");
 }
@@ -6313,6 +6402,89 @@ fn chk_std_method(c, stdname, sel, node) {
         }
         chk_error(c, sel.line, sel.col, "undefined method " + name
             + " on exec.ExitError");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "flate.Reader" || stdname == "zlib.Reader"
+        || stdname == "gzip.Reader") {
+        if (name == "Read") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Close") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Reset") {
+            if (stdname == "flate.Reader") {
+                chk_error(c, sel.line, sel.col,
+                    "undefined method Reset on flate.Reader");
+                chk_any_args(c, node.args);
+                return gt_untyped("int");
+            }
+            var want = 1;
+            if (stdname == "zlib.Reader") {
+                want = 2;
+            }
+            if (len(node.args) != want) {
+                chk_error(c, node.line, node.col, what + " expects "
+                    + str(want) + " arguments, got " + str(len(node.args)));
+                chk_any_args(c, node.args);
+                return gt_basic("error");
+            }
+            let rt = chk_expr(c, node.args[0]);
+            if (!chk_io_readable(rt)) {
+                chk_error(c, node.args[0].line, node.args[0].col,
+                    "argument 1 of " + what + " is " + gt_display(rt)
+                    + ", want an io.Reader");
+            }
+            if (want == 2) {
+                let dt = chk_expr(c, node.args[1]);
+                if (!chk_assignable(c, bytes, dt)) {
+                    chk_error(c, node.args[1].line, node.args[1].col,
+                        "argument 2 of " + what + " is " + gt_display(dt)
+                        + ", want []byte");
+                }
+            }
+            return gt_basic("error");
+        }
+        if (stdname == "gzip.Reader" && name == "Multistream") {
+            chk_fixed_call(c, node.args, [gt_basic("bool")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + stdname);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "flate.Writer" || stdname == "zlib.Writer"
+        || stdname == "gzip.Writer") {
+        if (name == "Write") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Close" || name == "Flush") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Reset") {
+            if (len(node.args) != 1) {
+                chk_error(c, node.line, node.col, what + " expects 1 "
+                    + "argument, got " + str(len(node.args)));
+                chk_any_args(c, node.args);
+                return gt_void();
+            }
+            let wt = chk_expr(c, node.args[0]);
+            if (!chk_io_writable(wt)) {
+                chk_error(c, node.args[0].line, node.args[0].col,
+                    "argument 1 of " + what + " is " + gt_display(wt)
+                    + ", want an io.Writer");
+            }
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + stdname);
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
