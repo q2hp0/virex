@@ -2080,6 +2080,26 @@ fn main() {
         + "func main() { var d = ascii85.NewDecoder(os.Stdin); d.Write(nil) }\n",
         "undefined method Write on ascii85.Decoder");
 
-    println("407 diagnostic case(s) passed");
+    check_case("errors_join_type",
+        "package main\nimport \"errors\"\n"
+        + "func main() { errors.Join(1) }\n",
+        "argument 1 of errors.Join is int, want error");
+
+    check_case("errors_join_second_type",
+        "package main\nimport \"errors\"\n"
+        + "func main() { errors.Join(errors.New(\"a\"), 2) }\n",
+        "argument 2 of errors.Join is int, want error");
+
+    check_case("errors_join_string_type",
+        "package main\nimport \"errors\"\n"
+        + "func main() { errors.Join(\"x\") }\n",
+        "argument 1 of errors.Join is string, want error");
+
+    check_case("errors_join_bool_type",
+        "package main\nimport \"errors\"\n"
+        + "func main() { errors.Join(true) }\n",
+        "argument 1 of errors.Join is bool, want error");
+
+    println("411 diagnostic case(s) passed");
     exit(0);
 }
