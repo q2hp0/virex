@@ -2036,7 +2036,9 @@ the existing `io` and `fmt` helpers. m34 adds streaming base64:
 `NewEncoder`/`NewDecoder` handles with padded and raw encodings, chunked
 writes, sticky decode errors, and composition with the `io` helpers. m35
 extends the same streaming pattern to base32 (standard, hex, and no-padding)
-and ascii85, including the zero shortcut and sticky decode errors.
+and ascii85, including the zero shortcut and sticky decode errors. m36 adds
+`errors.Join` and multiple `%w` operands with `errors.Is`/`As` traversal and
+Go's `Unwrap() []error` behaviour.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -877,11 +877,12 @@ remaining generic limits:
   chain has dynamic type `T`. the checker requires the first argument to be an
   error and the second to be the address of a declared variable, matching the
   Go signature
-- `errors.Unwrap` returns the error a `%w` call wrapped and `nil` for an error
-  without a cause. the chain is the one `%w` builds, so a user defined
-  `Unwrap` method is not followed
-- `fmt.Errorf` keeps the first `%w` operand as the cause while formatting the
-  message exactly as Go does, including indexed and repeated verbs
+- `errors.Unwrap` returns the single error a `%w` call wrapped and `nil` for an
+  error without a cause or with several causes. the chain is the one `%w`
+  builds, so a user defined `Unwrap` method is not followed
+- `fmt.Errorf` keeps every `%w` operand as a cause while formatting the message
+  exactly as Go does, including indexed and repeated verbs. one operand gives
+  an `Unwrap() error` chain, several give an `Unwrap() []error` list
 - `os.ErrNotExist`, `os.ErrExist`, and `os.ErrPermission` carry the POSIX errno
   they name, so `errors.Is(err, os.ErrNotExist)` recognises a failed `os.Stat`.
   `os.IsNotExist`, `os.IsExist`, and `os.IsPermission` inspect only the error
@@ -2059,6 +2060,33 @@ m35 deviations:
   reported by the one-shot decoder, matching Go's byte count for the cases in
   the differential suite
 
+#### m36: joined errors and multiple `%w`
+
+`errors.Join` collects its non-nil error arguments into one error whose message
+is their messages separated by newlines, matching Go's `joinError`. It returns
+nil when every argument is nil, and even a single non-nil argument is wrapped
+so the result is never identical to an argument. The result exposes
+`Unwrap() []error`, so `errors.Is` and `errors.As` walk every cause while
+`errors.Unwrap` reports nil, exactly as for Go's multi-error shapes.
+
+`fmt.Errorf` now records every `%w` operand. A single `%w` keeps the previous
+`Unwrap() error` behaviour; two or more build an `Unwrap() []error` list whose
+message is the full formatted text. Explicit indices are sorted and repeated
+operands deduplicated as Go does. Joins and wraps compose in either order, and
+`errors.Is` still recognises os errno sentinels through the whole tree.
+
+m36 deviations:
+
+- a custom `Is`, `As`, or `Unwrap` method is still not consulted; the walk uses
+  only the causes recorded by `%w` and `Join`
+- a non-error `%w` operand formats like `%v` instead of Go's
+  `%!w(type=value)` marker, a pre-existing formatter limitation
+- a typed nil pointer wrapped by `%w` or `Join` keeps its `<nil>` message rather
+  than reproducing Go's interface-nil distinction
+- `errors.Join` validates each argument statically against `error`, so a value
+  whose `Error` method is only visible through a non-empty interface may be
+  rejected where Go accepts it
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
@@ -2076,9 +2104,9 @@ formatting part of the contract, not an afterthought.
   `std::to_chars` and normalizes exponents to go's two digit form.
 - booleans print as `true` and `false`; nil prints as `<nil>` where it can
   reach the formatter.
-- an `error` prints as its message. `fmt.Errorf` keeps the first `%w` operand
-  as the wrapped cause while the message formats like `%v`; `%s`, `%q`, and
-  `%x` apply to the message text as if it were a string.
+- an `error` prints as its message. `fmt.Errorf` keeps every `%w` operand as a
+  wrapped cause while the message formats like `%v`; `%s`, `%q`, and `%x` apply
+  to the message text as if it were a string.
 - `fmt.Print`, `fmt.Println`, and `fmt.Printf` return the number of bytes they
   wrote and a nil error, so `n, err := fmt.Println(...)` matches Go.
 - a panic writes `panic: value` to standard error and exits with status 2.
@@ -2115,8 +2143,8 @@ clean, so a broken program never produces c++.
   `error` value is rejected because the adapter keeps the message rather than
   the concrete payload. `errors.Is`, `errors.As`, and `errors.Unwrap` walk the
   chain a `fmt.Errorf` `%w` builds and recognise an `os` errno sentinel; a
-  custom `Is`/`As` method is not consulted, and only one `%w` operand is kept
-  as the cause.
+  custom `Is`/`As` method is not consulted. from m36 on every `%w` operand is
+  kept and `errors.Join` builds a tree that the same walk visits.
 - an error value stores its message when it is assigned, which is why a typed
   nil pointer keeps the `<nil>` text and compares non-nil, matching Go.
 - calling `Error()` on a nil `error` panics in Go. goc panics too, but the
