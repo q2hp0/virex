@@ -7457,6 +7457,10 @@ fn chk_conversion_to(c, name, target, args, line, col) {
     if (gt_same(gt_under(target), gt_under(t))) {
         return target;
     }
+    # typed nil conversions such as map[T]U(nil) or []T(nil).
+    if (t.kind == "untyped" && t.name == "nil" && gt_is_nilable(target)) {
+        return target;
+    }
     chk_error(c, line, col, "conversion to " + name + " is not supported yet");
     return target;
 }
@@ -11126,6 +11130,9 @@ fn chk_collection_conversion(c, typenode, args, line, col) {
         }
     }
     if (gt_same(u, gt_under(t))) {
+        return target;
+    }
+    if (t.kind == "untyped" && t.name == "nil" && gt_is_nilable(target)) {
         return target;
     }
     chk_error(c, line, col,

@@ -507,10 +507,12 @@ inline Slice<T> slices_replace(Slice<T> s, std::int64_t i, std::int64_t j,
             (*s.buf)[at + vi] = static_cast<T>(v);
             vi += 1;
         }
-        std::size_t k = s.off + tot;
-        while (k < end) {
-            (*s.buf)[k] = T{};
-            k += 1;
+        if (tot < s.len) {
+            std::size_t k = s.off + tot;
+            while (k < end) {
+                (*s.buf)[k] = T{};
+                k += 1;
+            }
         }
         return Slice<T>(s.buf, s.off, tot, s.cap);
     }
