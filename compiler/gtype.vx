@@ -1100,6 +1100,15 @@ fn gt_cpp(t) {
         if (t.name == "Once") {
             return "gocpp::GoOnce";
         }
+        if (t.name == "Map") {
+            return "gocpp::GoSyncMap";
+        }
+        if (t.name == "Pool") {
+            return "gocpp::GoPool";
+        }
+        if (t.name == "Cond") {
+            return "gocpp::GoCond";
+        }
         return "gocpp::GoMutex";
     }
     if (t.kind == "std") {

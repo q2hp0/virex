@@ -656,6 +656,15 @@ fn em_sem_type(e, node) {
             if (name == "sync.Once") {
                 return gt_sync("Once");
             }
+            if (name == "sync.Map") {
+                return gt_sync("Map");
+            }
+            if (name == "sync.Pool") {
+                return gt_sync("Pool");
+            }
+            if (name == "sync.Cond") {
+                return gt_sync("Cond");
+            }
             if (name == "time.Duration") {
                 return gt_named_under("time.Duration", gt_basic("int64"));
             }
@@ -3096,6 +3105,9 @@ fn em_package_call(e, path, name, node) {
         # the remaining package level helpers forward to the global generator.
         return "gocpp::rand_v2_pkg_" + em_snake(name) + "(" + args + ")";
     }
+    if (path == "sync" && name == "NewCond") {
+        return "gocpp::sync_new_cond(" + args + ")";
+    }
     if (path == "unicode") {
         if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
             || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
@@ -3930,6 +3942,14 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "." + field;
         }
     }
+    if (bu != null && bu.kind == "sync" && bu.name == "Pool"
+        && node.name == "New") {
+        let pt = gt_under(node.expr.typ);
+        if (pt != null && pt.kind == "pointer") {
+            return "(" + em_expr(e, node.expr) + ")->New";
+        }
+        return "(" + em_expr(e, node.expr) + ").New";
+    }
     if (bu != null && bu.kind == "std" && bu.name == "url.URL") {
         var field = "";
         if (node.name == "Scheme") {
@@ -4350,9 +4370,9 @@ fn em_method_call(e, node) {
         let inner = gt_under(recv_base.elem);
         if (inner != null && inner.kind == "sync") {
             if (len(node.args) == 0) {
-                return "(*" + recv + ")." + sel.name + "()";
+                return "gocpp::sync_recv(" + recv + ")->" + sel.name + "()";
             }
-            return "(*" + recv + ")." + sel.name + "("
+            return "gocpp::sync_recv(" + recv + ")->" + sel.name + "("
                 + em_call_args(e, node.args) + ")";
         }
     }
@@ -5653,6 +5673,27 @@ fn em_expr(e, node) {
                 + join(pairs, ", ") + "})";
         } else if (t.kind == "std" && t.name == "url.Userinfo") {
             built = "gocpp::GoUserinfo{}";
+        } else if (t.kind == "sync" && t.name == "Map") {
+            built = "gocpp::GoSyncMap()";
+        } else if (t.kind == "sync" && t.name == "Pool") {
+            var newfn = "";
+            var i = 0;
+            while (i < len(node.elems)) {
+                let elem = node.elems[i];
+                if (elem.kind == "keyvalue" && elem.key.kind == "ident"
+                    && elem.key.name == "New") {
+                    newfn = em_value_for(e, elem.value,
+                        gt_func([], [gt_basic("any")], 0));
+                }
+                i += 1;
+            }
+            if (newfn == "") {
+                built = "gocpp::GoPool()";
+            } else {
+                built = "gocpp::GoPool(" + newfn + ")";
+            }
+        } else if (t.kind == "sync" && t.name == "Cond") {
+            built = "gocpp::GoCond()";
         } else if (t.kind == "pointer" && gt_under(t.elem).kind == "struct") {
             # an elided element in []*T or map[K]*T means &T{...}.
             built = "gocpp::heap_new(" + em_struct_literal_as(e, node,

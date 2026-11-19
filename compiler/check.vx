@@ -267,6 +267,15 @@ fn chk_stdlib_type(name) {
     if (name == "sync.Once") {
         return gt_sync("Once");
     }
+    if (name == "sync.Map") {
+        return gt_sync("Map");
+    }
+    if (name == "sync.Pool") {
+        return gt_sync("Pool");
+    }
+    if (name == "sync.Cond") {
+        return gt_sync("Cond");
+    }
     # time.Duration is an int64 count of nanoseconds. the runtime spells it as
     # a plain integer, so arithmetic and time.Sleep accept it directly.
     if (name == "time.Duration") {
@@ -2344,6 +2353,11 @@ fn chk_field_selector(c, node) {
             node.typ = gt_pointer(gt_std("bufio.Writer"));
             return node.typ;
         }
+    }
+    if (inner != null && inner.kind == "sync" && inner.name == "Pool"
+        && node.name == "New") {
+        node.typ = gt_func([], [gt_basic("any")], 0);
+        return node.typ;
     }
     if (inner != null && inner.kind == "std" && inner.name == "url.URL") {
         let st = chk_url_struct();
@@ -5148,6 +5162,34 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "rand." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "sync") {
+        if (name == "NewCond") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "sync.NewCond expects 1 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_sync("Cond"));
+            }
+            let t = chk_expr(c, args[0]);
+            let u = gt_under(t);
+            var ok = false;
+            if (u != null && u.kind == "pointer" && u.elem != null) {
+                let e = gt_under(u.elem);
+                if (e != null && e.kind == "sync"
+                    && (e.name == "Mutex" || e.name == "RWMutex")) {
+                    ok = true;
+                }
+            }
+            if (!ok) {
+                chk_error(c, args[0].line, args[0].col,
+                    "argument 1 of sync.NewCond is " + gt_display(t)
+                    + ", want sync.Locker");
+            }
+            return gt_pointer(gt_sync("Cond"));
+        }
+        chk_error(c, line, col, "sync." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "unicode") {
         if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
             || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
@@ -6598,6 +6640,60 @@ fn chk_sync_method(c, kind, sel, node) {
         if (name == "Do") {
             chk_fixed_call(c, node.args, [gt_func([], [], 0)], node.line,
                 node.col, what);
+            return gt_void();
+        }
+    } else if (kind == "Map") {
+        let any = gt_basic("any");
+        if (name == "Store") {
+            chk_fixed_call(c, node.args, [any, any], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        if (name == "Load" || name == "LoadAndDelete") {
+            chk_fixed_call(c, node.args, [any], node.line, node.col, what);
+            return gt_tuple([any, gt_basic("bool")]);
+        }
+        if (name == "LoadOrStore" || name == "Swap") {
+            chk_fixed_call(c, node.args, [any, any], node.line, node.col,
+                what);
+            return gt_tuple([any, gt_basic("bool")]);
+        }
+        if (name == "Delete") {
+            chk_fixed_call(c, node.args, [any], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "CompareAndSwap") {
+            chk_fixed_call(c, node.args, [any, any, any], node.line,
+                node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "CompareAndDelete") {
+            chk_fixed_call(c, node.args, [any, any], node.line, node.col,
+                what);
+            return gt_basic("bool");
+        }
+        if (name == "Range") {
+            chk_fixed_call(c, node.args, [gt_func([any, any],
+                [gt_basic("bool")], 0)], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Clear") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_void();
+        }
+    } else if (kind == "Pool") {
+        if (name == "Get") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("any");
+        }
+        if (name == "Put") {
+            chk_fixed_call(c, node.args, [gt_basic("any")], node.line,
+                node.col, what);
+            return gt_void();
+        }
+    } else if (kind == "Cond") {
+        if (name == "Wait" || name == "Signal" || name == "Broadcast") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
             return gt_void();
         }
     }
@@ -8980,6 +9076,65 @@ fn chk_expr(c, node) {
             if (len(node.elems) > 0) {
                 chk_error(c, node.line, node.col,
                     "url.Userinfo has no exported fields");
+            }
+            return t;
+        }
+        if (u.kind == "sync" && u.name == "Map") {
+            node.typ = t;
+            if (len(node.elems) > 0) {
+                let elem = node.elems[0];
+                if (elem.kind == "keyvalue" && elem.key.kind == "ident") {
+                    chk_error(c, elem.line, elem.col, "unknown field "
+                        + elem.key.name + " in struct literal of type sync.Map");
+                    chk_expr(c, elem.value);
+                } else {
+                    chk_error(c, elem.line, elem.col,
+                        "sync.Map has no exported fields");
+                }
+            }
+            return t;
+        }
+        if (u.kind == "sync" && u.name == "Pool") {
+            node.typ = t;
+            let new_type = gt_func([], [gt_basic("any")], 0);
+            var i = 0;
+            while (i < len(node.elems)) {
+                let elem = node.elems[i];
+                if (elem.kind == "keyvalue" && elem.key.kind == "ident") {
+                    if (elem.key.name == "New") {
+                        let vt = chk_expr(c, elem.value);
+                        if (!chk_assignable(c, new_type, vt)) {
+                            chk_error(c, elem.value.line, elem.value.col,
+                                "cannot use " + gt_display(vt)
+                                + " as func() any value in field New");
+                        }
+                    } else {
+                        chk_expr(c, elem.value);
+                        chk_error(c, elem.line, elem.col, "unknown field "
+                            + elem.key.name
+                            + " in struct literal of type sync.Pool");
+                    }
+                } else {
+                    chk_error(c, elem.line, elem.col,
+                        "mixture of field:value and value elements in struct literal");
+                }
+                i += 1;
+            }
+            return t;
+        }
+        if (u.kind == "sync" && u.name == "Cond") {
+            node.typ = t;
+            if (len(node.elems) > 0) {
+                let elem = node.elems[0];
+                if (elem.kind == "keyvalue" && elem.key.kind == "ident") {
+                    chk_error(c, elem.line, elem.col, "unknown field "
+                        + elem.key.name
+                        + " in struct literal of type sync.Cond");
+                    chk_expr(c, elem.value);
+                } else {
+                    chk_error(c, elem.line, elem.col,
+                        "sync.Cond has no exported fields");
+                }
             }
             return t;
         }
