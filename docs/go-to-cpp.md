@@ -388,7 +388,7 @@ deviations in this milestone:
 - a switch tag must be a scalar, string, or pointer. struct and array tags are
   accepted by the checker only when the rest of the subset can compare them,
   which today means they are rejected at the comparison, as with `==`
-- `goto` and labeled `break`/`continue` remain unsupported
+- `goto` and labeled `break`/`continue` are supported, including labeled `break`/`continue` on `for`, `switch`, and `select`. `goc` does not yet enforce all of Go's compile-time restrictions on `goto` jumps (for example jumping over variable declarations or into scopes), so some invalid jump patterns may be rejected later by the C++ compiler rather than with a `goc` diagnostic.
 
 #### m6b: embedded fields (implemented)
 

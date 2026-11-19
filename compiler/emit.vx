@@ -77,6 +77,12 @@ type Emitter {
     # type. they get their own dynamic tag so interface dispatch and type
     # assertions see the go type rather than the underlying c++ type.
     iface_tags,
+    # continue targets for the current loop stack, innermost last. empty means
+    # use the c++ continue statement, otherwise goto the named label.
+    continue_targets,
+    # break/continue targets for user-labeled constructs, keyed by Go label.
+    label_break,
+    label_continue,
 }
 
 # one exported field of a struct after embedded structs have been flattened.
@@ -98,7 +104,7 @@ type JsonFlat {
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
         0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
-        map(), map(), map(), map());
+        map(), map(), map(), map(), [], map(), map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -6602,6 +6608,7 @@ fn em_post_text(e, stmt) {
 
 fn em_for(e, stmt) {
     push(e.break_targets, "loop");
+    push(e.continue_targets, "");
     if (stmt.init == null && stmt.cond == null && stmt.post == null) {
         em_line(e, "while (true) {");
         e.depth += 1;
@@ -6615,6 +6622,7 @@ fn em_for(e, stmt) {
         e.depth -= 1;
         em_line(e, "}");
         pop(e.break_targets);
+        pop(e.continue_targets);
         return null;
     }
     if (stmt.init == null && stmt.post == null) {
@@ -6630,6 +6638,7 @@ fn em_for(e, stmt) {
         e.depth -= 1;
         em_line(e, "}");
         pop(e.break_targets);
+        pop(e.continue_targets);
         return null;
     }
     em_line(e, "{");
@@ -6717,6 +6726,7 @@ fn em_for(e, stmt) {
     e.depth -= 1;
     em_line(e, "}");
     pop(e.break_targets);
+    pop(e.continue_targets);
     return null;
 }
 
@@ -6735,6 +6745,7 @@ fn em_range_bind(e, node, type_text, value_text, define) {
 
 fn em_range_for(e, stmt) {
     push(e.break_targets, "loop");
+    push(e.continue_targets, "");
     let range_name = em_tmp(e);
     let count_name = em_tmp(e);
     let index_name = em_tmp(e);
@@ -6842,6 +6853,7 @@ fn em_range_for(e, stmt) {
     e.depth -= 1;
     em_line(e, "}");
     pop(e.break_targets);
+    pop(e.continue_targets);
     return null;
 }
 
@@ -7009,6 +7021,7 @@ fn em_switch(e, stmt) {
     }
     if (need_label) {
         em_line(e, end_label + ":;");
+        em_line(e, "if (false) goto " + end_label + ";");
     }
     em_pop_scope(e);
     e.depth -= 1;
@@ -7138,6 +7151,7 @@ fn em_type_switch(e, stmt) {
     }
     if (need_label) {
         em_line(e, end_label + ":;");
+        em_line(e, "if (false) goto " + end_label + ";");
     }
     em_pop_scope(e);
     e.depth -= 1;
@@ -7211,6 +7225,25 @@ fn em_select_bind(e, node, type_text, value_text, define) {
 # loop, exactly as go specifies. channel operands and send values are evaluated
 # once up front, in source order, and each case is only attempted when every
 # earlier case was not ready.
+fn em_lbl_name(name) {
+    return "goc_lbl_" + em_ident(name);
+}
+
+fn em_effective_kind(stmt) {
+    if (stmt == null) {
+        return "";
+    }
+    if (stmt.kind == "label") {
+        return em_effective_kind(stmt.stmt);
+    }
+    if (stmt.kind == "for" || stmt.kind == "rangefor"
+        || stmt.kind == "switch" || stmt.kind == "typeswitch"
+        || stmt.kind == "select") {
+        return stmt.kind;
+    }
+    return "";
+}
+
 fn em_select(e, stmt) {
     if (len(stmt.clauses) == 0) {
         # select {} blocks forever. there is no deadlock detector to turn the
@@ -7371,6 +7404,744 @@ fn em_select(e, stmt) {
     e.depth -= 1;
     em_line(e, "}");
     em_line(e, end + ":;");
+    em_line(e, "if (false) goto " + end + ";");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_collect_label_chain(stmt) {
+    var names = [];
+    var cur = stmt;
+    while (cur != null && cur.kind == "label") {
+        push(names, cur.name);
+        cur = cur.stmt;
+    }
+    return [names, cur];
+}
+
+fn em_label_stmt(e, stmt) {
+    let chain = em_collect_label_chain(stmt);
+    let names = chain[0];
+    let inner = chain[1];
+    var i = 0;
+    while (i < len(names)) {
+        let lbl = em_lbl_name(names[i]);
+        em_line(e, lbl + ":;");
+        em_line(e, "if (false) goto " + lbl + ";");
+        i += 1;
+    }
+    if (inner == null) {
+        return null;
+    }
+    let ek = em_effective_kind(inner);
+    if (ek == "for" || ek == "rangefor") {
+        let n = e.counter;
+        e.counter += 1;
+        let brk = "goc_lbrk_" + str(n);
+        let cont = "goc_lcont_" + str(n);
+        i = 0;
+        while (i < len(names)) {
+            set(e.label_break, names[i], brk);
+            set(e.label_continue, names[i], cont);
+            i += 1;
+        }
+        if (ek == "for") {
+            em_for_labeled(e, inner, brk, cont);
+        } else {
+            em_range_for_labeled(e, inner, brk, cont);
+        }
+        i = 0;
+        while (i < len(names)) {
+            # keep goto targets valid in emitted C++ label namespace; break/continue
+            # targets are removed after the construct.
+            if (has(e.label_break, names[i])) {
+                del(e.label_break, names[i]);
+            }
+            if (has(e.label_continue, names[i])) {
+                del(e.label_continue, names[i]);
+            }
+            i += 1;
+        }
+        return null;
+    }
+    if (ek == "switch" || ek == "typeswitch" || ek == "select") {
+        let n = e.counter;
+        e.counter += 1;
+        let brk = "goc_lbrk_" + str(n);
+        i = 0;
+        while (i < len(names)) {
+            set(e.label_break, names[i], brk);
+            i += 1;
+        }
+        if (ek == "switch") {
+            em_switch_labeled(e, inner, brk);
+        } else if (ek == "typeswitch") {
+            em_type_switch_labeled(e, inner, brk);
+        } else {
+            em_select_labeled(e, inner, brk);
+        }
+        i = 0;
+        while (i < len(names)) {
+            if (has(e.label_break, names[i])) {
+                del(e.label_break, names[i]);
+            }
+            i += 1;
+        }
+        return null;
+    }
+    em_stmt(e, inner);
+    return null;
+}
+
+fn em_emit_post_stmts(e, stmt) {
+    if (stmt == null || stmt.kind == "empty") {
+        return null;
+    }
+    let saved_lines = e.lines;
+    let saved_depth = e.depth;
+    e.lines = [];
+    e.depth = 0;
+    let text = em_simple_inline(e, stmt);
+    let body = e.lines;
+    e.lines = saved_lines;
+    e.depth = saved_depth;
+    if (len(body) > 0) {
+        var i = 0;
+        while (i < len(body)) {
+            push(e.lines, body[i]);
+            i += 1;
+        }
+        if (text != "") {
+            em_line(e, text + ";");
+        }
+        return null;
+    }
+    if (text != "") {
+        em_line(e, text + ";");
+    }
+    return null;
+}
+
+fn em_for_labeled(e, stmt, brk, cont) {
+    if (stmt.init == null && stmt.cond == null && stmt.post == null) {
+        push(e.break_targets, brk);
+        push(e.continue_targets, cont);
+        em_line(e, "while (true) {");
+        e.depth += 1;
+        em_push_scope(e);
+        var i = 0;
+        while (i < len(stmt.body.stmts)) {
+            em_stmt(e, stmt.body.stmts[i]);
+            i += 1;
+        }
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        em_line(e, brk + ":;");
+        em_line(e, "if (false) goto " + brk + ";");
+        pop(e.break_targets);
+        pop(e.continue_targets);
+        return null;
+    }
+    if (stmt.init == null && stmt.post == null) {
+        push(e.break_targets, brk);
+        push(e.continue_targets, cont);
+        em_line(e, "while (" + em_cond_text(e, stmt.cond) + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        var i = 0;
+        while (i < len(stmt.body.stmts)) {
+            em_stmt(e, stmt.body.stmts[i]);
+            i += 1;
+        }
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        em_line(e, brk + ":;");
+        em_line(e, "if (false) goto " + brk + ";");
+        pop(e.break_targets);
+        pop(e.continue_targets);
+        return null;
+    }
+    push(e.break_targets, brk);
+    push(e.continue_targets, cont);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    let iter_names = [];
+    let iter_types = [];
+    var j = 0;
+    if (stmt.init != null && stmt.init.kind == "assign"
+        && stmt.init.op == ":=") {
+        while (j < len(stmt.init.lhs)) {
+            let lhs = stmt.init.lhs[j];
+            if (lhs.kind == "ident" && lhs.name != "_"
+                && has(e.captured, lhs.name)) {
+                push(iter_names, lhs.name);
+                push(iter_types, gt_cpp(gt_default(lhs.typ)));
+            }
+            j += 1;
+        }
+    }
+    j = 0;
+    while (j < len(iter_names)) {
+        em_line(e, "std::shared_ptr<" + iter_types[j] + "> goc_iter_"
+            + em_ident(iter_names[j]) + ";");
+        j += 1;
+    }
+    var cond = "true";
+    if (stmt.cond != null) {
+        cond = em_cond_text(e, stmt.cond);
+    }
+    em_line(e, "for (; " + cond + "; ) {");
+    e.depth += 1;
+    em_push_scope(e);
+    j = 0;
+    while (j < len(iter_names)) {
+        let name = iter_names[j];
+        let iter = "goc_iter_" + em_ident(name);
+        em_line(e, iter + " = std::make_shared<" + iter_types[j] + ">("
+            + em_ident(name) + ");");
+        em_line(e, "auto " + em_cell_name(name) + " = " + iter + ";");
+        em_line(e, "[[maybe_unused]] auto& " + em_ident(name) + " = *"
+            + em_cell_name(name) + ";");
+        em_define(e, name);
+        j += 1;
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    var i = 0;
+    while (i < len(stmt.body.stmts)) {
+        em_stmt(e, stmt.body.stmts[i]);
+        i += 1;
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, cont + ":;");
+    em_line(e, "if (false) goto " + cont + ";");
+    j = 0;
+    while (j < len(iter_names)) {
+        em_line(e, em_ident(iter_names[j]) + " = *goc_iter_"
+            + em_ident(iter_names[j]) + ";");
+        j += 1;
+    }
+    if (stmt.post != null) {
+        em_emit_post_stmts(e, stmt.post);
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, brk + ":;");
+    em_line(e, "if (false) goto " + brk + ";");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    pop(e.break_targets);
+    pop(e.continue_targets);
+    return null;
+}
+
+fn em_range_for_labeled(e, stmt, brk, cont) {
+    push(e.break_targets, brk);
+    push(e.continue_targets, cont);
+    let range_name = em_tmp(e);
+    let count_name = em_tmp(e);
+    let index_name = em_tmp(e);
+    let range_type = gt_typeparam_under(stmt.expr.typ);
+    var is_map = range_type != null && (range_type.kind == "map"
+        || (range_type.kind == "std" && range_type.name == "url.Values"));
+    var is_chan = range_type != null && range_type.kind == "chan";
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    em_line(e, "auto&& " + range_name + " = " + em_unwrap_expr(e, stmt.expr)
+        + ";");
+    if (!is_map && !is_chan) {
+        em_line(e, "const std::int64_t " + count_name + " = gocpp::len("
+            + range_name + ");");
+    }
+    if (is_chan) {
+        let val_name = em_tmp(e);
+        let elem_type = gt_cpp(range_type.elem);
+        em_line(e, "for (;;) {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_line(e, elem_type + " " + val_name + "{};");
+        em_line(e, "if (!gocpp::chan_recv_ok(" + range_name + ", " + val_name
+            + ")) { goto " + brk + "; }");
+        em_range_bind(e, stmt.key, elem_type, val_name, stmt.define);
+        em_block(e, stmt.body);
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else if (is_map) {
+        let key_name = em_tmp(e);
+        var key_type = "auto";
+        if (stmt.key != null && stmt.key.typ != null) {
+            key_type = gt_cpp(stmt.key.typ);
+        }
+        em_line(e, "for (const auto& " + key_name + " : gocpp::map_sorted_keys("
+            + range_name + ")) {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, "const " + key_type + "&", key_name,
+            stmt.define);
+        if (stmt.value != null && stmt.value.name != "_") {
+            var value_type = "auto";
+            if (stmt.value.typ != null) {
+                value_type = gt_cpp(stmt.value.typ);
+            }
+            em_range_bind(e, stmt.value, value_type,
+                "gocpp::map_get(" + range_name + ", " + key_name + ")",
+                stmt.define);
+        }
+        em_block(e, stmt.body);
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else if (em_is_stringish_node(stmt.expr)) {
+        let pos_name = em_tmp(e);
+        em_line(e, "std::int64_t " + pos_name + " = 0;");
+        em_line(e, "while (" + pos_name + " < " + count_name + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, "std::int64_t", pos_name, stmt.define);
+        if (stmt.value != null && stmt.value.name != "_") {
+            let cp_name = em_tmp(e);
+            em_line(e, "std::int64_t " + cp_name + " = 0;");
+            em_line(e, pos_name + " = gocpp::next_rune(" + range_name + ", "
+                + pos_name + ", " + cp_name + ");");
+            em_range_bind(e, stmt.value, "std::int32_t",
+                "static_cast<std::int32_t>(" + cp_name + ")", stmt.define);
+        } else {
+            em_line(e, pos_name + " = gocpp::skip_rune(" + range_name + ", "
+                + pos_name + ");");
+        }
+        em_block(e, stmt.body);
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else {
+        em_line(e, "for (std::int64_t " + index_name + " = 0; " + index_name
+            + " < " + count_name + "; ) {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, "std::int64_t", index_name, stmt.define);
+        if (stmt.value != null && stmt.value.name != "_") {
+            let value_text = range_name + "[static_cast<std::size_t>("
+                + index_name + ")]";
+            var value_type = "auto";
+            if (stmt.value.typ != null) {
+                value_type = gt_cpp(stmt.value.typ);
+            }
+            em_range_bind(e, stmt.value, value_type, value_text, stmt.define);
+        }
+        em_block(e, stmt.body);
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_line(e, "++" + index_name + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    }
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, brk + ":;");
+    em_line(e, "if (false) goto " + brk + ";");
+    pop(e.break_targets);
+    pop(e.continue_targets);
+    return null;
+}
+
+fn em_switch_labeled(e, stmt, end_label) {
+    let n = e.counter;
+    e.counter += 1;
+    let tag_var = "goc_tag_" + str(n);
+    let case_var = "goc_case_" + str(n);
+    let run_var = "goc_run_" + str(n);
+    let fall_var = "goc_fall_" + str(n);
+    push(e.break_targets, end_label);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    var tag_text = "";
+    var tag_any = 0;
+    if (stmt.tag != null) {
+        em_line(e, "[[maybe_unused]] auto " + tag_var + " = "
+            + em_expr(e, stmt.tag) + ";");
+        tag_text = tag_var;
+        if (em_is_any_type(stmt.tag.typ)) {
+            tag_any = 1;
+        }
+    }
+    em_line(e, "[[maybe_unused]] std::int64_t " + case_var + " = -1;");
+    var first = true;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        if (len(clause.exprs) == 0) {
+            default_index = i;
+        } else {
+            let cond = em_case_cond(e, tag_text, clause.exprs, tag_any);
+            if (first) {
+                em_line(e, "if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+                first = false;
+            } else {
+                em_line(e, "else if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+            }
+        }
+        i += 1;
+    }
+    if (default_index >= 0) {
+        if (first) {
+            em_line(e, case_var + " = " + str(default_index) + ";");
+        } else {
+            em_line(e, "else { " + case_var + " = " + str(default_index)
+                + "; }");
+        }
+    }
+    em_line(e, "[[maybe_unused]] bool " + run_var + " = false;");
+    em_line(e, "[[maybe_unused]] bool " + fall_var + " = false;");
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        em_line(e, "if (" + fall_var + " || (!" + run_var + " && "
+            + case_var + " == " + str(i) + ")) {");
+        e.depth += 1;
+        em_line(e, run_var + " = true;");
+        em_line(e, fall_var + " = false;");
+        em_push_scope(e);
+        var j = 0;
+        while (j < len(clause.body.stmts)) {
+            let inner = clause.body.stmts[j];
+            if (inner.kind == "fallthrough") {
+                em_line(e, fall_var + " = true;");
+            } else {
+                em_stmt(e, inner);
+            }
+            j += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        i += 1;
+    }
+    em_line(e, end_label + ":;");
+    em_line(e, "if (false) goto " + end_label + ";");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    pop(e.break_targets);
+    return null;
+}
+
+fn em_type_switch_labeled(e, stmt, end_label) {
+    let n = e.counter;
+    e.counter += 1;
+    let x = "goc_tsx_" + str(n);
+    let case_var = "goc_case_" + str(n);
+    let run_var = "goc_run_" + str(n);
+    push(e.break_targets, end_label);
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (stmt.init != null) {
+        em_stmt(e, stmt.init);
+    }
+    em_line(e, "auto " + x + " = " + em_expr(e, stmt.expr) + ";");
+    em_line(e, "[[maybe_unused]] std::int64_t " + case_var + " = -1;");
+    var first = true;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        if (len(clause.exprs) == 0) {
+            default_index = i;
+        } else {
+            var conds = [];
+            var k = 0;
+            while (k < len(clause.exprs)) {
+                let expr = clause.exprs[k];
+                var one = "";
+                if (expr.kind == "nillit") {
+                    one = x + ".is_nil()";
+                } else {
+                    let t = em_sem_type(e, expr);
+                    if (em_is_any_type(t)) {
+                        one = "!(" + x + ".is_nil())";
+                    } else if (em_iface_under(t) != null) {
+                        one = "gocpp::iface_implements(" + x + ", "
+                            + em_iface_names_text(t) + ")";
+                    } else if (em_is_error_type(t)) {
+                        one = "gocpp::is_error_any(" + x + ")";
+                    } else {
+                        let tag = em_type_tag(e, t);
+                        if (tag != null) {
+                            one = x + ".tag == " + tag;
+                        } else {
+                            one = x + ".tag == gocpp::any_tag<" + gt_cpp(t)
+                                + ">()";
+                        }
+                    }
+                }
+                push(conds, one);
+                k += 1;
+            }
+            let cond = "(" + join(conds, " || ") + ")";
+            if (first) {
+                em_line(e, "if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+                first = false;
+            } else {
+                em_line(e, "else if (" + cond + ") { " + case_var + " = "
+                    + str(i) + "; }");
+            }
+        }
+        i += 1;
+    }
+    if (default_index >= 0) {
+        if (first) {
+            em_line(e, case_var + " = " + str(default_index) + ";");
+        } else {
+            em_line(e, "else { " + case_var + " = " + str(default_index)
+                + "; }");
+        }
+    }
+    em_line(e, "[[maybe_unused]] bool " + run_var + " = false;");
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        em_line(e, "if (!" + run_var + " && " + case_var + " == " + str(i)
+            + ") {");
+        e.depth += 1;
+        em_line(e, run_var + " = true;");
+        em_push_scope(e);
+        if (stmt.name != "" && stmt.name != "_") {
+            var bind = x;
+            if (len(clause.exprs) == 1 && clause.exprs[0].kind != "nillit") {
+                let t = em_sem_type(e, clause.exprs[0]);
+                if (em_iface_under(t) != null) {
+                    bind = "gocpp::iface_from_any(" + x + ")";
+                } else if (em_is_error_type(t)) {
+                    bind = "gocpp::error_from_any(" + x + ")";
+                } else if (!em_is_any_type(t)) {
+                    let tag = em_type_tag(e, t);
+                    if (tag != null) {
+                        bind = "gocpp::any_assert_tagged<" + gt_cpp(t) + ">("
+                            + x + ", " + tag + ")";
+                    } else {
+                        bind = "gocpp::any_assert<" + gt_cpp(t) + ">(" + x
+                            + ")";
+                    }
+                }
+            }
+            em_line(e, "[[maybe_unused]] auto " + em_ident(stmt.name) + " = "
+                + bind + ";");
+            em_define(e, stmt.name);
+        }
+        var j = 0;
+        while (j < len(clause.body.stmts)) {
+            em_stmt(e, clause.body.stmts[j]);
+            j += 1;
+        }
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+        i += 1;
+    }
+    em_line(e, end_label + ":;");
+    em_line(e, "if (false) goto " + end_label + ";");
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    pop(e.break_targets);
+    return null;
+}
+
+fn em_select_labeled(e, stmt, end) {
+    if (len(stmt.clauses) == 0) {
+        em_line(e, "gocpp::chan_block_forever();");
+        em_line(e, end + ":;");
+        em_line(e, "if (false) goto " + end + ";");
+        return null;
+    }
+    let n = e.counter;
+    e.counter += 1;
+    let retry = "goc_sel_retry_" + str(n);
+    let seen = "goc_sel_seen_" + str(n);
+    var has_default = 0;
+    var default_index = -1;
+    var i = 0;
+    while (i < len(stmt.clauses)) {
+        if (stmt.clauses[i].comm == null) {
+            has_default = 1;
+            default_index = i;
+        }
+        i += 1;
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    var chan_temps = map();
+    var val_temps = map();
+    var elem_types = map();
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let comm = stmt.clauses[i].comm;
+        if (comm != null) {
+            var ch_node = null;
+            var elem = null;
+            if (comm.kind == "send") {
+                ch_node = comm.chan;
+                let cu = gt_under(comm.chan.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            } else if (comm.kind == "exprstmt") {
+                ch_node = comm.expr.expr;
+                let cu = gt_under(comm.expr.expr.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            } else if (comm.kind == "assign") {
+                let rx = comm.rhs[0];
+                ch_node = rx.expr;
+                let cu = gt_under(rx.expr.typ);
+                if (cu != null && cu.kind == "chan") {
+                    elem = cu.elem;
+                }
+            }
+            if (ch_node != null) {
+                let ct = em_tmp(e);
+                em_line(e, "auto " + ct + " = " + em_unwrap_expr(e, ch_node)
+                    + ";");
+                set(chan_temps, str(i), ct);
+                if (elem != null) {
+                    set(elem_types, str(i), gt_cpp(elem));
+                }
+            }
+            if (comm.kind == "send") {
+                var et = "auto";
+                if (elem != null) {
+                    et = gt_cpp(elem);
+                }
+                let vt = em_tmp(e);
+                em_line(e, et + " " + vt + " = "
+                    + em_value_for(e, comm.value, elem) + ";");
+                set(val_temps, str(i), vt);
+            }
+        }
+        i += 1;
+    }
+    if (has_default == 0) {
+        em_line(e, retry + ":");
+    }
+    em_line(e, "{");
+    e.depth += 1;
+    em_push_scope(e);
+    if (has_default == 0) {
+        em_line(e, "const std::uint64_t " + seen + " = gocpp::chan_mark();");
+    }
+    push(e.break_targets, end);
+    i = 0;
+    while (i < len(stmt.clauses)) {
+        let clause = stmt.clauses[i];
+        let comm = clause.comm;
+        if (comm == null) {
+            i += 1;
+            continue;
+        }
+        let key = str(i);
+        let chan_text = get(chan_temps, key);
+        var elem_text = "auto";
+        if (has(elem_types, key)) {
+            elem_text = get(elem_types, key);
+        }
+        if (comm.kind == "send") {
+            let val_text = get(val_temps, key);
+            em_line(e, "if (gocpp::chan_try_send(" + chan_text + ", " + val_text
+                + ")) {");
+            e.depth += 1;
+            em_push_scope(e);
+            em_block(e, clause.body);
+            em_line(e, "goto " + end + ";");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+        } else {
+            let recv_var = em_tmp(e);
+            let res_var = em_tmp(e);
+            em_line(e, "{");
+            e.depth += 1;
+            em_push_scope(e);
+            em_line(e, elem_text + " " + recv_var + "{};");
+            em_line(e, "int " + res_var + " = gocpp::chan_try_recv(" + chan_text
+                + ", " + recv_var + ");");
+            em_line(e, "if (" + res_var + " != 0) {");
+            e.depth += 1;
+            em_push_scope(e);
+            if (comm.kind == "assign") {
+                var define = 0;
+                if (comm.op == ":=") {
+                    define = 1;
+                }
+                let lhs = comm.lhs;
+                if (len(lhs) > 0) {
+                    em_select_bind(e, lhs[0], elem_text, recv_var, define);
+                }
+                if (len(lhs) > 1) {
+                    em_select_bind(e, lhs[1], "bool",
+                        "(" + res_var + " == 1)", define);
+                }
+            }
+            em_block(e, clause.body);
+            em_line(e, "goto " + end + ";");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+            em_pop_scope(e);
+            e.depth -= 1;
+            em_line(e, "}");
+        }
+        i += 1;
+    }
+    if (has_default == 1) {
+        em_block(e, stmt.clauses[default_index].body);
+        em_line(e, "goto " + end + ";");
+    } else {
+        em_line(e, "gocpp::chan_wait_change(" + seen + ");");
+        em_line(e, "goto " + retry + ";");
+    }
+    pop(e.break_targets);
+    em_pop_scope(e);
+    e.depth -= 1;
+    em_line(e, "}");
+    em_line(e, end + ":;");
+    em_line(e, "if (false) goto " + end + ";");
     em_pop_scope(e);
     e.depth -= 1;
     em_line(e, "}");
@@ -7386,7 +8157,13 @@ fn em_stmt(e, stmt) {
         return null;
     }
     if (stmt.kind == "exprstmt") {
+        em_line(e, "{");
+        e.depth += 1;
+        em_push_scope(e);
         em_line(e, "(void)(" + em_expr(e, stmt.expr) + ");");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
         return null;
     }
     if (stmt.kind == "assign") {
@@ -7472,6 +8249,14 @@ fn em_stmt(e, stmt) {
         return null;
     }
     if (stmt.kind == "break") {
+        if (stmt.label != "") {
+            if (has(e.label_break, stmt.label)) {
+                em_line(e, "goto " + get(e.label_break, stmt.label) + ";");
+            } else {
+                em_line(e, "/* break label " + stmt.label + " */");
+            }
+            return null;
+        }
         if (len(e.break_targets) > 0
             && e.break_targets[len(e.break_targets) - 1] != "loop") {
             em_line(e, "goto " + e.break_targets[len(e.break_targets) - 1]
@@ -7482,7 +8267,29 @@ fn em_stmt(e, stmt) {
         return null;
     }
     if (stmt.kind == "continue") {
-        em_line(e, "continue;");
+        if (stmt.label != "") {
+            if (has(e.label_continue, stmt.label)) {
+                em_line(e, "goto " + get(e.label_continue, stmt.label) + ";");
+            } else {
+                em_line(e, "/* continue label " + stmt.label + " */");
+            }
+            return null;
+        }
+        if (len(e.continue_targets) > 0
+            && e.continue_targets[len(e.continue_targets) - 1] != "") {
+            em_line(e, "goto "
+                + e.continue_targets[len(e.continue_targets) - 1] + ";");
+        } else {
+            em_line(e, "continue;");
+        }
+        return null;
+    }
+    if (stmt.kind == "goto") {
+        em_line(e, "goto " + em_lbl_name(stmt.label) + ";");
+        return null;
+    }
+    if (stmt.kind == "label") {
+        em_label_stmt(e, stmt);
         return null;
     }
     em_line(e, "/* unsupported statement " + stmt.kind + " */");
@@ -9164,6 +9971,7 @@ fn em_func_lit(e, node) {
     let saved_heap = e.heap_locals;
     let saved_outer = e.outer_names;
     let saved_breaks = e.break_targets;
+    let saved_continues = e.continue_targets;
     let saved_captured = e.captured;
     let saved_cells = e.cells;
     let saved_sig = e.sig_renames;
@@ -9186,6 +9994,7 @@ fn em_func_lit(e, node) {
     e.heap_locals = map();
     e.outer_names = map();
     e.break_targets = [];
+    e.continue_targets = [];
     e.frame = 0;
     e.frame_vars = [];
     e.defer_var = "";
@@ -9296,6 +10105,7 @@ fn em_func_lit(e, node) {
     e.heap_locals = saved_heap;
     e.outer_names = saved_outer;
     e.break_targets = saved_breaks;
+    e.continue_targets = saved_continues;
     e.captured = saved_captured;
     e.cells = saved_cells;
     e.sig_renames = saved_sig;

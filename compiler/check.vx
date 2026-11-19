@@ -77,6 +77,11 @@ type Checker {
     # need a nominal c++ template wrapper, exactly like a recursive non-generic
     # defined type.
     generic_nominal,
+    # labels defined in the current function body, keyed by name.
+    labels,
+    # active labeled constructs while checking, so labeled break/continue can
+    # verify the target is an enclosing for/switch/select as Go requires.
+    label_stack,
 }
 
 type CheckResult {
@@ -9240,11 +9245,16 @@ fn chk_func_lit(c, node) {
     let old_name = c.func_name;
     let old_depth = c.loop_depth;
     let old_break = c.break_depth;
+    let old_labels = c.labels;
+    let old_label_stack = c.label_stack;
     c.result_types = results;
     c.result_named = named;
     c.func_name = "function literal";
     c.loop_depth = 0;
     c.break_depth = 0;
+    c.labels = map();
+    c.label_stack = [];
+    chk_collect_labels_block(c, node.body);
     i = 0;
     while (i < len(node.body.stmts)) {
         chk_stmt(c, node.body.stmts[i]);
@@ -9265,6 +9275,8 @@ fn chk_func_lit(c, node) {
     c.func_name = old_name;
     c.loop_depth = old_depth;
     c.break_depth = old_break;
+    c.labels = old_labels;
+    c.label_stack = old_label_stack;
     chk_pop(c);
     remove(c.lit_stack, len(c.lit_stack) - 1);
     node.captures = keys(frame.names);
@@ -10144,6 +10156,145 @@ fn chk_decl_local(c, decl) {
     return null;
 }
 
+fn chk_label_effective_kind(stmt) {
+    if (stmt == null) {
+        return "";
+    }
+    if (stmt.kind == "label") {
+        return chk_label_effective_kind(stmt.stmt);
+    }
+    if (stmt.kind == "for" || stmt.kind == "rangefor"
+        || stmt.kind == "switch" || stmt.kind == "typeswitch"
+        || stmt.kind == "select") {
+        return stmt.kind;
+    }
+    return "";
+}
+
+fn chk_label_can_break(kind) {
+    return kind == "for" || kind == "rangefor" || kind == "switch"
+        || kind == "typeswitch" || kind == "select";
+}
+
+fn chk_label_can_continue(kind) {
+    return kind == "for" || kind == "rangefor";
+}
+
+fn chk_label_active(c, name, want_continue) {
+    var i = len(c.label_stack) - 1;
+    while (i >= 0) {
+        let entry = c.label_stack[i];
+        if (entry[0] == name) {
+            if (want_continue == 1) {
+                return chk_label_can_continue(entry[1]);
+            }
+            return chk_label_can_break(entry[1]);
+        }
+        i -= 1;
+    }
+    return false;
+}
+
+fn chk_collect_labels_stmt(c, stmt) {
+    if (stmt == null) {
+        return null;
+    }
+    let k = stmt.kind;
+    if (k == "label") {
+        let ek = chk_label_effective_kind(stmt.stmt);
+        if (has(c.labels, stmt.name)) {
+            chk_error(c, stmt.line, stmt.col,
+                "label " + stmt.name + " already defined");
+        } else {
+            set(c.labels, stmt.name, [ek, stmt.line, stmt.col]);
+        }
+        chk_collect_labels_stmt(c, stmt.stmt);
+        return null;
+    }
+    if (k == "block") {
+        chk_collect_labels_block(c, stmt);
+        return null;
+    }
+    if (k == "if") {
+        if (stmt.init != null) {
+            chk_collect_labels_stmt(c, stmt.init);
+        }
+        chk_collect_labels_block(c, stmt.then);
+        if (stmt.els != null) {
+            if (stmt.els.kind == "if") {
+                chk_collect_labels_stmt(c, stmt.els);
+            } else {
+                chk_collect_labels_block(c, stmt.els);
+            }
+        }
+        return null;
+    }
+    if (k == "for") {
+        if (stmt.init != null) {
+            chk_collect_labels_stmt(c, stmt.init);
+        }
+        if (stmt.post != null) {
+            chk_collect_labels_stmt(c, stmt.post);
+        }
+        chk_collect_labels_block(c, stmt.body);
+        return null;
+    }
+    if (k == "rangefor") {
+        chk_collect_labels_block(c, stmt.body);
+        return null;
+    }
+    if (k == "switch") {
+        if (stmt.init != null) {
+            chk_collect_labels_stmt(c, stmt.init);
+        }
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            chk_collect_labels_block(c, stmt.clauses[i].body);
+            i += 1;
+        }
+        return null;
+    }
+    if (k == "typeswitch") {
+        if (stmt.init != null) {
+            chk_collect_labels_stmt(c, stmt.init);
+        }
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            chk_collect_labels_block(c, stmt.clauses[i].body);
+            i += 1;
+        }
+        return null;
+    }
+    if (k == "select") {
+        var i = 0;
+        while (i < len(stmt.clauses)) {
+            let cl = stmt.clauses[i];
+            if (cl.comm != null) {
+                chk_collect_labels_stmt(c, cl.comm);
+            }
+            chk_collect_labels_block(c, cl.body);
+            i += 1;
+        }
+        return null;
+    }
+    if (k == "declstmt") {
+        return null;
+    }
+    return null;
+}
+
+fn chk_collect_labels_block(c, block) {
+    if (block == null) {
+        return null;
+    }
+    var i = 0;
+    while (i < len(block.stmts)) {
+        chk_collect_labels_stmt(c, block.stmts[i]);
+        i += 1;
+    }
+    return null;
+}
+
 fn chk_block(c, block) {
     chk_push(c);
     var i = 0;
@@ -10248,6 +10399,9 @@ fn chk_terminates(stmt) {
     }
     if (stmt.kind == "for") {
         return stmt.cond == null;
+    }
+    if (stmt.kind == "label") {
+        return chk_terminates(stmt.stmt);
     }
     # a switch only terminates when it has a default clause and every clause
     # ends in a terminating statement. fallthrough never terminates.
@@ -10738,24 +10892,36 @@ fn chk_stmt(c, stmt) {
         return null;
     }
     if (stmt.kind == "break") {
-        if (c.break_depth == 0) {
-            chk_error(c, stmt.line, stmt.col,
-                "break is not inside a loop or switch");
-        }
-        if (stmt.label != "") {
-            chk_error(c, stmt.line, stmt.col,
-                "labeled break is not supported yet");
+        if (stmt.label == "") {
+            if (c.break_depth == 0) {
+                chk_error(c, stmt.line, stmt.col,
+                    "break is not inside a loop or switch");
+            }
+        } else {
+            if (!has(c.labels, stmt.label)) {
+                chk_error(c, stmt.line, stmt.col,
+                    "label " + stmt.label + " not defined");
+            } else if (!chk_label_active(c, stmt.label, 0)) {
+                chk_error(c, stmt.line, stmt.col,
+                    "invalid break label " + stmt.label);
+            }
         }
         return null;
     }
     if (stmt.kind == "continue") {
-        if (c.loop_depth == 0) {
-            chk_error(c, stmt.line, stmt.col,
-                "continue is not inside a loop");
-        }
-        if (stmt.label != "") {
-            chk_error(c, stmt.line, stmt.col,
-                "labeled continue is not supported yet");
+        if (stmt.label == "") {
+            if (c.loop_depth == 0) {
+                chk_error(c, stmt.line, stmt.col,
+                    "continue is not inside a loop");
+            }
+        } else {
+            if (!has(c.labels, stmt.label)) {
+                chk_error(c, stmt.line, stmt.col,
+                    "label " + stmt.label + " not defined");
+            } else if (!chk_label_active(c, stmt.label, 1)) {
+                chk_error(c, stmt.line, stmt.col,
+                    "invalid continue label " + stmt.label);
+            }
         }
         return null;
     }
@@ -10765,8 +10931,21 @@ fn chk_stmt(c, stmt) {
         return null;
     }
     if (stmt.kind == "goto") {
-        chk_error(c, stmt.line, stmt.col,
-            "goto is not supported yet");
+        if (stmt.label == "") {
+            chk_error(c, stmt.line, stmt.col, "goto needs a label");
+        } else if (!has(c.labels, stmt.label)) {
+            chk_error(c, stmt.line, stmt.col,
+                "label " + stmt.label + " not defined");
+        }
+        return null;
+    }
+    if (stmt.kind == "label") {
+        let ek = chk_label_effective_kind(stmt.stmt);
+        push(c.label_stack, [stmt.name, ek]);
+        chk_stmt(c, stmt.stmt);
+        if (len(c.label_stack) > 0) {
+            remove(c.label_stack, len(c.label_stack) - 1);
+        }
         return null;
     }
     chk_error(c, stmt.line, stmt.col, "unsupported statement");
@@ -10825,10 +11004,17 @@ fn chk_body(c, decl) {
     let old_named = c.result_named;
     let old_name = c.func_name;
     let old_depth = c.loop_depth;
+    let old_break = c.break_depth;
+    let old_labels = c.labels;
+    let old_label_stack = c.label_stack;
     c.result_types = sig.results;
     c.result_named = named;
     c.func_name = decl.name;
     c.loop_depth = 0;
+    c.break_depth = 0;
+    c.labels = map();
+    c.label_stack = [];
+    chk_collect_labels_block(c, decl.body);
     i = 0;
     while (i < len(decl.body.stmts)) {
         chk_stmt(c, decl.body.stmts[i]);
@@ -10848,6 +11034,9 @@ fn chk_body(c, decl) {
     c.result_named = old_named;
     c.func_name = old_name;
     c.loop_depth = old_depth;
+    c.break_depth = old_break;
+    c.labels = old_labels;
+    c.label_stack = old_label_stack;
     chk_pop(c);
     chk_pop_tparams(c, decl);
     return null;
@@ -10904,7 +11093,7 @@ fn chk_program_shape(c) {
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
         map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map(),
-        map());
+        map(), map(), []);
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

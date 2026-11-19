@@ -2245,6 +2245,30 @@ fn main() {
         + "func main() { syscall.Kill(1, 2) }\n",
         "argument 2 of syscall.Kill is int, want os.Signal");
 
-    println("440 diagnostic case(s) passed");
+    check_case("goto_undefined_label",
+        "package main\nfunc main() { goto Missing }\n",
+        "label Missing not defined");
+
+    check_case("break_undefined_label",
+        "package main\nfunc main() { break Missing }\n",
+        "label Missing not defined");
+
+    check_case("continue_undefined_label",
+        "package main\nfunc main() { continue Missing }\n",
+        "label Missing not defined");
+
+    check_case("break_invalid_label",
+        "package main\nfunc main() {\nL:\n\tfor i := 0; i < 1; i++ {\n\t}\n\tbreak L\n}\n",
+        "invalid break label L");
+
+    check_case("continue_invalid_label",
+        "package main\nfunc main() {\nL:\n\tswitch 1 {\n\tcase 1:\n\t\tcontinue L\n\t}\n}\n",
+        "invalid continue label L");
+
+    check_case("duplicate_label",
+        "package main\nfunc main() {\nL:\n\tprintln(1)\nL:\n\tprintln(2)\n}\n",
+        "label L already defined");
+
+    println("446 diagnostic case(s) passed");
     exit(0);
 }

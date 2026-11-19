@@ -992,6 +992,19 @@ fn p_parse_stmt(p) {
         p_leave_depth(p);
         return node;
     }
+    if (t.kind == "ident" && token_is_op(p_peek_at(p, 1), ":")) {
+        let lab = p_advance(p);
+        p_advance(p);
+        var inner = null;
+        if (p_check_op(p, "}")) {
+            inner = ast_empty(p_cur(p).line, p_cur(p).col);
+        } else {
+            inner = p_parse_stmt(p);
+        }
+        let node = ast_label(lab.text, inner, lab.line, lab.col);
+        p_leave_depth(p);
+        return node;
+    }
     if (token_is_kw(t, "chan")) {
         p_error(p, t, "chan is a type and cannot start a statement");
     }
@@ -1217,7 +1230,14 @@ fn p_parse_comm_stmt(p) {
 fn p_parse_branch(p) {
     let start = p_advance(p);
     var label = "";
-    if (p_cur(p).kind == "ident") {
+    if (start.text == "fallthrough") {
+        return ast_branch(start.text, "", start.line, start.col);
+    }
+    if (p_cur(p).kind == "ident"
+        && !token_is_op(p_cur(p), ":")
+        && !token_is_op(p_cur(p), ";")
+        && !token_is_op(p_cur(p), "}")
+        && p_cur(p).kind != "eof") {
         label = p_advance(p).text;
     }
     return ast_branch(start.text, label, start.line, start.col);
