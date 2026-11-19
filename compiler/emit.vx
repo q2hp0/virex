@@ -521,6 +521,10 @@ fn em_snake(name) {
 }
 
 fn em_import_base(path) {
+    # math/rand/v2 is imported as rand, not v2.
+    if (path == "math/rand/v2") {
+        return "rand";
+    }
     var last = 0;
     var i = 0;
     while (i < len(path)) {
@@ -629,6 +633,15 @@ fn em_sem_type(e, node) {
             return gt_basic(name);
         }
         if (index_of(name, ".") >= 0) {
+            # math/rand/v2 is imported as rand, so the parsed name collides
+            # with the v1 records. rewrite it to the internal randv2 prefix
+            # before the std type table sees it.
+            let dot = index_of(name, ".");
+            let base = slice(name, 0, dot);
+            if (has(e.imports, base)
+                && get(e.imports, base) == "math/rand/v2") {
+                name = "randv2." + slice(name, dot + 1, len(name));
+            }
             # a standard library type keeps its package qualifier. only the
             # handful the checker accepts reach emission.
             if (name == "sync.Mutex") {
@@ -674,6 +687,8 @@ fn em_sem_type(e, node) {
                 || name == "zlib.Writer" || name == "gzip.Writer"
                 || name == "rand.Rand" || name == "rand.Source"
                 || name == "rand.Source64" || name == "rand.Zipf"
+                || name == "randv2.PCG" || name == "randv2.ChaCha8"
+                || name == "randv2.Rand" || name == "randv2.Zipf"
                 || name == "url.URL" || name == "url.Userinfo"
                 || name == "url.Values") {
                 return gt_std(name);
@@ -3065,6 +3080,22 @@ fn em_package_call(e, path, name, node) {
         # the remaining package level helpers forward to the global generator.
         return "gocpp::rand_pkg_" + em_snake(name) + "(" + args + ")";
     }
+    if (path == "math/rand/v2") {
+        if (name == "NewPCG") {
+            return "gocpp::rand_v2_new_pcg(" + args + ")";
+        }
+        if (name == "NewChaCha8") {
+            return "gocpp::rand_v2_new_chacha8(" + args + ")";
+        }
+        if (name == "New") {
+            return "gocpp::rand_v2_new(" + args + ")";
+        }
+        if (name == "NewZipf") {
+            return "gocpp::rand_v2_new_zipf(" + args + ")";
+        }
+        # the remaining package level helpers forward to the global generator.
+        return "gocpp::rand_v2_pkg_" + em_snake(name) + "(" + args + ")";
+    }
     if (path == "unicode") {
         if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
             || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
@@ -4151,6 +4182,18 @@ fn em_std_prefix(name) {
     }
     if (name == "rand.Zipf") {
         return "rand_zipf_";
+    }
+    if (name == "randv2.PCG") {
+        return "rand_v2_pcg_";
+    }
+    if (name == "randv2.ChaCha8") {
+        return "rand_v2_chacha8_";
+    }
+    if (name == "randv2.Rand") {
+        return "rand_v2_";
+    }
+    if (name == "randv2.Zipf") {
+        return "rand_v2_zipf_";
     }
     if (name == "url.URL") {
         return "url_";

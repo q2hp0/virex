@@ -171,6 +171,11 @@ fn chk_note_capture(c, at, name) {
 }
 
 fn chk_import_base(path) {
+    # go names math/rand/v2's package rand, not v2, so the last path segment
+    # is not the import name for it.
+    if (path == "math/rand/v2") {
+        return "rand";
+    }
     var last = 0;
     var i = 0;
     while (i < len(path)) {
@@ -337,6 +342,12 @@ fn chk_stdlib_type(name) {
         || name == "rand.Source" || name == "rand.Source64") {
         return gt_std(name);
     }
+    # math/rand/v2 values. the checker rewrites rand.* to randv2.* when the
+    # import path is math/rand/v2 so they never collide with the v1 records.
+    if (name == "randv2.PCG" || name == "randv2.ChaCha8"
+        || name == "randv2.Rand" || name == "randv2.Zipf") {
+        return gt_std(name);
+    }
     # net/url records. Values is a map type, but it keeps the std kind so its
     # methods dispatch to the sorted encoder.
     if (name == "url.URL" || name == "url.Userinfo" || name == "url.Values") {
@@ -358,6 +369,21 @@ fn chk_lookup_type(c, name, line, col) {
     # the imported packages the subset models expose only a few concrete types,
     # so they are resolved before the ordinary symbol lookup.
     if (index_of(name, ".") >= 0) {
+        # math/rand/v2 is imported as rand, which would otherwise collide with
+        # the v1 records. resolve the package qualifier through the imports and
+        # rewrite the parsed name to the internal randv2 prefix.
+        let dot = index_of(name, ".");
+        let base = slice(name, 0, dot);
+        let rest = slice(name, dot + 1, len(name));
+        if (has(c.imports, base)
+            && get(c.imports, base) == "math/rand/v2") {
+            name = "randv2." + rest;
+            if (name == "randv2.Source") {
+                chk_error(c, line, col, "rand.Source is not supported; "
+                    + "use *rand.PCG or *rand.ChaCha8");
+                return gt_basic("int");
+            }
+        }
         let std = chk_stdlib_type(name);
         if (std != null) {
             return std;
@@ -4996,6 +5022,132 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "rand." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "math/rand/v2") {
+        let i64 = gt_basic("int64");
+        let i32 = gt_basic("int32");
+        let u32 = gt_basic("uint32");
+        let u64 = gt_basic("uint64");
+        let f64 = gt_basic("float64");
+        let f32 = gt_basic("float32");
+        let number = gt_basic("int");
+        let seed32 = gt_array(32, gt_basic("byte"));
+        if (name == "NewPCG") {
+            chk_fixed_call(c, args, [u64, u64], line, col, "rand.NewPCG");
+            return gt_pointer(gt_std("randv2.PCG"));
+        }
+        if (name == "NewChaCha8") {
+            chk_fixed_call(c, args, [seed32], line, col, "rand.NewChaCha8");
+            return gt_pointer(gt_std("randv2.ChaCha8"));
+        }
+        if (name == "New") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "rand.New expects 1 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("randv2.Rand"));
+            }
+            let t = chk_expr(c, args[0]);
+            let u = gt_under(t);
+            var ok = false;
+            if (u != null && u.kind == "untyped" && u.name == "nil") {
+                ok = true;
+            }
+            if (u != null && u.kind == "pointer" && u.elem != null) {
+                let e = gt_under(u.elem);
+                if (e != null && e.kind == "std"
+                    && (e.name == "randv2.PCG" || e.name == "randv2.ChaCha8")) {
+                    ok = true;
+                }
+            }
+            if (!ok) {
+                chk_error(c, args[0].line, args[0].col,
+                    "argument 1 of rand.New is " + gt_display(t)
+                    + ", want *rand.PCG or *rand.ChaCha8");
+            }
+            return gt_pointer(gt_std("randv2.Rand"));
+        }
+        if (name == "NewZipf") {
+            chk_fixed_call(c, args, [gt_pointer(gt_std("randv2.Rand")), f64,
+                f64, u64], line, col, "rand.NewZipf");
+            return gt_pointer(gt_std("randv2.Zipf"));
+        }
+        if (name == "Int64") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int64");
+            return i64;
+        }
+        if (name == "Uint64") {
+            chk_fixed_call(c, args, [], line, col, "rand.Uint64");
+            return u64;
+        }
+        if (name == "Uint32") {
+            chk_fixed_call(c, args, [], line, col, "rand.Uint32");
+            return u32;
+        }
+        if (name == "Int32") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int32");
+            return i32;
+        }
+        if (name == "Int") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int");
+            return number;
+        }
+        if (name == "Uint") {
+            chk_fixed_call(c, args, [], line, col, "rand.Uint");
+            return gt_basic("uint");
+        }
+        if (name == "Int64N") {
+            chk_fixed_call(c, args, [i64], line, col, "rand.Int64N");
+            return i64;
+        }
+        if (name == "Uint64N") {
+            chk_fixed_call(c, args, [u64], line, col, "rand.Uint64N");
+            return u64;
+        }
+        if (name == "Int32N") {
+            chk_fixed_call(c, args, [i32], line, col, "rand.Int32N");
+            return i32;
+        }
+        if (name == "Uint32N") {
+            chk_fixed_call(c, args, [u32], line, col, "rand.Uint32N");
+            return u32;
+        }
+        if (name == "IntN") {
+            chk_fixed_call(c, args, [number], line, col, "rand.IntN");
+            return number;
+        }
+        if (name == "UintN") {
+            chk_fixed_call(c, args, [gt_basic("uint")], line, col,
+                "rand.UintN");
+            return gt_basic("uint");
+        }
+        if (name == "Float64") {
+            chk_fixed_call(c, args, [], line, col, "rand.Float64");
+            return f64;
+        }
+        if (name == "Float32") {
+            chk_fixed_call(c, args, [], line, col, "rand.Float32");
+            return f32;
+        }
+        if (name == "Perm") {
+            chk_fixed_call(c, args, [number], line, col, "rand.Perm");
+            return gt_slice(number);
+        }
+        if (name == "Shuffle") {
+            chk_fixed_call(c, args, [number, gt_func([number, number],
+                [], 0)], line, col, "rand.Shuffle");
+            return gt_void();
+        }
+        if (name == "NormFloat64") {
+            chk_fixed_call(c, args, [], line, col, "rand.NormFloat64");
+            return f64;
+        }
+        if (name == "ExpFloat64") {
+            chk_fixed_call(c, args, [], line, col, "rand.ExpFloat64");
+            return f64;
+        }
+        chk_error(c, line, col, "rand." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "unicode") {
         if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
             || name == "IsUpper" || name == "IsLower" || name == "IsPunct"
@@ -7021,6 +7173,147 @@ fn chk_rand_method(c, stdname, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_randv2_method(c, stdname, sel, node) {
+    let name = sel.name;
+    # the internal randv2 prefix is not a go name; report errors as rand.*.
+    var display = stdname;
+    if (starts(stdname, "randv2.")) {
+        display = "rand." + slice(stdname, 7, len(stdname));
+    }
+    let what = display + "." + name;
+    let i64 = gt_basic("int64");
+    let i32 = gt_basic("int32");
+    let u32 = gt_basic("uint32");
+    let u64 = gt_basic("uint64");
+    let num = gt_basic("int");
+    let f64 = gt_basic("float64");
+    let f32 = gt_basic("float32");
+    let bytes = gt_slice(gt_basic("byte"));
+    let seed32 = gt_array(32, gt_basic("byte"));
+    if (stdname == "randv2.PCG") {
+        if (name == "Uint64") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return u64;
+        }
+        if (name == "Seed") {
+            chk_fixed_call(c, node.args, [u64, u64], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + display);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "randv2.ChaCha8") {
+        if (name == "Uint64") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return u64;
+        }
+        if (name == "Seed") {
+            chk_fixed_call(c, node.args, [seed32], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        if (name == "Read") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([num, gt_basic("error")]);
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + display);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "randv2.Zipf") {
+        if (name == "Uint64") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return u64;
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + display);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (name == "Int64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return i64;
+    }
+    if (name == "Uint64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return u64;
+    }
+    if (name == "Uint32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return u32;
+    }
+    if (name == "Int32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return i32;
+    }
+    if (name == "Int") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return num;
+    }
+    if (name == "Uint") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("uint");
+    }
+    if (name == "Int64N") {
+        chk_fixed_call(c, node.args, [i64], node.line, node.col, what);
+        return i64;
+    }
+    if (name == "Uint64N") {
+        chk_fixed_call(c, node.args, [u64], node.line, node.col, what);
+        return u64;
+    }
+    if (name == "Int32N") {
+        chk_fixed_call(c, node.args, [i32], node.line, node.col, what);
+        return i32;
+    }
+    if (name == "Uint32N") {
+        chk_fixed_call(c, node.args, [u32], node.line, node.col, what);
+        return u32;
+    }
+    if (name == "IntN") {
+        chk_fixed_call(c, node.args, [num], node.line, node.col, what);
+        return num;
+    }
+    if (name == "UintN") {
+        chk_fixed_call(c, node.args, [gt_basic("uint")], node.line, node.col,
+            what);
+        return gt_basic("uint");
+    }
+    if (name == "Float64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    if (name == "Float32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f32;
+    }
+    if (name == "Perm") {
+        chk_fixed_call(c, node.args, [num], node.line, node.col, what);
+        return gt_slice(num);
+    }
+    if (name == "Shuffle") {
+        chk_fixed_call(c, node.args, [num, gt_func([num, num], [], 0)],
+            node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "NormFloat64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    if (name == "ExpFloat64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on " + display);
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -7059,6 +7352,10 @@ fn chk_std_method(c, stdname, sel, node) {
     if (stdname == "rand.Rand" || stdname == "rand.Source"
         || stdname == "rand.Source64" || stdname == "rand.Zipf") {
         return chk_rand_method(c, stdname, sel, node);
+    }
+    if (stdname == "randv2.PCG" || stdname == "randv2.ChaCha8"
+        || stdname == "randv2.Rand" || stdname == "randv2.Zipf") {
+        return chk_randv2_method(c, stdname, sel, node);
     }
     if (stdname == "binary.ByteOrder") {
         return chk_byte_order_method(c, sel, node);

@@ -947,6 +947,11 @@ fn gt_display(t) {
         return t.name;
     }
     if (t.kind == "std") {
+        # math/rand/v2 lives under the internal randv2 prefix so its records do
+        # not collide with the v1 ones; go programs see them as rand.*.
+        if (starts(t.name, "randv2.")) {
+            return "rand." + slice(t.name, 7, len(t.name));
+        }
         return t.name;
     }
     if (t.kind == "func") {
@@ -1246,6 +1251,20 @@ fn gt_cpp(t) {
         }
         if (t.name == "rand.Source" || t.name == "rand.Source64") {
             return "gocpp::RandSource*";
+        }
+        # math/rand/v2 values. the import name is rand, so the parsed type is
+        # spelled randv2.* internally to keep it apart from the v1 records.
+        if (t.name == "randv2.PCG") {
+            return "gocpp::RandV2PCG";
+        }
+        if (t.name == "randv2.ChaCha8") {
+            return "gocpp::RandV2ChaCha8";
+        }
+        if (t.name == "randv2.Rand") {
+            return "gocpp::RandV2Rand";
+        }
+        if (t.name == "randv2.Zipf") {
+            return "gocpp::RandV2Zipf";
         }
         # net/url records. Values is go's map[string][]string, so it shares the
         # map spelling and every ordinary map operation keeps working.
