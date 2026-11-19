@@ -2215,6 +2215,36 @@ fn main() {
         + "context.WithDeadlineCause(ctx, time.Now(), 1) }\n",
         "argument 3 of context.WithDeadlineCause is int, want error");
 
-    println("434 diagnostic case(s) passed");
+    check_case("signal_notify_wrong_channel",
+        "package main\nimport (\n\"os/signal\"\n\"syscall\"\n)\n"
+        + "func main() { c := make(chan int); signal.Notify(c, syscall.SIGUSR1) }\n",
+        "argument 1 of signal.Notify is chan int, want chan os.Signal");
+
+    check_case("signal_ignore_wrong_type",
+        "package main\nimport \"os/signal\"\n"
+        + "func main() { signal.Ignore(1) }\n",
+        "argument 1 of signal.Ignore is int, want os.Signal");
+
+    check_case("signal_unknown_call",
+        "package main\nimport \"os/signal\"\n"
+        + "func main() { signal.Nope() }\n",
+        "signal.Nope is not supported yet");
+
+    check_case("syscall_unknown_call",
+        "package main\nimport \"syscall\"\n"
+        + "func main() { syscall.Nope() }\n",
+        "syscall.Nope is not supported yet");
+
+    check_case("signal_notify_context_wrong_parent",
+        "package main\nimport \"os/signal\"\n"
+        + "func main() { signal.NotifyContext(1) }\n",
+        "argument 1 of signal.NotifyContext is int, want context.Context");
+
+    check_case("syscall_kill_wrong_signal",
+        "package main\nimport \"syscall\"\n"
+        + "func main() { syscall.Kill(1, 2) }\n",
+        "argument 2 of syscall.Kill is int, want os.Signal");
+
+    println("440 diagnostic case(s) passed");
     exit(0);
 }

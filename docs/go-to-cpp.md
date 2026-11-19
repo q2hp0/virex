@@ -2166,6 +2166,46 @@ m38 deviations:
 - `context.Context` is a concrete runtime value, so a user-defined type cannot
   implement it and be passed where a `context.Context` is expected.
 
+#### m39: os/signal, process signals and security hardening
+
+m39 adds process signal delivery and a repository-wide security audit pass:
+
+```go
+ch := make(chan os.Signal, 1)
+signal.Notify(ch, syscall.SIGUSR1)
+go func() {
+    syscall.Kill(os.Getpid(), syscall.SIGUSR1)
+}()
+fmt.Println(<-ch)
+signal.Stop(ch)
+```
+
+`signal.Notify`, `Stop`, `Ignore`, `Reset`, `Ignored`, and `NotifyContext` are
+implemented, together with `os.Interrupt`, the `syscall.SIG*` constants,
+`os.Getpid`, and `syscall.Kill`. `os.Signal` and `syscall.Signal` share one
+runtime value type, so channels and constants compose naturally.
+
+Delivery uses an async-signal-safe self-pipe. The C signal handler only saves
+`errno` and writes one byte to a nonblocking pipe; a detached dispatcher thread
+reads the pipe and delivers to registered channels under the registry mutex.
+No allocation, locking, or C++ object work happens in the handler. Signal
+sends to registered channels are nonblocking, so a full channel drops the
+notification as Go does. `NotifyContext` cancels with `context.Canceled`, and
+its stop function unregisters the internal channel before cancelling.
+
+m39 deviations:
+
+- `SIGKILL` and `SIGSTOP` cannot be caught by POSIX and are rejected.
+- signal delivery is coalesced by the self-pipe; multiple identical signals
+  arriving before the dispatcher runs may be delivered once, matching Go's
+  nonblocking delivery.
+- `select` still evaluates ready cases in source order, and receive arms poll
+  channels instead of registering as waiting receivers.
+- `syscall.Kill` reports a simplified `"kill <pid>"` error instead of libc's
+  `strerror` text, because `strerror` is not thread-safe.
+- `signal.Reset` restores the underlying handler but does not clear an
+  explicit `signal.Ignore` decision, matching Go's observed behavior.
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
@@ -2283,10 +2323,12 @@ clean, so a broken program never produces c++.
 - `os.DirEntry` is a value record in the runtime rather than an interface, so
   comparing one entry to `nil` or to another entry is rejected. `Name`, `Type`,
   and `IsDir` work on the value returned by `os.ReadDir`
-- `os/signal` is not implemented; `time.After` and `context` were added in m38,
-  and `time.Time` supports only the `UTC` and `Local` locations. `os.WalkDir`, `os.Symlink`,
-  `os.Readlink`, and a package level `os.Chmod` are still missing. `time.Parse`
-  of a numeric or fixed-offset zone keeps the instant but formats as UTC.
+- `os/signal` is implemented in m39 for `Notify`, `Stop`, `Ignore`, `Reset`,
+  `Ignored`, and `NotifyContext`; uncatchable POSIX signals remain rejected.
+  `time.Time` supports only the `UTC` and `Local` locations. `os.WalkDir`,
+  `os.Symlink`, `os.Readlink`, and a package level `os.Chmod` are still missing.
+  `time.Parse` of a numeric or fixed-offset zone keeps the instant but formats
+  as UTC.
 - a goroutine that is still blocked at process exit is not joined, matching Go's
   behaviour of ending the process when `main` returns. the channel runtime's
   mutex, condition variable, and version counter are intentionally never freed

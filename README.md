@@ -2043,7 +2043,11 @@ and `cipher.StreamWriter` literal API, composing CTR, OFB and CFB streams with
 the io and fmt helpers. m38 adds `context` and the timer family:
 `Background`, `TODO`, cancellation trees with causes, deadlines and values,
 `Cause`, `AfterFunc`, `time.After`, `time.Tick`, `Timer`, `Ticker`, their
-`Stop`/`Reset` methods, and bare receive statements.
+`Stop`/`Reset` methods, and bare receive statements. m39 adds `os/signal`
+(`Notify`, `Stop`, `Ignore`, `Reset`, `Ignored`, `NotifyContext`),
+`os.Interrupt`, the catchable `syscall.SIG*` constants, `os.Getpid`, and
+`syscall.Kill` on top of an async-signal-safe self-pipe dispatcher, followed by
+a repository-wide security hardening pass.
 
 differential tests compare stdout and exit status against the go toolchain:
 
