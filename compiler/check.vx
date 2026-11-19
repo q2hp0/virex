@@ -3045,6 +3045,70 @@ fn chk_package_call(c, sel, args, line, col) {
                 "strconv.QuoteRune");
             return gt_basic("string");
         }
+        if (name == "QuoteToASCII") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "strconv.QuoteToASCII");
+            return gt_basic("string");
+        }
+        if (name == "QuoteRuneToASCII") {
+            chk_fixed_call(c, args, [gt_basic("rune")], line, col,
+                "strconv.QuoteRuneToASCII");
+            return gt_basic("string");
+        }
+        if (name == "FormatFloat") {
+            chk_fixed_call(c, args, [gt_basic("float64"), gt_basic("byte"),
+                gt_basic("int"), gt_basic("int")], line, col,
+                "strconv.FormatFloat");
+            return gt_basic("string");
+        }
+        if (name == "Unquote" || name == "QuotedPrefix") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "strconv." + name);
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
+        if (name == "CanBackquote") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "strconv.CanBackquote");
+            return gt_basic("bool");
+        }
+        if (name == "IsPrint" || name == "IsGraphic") {
+            chk_fixed_call(c, args, [gt_basic("rune")], line, col,
+                "strconv." + name);
+            return gt_basic("bool");
+        }
+        if (name == "AppendFloat") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("float64"), gt_basic("byte"), gt_basic("int"),
+                gt_basic("int")], line, col, "strconv.AppendFloat");
+            return gt_slice(gt_basic("byte"));
+        }
+        if (name == "AppendInt") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("int64"), gt_basic("int")], line, col,
+                "strconv.AppendInt");
+            return gt_slice(gt_basic("byte"));
+        }
+        if (name == "AppendUint") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("uint64"), gt_basic("int")], line, col,
+                "strconv.AppendUint");
+            return gt_slice(gt_basic("byte"));
+        }
+        if (name == "AppendBool") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("bool")], line, col, "strconv.AppendBool");
+            return gt_slice(gt_basic("byte"));
+        }
+        if (name == "AppendQuote" || name == "AppendQuoteToASCII") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("string")], line, col, "strconv." + name);
+            return gt_slice(gt_basic("byte"));
+        }
+        if (name == "AppendQuoteRune" || name == "AppendQuoteRuneToASCII") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_basic("rune")], line, col, "strconv." + name);
+            return gt_slice(gt_basic("byte"));
+        }
         chk_error(c, line, col, "strconv." + name + " is not supported yet");
         return gt_untyped("int");
     }

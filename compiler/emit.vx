@@ -2100,6 +2100,54 @@ fn em_package_call(e, path, name, node) {
         if (name == "QuoteRune") {
             return "gocpp::quote_rune(" + args + ")";
         }
+        if (name == "QuoteToASCII") {
+            return "gocpp::quote_to_ascii(" + args + ")";
+        }
+        if (name == "QuoteRuneToASCII") {
+            return "gocpp::quote_rune_to_ascii(" + args + ")";
+        }
+        if (name == "FormatFloat") {
+            return "gocpp::strconv_format_float(" + args + ")";
+        }
+        if (name == "Unquote") {
+            return "gocpp::strconv_unquote(" + args + ")";
+        }
+        if (name == "QuotedPrefix") {
+            return "gocpp::strconv_quoted_prefix(" + args + ")";
+        }
+        if (name == "CanBackquote") {
+            return "gocpp::strconv_can_backquote(" + args + ")";
+        }
+        if (name == "IsPrint") {
+            return "gocpp::strconv_is_print(" + args + ")";
+        }
+        if (name == "IsGraphic") {
+            return "gocpp::strconv_is_graphic(" + args + ")";
+        }
+        if (name == "AppendFloat") {
+            return "gocpp::strconv_append_float(" + args + ")";
+        }
+        if (name == "AppendInt") {
+            return "gocpp::strconv_append_int(" + args + ")";
+        }
+        if (name == "AppendUint") {
+            return "gocpp::strconv_append_uint(" + args + ")";
+        }
+        if (name == "AppendBool") {
+            return "gocpp::strconv_append_bool(" + args + ")";
+        }
+        if (name == "AppendQuote") {
+            return "gocpp::strconv_append_quote(" + args + ")";
+        }
+        if (name == "AppendQuoteToASCII") {
+            return "gocpp::strconv_append_quote_to_ascii(" + args + ")";
+        }
+        if (name == "AppendQuoteRune") {
+            return "gocpp::strconv_append_quote_rune(" + args + ")";
+        }
+        if (name == "AppendQuoteRuneToASCII") {
+            return "gocpp::strconv_append_quote_rune_to_ascii(" + args + ")";
+        }
     }
     if (path == "math") {
         # every wrapper is math_<snake case name>; the two spellings with
