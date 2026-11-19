@@ -44,9 +44,16 @@ fn main() {
         exit(1);
     }
 
+    # an optional name argument limits the run to matching cases, which keeps
+    # a single failure quick to reproduce.
+    var only = "";
+    let argv = args();
+    if (len(argv) > 0) {
+        only = argv[0];
+    }
     let cases = [];
     for (name in list_dir(case_dir)) {
-        if (ends(name, ".go")) {
+        if (ends(name, ".go") && (only == "" || name == only)) {
             push(cases, name);
         }
     }

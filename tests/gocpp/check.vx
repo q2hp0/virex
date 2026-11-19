@@ -1231,6 +1231,41 @@ fn main() {
         "package main\nimport (\n\"math/bits\"\n)\nfunc main() { bits.RotateRight8(1, 2) }\n",
         "bits.RotateRight8 is not supported yet");
 
-    println("238 diagnostic case(s) passed");
+    check_case("sort_sort_type",
+        "package main\nimport (\n\"sort\"\n)\n"
+        + "func main() { sort.Sort(1) }\n",
+        "argument 1 of sort.Sort is int, want sort.Interface");
+
+    check_case("sort_stable_arity",
+        "package main\nimport (\n\"sort\"\n)\n"
+        + "func main() { sort.Stable() }\n",
+        "sort.Stable expects 1 arguments, got 0");
+
+    check_case("sort_reverse_type",
+        "package main\nimport (\n\"sort\"\n)\n"
+        + "func main() { sort.Reverse(1) }\n",
+        "argument 1 of sort.Reverse is int, want sort.Interface");
+
+    check_case("sort_search_pred",
+        "package main\nimport (\n\"sort\"\n)\n"
+        + "func main() { sort.Search(4, 1) }\n",
+        "argument 2 of sort.Search is int, want func(int) bool");
+
+    check_case("heap_init_type",
+        "package main\nimport (\n\"container/heap\"\n)\n"
+        + "func main() { heap.Init(1) }\n",
+        "argument 1 of heap.Init is int, want heap.Interface");
+
+    check_case("heap_push_arity",
+        "package main\nimport (\n\"container/heap\"\n)\n"
+        + "func main() { heap.Push(1) }\n",
+        "heap.Push expects 2 arguments, got 1");
+
+    check_case("heap_fix_arity",
+        "package main\nimport (\n\"container/heap\"\n)\n"
+        + "func main() { heap.Fix(1) }\n",
+        "heap.Fix expects 2 arguments, got 1");
+
+    println("245 diagnostic case(s) passed");
     exit(0);
 }
