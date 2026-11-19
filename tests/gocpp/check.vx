@@ -1711,10 +1711,10 @@ fn main() {
         + "func main() { base32.StdEncoding.Bogus() }\n",
         "undefined method Bogus on base32.Encoding");
 
-    check_case("base32_unknown",
+    check_case("base32_new_encoder_arity_short",
         "package main\nimport (\n\"encoding/base32\"\n)\n"
         + "func main() { base32.NewEncoder(nil) }\n",
-        "base32.NewEncoder is not supported yet");
+        "base32.NewEncoder expects 2 arguments, got 1");
 
     check_case("ascii85_encode_type",
         "package main\nimport (\n\"encoding/ascii85\"\n)\n"
@@ -1736,10 +1736,10 @@ fn main() {
         + "func main() { ascii85.MaxEncodedLen() }\n",
         "ascii85.MaxEncodedLen expects 1 arguments, got 0");
 
-    check_case("ascii85_unknown",
+    check_case("ascii85_new_encoder_writer_nil",
         "package main\nimport (\n\"encoding/ascii85\"\n)\n"
         + "func main() { ascii85.NewEncoder(nil) }\n",
-        "ascii85.NewEncoder is not supported yet");
+        "argument 1 of ascii85.NewEncoder is nil, want io.Writer");
 
     check_case("url_parse_arity",
         "package main\nimport (\n\"net/url\"\n)\n"
@@ -2017,6 +2017,69 @@ fn main() {
         + " d.Read() }\n",
         "base64.Decoder.Read expects 1 arguments, got 0");
 
-    println("395 diagnostic case(s) passed");
+    check_case("base32_new_encoder_encoding_type",
+        "package main\nimport (\n\"encoding/base32\"\n\"os\"\n)\n"
+        + "func main() { base32.NewEncoder(1, os.Stdout) }\n",
+        "argument 1 of base32.NewEncoder is int, want *base32.Encoding");
+
+    check_case("base32_new_encoder_writer_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewEncoder(base32.StdEncoding, 1) }\n",
+        "argument 2 of base32.NewEncoder is int, want io.Writer");
+
+    check_case("base32_new_decoder_encoding_type",
+        "package main\nimport (\n\"encoding/base32\"\n\"os\"\n)\n"
+        + "func main() { base32.NewDecoder(1, os.Stdin) }\n",
+        "argument 1 of base32.NewDecoder is int, want *base32.Encoding");
+
+    check_case("base32_new_decoder_reader_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewDecoder(base32.StdEncoding, 1) }\n",
+        "argument 2 of base32.NewDecoder is int, want io.Reader");
+
+    check_case("base32_new_decoder_arity",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewDecoder() }\n",
+        "base32.NewDecoder expects 2 arguments, got 0");
+
+    check_case("base32_encoder_close_arity",
+        "package main\nimport (\n\"encoding/base32\"\n\"os\"\n)\n"
+        + "func main() { var w = base32.NewEncoder(base32.StdEncoding, os.Stdout);"
+        + " w.Close(1) }\n",
+        "base32.Encoder.Close expects 0 arguments, got 1");
+
+    check_case("base32_decoder_write_method",
+        "package main\nimport (\n\"encoding/base32\"\n\"os\"\n)\n"
+        + "func main() { var d = base32.NewDecoder(base32.StdEncoding, os.Stdin);"
+        + " d.Write(nil) }\n",
+        "undefined method Write on base32.Decoder");
+
+    check_case("base32_encoder_read_method",
+        "package main\nimport (\n\"encoding/base32\"\n\"os\"\n)\n"
+        + "func main() { var w = base32.NewEncoder(base32.StdEncoding, os.Stdout);"
+        + " w.Read(nil) }\n",
+        "undefined method Read on base32.Encoder");
+
+    check_case("ascii85_new_decoder_reader_type",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.NewDecoder(1) }\n",
+        "argument 1 of ascii85.NewDecoder is int, want io.Reader");
+
+    check_case("ascii85_new_encoder_arity",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.NewEncoder() }\n",
+        "ascii85.NewEncoder expects 1 argument, got 0");
+
+    check_case("ascii85_encoder_close_arity",
+        "package main\nimport (\n\"encoding/ascii85\"\n\"os\"\n)\n"
+        + "func main() { var w = ascii85.NewEncoder(os.Stdout); w.Close(1) }\n",
+        "ascii85.Encoder.Close expects 0 arguments, got 1");
+
+    check_case("ascii85_decoder_write_method",
+        "package main\nimport (\n\"encoding/ascii85\"\n\"os\"\n)\n"
+        + "func main() { var d = ascii85.NewDecoder(os.Stdin); d.Write(nil) }\n",
+        "undefined method Write on ascii85.Decoder");
+
+    println("407 diagnostic case(s) passed");
     exit(0);
 }
