@@ -7643,70 +7643,8 @@ inline std::int64_t sort_search(
     return lo;
 }
 
-// math/rand package. a single inline engine keeps header-only builds from
-// creating one generator per translation unit.
-inline std::mt19937_64& rand_engine() {
-    static std::mt19937_64 engine(1);
-    return engine;
-}
-
-inline void rand_seed(std::int64_t seed) {
-    rand_engine().seed(static_cast<std::uint64_t>(seed));
-}
-
-inline std::int64_t rand_intn(std::int64_t n) {
-    if (n <= 0) {
-        panic("invalid argument to Intn");
-    }
-    std::uniform_int_distribution<std::int64_t> dist(0, n - 1);
-    return dist(rand_engine());
-}
-
-inline std::int64_t rand_int() {
-    std::uniform_int_distribution<std::int64_t> dist(
-        0, std::numeric_limits<std::int64_t>::max());
-    return dist(rand_engine());
-}
-
-inline double rand_float64() {
-    std::uniform_real_distribution<double> dist(0.0, 1.0);
-    return dist(rand_engine());
-}
-
-// rand.Perm returns a pseudo-random permutation of 0..n-1, built with the same
-// inside-out swap loop the go source uses.
-inline Slice<std::int64_t> rand_perm(std::int64_t n) {
-    auto buf = std::make_shared<std::vector<std::int64_t>>(
-        static_cast<std::size_t>(n < 0 ? 0 : n));
-    std::int64_t i = 0;
-    while (i < n) {
-        (*buf)[static_cast<std::size_t>(i)] = i;
-        i += 1;
-    }
-    i = n - 1;
-    while (i > 0) {
-        const std::int64_t j = rand_intn(i + 1);
-        std::swap((*buf)[static_cast<std::size_t>(i)],
-                  (*buf)[static_cast<std::size_t>(j)]);
-        i -= 1;
-    }
-    const std::size_t len = buf->size();
-    return Slice<std::int64_t>(buf, 0, len, len);
-}
-
-// rand.Shuffle runs the caller's swap function for each step of a Fisher-Yates
-// shuffle, so the observable swap sequence is what go would produce for the
-// same random source.
-inline void rand_shuffle(
-    std::int64_t n,
-    const std::function<void(std::int64_t, std::int64_t)>& swap) {
-    std::int64_t i = n - 1;
-    while (i > 0) {
-        const std::int64_t j = rand_intn(i + 1);
-        swap(i, j);
-        i -= 1;
-    }
-}
+// math/rand lives in gocpp_rand.hpp: it is a direct port of go's lagged
+// fibonacci generator, so NewSource(seed) reproduces go's stream exactly.
 
 } // namespace gocpp
 
@@ -7768,3 +7706,7 @@ inline void rand_shuffle(
 // unicode/utf8 and unicode/utf16 are pure table-driven byte and rune
 // transforms over the core slice type.
 #include "gocpp_unicode.hpp"
+
+// math/rand is a direct port of the reference lagged fibonacci generator, so
+// NewSource(seed) reproduces go's stream exactly.
+#include "gocpp_rand.hpp"

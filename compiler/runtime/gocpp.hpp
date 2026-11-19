@@ -1110,7 +1110,7 @@ inline std::int64_t cap(const std::array<T, N>&) {
 template <typename T>
 inline Slice<T> make_slice_cap(std::int64_t n, std::int64_t c) {
     if (n < 0 || c < n) {
-        panic("makeslice: len out of range");
+        panic("runtime error: makeslice: len out of range");
     }
     auto buf = std::make_shared<std::vector<T>>(static_cast<std::size_t>(c));
     return Slice<T>(buf, 0, static_cast<std::size_t>(n),
