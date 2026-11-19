@@ -2552,9 +2552,94 @@ fn chk_math_func_value_type(name) {
     return null;
 }
 
+fn chk_strings_func_value_type(name) {
+    let text = gt_basic("string");
+    let number = gt_basic("int");
+    let text_slice = gt_slice(text);
+    let bool_t = gt_basic("bool");
+    let rune_t = gt_basic("rune");
+    let byte_t = gt_basic("byte");
+    if (name == "Contains" || name == "HasPrefix" || name == "HasSuffix"
+        || name == "ContainsAny" || name == "EqualFold") {
+        return gt_func([text, text], [bool_t], 0);
+    }
+    if (name == "Index" || name == "Compare" || name == "Count"
+        || name == "LastIndex" || name == "IndexAny"
+        || name == "LastIndexAny") {
+        return gt_func([text, text], [number], 0);
+    }
+    if (name == "Join") {
+        return gt_func([text_slice, text], [text], 0);
+    }
+    if (name == "Split" || name == "Fields" || name == "SplitAfter") {
+        if (name == "Fields") {
+            return gt_func([text], [text_slice], 0);
+        }
+        return gt_func([text, text], [text_slice], 0);
+    }
+    if (name == "TrimSpace" || name == "ToUpper" || name == "ToLower"
+        || name == "Title" || name == "ToTitle" || name == "Clone") {
+        return gt_func([text], [text], 0);
+    }
+    if (name == "Repeat") {
+        return gt_func([text, number], [text], 0);
+    }
+    if (name == "Replace") {
+        return gt_func([text, text, text, number], [text], 0);
+    }
+    if (name == "Trim" || name == "TrimLeft" || name == "TrimRight"
+        || name == "TrimPrefix" || name == "TrimSuffix") {
+        return gt_func([text, text], [text], 0);
+    }
+    if (name == "SplitN" || name == "SplitAfterN") {
+        return gt_func([text, text, number], [text_slice], 0);
+    }
+    if (name == "ReplaceAll") {
+        return gt_func([text, text, text], [text], 0);
+    }
+    if (name == "ContainsRune") {
+        return gt_func([text, rune_t], [bool_t], 0);
+    }
+    if (name == "IndexByte" || name == "LastIndexByte") {
+        return gt_func([text, byte_t], [number], 0);
+    }
+    if (name == "IndexRune") {
+        return gt_func([text, rune_t], [number], 0);
+    }
+    if (name == "Cut") {
+        return gt_func([text, text], [text, text, bool_t], 0);
+    }
+    if (name == "CutPrefix" || name == "CutSuffix") {
+        return gt_func([text, text], [text, bool_t], 0);
+    }
+    if (name == "NewReader") {
+        return gt_func([text], [gt_pointer(gt_std("strings.Reader"))], 0);
+    }
+    if (name == "Map") {
+        return gt_func([gt_func([rune_t], [rune_t], 0), text], [text], 0);
+    }
+    if (name == "IndexFunc" || name == "LastIndexFunc") {
+        return gt_func([text, gt_func([rune_t], [bool_t], 0)], [number], 0);
+    }
+    if (name == "FieldsFunc") {
+        return gt_func([text, gt_func([rune_t], [bool_t], 0)], [text_slice], 0);
+    }
+    if (name == "TrimFunc" || name == "TrimLeftFunc"
+        || name == "TrimRightFunc") {
+        return gt_func([text, gt_func([rune_t], [bool_t], 0)], [text], 0);
+    }
+    if (name == "ToValidUTF8") {
+        return gt_func([text, text], [text], 0);
+    }
+    return null;
+}
+
 fn chk_stdlib_func_value_type(path, name) {
     if (path == "math") {
         return chk_math_func_value_type(name);
+    }
+    if (path == "strings") {
+        return chk_strings_func_value_type(name);
     }
     return null;
 }

@@ -4255,6 +4255,24 @@ fn em_stdlib_func_value(e, path, name) {
         }
         return null;
     }
+    if (path == "strings") {
+        # strings.NewReader/NewReplacer and other package functions map to
+        # gocpp::strings_<snake>. Constructors are ordinary callables.
+        let funcs = ["Contains", "HasPrefix", "HasSuffix", "Index", "Compare",
+            "Join", "Split", "Fields", "TrimSpace", "ToUpper", "ToLower",
+            "Repeat", "Replace", "Count", "LastIndex", "Trim", "TrimLeft",
+            "TrimRight", "SplitN", "ReplaceAll", "Map", "IndexFunc",
+            "FieldsFunc", "ContainsRune", "IndexByte", "IndexRune",
+            "LastIndexByte", "TrimPrefix", "TrimSuffix", "ContainsAny",
+            "SplitAfter", "SplitAfterN", "EqualFold", "Title", "ToTitle",
+            "Cut", "CutPrefix", "CutSuffix", "NewReader", "IndexAny",
+            "LastIndexAny", "LastIndexFunc", "TrimFunc", "TrimLeftFunc",
+            "TrimRightFunc", "ToValidUTF8", "Clone"];
+        if (index_of(funcs, name) >= 0) {
+            return "gocpp::strings_" + em_snake(name);
+        }
+        return null;
+    }
     return null;
 }
 
