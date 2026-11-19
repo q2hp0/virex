@@ -1945,8 +1945,13 @@ matching half. `os.File` gains `ReadAt`, `WriteAt`, `Readdir`, and
 `Readdirnames` over `pread`/`pwrite` and a persistent directory stream. the
 `slices` and `cmp` packages are implemented as C++ templates over `Slice<T>`,
 covering sorting, searching, equality, comparison, and the in-place edit
-helpers with Go's zeroing and panic texts. the design, scope matrix, and honest
-gaps are in `docs/go-to-cpp.md`.
+helpers with Go's zeroing and panic texts. m17 rounds out the generic
+containers with `maps` (`Clone`, `Copy`, `Equal`, `EqualFunc`, `Keys`,
+`Values`, and `DeleteFunc`) and the byte level packages: `encoding/hex` gains
+`Encode`, `Decode`, and `Dump`, and `encoding/binary` gains the varint family
+with Go's truncation and overflow reporting. `os.File.ReadDir` joins `Readdir`
+on the shared directory stream. the design, scope matrix, and honest gaps are
+in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

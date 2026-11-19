@@ -1313,6 +1313,47 @@ m16 slices deviations:
   resulting `cap` is not always the exact value Go's allocator would report;
   the contents and `len` match
 
+#### m17: maps, hex, binary varints, and File.ReadDir
+
+`maps` provides the generic map helpers as C++ templates over `Map<K, V>`:
+
+- `Clone` preserves nil, `Copy` writes through a nil destination as a panic,
+  and `Equal` treats a nil map and an empty map as equal
+- `EqualFunc` compares values with the supplied `func(V1, V2) bool`; keys are
+  still compared with `==`, matching Go's signature
+- `Keys` and `Values` return sorted `Slice<K>` and `Slice<V>` snapshots
+- `DeleteFunc` collects the matching keys first and then erases them, so the
+  predicate never observes a half-mutated map
+
+`encoding/hex` adds `Encode`, `Decode`, and `Dump`:
+
+- `Encode` writes the lowercase form into the destination and returns the
+  encoded length; a short destination panics through the usual bounds check
+- `Decode` writes the decoded prefix and returns the byte count together with
+  `InvalidByteError` or `ErrLength`; an odd-length source reports the bytes
+  decoded so far and checks the lone trailing byte for validity first, exactly
+  as Go does
+- `Dump` matches Go's layout byte for byte: eight offset digits, sixteen byte
+  columns with a gap after the eighth, padding, and the printable rendering
+
+`encoding/binary` adds the varint family:
+
+- `PutUvarint`, `PutVarint`, `Uvarint`, `Varint`, `AppendUvarint`, and
+  `AppendVarint`
+- `Uvarint` returns `(0, 0)` for truncated input and `(0, -(i+1))` for an
+  overflowing tenth byte, and `Varint` applies Go's zig-zag mapping
+- `MaxVarintLen16`, `MaxVarintLen32`, and `MaxVarintLen64` are available
+
+`os.File.ReadDir(n)` shares the persistent directory stream with `Readdir`
+and returns `[]os.DirEntry`; like `Readdir`, it reports `io.EOF` only when a
+call returns no entries, so a short non-empty result carries a nil error.
+
+m17 deviations:
+
+- `maps.Keys` and `maps.Values` return slices rather than Go 1.24's
+  `iter.Seq`, because the subset has no range-over-func. The contents match
+- Go has no `maps.Clear`; clearing is written as `m = map[K]V{}`
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
