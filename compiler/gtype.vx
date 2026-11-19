@@ -1349,7 +1349,7 @@ fn gt_cpp(t) {
         return "std::function<" + result + "(" + gt_cpp_join(t.params)
             + ")>";
     }
-    if (t.kind == "struct" && len(t.fields) == 0) {
+    if (t.kind == "struct" && t.name == "" && len(t.fields) == 0) {
         # the empty struct is the element of every context Done channel.
         return "gocpp::EmptyStruct";
     }
