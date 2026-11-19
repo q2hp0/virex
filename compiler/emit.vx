@@ -3324,6 +3324,12 @@ fn em_package_call(e, path, name, node) {
         if (name == "NewEncoding") {
             return "gocpp::base64_new_encoding(" + args + ")";
         }
+        if (name == "NewEncoder") {
+            return "gocpp::base64_new_encoder(" + args + ")";
+        }
+        if (name == "NewDecoder") {
+            return "gocpp::base64_new_decoder(" + args + ")";
+        }
     }
     if (path == "encoding/base32") {
         if (name == "NewEncoding") {
@@ -4188,6 +4194,12 @@ fn em_std_prefix(name) {
     }
     if (name == "base64.Encoding") {
         return "base64_";
+    }
+    if (name == "base64.Encoder") {
+        return "base64_writer_";
+    }
+    if (name == "base64.Decoder") {
+        return "base64_reader_";
     }
     if (name == "base32.Encoding") {
         return "base32_";

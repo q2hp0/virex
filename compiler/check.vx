@@ -324,7 +324,8 @@ fn chk_stdlib_type(name) {
         || name == "crc64.Table") {
         return gt_std(name);
     }
-    if (name == "base64.Encoding" || name == "base32.Encoding") {
+    if (name == "base64.Encoding" || name == "base32.Encoding"
+        || name == "base64.Encoder" || name == "base64.Decoder") {
         return gt_std(name);
     }
     if (name == "binary.ByteOrder") {
@@ -2540,7 +2541,8 @@ fn chk_io_readable(t) {
         || chk_std_ptr(t, "io.TeeReader")
         || chk_std_ptr(t, "io.LimitReader")
         || chk_std_ptr(t, "io.MultiReader")
-        || chk_std_ptr(t, "io.NopCloser");
+        || chk_std_ptr(t, "io.NopCloser")
+        || chk_std_ptr(t, "base64.Decoder");
 }
 
 fn chk_io_writable(t) {
@@ -2549,7 +2551,8 @@ fn chk_io_writable(t) {
         || chk_std_ptr(t, "bytes.Buffer")
         || chk_std_ptr(t, "flate.Writer") || chk_std_ptr(t, "zlib.Writer")
         || chk_std_ptr(t, "gzip.Writer")
-        || chk_std_ptr(t, "io.MultiWriter");
+        || chk_std_ptr(t, "io.MultiWriter")
+        || chk_std_ptr(t, "base64.Encoder");
 }
 
 # encoding/binary resolves the encoded shape from the static type, so a
@@ -5680,6 +5683,38 @@ fn chk_package_call(c, sel, args, line, col) {
                 "base64.NewEncoding");
             return gt_pointer(gt_std("base64.Encoding"));
         }
+        if (name == "NewEncoder" || name == "NewDecoder") {
+            let is_enc = name == "NewEncoder";
+            var stream_name = "base64.Decoder";
+            if (is_enc) {
+                stream_name = "base64.Encoder";
+            }
+            let stream = gt_std(stream_name);
+            if (len(args) != 2) {
+                chk_error(c, line, col, "base64." + name
+                    + " expects 2 arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(stream);
+            }
+            let et = chk_expr(c, args[0]);
+            if (!chk_std_ptr(et, "base64.Encoding")) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "base64." + name + " is " + gt_display(et)
+                    + ", want *base64.Encoding");
+            }
+            let st = chk_expr(c, args[1]);
+            if (is_enc && !chk_io_writable(st)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "base64.NewEncoder is " + gt_display(st)
+                    + ", want io.Writer");
+            }
+            if (!is_enc && !chk_io_readable(st)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "base64.NewDecoder is " + gt_display(st)
+                    + ", want io.Reader");
+            }
+            return gt_pointer(stream);
+        }
         chk_error(c, line, col, "base64." + name
             + " is not supported yet");
         return gt_untyped("int");
@@ -7045,6 +7080,31 @@ fn chk_hash64_method(c, sel, node) {
     return chk_hash_method_named(c, sel, node, "hash.Hash64");
 }
 
+# the streaming handles expose only the methods of the go interfaces they
+# return: Encoder is an io.WriteCloser and Decoder is an io.Reader.
+fn chk_base64_stream_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let bytes = gt_slice(gt_basic("byte"));
+    let what = stdname + "." + name;
+    if (stdname == "base64.Encoder") {
+        if (name == "Write") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Close") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+    } else if (name == "Read") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        return gt_tuple([gt_basic("int"), gt_basic("error")]);
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
+        + stdname);
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_base64_method(c, sel, node) {
     let name = sel.name;
     let what = "base64.Encoding." + name;
@@ -7556,6 +7616,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
+    }
+    if (stdname == "base64.Encoder" || stdname == "base64.Decoder") {
+        return chk_base64_stream_method(c, stdname, sel, node);
     }
     if (stdname == "base32.Encoding") {
         return chk_base32_method(c, sel, node);

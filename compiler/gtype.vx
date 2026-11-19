@@ -1207,6 +1207,12 @@ fn gt_cpp(t) {
         if (t.name == "base64.Encoding") {
             return "gocpp::Base64Encoding";
         }
+        if (t.name == "base64.Encoder") {
+            return "gocpp::Base64Writer";
+        }
+        if (t.name == "base64.Decoder") {
+            return "gocpp::Base64Reader";
+        }
         if (t.name == "base32.Encoding") {
             return "gocpp::Base32Encoding";
         }
