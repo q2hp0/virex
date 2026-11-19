@@ -4033,7 +4033,9 @@ inline std::tuple<Slice<OsFileInfo*>, Error> os_file_readdir(
             break;
         }
     }
-    if (n > 0 && err.nil && static_cast<std::int64_t>(buf->size()) < n) {
+    // go reports io.EOF only when the call returns no entries at all; a short
+    // non-empty result ends with a nil error.
+    if (n > 0 && err.nil && buf->empty()) {
         err = io_eof();
     }
     return std::make_tuple(
@@ -4052,6 +4054,32 @@ inline std::tuple<Slice<std::string>, Error> os_file_readdirnames(
     }
     return std::make_tuple(
         Slice<std::string>(names, 0, names->size(), names->size()), err);
+}
+
+// File.ReadDir returns DirEntry values instead of FileInfo. It shares the
+// persistent directory stream with Readdir and follows the same end-of-directory
+// rule: a short non-empty result has a nil error.
+inline std::tuple<Slice<OsDirEntry>, Error> os_file_read_dir(
+    OsFile* f, std::int64_t n) {
+    auto [infos, err] = os_file_readdir(f, n);
+    auto buf = std::make_shared<std::vector<OsDirEntry>>();
+    buf->reserve(infos.len);
+    std::string base = f->name;
+    while (!base.empty() && base.back() == '/') {
+        base.pop_back();
+    }
+    std::size_t i = 0;
+    while (i < infos.len) {
+        OsDirEntry e;
+        e.name = infos[i]->name;
+        e.path = base + "/" + e.name;
+        e.mode = infos[i]->mode;
+        e.dir = infos[i]->dir;
+        buf->push_back(e);
+        i += 1;
+    }
+    return std::make_tuple(
+        Slice<OsDirEntry>(buf, 0, buf->size(), buf->size()), err);
 }
 
 // os.IsNotExist and friends only inspect the error they are given. unlike
@@ -5309,38 +5337,171 @@ inline std::tuple<Slice<std::uint8_t>, Error> hex_decode(
         return new_error("encoding/hex: invalid byte: U+"
             + sprintf("%04X", code) + " " + quote_rune(code));
     };
-    if (s.size() % 2 != 0) {
-        return std::make_tuple(Slice<std::uint8_t>(),
-            new_error("encoding/hex: odd length hex string"));
-    }
+    const auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
     std::vector<std::uint8_t> out;
     out.reserve(s.size() / 2);
     std::size_t i = 0;
-    while (i < s.size()) {
-        const auto nibble = [](char c) -> int {
-            if (c >= '0' && c <= '9') {
-                return c - '0';
-            }
-            if (c >= 'a' && c <= 'f') {
-                return c - 'a' + 10;
-            }
-            if (c >= 'A' && c <= 'F') {
-                return c - 'A' + 10;
-            }
-            return -1;
-        };
+    while (i + 1 < s.size()) {
         const int hi = nibble(s[i]);
         if (hi < 0) {
-            return std::make_tuple(Slice<std::uint8_t>(), bad_byte(s[i]));
+            return std::make_tuple(bytes_from_vector(std::move(out)),
+                                   bad_byte(s[i]));
         }
         const int lo = nibble(s[i + 1]);
         if (lo < 0) {
-            return std::make_tuple(Slice<std::uint8_t>(), bad_byte(s[i + 1]));
+            return std::make_tuple(bytes_from_vector(std::move(out)),
+                                   bad_byte(s[i + 1]));
         }
         out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
         i += 2;
     }
+    // go checks the lone trailing byte for validity before reporting the
+    // length, and keeps the bytes decoded so far.
+    if (s.size() % 2 == 1) {
+        if (nibble(s[s.size() - 1]) < 0) {
+            return std::make_tuple(bytes_from_vector(std::move(out)),
+                                   bad_byte(s[s.size() - 1]));
+        }
+        return std::make_tuple(bytes_from_vector(std::move(out)),
+            new_error("encoding/hex: odd length hex string"));
+    }
     return std::make_tuple(bytes_from_vector(std::move(out)), Error{});
+}
+
+// Encode writes the lowercase hex form into dst and returns the byte count.
+// go slices dst to the encoded length, so a short buffer panics through the
+// same bounds check emitted indexing uses.
+inline std::int64_t hex_encode_into(Slice<std::uint8_t> dst,
+                                    const Slice<std::uint8_t>& src) {
+    static const char* digits = "0123456789abcdef";
+    const std::size_t need = src.len * 2;
+    if (dst.len < need) {
+        panic("runtime error: slice bounds out of range");
+    }
+    std::size_t i = 0;
+    while (i < src.len) {
+        const std::uint8_t b = src[i];
+        dst[i * 2] = static_cast<std::uint8_t>(digits[b >> 4]);
+        dst[i * 2 + 1] = static_cast<std::uint8_t>(digits[b & 0x0f]);
+        i += 1;
+    }
+    return static_cast<std::int64_t>(need);
+}
+
+// Decode writes decoded bytes into dst. like go it does not bounds check dst
+// first; the write itself panics when the buffer is too small.
+inline std::tuple<std::int64_t, Error> hex_decode_into(
+    Slice<std::uint8_t> dst, const Slice<std::uint8_t>& src) {
+    const auto bad_byte = [](std::uint8_t c) {
+        return new_error("encoding/hex: invalid byte: U+"
+            + sprintf("%04X", static_cast<int>(c)) + " " + quote_rune(c));
+    };
+    const auto nibble = [](std::uint8_t c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
+    std::size_t i = 0;
+    while (i + 1 < src.len) {
+        const int hi = nibble(src[i]);
+        if (hi < 0) {
+            return std::make_tuple(static_cast<std::int64_t>(i / 2),
+                                   bad_byte(src[i]));
+        }
+        const int lo = nibble(src[i + 1]);
+        if (lo < 0) {
+            return std::make_tuple(static_cast<std::int64_t>(i / 2),
+                                   bad_byte(src[i + 1]));
+        }
+        dst[i / 2] = static_cast<std::uint8_t>((hi << 4) | lo);
+        i += 2;
+    }
+    if (src.len % 2 == 1) {
+        if (nibble(src[src.len - 1]) < 0) {
+            return std::make_tuple(static_cast<std::int64_t>(i / 2),
+                                   bad_byte(src[src.len - 1]));
+        }
+        return std::make_tuple(static_cast<std::int64_t>(i / 2),
+            new_error("encoding/hex: odd length hex string"));
+    }
+    return std::make_tuple(static_cast<std::int64_t>(src.len / 2), Error{});
+}
+
+// Dump formats data exactly like go's hex.Dump: eight hex offset digits, two
+// spaces, sixteen byte columns with a gap after the eighth, the printable
+// rendering, and a trailing newline per line.
+inline std::string hex_dump(const Slice<std::uint8_t>& data) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    std::size_t i = 0;
+    while (i < data.len) {
+        const std::size_t n = data.len - i < 16 ? data.len - i : 16;
+        // the offset is eight lowercase hex digits, zero padded.
+        std::size_t off = i;
+        std::uint8_t digits8[8];
+        int d = 7;
+        while (d >= 0) {
+            digits8[d] = static_cast<std::uint8_t>(off & 0x0f);
+            off >>= 4;
+            d -= 1;
+        }
+        d = 0;
+        while (d < 8) {
+            out.push_back(digits[digits8[d]]);
+            d += 1;
+        }
+        out += "  ";
+        std::size_t j = 0;
+        while (j < n) {
+            if (j == 8) {
+                out.push_back(' ');
+            }
+            const std::uint8_t b = data[i + j];
+            out.push_back(digits[b >> 4]);
+            out.push_back(digits[b & 0x0f]);
+            out.push_back(' ');
+            j += 1;
+        }
+        if (n < 16) {
+            std::size_t pad = (16 - n) * 3;
+            while (pad > 0) {
+                out.push_back(' ');
+                pad -= 1;
+            }
+            if (n < 8) {
+                out.push_back(' ');
+            }
+        }
+        out += " |";
+        j = 0;
+        while (j < n) {
+            const std::uint8_t b = data[i + j];
+            out.push_back((b >= 0x20 && b <= 0x7e)
+                ? static_cast<char>(b) : '.');
+            j += 1;
+        }
+        out += "|\n";
+        i += 16;
+    }
+    return out;
 }
 
 // encoding/base64 now lives in gocpp_base64.hpp, which models the Encoding
@@ -5422,6 +5583,92 @@ inline void binary_put_uint64(Slice<std::uint8_t> b, std::uint64_t v,
         b[i] = static_cast<std::uint8_t>(v >> shift);
         i += 1;
     }
+}
+
+// the variable length integer encodings follow go's encoding/binary step for
+// step, including the negative n returned by Uvarint on overflow or truncation.
+inline std::int64_t binary_put_uvarint(Slice<std::uint8_t> buf,
+                                       std::uint64_t x) {
+    std::int64_t i = 0;
+    while (x >= 0x80) {
+        buf[i] = static_cast<std::uint8_t>(x | 0x80);
+        x >>= 7;
+        i += 1;
+    }
+    buf[i] = static_cast<std::uint8_t>(x);
+    return i + 1;
+}
+
+inline std::int64_t binary_put_varint(Slice<std::uint8_t> buf,
+                                      std::int64_t x) {
+    std::uint64_t ux = static_cast<std::uint64_t>(x) << 1;
+    if (x < 0) {
+        ux = ~ux;
+    }
+    return binary_put_uvarint(buf, ux);
+}
+
+inline std::tuple<std::uint64_t, std::int64_t> binary_uvarint(
+    const Slice<std::uint8_t>& buf) {
+    std::uint64_t x = 0;
+    unsigned s = 0;
+    std::int64_t i = 0;
+    while (i < static_cast<std::int64_t>(buf.len)) {
+        const std::uint8_t b = buf[i];
+        if (i == 10) {
+            return std::make_tuple(std::uint64_t(0), -(i + 1));
+        }
+        if (b < 0x80) {
+            if (i == 9 && b > 1) {
+                return std::make_tuple(std::uint64_t(0), -(i + 1));
+            }
+            return std::make_tuple(x | (static_cast<std::uint64_t>(b) << s),
+                                   i + 1);
+        }
+        x |= static_cast<std::uint64_t>(b & 0x7f) << s;
+        s += 7;
+        i += 1;
+    }
+    return std::make_tuple(std::uint64_t(0), std::int64_t(0));
+}
+
+inline std::tuple<std::int64_t, std::int64_t> binary_varint(
+    const Slice<std::uint8_t>& buf) {
+    auto [ux, n] = binary_uvarint(buf);
+    std::int64_t x = static_cast<std::int64_t>(ux >> 1);
+    if ((ux & 1) != 0) {
+        x = ~x;
+    }
+    return std::make_tuple(x, n);
+}
+
+inline Slice<std::uint8_t> binary_append_uvarint(
+    const Slice<std::uint8_t>& buf, std::uint64_t x) {
+    std::uint8_t tmp[10];
+    std::int64_t n = 0;
+    while (x >= 0x80) {
+        tmp[n] = static_cast<std::uint8_t>(x | 0x80);
+        x >>= 7;
+        n += 1;
+    }
+    tmp[n] = static_cast<std::uint8_t>(x);
+    n += 1;
+    Slice<std::uint8_t> out = buf;
+    std::int64_t i = 0;
+    while (i < n) {
+        out = append(out, tmp[i]);
+        i += 1;
+    }
+    return out;
+}
+
+inline Slice<std::uint8_t> binary_append_varint(
+    const Slice<std::uint8_t>& buf, std::int64_t x) {
+    std::uint64_t ux = static_cast<std::uint64_t>(x) << 1;
+    if (x < 0) {
+        ux = ~ux;
+    }
+    return binary_append_uvarint(buf, ux);
 }
 
 // crypto/sha256. the compression function is the fips 180-4 definition, so
@@ -6412,3 +6659,6 @@ inline void rand_shuffle(
 
 // the generic slices and cmp helpers are pure templates over Slice<T>.
 #include "gocpp_slices.hpp"
+
+// maps clones, compares, and extracts keys and values from Map<K, V>.
+#include "gocpp_maps.hpp"
