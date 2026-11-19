@@ -82,6 +82,8 @@ type ConstDecl {
     values,
     line,
     col,
+    # index of this spec within its const declaration group, used by iota.
+    iota,
 }
 
 type TypeDecl {
@@ -498,8 +500,8 @@ fn ast_var(names, typ, values, line, col) {
     return VarDecl("var", names, typ, values, line, col);
 }
 
-fn ast_const(names, typ, values, line, col) {
-    return ConstDecl("const", names, typ, values, line, col);
+fn ast_const(names, typ, values, line, col, iota) {
+    return ConstDecl("const", names, typ, values, line, col, iota);
 }
 
 fn ast_type_decl(name, typ, line, col) {

@@ -444,7 +444,7 @@ fn p_parse_import(p) {
     return out;
 }
 
-fn p_parse_var_spec(p, kind) {
+fn p_parse_var_spec(p, kind, iota) {
     let start = p_cur(p);
     let names = [];
     while (true) {
@@ -467,7 +467,7 @@ fn p_parse_var_spec(p, kind) {
     if (kind == "var") {
         return ast_var(names, typ, values, start.line, start.col);
     }
-    return ast_const(names, typ, values, start.line, start.col);
+    return ast_const(names, typ, values, start.line, start.col, iota);
 }
 
 fn p_parse_decl_group(p, kind) {
@@ -475,16 +475,36 @@ fn p_parse_decl_group(p, kind) {
     let out = [];
     if (p_match_op(p, "(")) {
         p_skip_semis(p);
+        var iota = 0;
+        var prev_typ = null;
+        var prev_values = [];
         while (!p_check_op(p, ")")) {
             if (p_check_kind(p, "eof")) {
                 p_error(p, p_cur(p), kind + " block is not closed");
             }
-            push(out, p_parse_var_spec(p, kind));
+            let spec = p_parse_var_spec(p, kind, iota);
+            if (kind == "const") {
+                # In a const block, a spec without '=' repeats the previous
+                # spec's type and expression list.
+                if (len(spec.values) == 0) {
+                    if (iota == 0) {
+                        p_error(p, start, "missing value in const declaration");
+                    }
+                    if (spec.typ == null) {
+                        spec.typ = prev_typ;
+                    }
+                    spec.values = prev_values;
+                }
+                prev_typ = spec.typ;
+                prev_values = spec.values;
+                iota += 1;
+            }
+            push(out, spec);
             p_skip_semis(p);
         }
         p_expect_op(p, ")");
     } else {
-        push(out, p_parse_var_spec(p, kind));
+        push(out, p_parse_var_spec(p, kind, 0));
     }
     return out;
 }

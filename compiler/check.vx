@@ -82,6 +82,8 @@ type Checker {
     # active labeled constructs while checking, so labeled break/continue can
     # verify the target is an enclosing for/switch/select as Go requires.
     label_stack,
+    # iota value for the const spec currently being checked, or -1.
+    iota_value,
 }
 
 type CheckResult {
@@ -1835,6 +1837,159 @@ fn chk_binary_op(c, op, lt, rt, line, col) {
 
     chk_error(c, line, col, "unknown operator " + op);
     return gt_untyped("int");
+}
+
+fn chk_clone_expr_list(items) {
+    var out = [];
+    var i = 0;
+    while (i < len(items)) {
+        push(out, chk_clone_expr(items[i]));
+        i += 1;
+    }
+    return out;
+}
+
+fn chk_clone_expr(node) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "intlit") {
+        return BasicLit("intlit", node.text, node.value, null, node.line, node.col);
+    }
+    if (node.kind == "floatlit") {
+        return BasicLit("floatlit", node.text, node.value, null, node.line, node.col);
+    }
+    if (node.kind == "stringlit") {
+        return BasicLit("stringlit", node.text, node.value, null, node.line, node.col);
+    }
+    if (node.kind == "charlit") {
+        return BasicLit("charlit", node.text, node.value, null, node.line, node.col);
+    }
+    if (node.kind == "boollit") {
+        return BoolLit("boollit", node.value, null, node.line, node.col);
+    }
+    if (node.kind == "nillit") {
+        return NilLit("nillit", null, node.line, node.col);
+    }
+    if (node.kind == "ident") {
+        return Ident("ident", node.name, null, node.line, node.col);
+    }
+    if (node.kind == "paren") {
+        return Paren("paren", chk_clone_expr(node.expr), null, node.line, node.col);
+    }
+    if (node.kind == "unary") {
+        return Unary("unary", node.op, chk_clone_expr(node.expr), null, node.line, node.col);
+    }
+    if (node.kind == "binary") {
+        return Binary("binary", node.op, chk_clone_expr(node.left),
+            chk_clone_expr(node.right), null, node.line, node.col);
+    }
+    if (node.kind == "call") {
+        let c = Call("call", chk_clone_expr(node.fun),
+            chk_clone_expr_list(node.args), node.ellipsis, null, node.line,
+            node.col, chk_clone_expr_list(node.targs));
+        return c;
+    }
+    if (node.kind == "selector") {
+        return Selector("selector", chk_clone_expr(node.expr), node.name, null,
+            node.line, node.col, chk_clone_expr_list(node.path), node.iface,
+            node.mval_kind, node.mval_decl, node.mval_recv, node.mval_ptr,
+            node.mval_std);
+    }
+    if (node.kind == "index") {
+        let n = Index("index", chk_clone_expr(node.expr),
+            chk_clone_expr(node.index), null, node.line, node.col, null);
+        if (node.typeargs != null) {
+            n.typeargs = chk_clone_expr_list(node.typeargs);
+        }
+        return n;
+    }
+    if (node.kind == "sliceexpr") {
+        return SliceExpr("sliceexpr", chk_clone_expr(node.expr),
+            chk_clone_expr(node.low), chk_clone_expr(node.high),
+            chk_clone_expr(node.max), null, node.line, node.col);
+    }
+    if (node.kind == "inst") {
+        return Inst("inst", chk_clone_expr(node.expr),
+            chk_clone_expr_list(node.typeargs), null, node.line, node.col);
+    }
+    if (node.kind == "typeassert") {
+        return TypeAssert("typeassert", chk_clone_expr(node.expr),
+            node.typenode, node.is_type, null, node.line, node.col);
+    }
+    return node;
+}
+
+fn chk_subst_iota_node(node, value) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "ident") {
+        if (node.name == "iota") {
+            return ast_int_lit(str(value), node.line, node.col);
+        }
+        return node;
+    }
+    if (node.kind == "paren") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        return node;
+    }
+    if (node.kind == "unary") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        return node;
+    }
+    if (node.kind == "binary") {
+        node.left = chk_subst_iota_node(node.left, value);
+        node.right = chk_subst_iota_node(node.right, value);
+        return node;
+    }
+    if (node.kind == "call") {
+        node.fun = chk_subst_iota_node(node.fun, value);
+        var i = 0;
+        while (i < len(node.args)) {
+            node.args[i] = chk_subst_iota_node(node.args[i], value);
+            i += 1;
+        }
+        return node;
+    }
+    if (node.kind == "selector") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        return node;
+    }
+    if (node.kind == "index") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        node.index = chk_subst_iota_node(node.index, value);
+        return node;
+    }
+    if (node.kind == "sliceexpr") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        node.low = chk_subst_iota_node(node.low, value);
+        node.high = chk_subst_iota_node(node.high, value);
+        node.max = chk_subst_iota_node(node.max, value);
+        return node;
+    }
+    if (node.kind == "slice") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        node.low = chk_subst_iota_node(node.low, value);
+        node.high = chk_subst_iota_node(node.high, value);
+        node.max = chk_subst_iota_node(node.max, value);
+        return node;
+    }
+    if (node.kind == "inst") {
+        node.expr = chk_subst_iota_node(node.expr, value);
+        return node;
+    }
+    return node;
+}
+
+fn chk_subst_iota_values(values, value) {
+    var out = [];
+    var i = 0;
+    while (i < len(values)) {
+        push(out, chk_subst_iota_node(chk_clone_expr(values[i]), value));
+        i += 1;
+    }
+    return out;
 }
 
 # folds the integer constant expressions that matter for diagnostics. the
@@ -11515,6 +11670,9 @@ fn chk_decl_local(c, decl) {
     if (decl.typ != null) {
         declared = chk_type(c, decl.typ);
     }
+    if (decl.kind == "const" && len(decl.values) > 0) {
+        decl.values = chk_subst_iota_values(decl.values, decl.iota);
+    }
     let value_types = chk_rhs_types(c, decl.values, len(names), decl.line,
         decl.col, 1);
     if (decl.kind == "const" && len(decl.values) == 1
@@ -12524,7 +12682,7 @@ fn chk_program_shape(c) {
 fn check_program(file, path) {
     let c = Checker(file, path, [], [], [], map(), [], 0, "", 0, 0, map(),
         map(), map(), 0, map(), [], map(), map(), map(), map(), map(), map(),
-        map(), map(), []);
+        map(), map(), [], -1);
     chk_program_shape(c);
     chk_push(c);
     chk_predeclare(c);

@@ -2319,6 +2319,10 @@ fn main() {
         "package main\nfunc main() { clear(\"x\") }\n",
         "clear needs a map or slice");
 
-    println("455 diagnostic case(s) passed");
+    check_case("const_block_missing_first_value",
+        "package main\nconst (\n\tA\n)\nfunc main() {}\n",
+        "missing value in const declaration");
+
+    println("456 diagnostic case(s) passed");
     exit(0);
 }
