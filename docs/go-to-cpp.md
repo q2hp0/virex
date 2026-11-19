@@ -1854,6 +1854,62 @@ m29 deviations:
 - a destination shorter than the encoded output panics with a plain
   `index out of range` instead of Go's `index out of range [N] with length M`
 
+#### m30: net/url
+
+`net/url` is a direct port of the reference package rather than a wrapper
+around a host library. Escaping reproduces Go's character classes exactly:
+unreserved bytes stay unescaped, a path keeps `$&+,/:;=@` and escapes `?`,
+a path segment also escapes `/`, `;`, and `,`, userinfo keeps the
+sub-delimiters but escapes `@`, `/`, `?`, and `:`, the query component escapes
+every reserved byte and turns a space into `+`, and a fragment keeps `!()*`.
+`QueryEscape`, `PathEscape`, `QueryUnescape`, and `PathUnescape` use those
+modes, and the unescape error text (`invalid URL escape "%zz"` and
+`invalid URL escape "%2"`) matches Go.
+
+`url.Parse` runs the same state machine as the reference: it strips the
+fragment first, splits the scheme only when the colon is followed by a valid
+remainder, parses the authority with `[::1]` brackets and an optional port,
+validates the userinfo for unescaped reserved characters, rejects control
+bytes, and preserves `RawPath`/`RawFragment` when the escaped form differs
+from the decoded one. `ParseRequestURI` adds the request-URI restrictions, so
+a relative path without a scheme is accepted but a fragment is rejected.
+`url.Parse` returns `(*url.URL, error)` and `ParseRequestURI` the same pair.
+
+`url.URL` exposes the eleven exported fields in declaration order (`Scheme`,
+`Opaque`, `User`, `Host`, `Path`, `RawPath`, `OmitHost`, `ForceQuery`,
+`RawQuery`, `Fragment`, `RawFragment`) for both selection and composite
+literals. `String`, `Redacted`, `EscapedPath`, `EscapedFragment`,
+`RequestURI`, `Hostname`, `Port`, `IsAbs`, `Query`, `Parse`, `ResolveReference`,
+and `JoinPath` follow the reference implementations, including the
+`host:port` split for IPv6, the empty-`Opaque` special case, the `?` that a
+`ForceQuery` adds, and the `%2f` retention that `EscapedPath` uses when
+`RawPath` is a valid encoding of `Path`. `ResolveReference` ports
+`resolvePath` with its dot-segment removal and its trailing-slash rule, and
+`JoinPath` cleans the joined path the same way.
+
+`url.Values` is Go's `map[string][]string`, so it keeps every ordinary map
+operation: indexing, comma-ok reads, assignment, `len`, and `range`. On top of
+that it provides `Get`, `Set`, `Add`, `Del`, `Has`, and `Encode`; `Encode`
+sorts the keys and escapes both keys and values through the query component
+rules, keeping each value list in insertion order. `url.ParseQuery` splits on `&`, decodes `+` as a space, and
+returns the first unescape error alongside the values it already collected.
+`url.User`, `url.UserPassword`, and `url.JoinPath` mirror their reference
+signatures.
+
+m30 deviations:
+
+- `url.Error` is not modelled as a type, so `errors.As` cannot recover the
+  wrapped operation, URL, and cause; a parse failure is a plain error whose
+  text matches `parse "raw": message`
+- `url.Userinfo` has no exported fields, so a `url.Userinfo{...}` literal
+  cannot set `Username` or `password`
+- a write through a nil `url.Values` allocates a map instead of panicking, the
+  same nil-map behaviour the rest of the map subset uses
+- `%v` on a `*url.URL` or `url.Userinfo` prints `{}` or `<nil>` rather than
+  Go's struct form
+- ranging over `url.Values` visits keys in sorted order instead of Go's
+  randomised map order
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

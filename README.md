@@ -2018,7 +2018,11 @@ of `math/rand`: the 607-word lagged Fibonacci source and its cooked table,
 `NormFloat64`/`ExpFloat64`, and `Zipf`, all bit-identical to Go for a given
 seed. m29 adds exact `encoding/base32` (custom alphabets, padding variants,
 `AppendEncode`/`AppendDecode`, corruption positions) and the one-shot
-`encoding/ascii85` encode/decode pair.
+`encoding/ascii85` encode/decode pair. m30 ports `net/url` directly: the
+escaping classes and unescape errors, the `Parse`/`ParseRequestURI` state
+machine, the eleven `url.URL` fields with `String`/`Redacted`/`RequestURI`/
+`ResolveReference`/`JoinPath`, and `url.Values` as a real map with
+`Get`/`Set`/`Add`/`Del`/`Has`/`Encode` and `ParseQuery`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
