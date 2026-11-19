@@ -2029,7 +2029,10 @@ set with Go's Lemire bounded generation, the ziggurat `NormFloat64` and
 for a given source seed. m32 completes the `sync` package with `sync.Map`
 (all eleven methods, snapshot `Range`), `sync.Pool` (free list plus the
 shared `New` constructor field), and `sync.Cond` (`NewCond` over
-`*sync.Mutex` or `*sync.RWMutex` with `Wait`/`Signal`/`Broadcast`).
+`*sync.Mutex` or `*sync.RWMutex` with `Wait`/`Signal`/`Broadcast`). m33 adds
+the `io` composition adapters: `MultiWriter`, `TeeReader`, `LimitReader`,
+`MultiReader`, and `NopCloser`, which compose freely with each other and with
+the existing `io` and `fmt` helpers.
 
 differential tests compare stdout and exit status against the go toolchain:
 

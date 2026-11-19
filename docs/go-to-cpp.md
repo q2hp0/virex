@@ -1977,6 +1977,31 @@ m32 deviations:
 - `sync.Cond` only accepts `*sync.Mutex` or `*sync.RWMutex` as its `Locker`;
   a nil or user-defined locker is rejected at compile time
 
+#### m33: io composition
+
+The `io` adapters are modelled over the same concrete streams the runtime
+already supports. `io.MultiWriter` fans a write out to every sink in order and
+turns a short write into `io.ErrShortWrite`; `io.TeeReader` copies each
+successful read into a sink before returning it; `io.LimitReader` caps a
+source at n bytes and reports `io.EOF` afterwards, including for a zero or
+negative limit; `io.MultiReader` concatenates sources and drops each one once
+it reports `io.EOF`; and `io.NopCloser` adds a no-op `Close`. A wrapper holds
+its underlying stream as a callable built by `io_reader_fn`/`io_writer_fn`,
+which are overloaded for every concrete reader and writer, so the wrappers
+compose freely with each other and with the existing helpers. `io.ReadAll`,
+`io.Copy`, `io.CopyN`, `io.WriteString`, `io.ReadFull`, `io.ReadAtLeast`, and
+`fmt.Fprint`/`Fprintln`/`Fprintf` all accept them.
+
+m33 deviations:
+
+- `io.Reader`, `io.Writer`, and the other io interfaces are not modelled as
+  named types; a wrapper has the concrete handle type inferred from `:=`, and
+  passing one through a user-defined interface is not supported
+- `io.MultiWriter` has `Write` only, matching the `io.Writer` value Go returns;
+  `WriteString` is not available on the wrapper
+- `io.Pipe`, `io.SectionReader`, `io.OffsetWriter`, and `io.ReadAll` on
+  user-defined readers are not implemented
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
