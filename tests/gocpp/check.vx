@@ -1741,6 +1741,82 @@ fn main() {
         + "func main() { ascii85.NewEncoder(nil) }\n",
         "ascii85.NewEncoder is not supported yet");
 
-    println("340 diagnostic case(s) passed");
+    check_case("url_parse_arity",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.Parse() }\n",
+        "url.Parse expects 1 arguments, got 0");
+
+    check_case("url_parse_type",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.Parse(1) }\n",
+        "argument 1 of url.Parse is int, want string");
+
+    check_case("url_joinpath_arity",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.JoinPath() }\n",
+        "url.JoinPath expects at least 1 argument, got 0");
+
+    check_case("url_joinpath_type",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.JoinPath(\"a\", 2) }\n",
+        "argument 2 of url.JoinPath is int, want string");
+
+    check_case("url_queryescape_arity",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.QueryEscape() }\n",
+        "url.QueryEscape expects 1 arguments, got 0");
+
+    check_case("url_queryunescape_type",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.QueryUnescape(1) }\n",
+        "argument 1 of url.QueryUnescape is int, want string");
+
+    check_case("url_unknown",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { url.NewRequest(\"x\") }\n",
+        "url.NewRequest is not supported yet");
+
+    check_case("url_field_unknown",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { u, _ := url.Parse(\"http://x\"); _ = u.Bogus }\n",
+        "undefined field Bogus in url.URL");
+
+    check_case("url_method_unknown",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { u, _ := url.Parse(\"http://x\"); u.Bogus() }\n",
+        "undefined method Bogus on url.URL");
+
+    check_case("url_method_arity",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { u, _ := url.Parse(\"http://x\"); u.String(1) }\n",
+        "url.URL.String expects 0 arguments, got 1");
+
+    check_case("url_resolve_type",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { u, _ := url.Parse(\"http://x\"); "
+        + "u.ResolveReference(\"x\") }\n",
+        "argument 1 of url.URL.ResolveReference is string, want *url.URL");
+
+    check_case("url_values_method_unknown",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { v := url.Values{}; v.Bogus() }\n",
+        "undefined method Bogus on url.Values");
+
+    check_case("url_values_set_arity",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { v := url.Values{}; v.Set(\"a\") }\n",
+        "url.Values.Set expects 2 arguments, got 1");
+
+    check_case("url_userinfo_literal",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { _ = url.Userinfo{Username: \"x\"} }\n",
+        "url.Userinfo has no exported fields");
+
+    check_case("url_url_literal_field",
+        "package main\nimport (\n\"net/url\"\n)\n"
+        + "func main() { _ = url.URL{Bogus: 1} }\n",
+        "undefined field Bogus in url.URL");
+
+    println("355 diagnostic case(s) passed");
     exit(0);
 }
