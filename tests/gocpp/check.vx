@@ -1600,6 +1600,76 @@ fn main() {
         + "func main() { utf16.Bogus(1) }\n",
         "utf16.Bogus is not supported yet");
 
-    println("312 diagnostic case(s) passed");
-    exit(0);
+    check_case("rand_intn_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Intn(\"x\") }\n",
+        "argument 1 of rand.Intn is string, want int");
+
+    check_case("rand_int63n_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { var f float64 = 1.5; rand.Int63n(f) }\n",
+        "argument 1 of rand.Int63n is float64, want int64");
+
+    check_case("rand_int31n_arity",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Int31n() }\n",
+        "rand.Int31n expects 1 arguments, got 0");
+
+    check_case("rand_seed_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Seed(\"x\") }\n",
+        "argument 1 of rand.Seed is string, want int64");
+
+    check_case("rand_new_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.New(1) }\n",
+        "argument 1 of rand.New is int, want rand.Source");
+
+    check_case("rand_new_arity",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.New() }\n",
+        "rand.New expects 1 arguments, got 0");
+
+    check_case("rand_newzipf_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.NewZipf(1, 1.5, 2, 10) }\n",
+        "argument 1 of rand.NewZipf is int, want *rand.Rand");
+
+    check_case("rand_read_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Read(\"x\") }\n",
+        "argument 1 of rand.Read is string, want []byte");
+
+    check_case("rand_perm_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Perm(\"x\") }\n",
+        "argument 1 of rand.Perm is string, want int");
+
+    check_case("rand_shuffle_type",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Shuffle(3, 1) }\n",
+        "argument 2 of rand.Shuffle is int, want func(int, int)");
+
+    check_case("rand_rand_method",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { r := rand.New(rand.NewSource(1)); r.Bogus() }\n",
+        "undefined method Bogus on rand.Rand");
+
+    check_case("rand_zipf_method",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { z := rand.NewZipf(rand.New(rand.NewSource(1)), 1.5, 2, 10);"
+        + " z.Bogus() }\n",
+        "undefined method Bogus on rand.Zipf");
+
+    check_case("rand_source_method",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { s := rand.NewSource(1); s.Uint64() }\n",
+        "undefined method Uint64 on rand.Source");
+
+    check_case("rand_unknown",
+        "package main\nimport (\n\"math/rand\"\n)\n"
+        + "func main() { rand.Bogus(1) }\n",
+        "rand.Bogus is not supported yet");
+
+    println("326 diagnostic case(s) passed");
 }
