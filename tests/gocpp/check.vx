@@ -2205,6 +2205,16 @@ fn main() {
         + "func main() { time.Nope() }\n",
         "time.Nope is not supported yet");
 
-    println("432 diagnostic case(s) passed");
+    check_case("bare_receive_non_chan",
+        "package main\nfunc main() { x := 1; <-x }\n",
+        "cannot receive from int");
+
+    check_case("context_deadline_cause_type",
+        "package main\nimport (\n\"context\"\n\"time\"\n)\n"
+        + "func main() { ctx := context.Background(); "
+        + "context.WithDeadlineCause(ctx, time.Now(), 1) }\n",
+        "argument 3 of context.WithDeadlineCause is int, want error");
+
+    println("434 diagnostic case(s) passed");
     exit(0);
 }

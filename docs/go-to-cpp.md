@@ -697,8 +697,8 @@ deviations and limits in this milestone:
 - printing a channel shows its state address, so the value is not comparable
   with Go's `0xc000...` form
 - `time.Duration` prints as its nanosecond count instead of Go's `50ms` form
-- `time.Now`, `time.Time`, `time.After`, `context`, and `os/signal` are not
-  implemented
+- `os/signal` is not implemented; `time.Now`, `time.Time`, `time.After`, and
+  `context` are implemented by later milestones
 - a detached goroutine can still be blocked on the channel condition variable
   when the process exits. the runtime allocates its channel mutex, condition
   variable, and version counter once and never frees them, so static
@@ -2121,6 +2121,51 @@ m37 deviations:
 - a nil `R`, `W`, or `S` panics with the runtime nil dereference message rather
   than Go's interface-nil panic text
 
+#### m38: context, timers and tickers
+
+m38 adds the cancellation tree and the timer family that feeds it:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+defer cancel()
+select {
+case <-ctx.Done():
+    fmt.Println(ctx.Err())
+case <-time.After(time.Second):
+}
+```
+
+`context.Context` is a value handle over shared state. `Background`, `TODO`,
+`WithCancel`, `WithCancelCause`, `WithDeadline`, `WithDeadlineCause`,
+`WithTimeout`, `WithValue`, `WithoutCancel`, `AfterFunc`, and `Cause` all work.
+The four interface methods `Deadline`, `Done`, `Err`, and `Value` are checked
+with Go's signatures; `WithValue` children delegate the other three methods to
+their parent, exactly like Go's `valueCtx`. Cancellation walks the child tree
+and closes every descendant's `Done` channel. `context.Canceled` and
+`context.DeadlineExceeded` are stable sentinel errors, and `Cause` follows the
+unwrap chain so `WithCancelCause` and `WithDeadlineCause` can carry a custom
+reason while `Err` keeps the sentinel identity.
+
+`time.After`, `time.Tick`, `time.NewTimer`, `time.NewTicker`, and
+`time.AfterFunc` return real channels or handles. `Timer.C` and `Ticker.C` are
+typed `<-chan time.Time` fields, and `Stop`/`Reset` reproduce Go's return
+values. A bare receive statement `<-ch` is now accepted wherever Go allows it.
+Each timer owns a thread and a generation counter, so `Stop` and `Reset`
+discard stale wakeups instead of delivering an old tick.
+
+m38 deviations:
+
+- each timer and ticker uses one host thread; Go multiplexes them onto the
+  runtime scheduler. Very large numbers of timers therefore cost more here.
+- `select` still tries its cases in source order rather than choosing a ready
+  case at random, so a cancelled context wins deterministically when it is
+  listed first.
+- a ticker's buffered channel drops a tick when nobody is receiving, which
+  matches Go, but the receive is polled by `select` rather than registered as a
+  waiting receiver.
+- `context.Context` is a concrete runtime value, so a user-defined type cannot
+  implement it and be passed where a `context.Context` is expected.
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
@@ -2238,8 +2283,8 @@ clean, so a broken program never produces c++.
 - `os.DirEntry` is a value record in the runtime rather than an interface, so
   comparing one entry to `nil` or to another entry is rejected. `Name`, `Type`,
   and `IsDir` work on the value returned by `os.ReadDir`
-- `time.After`, `context`, and `os/signal` are not implemented, and `time.Time`
-  supports only the `UTC` and `Local` locations. `os.WalkDir`, `os.Symlink`,
+- `os/signal` is not implemented; `time.After` and `context` were added in m38,
+  and `time.Time` supports only the `UTC` and `Local` locations. `os.WalkDir`, `os.Symlink`,
   `os.Readlink`, and a package level `os.Chmod` are still missing. `time.Parse`
   of a numeric or fixed-offset zone keeps the instant but formats as UTC.
 - a goroutine that is still blocked at process exit is not joined, matching Go's

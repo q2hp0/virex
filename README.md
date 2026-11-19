@@ -2040,7 +2040,10 @@ and ascii85, including the zero shortcut and sticky decode errors. m36 adds
 `errors.Join` and multiple `%w` operands with `errors.Is`/`As` traversal and
 Go's `Unwrap() []error` behaviour. m37 adds the genuine `cipher.StreamReader`
 and `cipher.StreamWriter` literal API, composing CTR, OFB and CFB streams with
-the io and fmt helpers.
+the io and fmt helpers. m38 adds `context` and the timer family:
+`Background`, `TODO`, cancellation trees with causes, deadlines and values,
+`Cause`, `AfterFunc`, `time.After`, `time.Tick`, `Timer`, `Ticker`, their
+`Stop`/`Reset` methods, and bare receive statements.
 
 differential tests compare stdout and exit status against the go toolchain:
 
