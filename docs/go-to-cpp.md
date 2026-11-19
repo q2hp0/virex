@@ -1516,6 +1516,47 @@ m21 deviations:
   expects streaming interleaving between the child's stdout and its own writes
   sees the child's output in one batch
 
+#### m22: crypto/hmac, crypto/rand, path/filepath
+
+`crypto/hmac` wraps any of the streaming hash constructors with a `HashState`
+that carries an inner and an outer core, so `Write`, `Sum`, `Reset`, `Size`,
+and `BlockSize` behave like Go's `hash.Hash`. A key longer than the block size
+is hashed first, `Reset` restores both pads, and `hmac.Equal` compares in
+constant time. The implementation reuses the existing MD5, SHA-1, SHA-256,
+SHA-384, SHA-512, SHA-512/224, and SHA-512/256 cores, so every MAC matches Go
+byte for byte.
+
+`crypto/rand.Read` fills the slice from `/dev/urandom`, retrying on `EINTR`,
+and always fills the whole buffer on success.
+
+`path/filepath` gains the remaining lexical and filesystem helpers:
+
+- `Match` implements Go's glob grammar: `*` never crosses a separator, `?`
+  consumes one rune, `[a-c]` and `[^a-c]` are rune classes, and `\` escapes the
+  next byte. A malformed pattern returns `syntax error in pattern`, including
+  when the match would otherwise fail early
+- `Glob` expands a pattern one directory at a time, ignores I/O errors the way
+  Go does, returns matches in sorted order, and validates the pattern before
+  touching the filesystem
+- `Rel` cleans both operands and walks their common prefix, producing `..`
+  segments for the base and appending the target tail. Mixed absolute and
+  relative operands report `Rel: can't make <targ> relative to <base>`
+- `EvalSymlinks` is a port of Go's `walkSymlinks`: it resolves one component at
+  a time, honours absolute and relative link targets, caps the walk at 255
+  links (`EvalSymlinks: too many links`), and reports `lstat <component>:
+  <reason>` for the first missing component and `not a directory` for a
+  non-directory in the middle of the path
+- `IsAbs`, `VolumeName`, `ToSlash`, `FromSlash`, and `HasPrefix` follow the
+  Unix behaviour: no volume prefix and slash conversion is the identity
+
+m22 deviations:
+
+- `hmac.New` accepts only the hash constructors the runtime already
+  implements; an arbitrary `func() hash.Hash` value is rejected with a
+  diagnostic
+- `filepath.Glob` uses the host `stat`/`readdir` order rules, so it matches Go
+  on Unix; the Windows volume and separator handling is not modelled
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

@@ -1978,8 +1978,14 @@ innermost struct and the full field path exactly as Go reports it. m21 adds
 dispatched by concrete type over files, bufio, strings, and bytes values.
 `Output` attaches captured standard error to the `*exec.ExitError` that
 `errors.As` recovers, so `ExitCode` and `Stderr` match Go, including
-`signal: terminated` and code `-1` for a killed child. the design, scope
-matrix, and honest gaps are in `docs/go-to-cpp.md`.
+`signal: terminated` and code `-1` for a killed child. m22 adds `crypto/hmac`
+over every streaming hash core with constant-time `Equal`, `crypto/rand.Read`
+from `/dev/urandom`, and the rest of `path/filepath`: `Match` with Go's glob
+grammar and `syntax error in pattern`, `Glob` with sorted matches and ignored
+I/O errors, `Rel` with its `..` walk, `EvalSymlinks` with the 255-link cap and
+per-component `lstat` errors, plus `IsAbs`, `VolumeName`, `ToSlash`,
+`FromSlash`, and `HasPrefix`. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
