@@ -2022,7 +2022,11 @@ seed. m29 adds exact `encoding/base32` (custom alphabets, padding variants,
 escaping classes and unescape errors, the `Parse`/`ParseRequestURI` state
 machine, the eleven `url.URL` fields with `String`/`Redacted`/`RequestURI`/
 `ResolveReference`/`JoinPath`, and `url.Values` as a real map with
-`Get`/`Set`/`Add`/`Del`/`Has`/`Encode` and `ParseQuery`.
+`Get`/`Set`/`Add`/`Del`/`Has`/`Encode` and `ParseQuery`. m31 ports
+`math/rand/v2`: PCG-DXSM and ChaCha8 sources, the full `*rand.Rand` method
+set with Go's Lemire bounded generation, the ziggurat `NormFloat64` and
+`ExpFloat64` samplers, `Perm`/`Shuffle`, and `Zipf`, all bit-identical to Go
+for a given source seed.
 
 differential tests compare stdout and exit status against the go toolchain:
 

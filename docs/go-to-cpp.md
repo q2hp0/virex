@@ -1910,6 +1910,45 @@ m30 deviations:
 - ranging over `url.Values` visits keys in sorted order instead of Go's
   randomised map order
 
+#### m31: math/rand/v2
+
+`math/rand/v2` is a direct port of the reference generators. `rand.NewPCG`
+keeps the 128-bit PCG-DXSM state and advances it with the exact
+`state = state*mul + inc` step, including the `bits.Mul64`/`bits.Add64` carry
+behaviour, then applies the DXSM double-xorshift-multiply output function.
+`rand.NewChaCha8` ports the generic block function from
+`internal/chacha8rand`: four ChaCha8 blocks are computed together with the
+same column-interleaved quarter rounds the assembly uses, the counter
+advances by four per refill, and the state reseeds from the last four
+generated words before the sixteenth block for forward secrecy. `ChaCha8.Read`
+interleaves with `Uint64` through the same eight-byte remainder buffer the
+reference keeps.
+
+`rand.Rand` wraps either source and implements the whole method set:
+`Int64`, `Uint64`, `Uint32`, `Int32`, `Int`, `Uint`, `Int64N`, `Uint64N`,
+`Int32N`, `Uint32N`, `IntN`, `UintN`, `Float64`, `Float32`, `Perm`,
+`Shuffle`, `NormFloat64`, and `ExpFloat64`. Bounded values use Go's exact
+Lemire multiply-shift rejection step, with the power-of-two mask fast path.
+`Perm` and `Shuffle` walk the slice from the end. The normal and exponential
+samplers reuse the ziggurat tables from the `math/rand` port, so their
+acceptance thresholds are bit-identical. `rand.NewZipf` reproduces the
+reference rejection sampler and returns nil for `s <= 1` or `v < 1`; calling
+`Uint64` on that nil panics with `rand: nil Zipf`.
+
+The package-level helpers (`rand.Int64N`, `rand.Perm`, and so on) forward to
+one global generator behind a mutex, the same shape as the v1 port.
+
+m31 deviations:
+
+- the package-level generator is seeded with a fixed PCG(1, 2) stream instead
+  of Go's runtime-random seed, so a program using only the package helpers is
+  reproducible rather than different on every run
+- `rand.Source` is not modelled; `rand.New` accepts `*rand.PCG`,
+  `*rand.ChaCha8`, or nil
+- `rand.N` is not implemented
+- `PCG` and `ChaCha8` do not provide `MarshalBinary`, `AppendBinary`, or
+  `UnmarshalBinary`
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
