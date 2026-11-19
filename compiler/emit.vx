@@ -73,17 +73,33 @@ type Emitter {
     # generic method. em_sem_type consults this before the ordinary lookup so a
     # parameter declared as T is typed as the receiver's argument.
     type_bindings,
+    # non-generic defined types whose c++ spelling is shared with another go
+    # type. they get their own dynamic tag so interface dispatch and type
+    # assertions see the go type rather than the underlying c++ type.
+    iface_tags,
 }
 
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
         0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
-        map(), map(), map());
+        map(), map(), map(), map());
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
         if (decl.kind == "type") {
             set(e.types, decl.name, decl.typ);
+        }
+        i += 1;
+    }
+    # a struct keeps a unique c++ type, so only the other definitions need a
+    # tag. interfaces box their payload instead of themselves.
+    i = 0;
+    while (i < len(file.decls)) {
+        let decl = file.decls[i];
+        if (decl.kind == "type" && decl.typ.kind != "struct"
+            && decl.typ.kind != "interface"
+            && (decl.tparams == null || len(decl.tparams) == 0)) {
+            set(e.iface_tags, decl.name, 1);
         }
         i += 1;
     }
@@ -209,9 +225,15 @@ fn em_fmt_arg_wrap(e, node, temp) {
     let con = em_iface_constraint(node.typ);
     if (con != null) {
         if (em_iface_method_type(node.typ, "String") != null) {
+            var recv_text = "gocpp::Iface(" + temp + ")";
+            let tag = em_type_tag(e, node.typ);
+            if (tag != null) {
+                recv_text = "gocpp::iface_of_tagged(" + temp + ", " + tag
+                    + ")";
+            }
             return "gocpp::stringer_value<" + gt_cpp(node.typ) + ">{" + temp
-                + ", gocpp::iface_call1<std::string>(gocpp::Iface(" + temp
-                + "), \"String\", std::vector<gocpp::Any>{})}";
+                + ", gocpp::iface_call1<std::string>(" + recv_text
+                + ", \"String\", std::vector<gocpp::Any>{})}";
         }
         return temp;
     }
@@ -631,6 +653,12 @@ fn em_sem_type(e, node) {
             if (name == "os.FileMode") {
                 return gt_named_under("os.FileMode", gt_basic("uint32"));
             }
+            if (name == "sort.Interface") {
+                return gt_sort_interface();
+            }
+            if (name == "heap.Interface") {
+                return gt_heap_interface();
+            }
             return gt_basic("int");
         }
         if (node.typeargs != null && len(node.typeargs) > 0) {
@@ -1018,6 +1046,62 @@ fn em_any_default(e, node) {
     return text;
 }
 
+# the c++ type that carries a type argument's dynamic identity through a
+# generic template. a defined type over a shared c++ spelling needs its marker
+# type; every other type is unique in c++ already, so void lets generic_tag
+# fall back to any_tag<T>().
+fn em_tag_type(e, t) {
+    if (t == null) {
+        return "void";
+    }
+    if (t.kind == "typeparam") {
+        # inside a generic body a nested instantiation forwards the tag that
+        # was threaded into this template.
+        return "goc_Tag_" + gt_ident(t.name);
+    }
+    if ((t.kind == "defined" || t.kind == "named") && t.name != ""
+        && has(e.iface_tags, t.name)) {
+        return "goc_tag_" + gt_ident(t.name);
+    }
+    if (t.kind == "pointer" && t.elem != null) {
+        let inner = t.elem;
+        if ((inner.kind == "defined" || inner.kind == "named")
+            && inner.name != "" && has(e.iface_tags, inner.name)) {
+            return "goc_tag_" + gt_ident(inner.name) + "*";
+        }
+    }
+    return "void";
+}
+
+# a defined type whose c++ spelling is shared with another go type needs its
+# own dynamic identity. the emitter declares a marker struct per such type and
+# uses its address as the tag, so boxing, assertion, type switch, and the
+# interface table registration all agree on the same value.
+fn em_type_tag(e, t) {
+    if (t == null) {
+        return null;
+    }
+    if (t.kind == "typeparam") {
+        # the concrete tag arrives as the trailing template argument paired
+        # with this type parameter.
+        return "gocpp::generic_tag<goc_Tag_" + gt_ident(t.name) + ", "
+            + gt_cpp(t) + ">()";
+    }
+    if ((t.kind == "defined" || t.kind == "named") && t.name != ""
+        && has(e.iface_tags, t.name)) {
+        return "gocpp::any_tag<goc_tag_" + gt_ident(t.name) + ">()";
+    }
+    if (t.kind == "pointer" && t.elem != null) {
+        let inner = t.elem;
+        if ((inner.kind == "defined" || inner.kind == "named")
+            && inner.name != "" && has(e.iface_tags, inner.name)) {
+            return "gocpp::any_tag<goc_tag_" + gt_ident(inner.name)
+                + "*>()";
+        }
+    }
+    return null;
+}
+
 # value text for a destination type. only the empty interface needs a
 # conversion here, because every other destination already accepts the literal
 # through ordinary c++ conversion.
@@ -1028,6 +1112,11 @@ fn em_value_for(e, node, dst) {
             # dynamic payload instead of wrapping the interface object itself.
             return "gocpp::any_of(" + em_expr(e, node) + ")";
         }
+        let tag = em_type_tag(e, node.typ);
+        if (tag != null) {
+            return "gocpp::any_of_tagged(" + em_expr(e, node) + ", " + tag
+                + ")";
+        }
         return em_any_default(e, node);
     }
     if (em_iface_under(dst) != null) {
@@ -1037,6 +1126,10 @@ fn em_value_for(e, node, dst) {
         var text = em_expr(e, node);
         if (node.typ != null && node.typ.kind == "untyped") {
             text = em_any_default(e, node);
+        }
+        let tag = em_type_tag(e, node.typ);
+        if (tag != null) {
+            return "gocpp::iface_of_tagged(" + text + ", " + tag + ")";
         }
         return "gocpp::Iface(" + text + ")";
     }
@@ -1067,7 +1160,7 @@ fn em_error_adapter(e, node) {
     }
     var callee = em_method_cpp_name(e, decl);
     if (decl.tparams != null && len(decl.tparams) > 0) {
-        let targs = em_method_template_args(node.typ);
+        let targs = em_method_template_args(e, node.typ);
         if (targs != "") {
             callee = callee + "<" + targs + ">";
         }
@@ -1103,6 +1196,15 @@ fn em_type_assert(e, node) {
             return "gocpp::error_assert_ok(" + inner + ")";
         }
         return "gocpp::error_from_any(" + inner + ")";
+    }
+    let tag = em_type_tag(e, target);
+    if (tag != null) {
+        if (ok) {
+            return "gocpp::any_assert_tagged_ok<" + gt_cpp(target) + ">("
+                + inner + ", " + tag + ")";
+        }
+        return "gocpp::any_assert_tagged<" + gt_cpp(target) + ">(" + inner
+            + ", " + tag + ")";
     }
     if (ok) {
         return "gocpp::any_assert_ok<" + gt_cpp(target) + ">(" + inner + ")";
@@ -1789,6 +1891,30 @@ fn em_package_call(e, path, name, node) {
     }
     if (path == "slices" && name == "Concat") {
         return "gocpp::slices_concat({" + em_call_args(e, node.args) + "})";
+    }
+    # heap.Push boxes its element into any, so an untyped constant must take
+    # its go default type before the conversion.
+    if (path == "container/heap" && name == "Push") {
+        return "gocpp::heap_push(" + em_call_args_pack(e, node.args,
+            [gt_heap_interface(), gt_basic("any")], 0, 0) + ")";
+    }
+    # the sort and heap entry points take an interface, so the argument is
+    # boxed with the concrete go type's tag instead of its shared c++ spelling.
+    if (path == "sort" && (name == "Sort" || name == "Stable"
+        || name == "IsSorted" || name == "Reverse")) {
+        return "gocpp::sort_" + em_snake(name) + "("
+            + em_call_args_pack(e, node.args, [gt_sort_interface()], 0, 0)
+            + ")";
+    }
+    if (path == "container/heap" && (name == "Init" || name == "Pop")) {
+        return "gocpp::heap_" + em_snake(name) + "("
+            + em_call_args_pack(e, node.args, [gt_heap_interface()], 0, 0)
+            + ")";
+    }
+    if (path == "container/heap" && (name == "Fix" || name == "Remove")) {
+        return "gocpp::heap_" + em_snake(name) + "("
+            + em_call_args_pack(e, node.args,
+                [gt_heap_interface(), gt_basic("int")], 0, 0) + ")";
     }
     let args = em_call_args(e, node.args);
     if (path == "sync/atomic") {
@@ -3256,7 +3382,7 @@ fn em_method_call(e, node) {
     let args = em_call_args_typed(e, node.args, decl, node.ellipsis);
     e.type_bindings = saved_bindings;
     var callee = em_method_cpp_name(e, decl);
-    let targs = em_method_template_args(recv_type);
+    let targs = em_method_template_args(e, recv_type);
     if (decl.tparams != null && len(decl.tparams) > 0 && targs != "") {
         callee = callee + "<" + targs + ">";
     }
@@ -3268,8 +3394,9 @@ fn em_method_call(e, node) {
 
 # the explicit c++ template arguments of a method call through an instantiated
 # generic receiver. passing them explicitly avoids deduction conflicts when an
-# argument is an untyped constant that took its default c++ type.
-fn em_method_template_args(recv_type) {
+# argument is an untyped constant that took its default c++ type. each type
+# argument is followed by the tag type it carries for dynamic identity.
+fn em_method_template_args(e, recv_type) {
     var cur = recv_type;
     while (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
@@ -3277,7 +3404,21 @@ fn em_method_template_args(recv_type) {
     if (cur == null || cur.kind != "inst") {
         return "";
     }
-    return gt_cpp_join(cur.params);
+    var out = "";
+    var i = 0;
+    while (i < len(cur.params)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += gt_cpp(cur.params[i]);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(cur.params)) {
+        out += ", " + em_tag_type(e, cur.params[i]);
+        i += 1;
+    }
+    return out;
 }
 
 # binds a generic method's type parameter names to the receiver's type
@@ -3328,6 +3469,10 @@ fn em_iface_box(e, node, pt) {
     let tmp = em_tmp(e);
     em_line(e, gt_cpp(pt) + " " + tmp + " = " + em_value_for(e, node, pt)
         + ";");
+    let tag = em_type_tag(e, pt);
+    if (tag != null) {
+        return "gocpp::any_of_tagged(" + tmp + ", " + tag + ")";
+    }
     return "gocpp::any_of(" + tmp + ")";
 }
 
@@ -3379,8 +3524,15 @@ fn em_iface_method_call(e, node, recv, recv_type) {
     let ru = gt_under(recv_type);
     if (ru != null && ru.kind == "typeparam") {
         # the template parameter is a concrete c++ type; box it so the runtime
-        # method table of the instantiation can dispatch the call.
-        em_line(e, "auto " + rt + " = gocpp::Iface(" + recv + ");");
+        # method table of the instantiation can dispatch the call. the tag
+        # template argument preserves the go dynamic type of the value.
+        let tag = em_type_tag(e, recv_type);
+        if (tag != null) {
+            em_line(e, "auto " + rt + " = gocpp::iface_of_tagged(" + recv
+                + ", " + tag + ");");
+        } else {
+            em_line(e, "auto " + rt + " = gocpp::Iface(" + recv + ");");
+        }
     } else {
         em_line(e, "auto " + rt + " = " + recv + ";");
     }
@@ -3675,14 +3827,42 @@ fn em_iface_table_one(e, base, cpp, sem, pointer_form) {
     em_line(e, "static const gocpp::IfaceTable goc_iface_tab_" + suffix
         + " = { goc_iface_names_" + suffix + ", " + str(len(entries))
         + ", &goc_iface_invoke_" + suffix + " };");
-    var tag = "gocpp::any_tag<" + cpp + ">()";
+    var tag = null;
     if (pointer_form == 1) {
-        tag = "gocpp::any_tag<" + cpp + "*>()";
+        tag = em_type_tag(e, gt_pointer(sem));
+        if (tag == null) {
+            tag = "gocpp::any_tag<" + cpp + "*>()";
+        }
+    } else {
+        tag = em_type_tag(e, sem);
+        if (tag == null) {
+            tag = "gocpp::any_tag<" + cpp + ">()";
+        }
     }
     em_line(e, "[[maybe_unused]] static const bool goc_iface_reg_" + suffix
         + " = gocpp::register_iface_table(" + tag + ", &goc_iface_tab_"
         + suffix + ");");
     em_blank(e);
+    return null;
+}
+
+# one empty marker struct per defined type that shares a c++ spelling. the
+# address of a local static in any_tag<T>() is the dynamic tag, so the marker
+# only has to be a distinct complete type.
+fn em_iface_tags(e) {
+    var any = 0;
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let decl = e.file.decls[i];
+        if (decl.kind == "type" && has(e.iface_tags, decl.name)) {
+            em_line(e, "struct goc_tag_" + gt_ident(decl.name) + " {};");
+            any = 1;
+        }
+        i += 1;
+    }
+    if (any == 1) {
+        em_blank(e);
+    }
     return null;
 }
 
@@ -3920,6 +4100,11 @@ fn em_generic_call(e, name, decl, node) {
     i = 0;
     while (i < len(targs)) {
         push(ttexts, gt_cpp(targs[i]));
+        i += 1;
+    }
+    i = 0;
+    while (i < len(targs)) {
+        push(ttexts, em_tag_type(e, targs[i]));
         i += 1;
     }
     return "gopkg::" + em_ident(name) + "<" + join(ttexts, ", ") + ">("
@@ -4408,8 +4593,16 @@ fn em_expr(e, node) {
         if (node.expr.kind == "ident") {
             var texts = [];
             var i = 0;
+            var tags = [];
             while (i < len(node.typeargs)) {
-                push(texts, gt_cpp(em_sem_type(e, node.typeargs[i])));
+                let ta = em_sem_type(e, node.typeargs[i]);
+                push(texts, gt_cpp(ta));
+                push(tags, em_tag_type(e, ta));
+                i += 1;
+            }
+            i = 0;
+            while (i < len(tags)) {
+                push(texts, tags[i]);
                 i += 1;
             }
             if (len(texts) > 0) {
@@ -5354,8 +5547,13 @@ fn em_type_switch(e, stmt) {
                     } else if (em_is_error_type(t)) {
                         one = "gocpp::is_error_any(" + x + ")";
                     } else {
-                        one = x + ".tag == gocpp::any_tag<" + gt_cpp(t)
-                            + ">()";
+                        let tag = em_type_tag(e, t);
+                        if (tag != null) {
+                            one = x + ".tag == " + tag;
+                        } else {
+                            one = x + ".tag == gocpp::any_tag<" + gt_cpp(t)
+                                + ">()";
+                        }
                     }
                 }
                 push(conds, one);
@@ -5399,7 +5597,14 @@ fn em_type_switch(e, stmt) {
                 } else if (em_is_error_type(t)) {
                     bind = "gocpp::error_from_any(" + x + ")";
                 } else if (!em_is_any_type(t)) {
-                    bind = "gocpp::any_assert<" + gt_cpp(t) + ">(" + x + ")";
+                    let tag = em_type_tag(e, t);
+                    if (tag != null) {
+                        bind = "gocpp::any_assert_tagged<" + gt_cpp(t) + ">("
+                            + x + ", " + tag + ")";
+                    } else {
+                        bind = "gocpp::any_assert<" + gt_cpp(t) + ">(" + x
+                            + ")";
+                    }
                 }
             }
             em_line(e, "[[maybe_unused]] auto " + em_ident(stmt.name) + " = "
@@ -6147,7 +6352,7 @@ fn em_generic_struct_def(e, name) {
     let decl = em_find_type_decl(e, name);
     let body = em_generic_body(e, name);
     em_set_tparams(e, decl);
-    em_line(e, em_template_header(decl) + "struct " + gt_ident(name) + " {");
+    em_line(e, em_template_header_def(decl) + "struct " + gt_ident(name) + " {");
     e.depth += 1;
     var f = 0;
     while (f < len(body.fields)) {
@@ -6183,7 +6388,7 @@ fn em_generic_defined_def(e, name) {
     em_set_tparams(e, decl);
     let under = gt_cpp(body);
     let cls = gt_ident(name);
-    em_line(e, em_template_header(decl) + "struct " + cls + " {");
+    em_line(e, em_template_header_def(decl) + "struct " + cls + " {");
     e.depth += 1;
     em_line(e, under + " v;");
     em_line(e, cls + "() = default;");
@@ -6215,7 +6420,7 @@ fn em_generic_defined_op_def(e, name) {
     let decl = em_find_type_decl(e, name);
     let body = em_generic_body(e, name);
     em_set_tparams(e, decl);
-    em_line(e, em_template_header(decl)
+    em_line(e, em_template_header_def(decl)
         + "inline std::ostream& operator<<(std::ostream& out, "
         + "[[maybe_unused]] const " + em_generic_struct_cpp(decl) + "& v) {");
     e.depth += 1;
@@ -6236,7 +6441,7 @@ fn em_generic_struct_op_def(e, name) {
     let decl = em_find_type_decl(e, name);
     let body = em_generic_body(e, name);
     em_set_tparams(e, decl);
-    em_line(e, em_template_header(decl)
+    em_line(e, em_template_header_def(decl)
         + "inline std::ostream& operator<<(std::ostream& out, "
         + "[[maybe_unused]] const " + em_generic_struct_cpp(decl) + "& v) {");
     e.depth += 1;
@@ -6398,6 +6603,10 @@ fn em_template_header(decl) {
     if (decl.tparams == null || len(decl.tparams) == 0) {
         return "";
     }
+    # every type parameter is paired with a trailing tag parameter. the tags
+    # come after all the types because c++ requires every parameter that
+    # follows a defaulted one to have a default too. the defaults let ordinary
+    # instantiations such as Box<int> keep their single-argument spelling.
     var out = "template <";
     var i = 0;
     while (i < len(decl.tparams)) {
@@ -6405,6 +6614,36 @@ fn em_template_header(decl) {
             out += ", ";
         }
         out += "typename goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(decl.tparams)) {
+        out += ", typename goc_Tag_" + gt_ident(decl.tparams[i].name)
+            + " = void";
+        i += 1;
+    }
+    return out + "> ";
+}
+
+# a definition of a template that already had a forward declaration must not
+# repeat the default argument for the tag parameters. this variant emits the
+# same parameter list without the defaults.
+fn em_template_header_def(decl) {
+    if (decl.tparams == null || len(decl.tparams) == 0) {
+        return "";
+    }
+    var out = "template <";
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += "typename goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(decl.tparams)) {
+        out += ", typename goc_Tag_" + gt_ident(decl.tparams[i].name);
         i += 1;
     }
     return out + "> ";
@@ -7599,7 +7838,7 @@ fn em_function(e, decl) {
         push(e.result_types, em_sem_type(e, decl.results[i].typ));
         i += 1;
     }
-    em_line(e, em_template_header(decl) + result + " "
+    em_line(e, em_template_header_def(decl) + result + " "
         + em_method_cpp_name(e, decl) + "("
         + em_decl_params(e, decl, true) + ") {");
     e.depth += 1;
@@ -7757,6 +7996,7 @@ fn emit_program(file, path) {
     em_records(e);
     em_forward_decls(e);
     em_stringers(e);
+    em_iface_tags(e);
     em_iface_tables(e);
     em_globals(e);
     em_functions(e);

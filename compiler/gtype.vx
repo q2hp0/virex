@@ -117,6 +117,32 @@ fn gt_interface(name, methods) {
     return GoType("interface", name, null, null, -1, null, null, 0, methods, 0, 0, null);
 }
 
+# sort.Interface and heap.Interface are modelled as ordinary non-empty
+# interfaces, so boxing, assertion, and method dispatch reuse the same paths as
+# a user declared interface. the c++ spelling is gocpp::Iface either way.
+fn gt_sort_interface() {
+    let number = gt_basic("int");
+    return gt_interface("sort.Interface", [
+        ast_param("Len", gt_func([], [number], 0), 0, 0),
+        ast_param("Less", gt_func([number, number], [gt_basic("bool")], 0),
+            0, 0),
+        ast_param("Swap", gt_func([number, number], [], 0), 0, 0)
+    ]);
+}
+
+fn gt_heap_interface() {
+    let number = gt_basic("int");
+    let anyt = gt_basic("any");
+    return gt_interface("heap.Interface", [
+        ast_param("Len", gt_func([], [number], 0), 0, 0),
+        ast_param("Less", gt_func([number, number], [gt_basic("bool")], 0),
+            0, 0),
+        ast_param("Swap", gt_func([number, number], [], 0), 0, 0),
+        ast_param("Push", gt_func([anyt], [], 0), 0, 0),
+        ast_param("Pop", gt_func([], [anyt], 0), 0, 0)
+    ]);
+}
+
 fn gt_named(name) {
     return gt_make("named", name, null, null, -1, null, null, 0);
 }

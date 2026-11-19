@@ -316,6 +316,14 @@ fn chk_stdlib_type(name) {
     if (name == "csv.Reader" || name == "csv.Writer") {
         return gt_std(name);
     }
+    # sort and heap are driven through their interfaces, so they resolve to the
+    # same semantic interface types a user declared interface would have.
+    if (name == "sort.Interface") {
+        return gt_sort_interface();
+    }
+    if (name == "heap.Interface") {
+        return gt_heap_interface();
+    }
     return null;
 }
 
@@ -4125,6 +4133,45 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "slices." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "container/heap") {
+        if (name == "Init") {
+            chk_fixed_call(c, args, [gt_heap_interface()], line, col,
+                "heap.Init");
+            return gt_void();
+        }
+        if (name == "Push") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "heap.Push expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            let h = chk_expr(c, args[0]);
+            if (!chk_assignable(c, gt_heap_interface(), h)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "heap.Push is " + gt_display(h) + ", want heap.Interface");
+            }
+            chk_expr(c, args[1]);
+            return gt_void();
+        }
+        if (name == "Pop") {
+            chk_fixed_call(c, args, [gt_heap_interface()], line, col,
+                "heap.Pop");
+            return gt_basic("any");
+        }
+        if (name == "Fix") {
+            chk_fixed_call(c, args, [gt_heap_interface(), gt_basic("int")],
+                line, col, "heap.Fix");
+            return gt_void();
+        }
+        if (name == "Remove") {
+            chk_fixed_call(c, args, [gt_heap_interface(), gt_basic("int")],
+                line, col, "heap.Remove");
+            return gt_basic("any");
+        }
+        chk_error(c, line, col, "heap." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "sort") {
         let float_slice = gt_slice(gt_basic("float64"));
         if (name == "Ints" || name == "Strings" || name == "Float64s") {
@@ -4186,6 +4233,18 @@ fn chk_package_call(c, sel, args, line, col) {
             }
             if (name == "SliceIsSorted") {
                 return gt_basic("bool");
+            }
+            return gt_void();
+        }
+        if (name == "Sort" || name == "Stable" || name == "IsSorted"
+            || name == "Reverse") {
+            chk_fixed_call(c, args, [gt_sort_interface()], line, col,
+                "sort." + name);
+            if (name == "IsSorted") {
+                return gt_basic("bool");
+            }
+            if (name == "Reverse") {
+                return gt_sort_interface();
             }
             return gt_void();
         }
