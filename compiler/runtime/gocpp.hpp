@@ -2076,6 +2076,61 @@ inline char hex_digit(unsigned v, bool upper) {
     return static_cast<char>((upper ? 'A' : 'a') + (v - 10));
 }
 
+// the printable test approximates go's unicode category tables: control,
+// format, surrogate, and private use runes are not graphic, and the space
+// separators other than ascii space are not printable. every other code point
+// is treated as a letter, mark, number, punctuation, or symbol.
+inline bool is_graphic_rune(std::int64_t cp) {
+    if (cp < 0 || cp > 0x10ffff) {
+        return false;
+    }
+    if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) {
+        return false;
+    }
+    if (cp == 0xad || cp == 0x61c || cp == 0x180e) {
+        return false;
+    }
+    if (cp >= 0x600 && cp <= 0x605) {
+        return false;
+    }
+    if (cp == 0x6dd || cp == 0x70f || cp == 0x8e2 || cp == 0x110bd) {
+        return false;
+    }
+    if (cp >= 0xd800 && cp <= 0xdfff) {
+        return false;
+    }
+    if ((cp >= 0x200b && cp <= 0x200f)
+        || (cp >= 0x2028 && cp <= 0x202e)
+        || (cp >= 0x2060 && cp <= 0x2064)
+        || (cp >= 0x2066 && cp <= 0x206f)) {
+        return false;
+    }
+    if (cp == 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb)) {
+        return false;
+    }
+    if (cp >= 0xe000 && cp <= 0xf8ff) {
+        return false;
+    }
+    if (cp >= 0xf0000) {
+        return false;
+    }
+    return true;
+}
+
+inline bool is_print_rune(std::int64_t cp) {
+    if (!is_graphic_rune(cp)) {
+        return false;
+    }
+    if (cp == 0x20) {
+        return true;
+    }
+    if (cp == 0xa0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200a)
+        || cp == 0x202f || cp == 0x205f || cp == 0x3000) {
+        return false;
+    }
+    return true;
+}
+
 inline std::string quote_bytes(const std::string& s) {
     std::string out = "\"";
     std::size_t i = 0;
@@ -2124,6 +2179,27 @@ inline std::string quote_bytes(const std::string& s) {
                 out += hex_digit((c >> 4) & 0xf, false);
                 out += hex_digit(c & 0xf, false);
                 i += 1;
+            } else if (!is_print_rune(cp)) {
+                // go escapes a non printable rune with \u or \U instead of
+                // writing its utf-8 bytes.
+                if (cp < 0x10000) {
+                    out += "\\u";
+                    int shift = 12;
+                    while (shift >= 0) {
+                        out += hex_digit(
+                            (static_cast<unsigned>(cp) >> shift) & 0xf, false);
+                        shift -= 4;
+                    }
+                } else {
+                    out += "\\U";
+                    int shift = 28;
+                    while (shift >= 0) {
+                        out += hex_digit(
+                            (static_cast<unsigned>(cp) >> shift) & 0xf, false);
+                        shift -= 4;
+                    }
+                }
+                i += width;
             } else {
                 out.append(s, i, width);
                 i += width;
@@ -2156,7 +2232,7 @@ inline std::string quote_rune(std::int64_t cp) {
         out += "\\v";
     } else if (cp >= 0x20 && cp < 0x7f) {
         out.push_back(static_cast<char>(cp));
-    } else if (cp >= 0 && cp < 0x20) {
+    } else if (cp >= 0 && (cp < 0x20 || cp == 0x7f)) {
         out += "\\x";
         out += hex_digit((static_cast<unsigned>(cp) >> 4) & 0xf, false);
         out += hex_digit(static_cast<unsigned>(cp) & 0xf, false);

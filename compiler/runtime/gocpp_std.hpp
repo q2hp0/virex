@@ -6875,6 +6875,587 @@ inline std::tuple<double, Error> strconv_parse_float(const std::string& s,
     return std::make_tuple(value, Error{});
 }
 
+// --------------------------------------------------------- strconv extras
+
+// the shortest decimal digits of a finite non-zero double, split into the
+// significant digits and the decimal point position. 1.5 -> digits "15",
+// dp 1; 0.00125 -> digits "125", dp -2.
+struct StrconvFloatParts {
+    std::string digits;
+    std::int64_t dp = 0;
+    bool neg = false;
+};
+
+template <typename F>
+inline StrconvFloatParts strconv_float_parts_impl(F v) {
+    StrconvFloatParts p;
+    char buf[64];
+    const auto res = std::to_chars(buf, buf + sizeof(buf), v);
+    std::string s(buf, res.ptr);
+    if (!s.empty() && s[0] == '-') {
+        p.neg = true;
+        s.erase(s.begin());
+    }
+    std::string mant = s;
+    std::int64_t exp = 0;
+    const std::size_t eat = s.find('e');
+    if (eat != std::string::npos) {
+        mant = s.substr(0, eat);
+        std::string ex = s.substr(eat + 1);
+        bool eneg = false;
+        if (!ex.empty() && (ex[0] == '+' || ex[0] == '-')) {
+            eneg = ex[0] == '-';
+            ex.erase(ex.begin());
+        }
+        for (const char c : ex) {
+            if (c >= '0' && c <= '9') {
+                exp = exp * 10 + (c - '0');
+            }
+        }
+        if (eneg) {
+            exp = -exp;
+        }
+    }
+    const std::size_t dot = mant.find('.');
+    const std::string whole =
+        dot == std::string::npos ? mant : mant.substr(0, dot);
+    const std::string frac =
+        dot == std::string::npos ? std::string() : mant.substr(dot + 1);
+    p.digits = whole + frac;
+    p.dp = static_cast<std::int64_t>(whole.size()) + exp;
+    std::size_t lead = 0;
+    while (lead < p.digits.size() && p.digits[lead] == '0') {
+        lead += 1;
+    }
+    p.digits.erase(0, lead);
+    p.dp -= static_cast<std::int64_t>(lead);
+    while (p.digits.size() > 1 && p.digits.back() == '0') {
+        p.digits.pop_back();
+    }
+    return p;
+}
+
+inline StrconvFloatParts strconv_float_parts(double v) {
+    return strconv_float_parts_impl(v);
+}
+
+inline StrconvFloatParts strconv_float_parts(float v) {
+    return strconv_float_parts_impl(v);
+}
+
+inline std::string strconv_exp_text(std::int64_t exp) {
+    std::string out = exp < 0 ? "-" : "+";
+    const std::uint64_t mag = exp < 0
+        ? static_cast<std::uint64_t>(-(exp + 1)) + 1
+        : static_cast<std::uint64_t>(exp);
+    std::string digits = strconv_format_uint(mag, 10);
+    if (digits.size() < 2) {
+        digits.insert(digits.begin(), '0');
+    }
+    return out + digits;
+}
+
+template <typename F>
+inline std::string strconv_shortest_typed(F v, char form) {
+    if (v == static_cast<F>(0)) {
+        const bool neg = std::signbit(v);
+        if (form == 'f' || form == 'g' || form == 'G') {
+            return neg ? "-0" : "0";
+        }
+        return std::string(neg ? "-0" : "0") + "e+00";
+    }
+    if (form == 'g' || form == 'G') {
+        std::string out = format_shortest(v);
+        if (form == 'G') {
+            for (char& c : out) {
+                if (c == 'e') {
+                    c = 'E';
+                }
+            }
+        }
+        return out;
+    }
+    const StrconvFloatParts p = strconv_float_parts(v);
+    if (form == 'f') {
+        return fixed_from_parts(p.digits, p.dp, p.neg);
+    }
+    std::string out = p.neg ? "-" : "";
+    out += p.digits.substr(0, 1);
+    if (p.digits.size() > 1) {
+        out += '.';
+        out += p.digits.substr(1);
+    }
+    out += form == 'E' ? 'E' : 'e';
+    out += strconv_exp_text(p.dp - 1);
+    return out;
+}
+
+inline std::string strconv_float_prec(double v, char form, std::int64_t prec) {
+    const int width = static_cast<int>(prec);
+    std::vector<char> buf(static_cast<std::size_t>(width) + 400);
+    for (;;) {
+        int n = 0;
+        if (form == 'f') {
+            n = std::snprintf(buf.data(), buf.size(), "%.*f", width, v);
+        } else if (form == 'e') {
+            n = std::snprintf(buf.data(), buf.size(), "%.*e", width, v);
+        } else if (form == 'E') {
+            n = std::snprintf(buf.data(), buf.size(), "%.*E", width, v);
+        } else if (form == 'g') {
+            n = std::snprintf(buf.data(), buf.size(), "%.*g", width, v);
+        } else {
+            n = std::snprintf(buf.data(), buf.size(), "%.*G", width, v);
+        }
+        if (n < 0) {
+            return "0";
+        }
+        if (static_cast<std::size_t>(n) < buf.size()) {
+            return std::string(buf.data(), static_cast<std::size_t>(n));
+        }
+        buf.resize(static_cast<std::size_t>(n) + 1);
+    }
+}
+
+inline std::string strconv_format_float(double v, std::int64_t fmt,
+                                        std::int64_t prec,
+                                        std::int64_t bit_size) {
+    const char form = static_cast<char>(fmt);
+    if (form != 'f' && form != 'e' && form != 'E' && form != 'g'
+        && form != 'G') {
+        panic(std::string("strconv: illegal AppendFloat/FormatFloat fmt"));
+    }
+    if (bit_size == 32) {
+        const float narrowed = static_cast<float>(v);
+        if (std::isnan(narrowed)) {
+            return "NaN";
+        }
+        if (std::isinf(narrowed)) {
+            return narrowed < 0 ? "-Inf" : "+Inf";
+        }
+        if (prec < 0) {
+            return strconv_shortest_typed(narrowed, form);
+        }
+        return strconv_float_prec(static_cast<double>(narrowed), form, prec);
+    }
+    if (std::isnan(v)) {
+        return "NaN";
+    }
+    if (std::isinf(v)) {
+        return v < 0 ? "-Inf" : "+Inf";
+    }
+    if (prec < 0) {
+        return strconv_shortest_typed(v, form);
+    }
+    return strconv_float_prec(v, form, prec);
+}
+
+// append_text grows a byte slice once and copies the text into it.
+inline Slice<std::uint8_t> strconv_append_text(const Slice<std::uint8_t>& dst,
+                                               const std::string& s) {
+    Slice<std::uint8_t> out = dst;
+    slice_grow(out, s.size());
+    if (!s.empty()) {
+        std::memcpy(out.buf->data() + out.off + out.len, s.data(), s.size());
+    }
+    out.len += s.size();
+    return out;
+}
+
+inline Slice<std::uint8_t> strconv_append_int(const Slice<std::uint8_t>& dst,
+                                              std::int64_t v,
+                                              std::int64_t base) {
+    return strconv_append_text(dst, strconv_format_int(v, base));
+}
+
+inline Slice<std::uint8_t> strconv_append_uint(const Slice<std::uint8_t>& dst,
+                                               std::uint64_t v,
+                                               std::int64_t base) {
+    return strconv_append_text(dst, strconv_format_uint(v, base));
+}
+
+inline Slice<std::uint8_t> strconv_append_bool(const Slice<std::uint8_t>& dst,
+                                               bool v) {
+    return strconv_append_text(dst, strconv_format_bool(v));
+}
+
+inline Slice<std::uint8_t> strconv_append_float(const Slice<std::uint8_t>& dst,
+                                                double v, std::int64_t fmt,
+                                                std::int64_t prec,
+                                                std::int64_t bit_size) {
+    return strconv_append_text(dst,
+                               strconv_format_float(v, fmt, prec, bit_size));
+}
+
+inline std::string quote_to_ascii(const std::string& s) {
+    std::string out = "\"";
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '"') {
+            out += "\\\"";
+            i += 1;
+        } else if (c == '\\') {
+            out += "\\\\";
+            i += 1;
+        } else if (c == '\a') {
+            out += "\\a";
+            i += 1;
+        } else if (c == '\b') {
+            out += "\\b";
+            i += 1;
+        } else if (c == '\f') {
+            out += "\\f";
+            i += 1;
+        } else if (c == '\n') {
+            out += "\\n";
+            i += 1;
+        } else if (c == '\r') {
+            out += "\\r";
+            i += 1;
+        } else if (c == '\t') {
+            out += "\\t";
+            i += 1;
+        } else if (c == '\v') {
+            out += "\\v";
+            i += 1;
+        } else if (c < 0x20 || c == 0x7f) {
+            out += "\\x";
+            out += hex_digit((c >> 4) & 0xf, false);
+            out += hex_digit(c & 0xf, false);
+            i += 1;
+        } else if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            i += 1;
+        } else {
+            std::int64_t cp = 0;
+            const std::size_t width = decode_rune(s, i, cp);
+            if (width == 0) {
+                out += "\\x";
+                out += hex_digit((c >> 4) & 0xf, false);
+                out += hex_digit(c & 0xf, false);
+                i += 1;
+            } else if (cp < 0x10000) {
+                out += "\\u";
+                int shift = 12;
+                while (shift >= 0) {
+                    out += hex_digit(
+                        (static_cast<unsigned>(cp) >> shift) & 0xf, false);
+                    shift -= 4;
+                }
+                i += width;
+            } else {
+                out += "\\U";
+                int shift = 28;
+                while (shift >= 0) {
+                    out += hex_digit(
+                        (static_cast<unsigned>(cp) >> shift) & 0xf, false);
+                    shift -= 4;
+                }
+                i += width;
+            }
+        }
+    }
+    out += "\"";
+    return out;
+}
+
+inline std::string quote_rune_to_ascii(std::int64_t cp) {
+    std::string out = "'";
+    if (cp == '\'') {
+        out += "\\'";
+    } else if (cp == '\\') {
+        out += "\\\\";
+    } else if (cp == '\a') {
+        out += "\\a";
+    } else if (cp == '\b') {
+        out += "\\b";
+    } else if (cp == '\f') {
+        out += "\\f";
+    } else if (cp == '\n') {
+        out += "\\n";
+    } else if (cp == '\r') {
+        out += "\\r";
+    } else if (cp == '\t') {
+        out += "\\t";
+    } else if (cp == '\v') {
+        out += "\\v";
+    } else if (cp >= 0x20 && cp < 0x7f) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp >= 0 && (cp < 0x20 || cp == 0x7f)) {
+        out += "\\x";
+        out += hex_digit((static_cast<unsigned>(cp) >> 4) & 0xf, false);
+        out += hex_digit(static_cast<unsigned>(cp) & 0xf, false);
+    } else if (cp >= 0 && cp < 0x10000) {
+        out += "\\u";
+        int shift = 12;
+        while (shift >= 0) {
+            out += hex_digit((static_cast<unsigned>(cp) >> shift) & 0xf, false);
+            shift -= 4;
+        }
+    } else {
+        std::int64_t fixed = cp;
+        if (fixed < 0 || fixed > 0x10ffff
+            || (fixed >= 0xd800 && fixed <= 0xdfff)) {
+            fixed = 0xfffd;
+        }
+        out += "\\U";
+        int shift = 28;
+        while (shift >= 0) {
+            out += hex_digit((static_cast<unsigned>(fixed) >> shift) & 0xf,
+                             false);
+            shift -= 4;
+        }
+    }
+    out += "'";
+    return out;
+}
+
+// the printable tables live in gocpp.hpp so fmt %q can share them.
+inline bool strconv_is_graphic(std::int64_t cp) {
+    return is_graphic_rune(cp);
+}
+
+inline bool strconv_is_print(std::int64_t cp) {
+    return is_print_rune(cp);
+}
+
+inline bool strconv_can_backquote(const std::string& s) {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        std::int64_t cp = 0;
+        const std::size_t width = decode_rune(s, i, cp);
+        if (width == 0) {
+            return false;
+        }
+        if (width > 1) {
+            if (cp == 0xfeff) {
+                return false;
+            }
+            i += width;
+            continue;
+        }
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if ((c < ' ' && c != '\t') || c == '`' || c == 0x7f) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+inline Error strconv_err_syntax() {
+    return new_error(std::string("invalid syntax"));
+}
+
+inline int strconv_hex_value(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// unquote decodes a go string or rune literal. the result is a byte string;
+// \x and octal escapes append their raw byte, while \u and \U encode utf-8,
+// matching strconv.Unquote.
+inline std::tuple<std::string, Error> strconv_unquote(const std::string& s) {
+    if (s.size() < 2) {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    const char quote = s[0];
+    if (quote == '`') {
+        if (s.back() != '`') {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+        const std::string body = s.substr(1, s.size() - 2);
+        if (body.find('`') != std::string::npos) {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+        // carriage returns are discarded from raw strings, as the go spec
+        // requires for raw string literals.
+        std::string cleaned;
+        cleaned.reserve(body.size());
+        std::size_t k = 0;
+        while (k < body.size()) {
+            if (body[k] != '\r') {
+                cleaned.push_back(body[k]);
+            }
+            k += 1;
+        }
+        return std::make_tuple(cleaned, Error{});
+    }
+    if (quote != '"' && quote != '\'') {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    if (s.back() != quote) {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    const std::string body = s.substr(1, s.size() - 2);
+    if (body.find('\n') != std::string::npos) {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    std::string out;
+    std::size_t i = 0;
+    bool any = false;
+    while (i < body.size()) {
+        if (body[i] != '\\') {
+            std::int64_t cp = 0;
+            const std::size_t width = decode_rune(body, i, cp);
+            if (width == 0) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            out.append(body, i, width);
+            i += width;
+            any = true;
+            if (quote == '\'' && i != body.size()) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            continue;
+        }
+        i += 1;
+        if (i >= body.size()) {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+        const char esc = body[i];
+        i += 1;
+        if (esc == 'a') {
+            out.push_back('\a');
+        } else if (esc == 'b') {
+            out.push_back('\b');
+        } else if (esc == 'f') {
+            out.push_back('\f');
+        } else if (esc == 'n') {
+            out.push_back('\n');
+        } else if (esc == 'r') {
+            out.push_back('\r');
+        } else if (esc == 't') {
+            out.push_back('\t');
+        } else if (esc == 'v') {
+            out.push_back('\v');
+        } else if (esc == '\\' || esc == '"' || esc == '\'') {
+            out.push_back(esc);
+        } else if (esc >= '0' && esc <= '7') {
+            if (i + 2 > body.size()) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            int value = esc - '0';
+            int k = 0;
+            while (k < 2) {
+                const char c = body[i + static_cast<std::size_t>(k)];
+                if (c < '0' || c > '7') {
+                    return std::make_tuple(std::string(),
+                                           strconv_err_syntax());
+                }
+                value = value * 8 + (c - '0');
+                k += 1;
+            }
+            i += 2;
+            if (value > 255) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            out.push_back(static_cast<char>(value));
+        } else if (esc == 'x') {
+            if (i + 2 > body.size()) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            const int hi = strconv_hex_value(body[i]);
+            const int lo = strconv_hex_value(body[i + 1]);
+            if (hi < 0 || lo < 0) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            i += 2;
+            out.push_back(static_cast<char>((hi << 4) | lo));
+        } else if (esc == 'u' || esc == 'U') {
+            const int need = esc == 'u' ? 4 : 8;
+            if (i + static_cast<std::size_t>(need) > body.size()) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            std::int64_t value = 0;
+            int k = 0;
+            while (k < need) {
+                const int d = strconv_hex_value(body[i + static_cast<std::size_t>(k)]);
+                if (d < 0) {
+                    return std::make_tuple(std::string(),
+                                           strconv_err_syntax());
+                }
+                value = value * 16 + d;
+                k += 1;
+            }
+            i += static_cast<std::size_t>(need);
+            if (value > 0x10ffff
+                || (value >= 0xd800 && value <= 0xdfff)) {
+                return std::make_tuple(std::string(), strconv_err_syntax());
+            }
+            append_rune(out, value);
+        } else {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+        any = true;
+        if (quote == '\'' && i != body.size()) {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+    }
+    if (!any && quote != '"') {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    return std::make_tuple(out, Error{});
+}
+
+inline std::tuple<std::string, Error> strconv_quoted_prefix(
+    const std::string& s) {
+    if (s.empty()) {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    const char quote = s[0];
+    if (quote == '`') {
+        const std::size_t end = s.find('`', 1);
+        if (end == std::string::npos) {
+            return std::make_tuple(std::string(), strconv_err_syntax());
+        }
+        return std::make_tuple(s.substr(0, end + 1), Error{});
+    }
+    if (quote != '"' && quote != '\'') {
+        return std::make_tuple(std::string(), strconv_err_syntax());
+    }
+    std::size_t i = 1;
+    while (i < s.size()) {
+        if (s[i] == '\\') {
+            i += 2;
+            continue;
+        }
+        if (s[i] == quote) {
+            return std::make_tuple(s.substr(0, i + 1), Error{});
+        }
+        i += 1;
+    }
+    return std::make_tuple(std::string(), strconv_err_syntax());
+}
+
+inline Slice<std::uint8_t> strconv_append_quote(const Slice<std::uint8_t>& dst,
+                                                const std::string& s) {
+    return strconv_append_text(dst, quote_bytes(s));
+}
+
+inline Slice<std::uint8_t> strconv_append_quote_to_ascii(
+    const Slice<std::uint8_t>& dst, const std::string& s) {
+    return strconv_append_text(dst, quote_to_ascii(s));
+}
+
+inline Slice<std::uint8_t> strconv_append_quote_rune(
+    const Slice<std::uint8_t>& dst, std::int64_t cp) {
+    return strconv_append_text(dst, quote_rune(cp));
+}
+
+inline Slice<std::uint8_t> strconv_append_quote_rune_to_ascii(
+    const Slice<std::uint8_t>& dst, std::int64_t cp) {
+    return strconv_append_text(dst, quote_rune_to_ascii(cp));
+}
+
 // sort package. only the active window of a slice is sorted, so slice views
 // keep their offset and share the same backing storage after sorting.
 inline void sort_ints(const Slice<std::int64_t>& v) {
