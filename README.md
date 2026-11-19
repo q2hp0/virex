@@ -2026,7 +2026,10 @@ machine, the eleven `url.URL` fields with `String`/`Redacted`/`RequestURI`/
 `math/rand/v2`: PCG-DXSM and ChaCha8 sources, the full `*rand.Rand` method
 set with Go's Lemire bounded generation, the ziggurat `NormFloat64` and
 `ExpFloat64` samplers, `Perm`/`Shuffle`, and `Zipf`, all bit-identical to Go
-for a given source seed.
+for a given source seed. m32 completes the `sync` package with `sync.Map`
+(all eleven methods, snapshot `Range`), `sync.Pool` (free list plus the
+shared `New` constructor field), and `sync.Cond` (`NewCond` over
+`*sync.Mutex` or `*sync.RWMutex` with `Wait`/`Signal`/`Broadcast`).
 
 differential tests compare stdout and exit status against the go toolchain:
 

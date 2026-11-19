@@ -1949,6 +1949,34 @@ m31 deviations:
 - `PCG` and `ChaCha8` do not provide `MarshalBinary`, `AppendBinary`, or
   `UnmarshalBinary`
 
+#### m32: sync.Map, sync.Pool, and sync.Cond
+
+The remaining `sync` values are modelled with the same shared-state handles as
+the locks. `sync.Map` keeps a flat vector of `any` key/value pairs behind one
+mutex, so `Store`, `Load`, `LoadOrStore`, `LoadAndDelete`, `Delete`, `Swap`,
+`CompareAndSwap`, `CompareAndDelete`, `Clear`, and `Range` all see one
+consistent map. `Range` copies the entries under the lock and then invokes the
+callback outside it, so the callback may call back into the map. Equality is
+the runtime's dynamic `any` comparison, which is what Go uses for interface
+keys. `sync.Pool` keeps a free list and an optional `New` constructor; the
+exported `New` field is a proxy over shared state, so `p.New = f` through a
+copied handle updates the one pool, and `Get` falls back to `New` when the list
+is empty. `sync.Cond` waits on an internal condition variable and unlocks the
+user `*sync.Mutex` or `*sync.RWMutex` around the wait, releasing the internal
+lock before re-acquiring the user lock so a signaler that already holds the
+user lock cannot deadlock against the waiter. `sync.NewCond` accepts either
+locker, and a method call through a nil `*sync.Mutex`, `*sync.Map`, or
+`*sync.Cond` panics with Go's nil pointer text instead of crashing.
+
+m32 deviations:
+
+- `sync.Map.Range` visits entries in insertion order rather than Go's
+  randomised map order
+- `sync.Map` is a flat vector, so lookups are linear instead of Go's optimised
+  read-mostly map
+- `sync.Cond` only accepts `*sync.Mutex` or `*sync.RWMutex` as its `Locker`;
+  a nil or user-defined locker is rejected at compile time
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
