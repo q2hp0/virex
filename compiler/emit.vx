@@ -3335,8 +3335,20 @@ fn em_package_call(e, path, name, node) {
         if (name == "NewEncoding") {
             return "gocpp::base32_new_encoding(" + args + ")";
         }
+        if (name == "NewEncoder") {
+            return "gocpp::base32_new_encoder(" + args + ")";
+        }
+        if (name == "NewDecoder") {
+            return "gocpp::base32_new_decoder(" + args + ")";
+        }
     }
     if (path == "encoding/ascii85") {
+        if (name == "NewEncoder") {
+            return "gocpp::ascii85_new_encoder(" + args + ")";
+        }
+        if (name == "NewDecoder") {
+            return "gocpp::ascii85_new_decoder(" + args + ")";
+        }
         if (name == "Encode") {
             return "gocpp::ascii85_encode(" + args + ")";
         }
@@ -4203,6 +4215,18 @@ fn em_std_prefix(name) {
     }
     if (name == "base32.Encoding") {
         return "base32_";
+    }
+    if (name == "base32.Encoder") {
+        return "base32_writer_";
+    }
+    if (name == "base32.Decoder") {
+        return "base32_reader_";
+    }
+    if (name == "ascii85.Encoder") {
+        return "ascii85_writer_";
+    }
+    if (name == "ascii85.Decoder") {
+        return "ascii85_reader_";
     }
     if (name == "binary.ByteOrder") {
         return "binary_order_";

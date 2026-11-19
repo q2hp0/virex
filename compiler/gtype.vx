@@ -1216,6 +1216,18 @@ fn gt_cpp(t) {
         if (t.name == "base32.Encoding") {
             return "gocpp::Base32Encoding";
         }
+        if (t.name == "base32.Encoder") {
+            return "gocpp::Base32Writer";
+        }
+        if (t.name == "base32.Decoder") {
+            return "gocpp::Base32Reader";
+        }
+        if (t.name == "ascii85.Encoder") {
+            return "gocpp::Ascii85Writer";
+        }
+        if (t.name == "ascii85.Decoder") {
+            return "gocpp::Ascii85Reader";
+        }
         if (t.name == "binary.ByteOrder") {
             return "gocpp::ByteOrder";
         }
