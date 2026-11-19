@@ -7151,6 +7151,10 @@ inline void rand_shuffle(
 // streaming hashes share the copyable hash.Hash record.
 #include "gocpp_hash.hpp"
 
+// compress/* inflates deflate streams and writes stored deflate blocks; it
+// reuses the crc32 and adler32 helpers above.
+#include "gocpp_compress.hpp"
+
 // encoding/base64 keeps its alphabet and decode map in a value record.
 #include "gocpp_base64.hpp"
 
