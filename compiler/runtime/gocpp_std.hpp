@@ -7738,3 +7738,11 @@ inline std::int64_t sort_search(
 // cipher stream readers and writers wrap a cipher.Stream around the io
 // adapters, so they come after both the block ciphers and the io layer.
 #include "gocpp_cipher_stream.hpp"
+
+// time.Timer, time.Ticker and time.After are built on channels and GoTime, so
+// they are included after the core time helpers.
+#include "gocpp_time.hpp"
+
+// context builds on timers for deadlines and on channels for Done, so it comes
+// after the timer layer.
+#include "gocpp_context.hpp"
