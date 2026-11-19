@@ -1557,6 +1557,56 @@ m22 deviations:
 - `filepath.Glob` uses the host `stat`/`readdir` order rules, so it matches Go
   on Unix; the Windows volume and separator handling is not modelled
 
+#### m23: compress/flate, compress/zlib, compress/gzip
+
+The deflate decoder is a direct implementation of RFC 1951. It handles stored,
+fixed-Huffman, and dynamic-Huffman blocks, builds canonical code tables the
+same way the zlib `puff` reference does, and copies matches one byte at a time
+so an overlapping distance repeats the pattern exactly as the format requires.
+A truncated stream reports `unexpected EOF`; an invalid code or distance
+reports a flate error; partial output is retained so a caller can still inspect
+what decoded before the failure.
+
+One `CompressReader` backs all three packages:
+
+- `flate.NewReader` returns a reader directly; `zlib.NewReader` and
+  `gzip.NewReader` return `(reader, error)` and validate their headers at
+  construction time (`zlib: invalid header`, `gzip: invalid header`)
+- zlib checks the CMF/FLG checksum, rejects a preset dictionary, and verifies
+  the big-endian adler32 trailer (`zlib: invalid checksum`)
+- gzip parses FEXTRA, FNAME, FCOMMENT, and FHCRC, verifies each member's
+  little-endian crc32 and isize (`gzip: invalid checksum`), and decodes
+  concatenated members on demand, so `Multistream(false)` still stops after
+  the first member
+- `Read`, `Close`, `Reset`, and gzip's `Multistream` follow Go's signatures,
+  and `io.ReadAll`, `io.Copy`, `io.WriteString`, and `fmt.Fprint*` dispatch to
+  the readers and writers by concrete type
+
+The writers emit stored (uncompressed) deflate blocks. That is a valid deflate
+stream for every decoder, including Go's, and it keeps the encoder small and
+dependency free. A `Flush` closes the current block without ending the stream,
+and `Close` emits the final block plus the zlib adler32 or gzip crc32/isize
+trailer. Compression levels are accepted and validated but do not change the
+encoding. Writing or closing twice reports `flate: closed writer`, and `Reset`
+retargets a writer at a new sink.
+
+m23 deviations:
+
+- the writers use stored blocks only, so their output is larger than Go's and
+  does not depend on the requested level
+- `flate.NewReader` and the zlib/gzip readers are typed as `*Reader` rather
+  than the `io.ReadCloser` interface, because the subset has no interface
+  values for streams
+- `zlib.Reader.Reset` accepts and evaluates its dictionary argument but the
+  preset dictionary is not installed
+- `gzip.Reader.Header` is not exposed as a struct; the header name, comment,
+  modification time, and OS byte are parsed and validated but not readable
+  from Go code
+- `gzip.Writer.Header` is not writable, so `Name`, `Comment`, and `ModTime`
+  are not emitted into the header
+- corrupt-input errors omit Go's `before offset N` suffix for Huffman damage,
+  and the differential case compares only that decoding failed
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

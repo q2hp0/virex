@@ -1984,7 +1984,11 @@ from `/dev/urandom`, and the rest of `path/filepath`: `Match` with Go's glob
 grammar and `syntax error in pattern`, `Glob` with sorted matches and ignored
 I/O errors, `Rel` with its `..` walk, `EvalSymlinks` with the 255-link cap and
 per-component `lstat` errors, plus `IsAbs`, `VolumeName`, `ToSlash`,
-`FromSlash`, and `HasPrefix`. the design, scope matrix, and honest gaps are in
+`FromSlash`, and `HasPrefix`. m23 adds `compress/flate`, `compress/zlib`, and
+`compress/gzip`: a full RFC 1951 inflater for stored, fixed, and dynamic
+Huffman blocks, header and checksum validation for zlib and gzip, concatenated
+gzip members with `Multistream`, and writers that emit stored deflate blocks
+readable by Go. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
