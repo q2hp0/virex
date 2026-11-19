@@ -1817,6 +1817,61 @@ fn main() {
         + "func main() { _ = url.URL{Bogus: 1} }\n",
         "undefined field Bogus in url.URL");
 
-    println("355 diagnostic case(s) passed");
+    check_case("randv2_newpcg_type",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.NewPCG(1, \"x\") }\n",
+        "argument 2 of rand.NewPCG is string, want uint64");
+
+    check_case("randv2_newchacha8_type",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.NewChaCha8(1) }\n",
+        "argument 1 of rand.NewChaCha8 is int, want [32]byte");
+
+    check_case("randv2_new_type",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.New(1) }\n",
+        "argument 1 of rand.New is int, want *rand.PCG or *rand.ChaCha8");
+
+    check_case("randv2_newzipf_arity",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.NewZipf() }\n",
+        "rand.NewZipf expects 4 arguments, got 0");
+
+    check_case("randv2_int64n_type",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.New(rand.NewPCG(1, 2)).Int64N(\"x\") }\n",
+        "argument 1 of rand.Rand.Int64N is string, want int64");
+
+    check_case("randv2_uintn_type",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.New(rand.NewPCG(1, 2)).UintN(\"x\") }\n",
+        "argument 1 of rand.Rand.UintN is string, want uint");
+
+    check_case("randv2_method_unknown",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.New(rand.NewPCG(1, 2)).Bogus() }\n",
+        "undefined method Bogus on rand.Rand");
+
+    check_case("randv2_pcg_method_unknown",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.NewPCG(1, 2).Bogus() }\n",
+        "undefined method Bogus on rand.PCG");
+
+    check_case("randv2_chacha8_read_arity",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.NewChaCha8([32]byte{}).Read() }\n",
+        "rand.ChaCha8.Read expects 1 arguments, got 0");
+
+    check_case("randv2_n_unsupported",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.N(5) }\n",
+        "rand.N is not supported yet");
+
+    check_case("randv2_source_unsupported",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { var s rand.Source; _ = s }\n",
+        "rand.Source is not supported; use *rand.PCG or *rand.ChaCha8");
+
+    println("367 diagnostic case(s) passed");
     exit(0);
 }
