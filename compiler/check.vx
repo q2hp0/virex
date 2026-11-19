@@ -331,6 +331,12 @@ fn chk_stdlib_type(name) {
         || name == "zlib.Writer" || name == "gzip.Writer") {
         return gt_std(name);
     }
+    # math/rand values. Source and Source64 are interfaces in go and are
+    # modelled as one source handle, so they share the runtime type.
+    if (name == "rand.Rand" || name == "rand.Zipf"
+        || name == "rand.Source" || name == "rand.Source64") {
+        return gt_std(name);
+    }
     # sort and heap are driven through their interfaces, so they resolve to the
     # same semantic interface types a user declared interface would have.
     if (name == "sort.Interface") {
@@ -4847,22 +4853,56 @@ fn chk_package_call(c, sel, args, line, col) {
         return chk_bits_call(c, name, args, line, col);
     }
     if (path == "math/rand") {
+        let i64 = gt_basic("int64");
+        let i32 = gt_basic("int32");
+        let u32 = gt_basic("uint32");
+        let u64 = gt_basic("uint64");
+        let f64 = gt_basic("float64");
+        let f32 = gt_basic("float32");
+        let bytes = gt_slice(gt_basic("byte"));
         if (name == "Seed") {
-            chk_fixed_call(c, args, [gt_basic("int64")], line, col,
-                "rand.Seed");
+            chk_fixed_call(c, args, [i64], line, col, "rand.Seed");
             return gt_void();
         }
-        if (name == "Intn") {
-            chk_fixed_call(c, args, [number], line, col, "rand.Intn");
-            return number;
+        if (name == "Int63") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int63");
+            return i64;
+        }
+        if (name == "Uint32") {
+            chk_fixed_call(c, args, [], line, col, "rand.Uint32");
+            return u32;
+        }
+        if (name == "Uint64") {
+            chk_fixed_call(c, args, [], line, col, "rand.Uint64");
+            return u64;
+        }
+        if (name == "Int31") {
+            chk_fixed_call(c, args, [], line, col, "rand.Int31");
+            return i32;
         }
         if (name == "Int") {
             chk_fixed_call(c, args, [], line, col, "rand.Int");
             return number;
         }
+        if (name == "Int63n") {
+            chk_fixed_call(c, args, [i64], line, col, "rand.Int63n");
+            return i64;
+        }
+        if (name == "Int31n") {
+            chk_fixed_call(c, args, [i32], line, col, "rand.Int31n");
+            return i32;
+        }
+        if (name == "Intn") {
+            chk_fixed_call(c, args, [number], line, col, "rand.Intn");
+            return number;
+        }
         if (name == "Float64") {
             chk_fixed_call(c, args, [], line, col, "rand.Float64");
-            return gt_basic("float64");
+            return f64;
+        }
+        if (name == "Float32") {
+            chk_fixed_call(c, args, [], line, col, "rand.Float32");
+            return f32;
         }
         if (name == "Perm") {
             chk_fixed_call(c, args, [number], line, col, "rand.Perm");
@@ -4872,6 +4912,44 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [number, gt_func([number, number],
                 [], 0)], line, col, "rand.Shuffle");
             return gt_void();
+        }
+        if (name == "Read") {
+            chk_fixed_call(c, args, [bytes], line, col, "rand.Read");
+            return gt_tuple([number, gt_basic("error")]);
+        }
+        if (name == "NormFloat64") {
+            chk_fixed_call(c, args, [], line, col, "rand.NormFloat64");
+            return f64;
+        }
+        if (name == "ExpFloat64") {
+            chk_fixed_call(c, args, [], line, col, "rand.ExpFloat64");
+            return f64;
+        }
+        if (name == "NewSource") {
+            chk_fixed_call(c, args, [i64], line, col, "rand.NewSource");
+            return gt_std("rand.Source");
+        }
+        if (name == "New") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "rand.New expects 1 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("rand.Rand"));
+            }
+            let t = chk_expr(c, args[0]);
+            let u = gt_under(t);
+            if (u == null || u.kind != "std" || (u.name != "rand.Source"
+                && u.name != "rand.Source64")) {
+                chk_error(c, args[0].line, args[0].col,
+                    "argument 1 of rand.New is " + gt_display(t)
+                    + ", want rand.Source");
+            }
+            return gt_pointer(gt_std("rand.Rand"));
+        }
+        if (name == "NewZipf") {
+            chk_fixed_call(c, args, [gt_pointer(gt_std("rand.Rand")), f64,
+                f64, u64], line, col, "rand.NewZipf");
+            return gt_pointer(gt_std("rand.Zipf"));
         }
         chk_error(c, line, col, "rand." + name + " is not supported yet");
         return gt_untyped("int");
@@ -6658,6 +6736,116 @@ fn chk_csv_writer_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_rand_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let what = stdname + "." + name;
+    let i64 = gt_basic("int64");
+    let i32 = gt_basic("int32");
+    let u32 = gt_basic("uint32");
+    let u64 = gt_basic("uint64");
+    let num = gt_basic("int");
+    let f64 = gt_basic("float64");
+    let f32 = gt_basic("float32");
+    let bytes = gt_slice(gt_basic("byte"));
+    if (stdname == "rand.Zipf") {
+        if (name == "Uint64") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return u64;
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on rand.Zipf");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "rand.Source" || stdname == "rand.Source64") {
+        if (name == "Int63") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return i64;
+        }
+        if (name == "Seed") {
+            chk_fixed_call(c, node.args, [i64], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Uint64" && stdname == "rand.Source64") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return u64;
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on " + stdname);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (name == "Seed") {
+        chk_fixed_call(c, node.args, [i64], node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "Int63") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return i64;
+    }
+    if (name == "Uint32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return u32;
+    }
+    if (name == "Uint64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return u64;
+    }
+    if (name == "Int31") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return i32;
+    }
+    if (name == "Int") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return num;
+    }
+    if (name == "Int63n") {
+        chk_fixed_call(c, node.args, [i64], node.line, node.col, what);
+        return i64;
+    }
+    if (name == "Int31n") {
+        chk_fixed_call(c, node.args, [i32], node.line, node.col, what);
+        return i32;
+    }
+    if (name == "Intn") {
+        chk_fixed_call(c, node.args, [num], node.line, node.col, what);
+        return num;
+    }
+    if (name == "Float64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    if (name == "Float32") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f32;
+    }
+    if (name == "Perm") {
+        chk_fixed_call(c, node.args, [num], node.line, node.col, what);
+        return gt_slice(num);
+    }
+    if (name == "Shuffle") {
+        chk_fixed_call(c, node.args, [num, gt_func([num, num], [], 0)],
+            node.line, node.col, what);
+        return gt_void();
+    }
+    if (name == "Read") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        return gt_tuple([num, gt_basic("error")]);
+    }
+    if (name == "NormFloat64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    if (name == "ExpFloat64") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return f64;
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on rand.Rand");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -6689,6 +6877,10 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
+    }
+    if (stdname == "rand.Rand" || stdname == "rand.Source"
+        || stdname == "rand.Source64" || stdname == "rand.Zipf") {
+        return chk_rand_method(c, stdname, sel, node);
     }
     if (stdname == "binary.ByteOrder") {
         return chk_byte_order_method(c, sel, node);

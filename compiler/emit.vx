@@ -670,7 +670,9 @@ fn em_sem_type(e, node) {
                 || name == "exec.Cmd" || name == "exec.ExitError"
                 || name == "flate.Reader" || name == "zlib.Reader"
                 || name == "gzip.Reader" || name == "flate.Writer"
-                || name == "zlib.Writer" || name == "gzip.Writer") {
+                || name == "zlib.Writer" || name == "gzip.Writer"
+                || name == "rand.Rand" || name == "rand.Source"
+                || name == "rand.Source64" || name == "rand.Zipf") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -954,9 +956,10 @@ fn em_zero(t) {
         return gt_cpp(u) + "()";
     }
     if (u.kind == "std") {
-        # os.FileInfo is a handle pointer; the other standard values are small
-        # structs with a usable default.
-        if (u.name == "os.FileInfo") {
+        # os.FileInfo and the rand source interfaces are handle pointers; the
+        # other standard values are small structs with a usable default.
+        if (u.name == "os.FileInfo" || u.name == "rand.Source"
+            || u.name == "rand.Source64") {
             return "nullptr";
         }
         return gt_cpp(u) + "{}";
@@ -3045,24 +3048,17 @@ fn em_package_call(e, path, name, node) {
         return "gocpp::bits_" + em_snake(name) + "(" + args + ")";
     }
     if (path == "math/rand") {
-        if (name == "Seed") {
-            return "gocpp::rand_seed(" + args + ")";
+        if (name == "NewSource") {
+            return "gocpp::rand_source_new(" + args + ")";
         }
-        if (name == "Intn") {
-            return "gocpp::rand_intn(" + args + ")";
+        if (name == "New") {
+            return "gocpp::rand_new(" + args + ")";
         }
-        if (name == "Int") {
-            return "gocpp::rand_int()";
+        if (name == "NewZipf") {
+            return "gocpp::rand_new_zipf(" + args + ")";
         }
-        if (name == "Float64") {
-            return "gocpp::rand_float64()";
-        }
-        if (name == "Perm") {
-            return "gocpp::rand_perm(" + args + ")";
-        }
-        if (name == "Shuffle") {
-            return "gocpp::rand_shuffle(" + args + ")";
-        }
+        # the remaining package level helpers forward to the global generator.
+        return "gocpp::rand_pkg_" + em_snake(name) + "(" + args + ")";
     }
     if (path == "unicode") {
         if (name == "IsLetter" || name == "IsDigit" || name == "IsSpace"
@@ -4031,6 +4027,15 @@ fn em_std_prefix(name) {
     if (name == "flate.Writer" || name == "zlib.Writer"
         || name == "gzip.Writer") {
         return "compress_writer_";
+    }
+    if (name == "rand.Rand") {
+        return "rand_";
+    }
+    if (name == "rand.Source" || name == "rand.Source64") {
+        return "rand_source_";
+    }
+    if (name == "rand.Zipf") {
+        return "rand_zipf_";
     }
     if (name == "time.Time") {
         return "time_";
@@ -5034,15 +5039,19 @@ fn em_binary(e, node) {
             other = node.left;
         }
         let other_type = gt_under(other == null ? null : other.typ);
+        # each branch evaluates the operand only when it can handle the type:
+        # evaluating first and falling through would run a call expression
+        # twice, and the first copy of its temporaries would go unused.
         if (other != null && other_type != null) {
-            let value = em_unwrap_expr(e, other);
             if (other_type.kind == "slice") {
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(" + value + ".buf != nullptr)";
                 }
                 return "(" + value + ".buf == nullptr)";
             }
             if (other_type.kind == "map") {
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(" + value + ".data != nullptr)";
                 }
@@ -5051,12 +5060,14 @@ fn em_binary(e, node) {
             if (other_type.kind == "func") {
                 # std::function has an explicit bool conversion; comparing it to
                 # nullptr directly is deprecated, so test truthiness instead.
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(static_cast<bool>(" + value + "))";
                 }
                 return "(!static_cast<bool>(" + value + "))";
             }
             if (other_type.kind == "chan") {
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(!" + value + ".is_nil())";
                 }
@@ -5065,6 +5076,7 @@ fn em_binary(e, node) {
             if ((other_type.kind == "basic" && (other_type.name == "error"
                 || other_type.name == "any"))
                 || other_type.kind == "interface") {
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(!(" + value + ".is_nil()))";
                 }
@@ -5073,6 +5085,7 @@ fn em_binary(e, node) {
             # the cipher handles use their zero value as the nil interface.
             if (other_type.kind == "std" && (other_type.name == "cipher.Block"
                 || other_type.name == "cipher.AEAD")) {
+                let value = em_unwrap_expr(e, other);
                 var live = value + ".rounds != 0";
                 if (other_type.name == "cipher.AEAD") {
                     live = value + ".block.rounds != 0";
@@ -5084,10 +5097,23 @@ fn em_binary(e, node) {
             }
             if (other_type.kind == "std" && (other_type.name == "cipher.BlockMode"
                 || other_type.name == "cipher.Stream")) {
+                let value = em_unwrap_expr(e, other);
                 if (op == "!=") {
                     return "(" + value + ".st != nullptr)";
                 }
                 return "(" + value + ".st == nullptr)";
+            }
+            # ordinary pointers, including the std handles that are spelled as
+            # pointers, compare against nil directly.
+            if (other_type.kind == "pointer"
+                || (other_type.kind == "std" && (other_type.name == "os.FileInfo"
+                    || other_type.name == "rand.Source"
+                    || other_type.name == "rand.Source64"))) {
+                let value = em_unwrap_expr(e, other);
+                if (op == "!=") {
+                    return "(" + value + " != nullptr)";
+                }
+                return "(" + value + " == nullptr)";
             }
         }
     }

@@ -722,6 +722,12 @@ fn gt_is_nilable(t) {
         || u.name == "cipher.AEAD")) {
         return true;
     }
+    # rand.Source is an interface in go; it is modelled as the source handle,
+    # so its zero value is nil and it compares against nil.
+    if (u.kind == "std" && (u.name == "rand.Source"
+        || u.name == "rand.Source64")) {
+        return true;
+    }
     return false;
 }
 
@@ -1207,6 +1213,17 @@ fn gt_cpp(t) {
         if (t.name == "flate.Writer" || t.name == "zlib.Writer"
             || t.name == "gzip.Writer") {
             return "gocpp::CompressWriter";
+        }
+        # math/rand values: the source is an interface in go, so it is spelled
+        # as the handle pointer; Rand and Zipf are ordinary records.
+        if (t.name == "rand.Rand") {
+            return "gocpp::GoRand";
+        }
+        if (t.name == "rand.Zipf") {
+            return "gocpp::GoZipf";
+        }
+        if (t.name == "rand.Source" || t.name == "rand.Source64") {
+            return "gocpp::RandSource*";
         }
         return "gocpp::" + gt_ident(t.name);
     }
