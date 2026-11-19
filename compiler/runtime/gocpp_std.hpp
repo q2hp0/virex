@@ -6626,6 +6626,9 @@ inline void rand_shuffle(
 // compiler emits for each struct.
 #include "gocpp_json.hpp"
 
+// os/exec starts child processes and wires their standard streams.
+#include "gocpp_exec.hpp"
+
 // encoding/csv streams over the concrete readers and writers above.
 #include "gocpp_csv.hpp"
 
