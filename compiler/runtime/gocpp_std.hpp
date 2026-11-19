@@ -7685,6 +7685,9 @@ inline std::int64_t sort_search(
 #include "gocpp_base32.hpp"
 #include "gocpp_ascii85.hpp"
 
+// net/url builds on the string, slice, map, and error types above.
+#include "gocpp_url.hpp"
+
 // encoding/json turns values into a tree and back, driven by descriptors the
 // compiler emits for each struct.
 #include "gocpp_json.hpp"
