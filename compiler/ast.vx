@@ -375,6 +375,19 @@ type Selector {
     # then dispatches through the dynamic method table instead of a free
     # function.
     iface,
+    # "method_value" or "method_expr" when this selector yields a function value
+    # instead of a field or a call target. null for ordinary selectors.
+    mval_kind,
+    # resolved MethodInfo for user-defined method values/expressions. null for
+    # stdlib, sync, interface, and other special method values.
+    mval_decl,
+    # receiver type for a method value or method expression.
+    mval_recv,
+    # 1 when the receiver must be taken by address for a pointer receiver method.
+    mval_ptr,
+    # stdlib/sync/special type name for non-user method values/expressions
+    # (e.g. "time.Time", "sync.Mutex", "os.FileMode", "time.Duration").
+    mval_std,
 }
 
 type Index {
@@ -664,7 +677,7 @@ fn ast_inst(expr, typeargs, line, col) {
 }
 
 fn ast_selector(expr, name, line, col) {
-    return Selector("selector", expr, name, null, line, col, [], 0);
+    return Selector("selector", expr, name, null, line, col, [], 0, null, null, null, 0, null);
 }
 
 fn ast_index(expr, index, line, col) {

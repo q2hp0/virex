@@ -3635,7 +3635,584 @@ fn em_apply_path(e, base, t, path) {
     return text;
 }
 
+# stdlib/special method value or method expression. node.mval_std identifies
+# the target (std type name, "sync.X", "os.FileMode", "time.Duration",
+# "error").
+fn em_special_method_value(e, node) {
+    let stdname = node.mval_std;
+    let sig = node.typ;
+    let method = node.name;
+    if (stdname == "error") {
+        if (node.mval_kind == "method_expr") {
+            let tmp = em_tmp(e);
+            var body = "return gocpp::error_text(goc_a0);";
+            em_line(e, gt_cpp(sig) + " " + tmp + " = [](gocpp::Error goc_a0) -> std::string { " + body + " };");
+            return tmp;
+        }
+        let recv = em_expr(e, node.expr);
+        let tmp = em_tmp(e);
+        let rtmp = em_tmp(e);
+        em_line(e, "auto " + rtmp + " = " + recv + ";");
+        em_line(e, gt_cpp(sig) + " " + tmp + " = [" + rtmp + "]() -> std::string { return gocpp::error_text(" + rtmp + "); };");
+        return tmp;
+    }
+    # sync methods
+    if (len(stdname) > 5 && slice(stdname, 0, 5) == "sync.") {
+        return em_sync_method_value(e, node, stdname, method, sig);
+    }
+    # FileMode / Duration / std types go through runtime helpers
+    var prefix = "";
+    if (stdname == "os.FileMode") {
+        prefix = "os_mode_";
+    } else if (stdname == "time.Duration") {
+        prefix = "time_duration_";
+    } else {
+        prefix = em_std_prefix(stdname);
+    }
+    if (node.mval_kind == "method_expr") {
+        return em_std_method_expr_value(e, node, stdname, method, prefix, sig);
+    }
+    return em_std_method_val_value(e, node, stdname, method, prefix, sig);
+}
+
+fn em_result_text_from_sig(sig) {
+    if (len(sig.results) == 0) { return "void"; }
+    if (len(sig.results) == 1) { return gt_cpp(sig.results[0]); }
+    var rts = [];
+    var j = 0;
+    while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+    return "std::tuple<" + join(rts, ", ") + ">";
+}
+
+fn em_std_method_snake(method) {
+    if (method == "UTC") { return "utc"; }
+    if (method == "XORKeyStream") { return "xor_key_stream"; }
+    if (method == "RequestURI") { return "request_uri"; }
+    return em_snake(method);
+}
+
+fn em_std_method_call_body(prefix, method, recv_expr, arg_names, sig) {
+    var pfx = prefix;
+    var rc = recv_expr;
+    if (prefix == "bufio_rw_") {
+        let writers = ["Write", "WriteByte", "WriteRune", "WriteString",
+            "Flush", "ReadFrom"];
+        if (index_of(writers, method) >= 0) {
+            pfx = "bufio_writer_";
+            rc = recv_expr + "->writer";
+        } else {
+            pfx = "bufio_reader_";
+            rc = recv_expr + "->reader";
+        }
+    }
+    var snake = em_std_method_snake(method);
+    # WriteTo dispatch: choose overload based on argument type if known.
+    if (method == "WriteTo" && len(arg_names) == 1 && len(sig.params) >= 1) {
+        var arg_t = null;
+        if (len(sig.params) == len(arg_names)) {
+            arg_t = gt_under(sig.params[0]);
+        } else if (len(sig.params) == len(arg_names) + 1) {
+            arg_t = gt_under(sig.params[1]);
+        }
+        var use_generic = false;
+        var writer_specific = false;
+        var file_specific = false;
+        if (arg_t != null) {
+            if (arg_t.kind == "basic" && (arg_t.name == "any" || arg_t.name == "error")) {
+                use_generic = true;
+            } else if (arg_t.kind == "interface") {
+                use_generic = true;
+            } else if (arg_t.kind == "pointer") {
+                let inner = gt_under(arg_t.elem);
+                if (inner != null && inner.kind == "std" && inner.name == "bufio.Writer") {
+                    writer_specific = true;
+                } else if (inner != null && inner.kind == "std" && inner.name == "os.File") {
+                    file_specific = true;
+                } else if (inner != null && inner.kind == "std"
+                    && (inner.name == "strings.Builder" || inner.name == "bytes.Buffer")) {
+                    use_generic = true;
+                } else {
+                    use_generic = true;
+                }
+            } else {
+                use_generic = true;
+            }
+        } else {
+            use_generic = true;
+        }
+        if (writer_specific) {
+            snake = "write_to_writer";
+        } else if (file_specific) {
+            snake = "write_to_file";
+        } else if (use_generic) {
+            snake = "write_to";
+        } else {
+            snake = "write_to_file";
+        }
+    }
+    # compress reader Reset: zlib takes (r, dict) but runtime helper expects
+    # only r; dict arg must still be evaluated (it is a lambda param here).
+    # gzip.Reset takes (r) only. flate has no Reset in supported API.
+    var args_text = join(arg_names, ", ");
+    if (pfx == "compress_reader_" && method == "Reset" && len(arg_names) == 2) {
+        args_text = arg_names[0];
+        # touch dict arg to avoid unused warnings
+        # (it is already a parameter, so no extra statement needed)
+    }
+    # url.URL.JoinPath takes a slice of strings in runtime; for variadic method
+    # values the arg is already the packed slice parameter.
+    if (pfx == "url_" && method == "JoinPath") {
+        if (len(arg_names) == 1) {
+            args_text = arg_names[0];
+        } else {
+            args_text = "gocpp::slice_lit<std::string>({" + join(arg_names, ", ") + "})";
+        }
+    }
+    # log.Logger variadic methods: runtime slice overloads take (recv, [format,] slice).
+    if (pfx == "log_logger_") {
+        if (method == "Printf" || method == "Fatalf" || method == "Panicf") {
+            # (format, variadicSlice)
+            if (len(arg_names) == 2) {
+                args_text = arg_names[0] + ", " + arg_names[1];
+            } else {
+                args_text = join(arg_names, ", ");
+            }
+        } else {
+            # (variadicSlice)
+            if (len(arg_names) == 1) {
+                args_text = arg_names[0];
+            } else {
+                args_text = join(arg_names, ", ");
+            }
+        }
+    }
+    var call = "gocpp::" + pfx + snake + "(" + rc;
+    if (args_text != "") { call = call + ", " + args_text; }
+    call = call + ")";
+    return call;
+}
+
+fn em_std_method_needs_ptr_recv(stdname) {
+    # types whose methods in Go are predominantly pointer-receiver and mutate or
+    # must operate on the same value; method values must capture a pointer to
+    # the addressable receiver (or the pointer value if already a pointer).
+    return stdname == "strings.Builder" || stdname == "bytes.Buffer"
+        || stdname == "bytes.Reader"
+        || stdname == "strings.Reader"
+        || stdname == "bufio.Reader" || stdname == "bufio.Writer"
+        || stdname == "bufio.Scanner" || stdname == "bufio.ReadWriter"
+        || stdname == "strings.Replacer"
+        || stdname == "hash.Hash" || stdname == "hash.Hash32"
+        || stdname == "hash.Hash64"
+        || stdname == "csv.Reader" || stdname == "csv.Writer"
+        || stdname == "rand.Rand" || stdname == "rand.Zipf"
+        || stdname == "randv2.PCG" || stdname == "randv2.ChaCha8"
+        || stdname == "randv2.Rand" || stdname == "randv2.Zipf"
+        || stdname == "log.Logger"
+        || stdname == "list.List" || stdname == "list.Element"
+        || stdname == "time.Timer" || stdname == "time.Ticker";
+}
+
+fn em_std_method_val_value(e, node, stdname, method, prefix, sig) {
+    let base_recv = em_expr(e, node.expr);
+    var recv = base_recv;
+    var eff_type = node.expr.typ;
+    if (node.path != null && len(node.path) > 0) {
+        recv = em_apply_path(e, recv, eff_type, node.path);
+        eff_type = em_path_type(e, eff_type, node.path);
+    }
+    let rtmp = em_tmp(e);
+    let eff_u = gt_under(eff_type);
+    var eff_is_ptr = eff_u != null && eff_u.kind == "pointer";
+    var ptr_recv = em_std_method_needs_ptr_recv(stdname);
+    # if pointer-receiver semantics needed and we have a value, capture pointer.
+    # strings.Builder/bytes.Buffer runtime also has pointer overloads; using
+    # address of a stable temp works if we heap-allocate? but easier: store
+    # pointer to original if possible. for addressable originals, taking &recv
+    # in this expression context is fine when recv came from ident/selector/index.
+    if (ptr_recv == 1 && eff_is_ptr == 0) {
+        em_line(e, "auto " + rtmp + " = &(" + recv + ");");
+    } else {
+        em_line(e, "auto " + rtmp + " = " + recv + ";");
+    }
+    var params = [];
+    var arg_names = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        push(arg_names, pn);
+        i += 1;
+    }
+    let result_text = em_result_text_from_sig(sig);
+    let call = em_std_method_call_body(prefix, method, rtmp, arg_names, sig);
+    var body = call + ";";
+    if (len(sig.results) > 0) { body = "return " + call + ";"; }
+    let tmp = em_tmp(e);
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [" + rtmp + "](" + join(params, ", ") + ") mutable -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_std_method_expr_value(e, node, stdname, method, prefix, sig) {
+    var params = [];
+    var arg_names = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        if (i > 0) { push(arg_names, pn); }
+        i += 1;
+    }
+    let result_text = em_result_text_from_sig(sig);
+    let call = em_std_method_call_body(prefix, method, "goc_a0", arg_names, sig);
+    var body = call + ";";
+    if (len(sig.results) > 0) { body = "return " + call + ";"; }
+    let tmp = em_tmp(e);
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_sync_method_value(e, node, stdname, method, sig) {
+    # sync.Kind - methods are direct member calls on the handle.
+    # In this runtime sync types are value handles in some forms and used via
+    # pointers in others; follow em_method_call's convention.
+    let result_text = em_result_text_from_sig(sig);
+    if (node.mval_kind == "method_expr") {
+        var params = [];
+        var arg_names = [];
+        var i = 0;
+        while (i < len(sig.params)) {
+            let pn = "goc_a" + str(i);
+            push(params, gt_cpp(sig.params[i]) + " " + pn);
+            if (i > 0) { push(arg_names, pn); }
+            i += 1;
+        }
+        let recv_t = node.mval_recv;
+        let ru = gt_under(recv_t);
+        var call = "";
+        var recv_expr = "goc_a0";
+        if (ru != null && ru.kind == "pointer") {
+            if (len(arg_names) == 0) {
+                call = "gocpp::sync_recv(" + recv_expr + ")->" + method + "()";
+            } else {
+                call = "gocpp::sync_recv(" + recv_expr + ")->" + method + "(" + join(arg_names, ", ") + ")";
+            }
+        } else {
+            if (len(arg_names) == 0) {
+                call = recv_expr + "." + method + "()";
+            } else {
+                call = recv_expr + "." + method + "(" + join(arg_names, ", ") + ")";
+            }
+        }
+        var body = call + ";";
+        if (len(sig.results) > 0) { body = "return " + call + ";"; }
+        let tmp = em_tmp(e);
+        em_line(e, gt_cpp(sig) + " " + tmp + " = [](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+        return tmp;
+    }
+    # method value
+    let base_recv = em_expr(e, node.expr);
+    var recv = base_recv;
+    var eff_type = node.expr.typ;
+    if (node.path != null && len(node.path) > 0) {
+        recv = em_apply_path(e, recv, eff_type, node.path);
+        eff_type = em_path_type(e, eff_type, node.path);
+    }
+    let rtmp = em_tmp(e);
+    em_line(e, "auto " + rtmp + " = " + recv + ";");
+    let ru = gt_under(eff_type);
+    var params = [];
+    var arg_names = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        push(arg_names, pn);
+        i += 1;
+    }
+    var call = "";
+    if (ru != null && ru.kind == "pointer") {
+        if (len(arg_names) == 0) {
+            call = "gocpp::sync_recv(" + rtmp + ")->" + method + "()";
+        } else {
+            call = "gocpp::sync_recv(" + rtmp + ")->" + method + "(" + join(arg_names, ", ") + ")";
+        }
+    } else {
+        if (len(arg_names) == 0) {
+            call = rtmp + "." + method + "()";
+        } else {
+            call = rtmp + "." + method + "(" + join(arg_names, ", ") + ")";
+        }
+    }
+    var body = call + ";";
+    if (len(sig.results) > 0) { body = "return " + call + ";"; }
+    let tmp = em_tmp(e);
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [" + rtmp + "](" + join(params, ", ") + ") mutable -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_method_value(e, node) {
+    # emit a method value or method expression as a lambda.
+    let mkind = node.mval_kind;
+    let recv_type = node.mval_recv;
+    if (mkind == "method_expr") {
+        return em_method_expr_value(e, node, recv_type);
+    }
+    # stdlib/sync/special method values
+    if (node.mval_std != null) {
+        return em_special_method_value(e, node);
+    }
+    # method value: evaluate receiver once, capture it, and call the method.
+    let base_recv = em_expr(e, node.expr);
+    var recv = base_recv;
+    var eff_type = node.expr.typ;
+    if (node.path != null && len(node.path) > 0) {
+        recv = em_apply_path(e, recv, eff_type, node.path);
+        eff_type = em_path_type(e, eff_type, node.path);
+    }
+    let recv_base = gt_under(eff_type);
+    # interface method value
+    if (node.iface == 1) {
+        return em_iface_method_value(e, node, recv, eff_type);
+    }
+    # error.Error() method value
+    if (recv_base != null && ((recv_base.kind == "basic" && (recv_base.name == "error" || recv_base.name == "any")))) {
+        if (node.name == "Error") {
+            let tmp = em_tmp(e);
+            let rtmp = em_tmp(e);
+            em_line(e, "auto " + rtmp + " = " + recv + ";");
+            em_line(e, "std::function<std::string()> " + tmp + " = [" + rtmp + "]() -> std::string { return gocpp::error_text(" + rtmp + "); };");
+            return tmp;
+        }
+    }
+    # concrete/user-defined method
+    let info = node.mval_decl;
+    if (info == null) {
+        # fallback
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = nullptr; /* unsupported method value " + node.name + " */");
+        return tmp;
+    }
+    let decl = info.decl;
+    let sig = node.typ; # function type without receiver
+    # prepare receiver capture based on effective receiver type vs method
+    # receiver form.
+    let rtmp = em_tmp(e);
+    let eff_u = gt_under(eff_type);
+    var eff_is_ptr = eff_u != null && eff_u.kind == "pointer";
+    var method_pointer = info.pointer == 1;
+    if (method_pointer == 1) {
+        if (eff_is_ptr == 0) {
+            em_line(e, "auto " + rtmp + " = &(" + recv + ");");
+        } else {
+            # effective receiver is already a pointer (e.g. embedded *T field)
+            em_line(e, "auto " + rtmp + " = " + recv + ";");
+        }
+    } else {
+        if (eff_is_ptr == 1) {
+            em_line(e, "auto " + rtmp + " = *(" + recv + ");");
+        } else {
+            em_line(e, "auto " + rtmp + " = " + recv + ";");
+        }
+    }
+    let tmp = em_tmp(e);
+    # build lambda parameter list
+    var params = [];
+    var call_args = [rtmp];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        push(call_args, pn);
+        i += 1;
+    }
+    var result_text = "void";
+    if (len(sig.results) == 1) {
+        result_text = gt_cpp(sig.results[0]);
+    } else if (len(sig.results) > 1) {
+        var rts = [];
+        var j = 0;
+        while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+        result_text = "std::tuple<" + join(rts, ", ") + ">";
+    }
+    var callee = em_method_cpp_name(e, decl);
+    # handle generic method template args if needed
+    let mrecv_for_targs = eff_type;
+    if (mrecv_for_targs == null) { mrecv_for_targs = node.mval_recv; }
+    if (decl.tparams != null && len(decl.tparams) > 0) {
+        let targs = em_method_template_args(e, mrecv_for_targs);
+        if (targs != "") { callee = callee + "<" + targs + ">"; }
+    }
+    let call = "gopkg::" + callee + "(" + join(call_args, ", ") + ")";
+    var body = call + ";";
+    if (len(sig.results) == 0) {
+        body = call + ";";
+    } else {
+        body = "return " + call + ";";
+    }
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [" + rtmp + "](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_method_expr_value(e, node, recv_type) {
+    # stdlib/sync/special method expressions
+    if (node.mval_std != null) {
+        return em_special_method_value(e, node);
+    }
+    let info = node.mval_decl;
+    let sig = node.typ; # func(recv, params...) results
+    if (node.iface == 1) {
+        return em_iface_method_expr_value(e, node, recv_type);
+    }
+    if (info == null) {
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = nullptr; /* unsupported method expr " + node.name + " */");
+        return tmp;
+    }
+    let decl = info.decl;
+    let tmp = em_tmp(e);
+    var params = [];
+    var call_args = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        if (i > 0) {
+            push(call_args, pn);
+        }
+        i += 1;
+    }
+    # first argument is the explicit receiver. for promoted methods, extract the
+    # embedded receiver at node.path starting from recv_type.
+    var recv_expr = "goc_a0";
+    var recv_t = recv_type;
+    if (node.path != null && len(node.path) > 0) {
+        recv_expr = em_apply_path(e, recv_expr, recv_t, node.path);
+        recv_t = em_path_type(e, recv_t, node.path);
+    }
+    # adjust for pointer/value receiver of the declared method vs the actual
+    # receiver we obtained.
+    let bu_recv = gt_under(recv_t);
+    var recv_is_ptr = bu_recv != null && bu_recv.kind == "pointer";
+    var method_pointer = info.pointer == 1;
+    if (method_pointer == 1) {
+        if (recv_is_ptr == 0) {
+            recv_expr = "(&" + recv_expr + ")";
+        }
+    } else {
+        if (recv_is_ptr == 1) {
+            recv_expr = "(*" + recv_expr + ")";
+        }
+    }
+    # build final call arg list with adjusted receiver first
+    var final_args = [recv_expr];
+    i = 0;
+    while (i < len(call_args)) {
+        push(final_args, call_args[i]);
+        i += 1;
+    }
+    var result_text = "void";
+    if (len(sig.results) == 1) {
+        result_text = gt_cpp(sig.results[0]);
+    } else if (len(sig.results) > 1) {
+        var rts = [];
+        var j = 0;
+        while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+        result_text = "std::tuple<" + join(rts, ", ") + ">";
+    }
+    var callee = em_method_cpp_name(e, decl);
+    if (decl.tparams != null && len(decl.tparams) > 0) {
+        # for method expressions on generic types, template args come from recv_type
+        let targs = em_method_template_args(e, recv_type);
+        if (targs != "") { callee = callee + "<" + targs + ">"; }
+    }
+    let call = "gopkg::" + callee + "(" + join(final_args, ", ") + ")";
+    var body = "";
+    if (len(sig.results) == 0) { body = call + ";"; } else { body = "return " + call + ";"; }
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_iface_call_lambda(e, recv_expr, name, sig, param_offset) {
+    # builds "gocpp::iface_call..." text for a lambda body. param_offset is 0
+    # for method values (all sig.params are args) or 1 for method expressions
+    # (first sig param is receiver, rest are args).
+    var argparts = [];
+    var i = param_offset;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i - param_offset);
+        if (param_offset == 1) { pn = "goc_a" + str(i); }
+        push(argparts, "gocpp::any_of(" + pn + ")");
+        i += 1;
+    }
+    let args_vec = "std::vector<gocpp::Any>{" + join(argparts, ", ") + "}";
+    let name_text = "\"" + name + "\"";
+    if (len(sig.results) == 0) {
+        return "gocpp::iface_call_void(" + recv_expr + ", " + name_text + ", " + args_vec + ")";
+    }
+    if (len(sig.results) == 1) {
+        return "gocpp::iface_call1<" + gt_cpp(sig.results[0]) + ">(" + recv_expr + ", " + name_text + ", " + args_vec + ")";
+    }
+    var rts = [];
+    var j = 0;
+    while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+    return "gocpp::iface_calln<" + join(rts, ", ") + ">(" + recv_expr + ", " + name_text + ", " + args_vec + ")";
+}
+
+fn em_iface_method_value(e, node, recv, eff_type) {
+    let tmp = em_tmp(e);
+    let rtmp = em_tmp(e);
+    em_line(e, "auto " + rtmp + " = " + recv + ";");
+    let sig = node.typ;
+    var params = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        let pn = "goc_a" + str(i);
+        push(params, gt_cpp(sig.params[i]) + " " + pn);
+        i += 1;
+    }
+    var result_text = "void";
+    if (len(sig.results) == 1) { result_text = gt_cpp(sig.results[0]); }
+    else if (len(sig.results) > 1) {
+        var rts = []; var j = 0;
+        while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+        result_text = "std::tuple<" + join(rts, ", ") + ">";
+    }
+    let call = em_iface_call_lambda(e, rtmp, node.name, sig, 0);
+    var body = call + ";";
+    if (len(sig.results) > 0) { body = "return " + call + ";"; }
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [" + rtmp + "](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
+fn em_iface_method_expr_value(e, node, recv_type) {
+    let sig = node.typ; # func(recv, params...) results
+    let tmp = em_tmp(e);
+    var params = [];
+    var i = 0;
+    while (i < len(sig.params)) {
+        push(params, gt_cpp(sig.params[i]) + " goc_a" + str(i));
+        i += 1;
+    }
+    var result_text = "void";
+    if (len(sig.results) == 1) { result_text = gt_cpp(sig.results[0]); }
+    else if (len(sig.results) > 1) {
+        var rts = []; var j = 0;
+        while (j < len(sig.results)) { push(rts, gt_cpp(sig.results[j])); j += 1; }
+        result_text = "std::tuple<" + join(rts, ", ") + ">";
+    }
+    let call = em_iface_call_lambda(e, "goc_a0", node.name, sig, 1);
+    var body = call + ";";
+    if (len(sig.results) > 0) { body = "return " + call + ";"; }
+    em_line(e, gt_cpp(sig) + " " + tmp + " = [](" + join(params, ", ") + ") -> " + result_text + " { " + body + " };");
+    return tmp;
+}
+
 fn em_selector(e, node) {
+    if (node.mval_kind != null) {
+        return em_method_value(e, node);
+    }
+
     if (node.expr.kind == "ident") {
         let path = em_import_path(e, node.expr.name);
         if (path == "math") {
@@ -4584,16 +5161,38 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     # writer overload the runtime should pick.
     if (method == "WriteTo" && len(node.args) == 1) {
         let wt = gt_under(node.args[0].typ);
-        var writer = false;
-        if (wt != null && wt.kind == "pointer") {
-            let inner = gt_under(wt.elem);
-            if (inner != null && inner.kind == "std"
-                && inner.name == "bufio.Writer") {
-                writer = true;
+        var use_generic = false;
+        var writer_specific = false;
+        var file_specific = false;
+        if (wt != null) {
+            if (wt.kind == "basic" && (wt.name == "any" || wt.name == "error")) {
+                use_generic = true;
+            } else if (wt.kind == "interface") {
+                use_generic = true;
+            } else if (wt.kind == "pointer") {
+                let inner = gt_under(wt.elem);
+                if (inner != null && inner.kind == "std" && inner.name == "bufio.Writer") {
+                    writer_specific = true;
+                } else if (inner != null && inner.kind == "std" && inner.name == "os.File") {
+                    file_specific = true;
+                } else if (inner != null && inner.kind == "std"
+                    && (inner.name == "strings.Builder" || inner.name == "bytes.Buffer")) {
+                    use_generic = true;
+                } else {
+                    use_generic = true;
+                }
+            } else {
+                use_generic = true;
             }
+        } else {
+            use_generic = true;
         }
-        if (writer) {
+        if (writer_specific) {
             snake = "write_to_writer";
+        } else if (file_specific) {
+            snake = "write_to_file";
+        } else if (use_generic) {
+            snake = "write_to";
         } else {
             snake = "write_to_file";
         }

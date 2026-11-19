@@ -2912,6 +2912,26 @@ inline std::string sprintln(const Args&... args) {
     return out.str();
 }
 
+template <typename T>
+inline std::string sprint_slice(const Slice<T>& args) {
+    std::ostringstream out;
+    for (std::size_t i = 0; i < args.len; ++i) {
+        write_value(out, args[static_cast<std::int64_t>(i)]);
+    }
+    return out.str();
+}
+
+template <typename T>
+inline std::string sprintln_slice(const Slice<T>& args) {
+    std::ostringstream out;
+    for (std::size_t i = 0; i < args.len; ++i) {
+        if (i > 0) out << ' ';
+        write_value(out, args[static_cast<std::int64_t>(i)]);
+    }
+    out << '\n';
+    return out.str();
+}
+
 // padding follows printf: '-' pads on the right, '0' pads after a sign, and
 // a precision on an integer turns the zero flag off.
 inline std::string pad_field(const std::string& body, bool left, bool zero,
@@ -3800,6 +3820,16 @@ template <typename... Args>
 inline std::string sprintf(const std::string& fmt, const Args&... args) {
     std::vector<format_arg> collected;
     collect_format_args(collected, args...);
+    return format_apply(fmt, collected);
+}
+
+template <typename T>
+inline std::string sprintf_slice(const std::string& fmt, const Slice<T>& args) {
+    std::vector<format_arg> collected;
+    collected.reserve(args.len);
+    for (std::size_t i = 0; i < args.len; ++i) {
+        collected.push_back(make_format_arg(args[static_cast<std::int64_t>(i)]));
+    }
     return format_apply(fmt, collected);
 }
 

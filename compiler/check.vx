@@ -1907,23 +1907,47 @@ fn chk_binary(c, node) {
     return chk_binary_op(c, node.op, lt, rt, node.line, node.col);
 }
 
-fn chk_addressable(c, node) {
+# implicit is 1 when the address is taken automatically (pointer-receiver
+# method call/value on an addressable value). a composite literal is
+# addressable only for an explicit &T{...}, not for implicit auto-addressing.
+fn chk_addressable(c, node, implicit) {
     if (node.kind == "ident") {
         let sym = chk_lookup(c, node.name);
         return sym != null && sym.kind == "var";
     }
     if (node.kind == "paren") {
-        return chk_addressable(c, node.expr);
+        return chk_addressable(c, node.expr, implicit);
     }
     if (node.kind == "selector") {
-        return chk_addressable(c, node.expr);
+        # for a field selector, addressability follows the base (and pointer
+        # indirection in the base makes it addressable). method values are not
+        # addressable.
+        if (node.mval_kind != null) {
+            return false;
+        }
+        return chk_addressable(c, node.expr, implicit);
     }
-    if (node.kind == "index" || (node.kind == "unary" && node.op == "*")) {
+    if (node.kind == "unary" && node.op == "*") {
+        return true;
+    }
+    if (node.kind == "index") {
+        # indexing a slice yields an addressable element; indexing a map or
+        # a string does not. indexing an array follows the array's addressability.
+        let bt = node.expr.typ;
+        if (bt != null) {
+            let bu = gt_under(bt);
+            if (bu != null && bu.kind == "slice") { return true; }
+            if (bu != null && bu.kind == "array") {
+                return chk_addressable(c, node.expr, implicit);
+            }
+            return false;
+        }
         return true;
     }
     if (node.kind == "composite") {
-        # go allows &T{...}; the emitter heap allocates it so the pointer
-        # never refers to a temporary.
+        if (implicit == 1) {
+            return false;
+        }
         return true;
     }
     return false;
@@ -1933,7 +1957,7 @@ fn chk_unary(c, node) {
     let t = chk_expr(c, node.expr);
     let op = node.op;
     if (op == "&") {
-        if (!chk_addressable(c, node.expr)) {
+        if (!chk_addressable(c, node.expr, 0)) {
             chk_error(c, node.line, node.col,
                 "operand of & must be addressable");
         }
@@ -2417,6 +2441,777 @@ fn chk_url_struct() {
 fn chk_url_values_type() {
     return gt_map(gt_basic("string"), gt_slice(gt_basic("string")));
 }
+
+
+# true when node denotes a type name usable as the base of a method expression.
+# T.M and (*T).M are method expressions; their base is a type, not a value.
+fn chk_type_base_ident(c, name) {
+    let sym = chk_lookup(c, name);
+    if (sym != null && sym.kind == "type") {
+        return 1;
+    }
+    if (has(c.type_decls, name)) {
+        return 1;
+    }
+    if (em_is_basic_name_chk(name)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn em_is_basic_name_chk(name) {
+    return name == "bool" || name == "int" || name == "int8" || name == "int16"
+        || name == "int32" || name == "int64" || name == "uint"
+        || name == "uint8" || name == "uint16" || name == "uint32"
+        || name == "uint64" || name == "uintptr" || name == "byte"
+        || name == "rune" || name == "float32" || name == "float64"
+        || name == "string" || name == "any" || name == "error";
+}
+
+# resolves node as a type for a method expression base. returns null when the
+# node is not a type form this checker can interpret in that position.
+fn chk_method_expr_base_type(c, node) {
+    if (node == null) {
+        return null;
+    }
+    if (node.kind == "ident") {
+        if (chk_type_base_ident(c, node.name)) {
+            return chk_lookup_type(c, node.name, node.line, node.col);
+        }
+        return null;
+    }
+    if (node.kind == "paren") {
+        return chk_method_expr_base_type(c, node.expr);
+    }
+    if (node.kind == "unary" && node.op == "*") {
+        let inner = chk_method_expr_base_type(c, node.expr);
+        if (inner == null) {
+            return null;
+        }
+        return gt_pointer(inner);
+    }
+    if (node.kind == "selector" && node.expr.kind == "ident") {
+        let pkg = chk_package_name(c, node);
+        if (pkg != "") {
+            let t = chk_stdlib_type(node.expr.name + "." + node.name);
+            if (t != null) {
+                return t;
+            }
+            # local package types are prefixed by linking; the checker still
+            # knows them by their qualified spelling in some contexts.
+        }
+        return null;
+    }
+    return null;
+}
+
+# resolves a selector used as a value: package constant, field, method value,
+# or method expression.
+fn chk_selector_value(c, node) {
+    # package constant or qualified name in a package context.
+    if (chk_package_name(c, node) != "") {
+        # package.Type.Method is a method expression on a stdlib/local type,
+        # but package constants/functions are handled elsewhere. try as method
+        # expression on a package-qualified type only when not a known constant
+        # path that chk_package_constant would handle as value? constants are
+        # specific; fall through to method expr attempt if constant lookup is
+        # not applicable in the usual way is tricky. first try constant.
+        # but for method expressions like time.Time.String we must detect type.
+        let base_t = chk_method_expr_base_type(c, node.expr);
+        if (base_t != null) {
+            return chk_method_expr(c, node, base_t);
+        }
+        return chk_package_constant(c, node);
+    }
+    # method expression: T.M or (*T).M
+    let base_t = chk_method_expr_base_type(c, node.expr);
+    if (base_t != null) {
+        return chk_method_expr(c, node, base_t);
+    }
+    # try as field first (also handles many stdlib special cases). on failure
+    # of field lookup in the generic struct path, chk_field_selector reports an
+    # error; we need to try method value before committing to that error.
+    return chk_field_or_method_value(c, node);
+}
+
+
+
+fn chk_method_func_type(sig) {
+    # sig is gt_func(params, results, variadic) as stored for the method.
+    return gt_func(sig.params, sig.results, sig.variadic);
+}
+
+# returns the type of the embedded field reached by path from base type t.
+fn chk_path_type(c, t, path) {
+    var cur = t;
+    var i = 0;
+    while (i < len(path)) {
+        cur = chk_field_base(c, cur);
+        if (cur != null && cur.kind == "pointer") {
+            cur = cur.elem;
+        }
+        cur = chk_field_base(c, cur);
+        if (cur == null || cur.kind != "struct") {
+            return null;
+        }
+        var found = null;
+        var j = 0;
+        while (j < len(cur.fields)) {
+            if (cur.fields[j].name == path[i]) {
+                found = cur.fields[j].typ;
+            }
+            j += 1;
+        }
+        cur = found;
+        i += 1;
+    }
+    return cur;
+}
+
+# determines whether the effective receiver for a promoted/direct method can
+# be addressed to satisfy a pointer-receiver method. returns [ok, eff_type]
+# where ok is 1 when no implicit address is needed or when it can be taken.
+fn chk_method_value_recv_ok(c, node, recv_type, path, method_pointer) {
+    # compute effective receiver type after following the embedding path.
+    var eff = recv_type;
+    if (len(path) > 0) {
+        eff = chk_path_type(c, recv_type, path);
+    }
+    let eff_u = gt_under(eff);
+    var eff_is_ptr = eff_u != null && eff_u.kind == "pointer";
+    if (method_pointer == 0) {
+        # value receiver: always fine (may deref pointer, or copy value)
+        return [1, eff];
+    }
+    if (eff_is_ptr == 1) {
+        # effective receiver is already a pointer (e.g. embedded *T field and
+        # method on *T). no address-taking required.
+        return [1, eff];
+    }
+    # need to take address of the effective receiver. determine addressability
+    # of that location.
+    # start from base expression addressability.
+    var addr = chk_addressable(c, node.expr, 1);
+    let base_u = gt_under(recv_type);
+    if (base_u != null && base_u.kind == "pointer") {
+        # dereferencing a pointer yields an addressable struct.
+        addr = 1;
+    }
+    # walk the path: stepping through a pointer-typed embedded field gives a
+    # pointer (handled above if it ended up as eff), stepping through value
+    # fields preserves addressability of the container.
+    if (len(path) > 0) {
+        var cur = recv_type;
+        var cur_addr = addr;
+        let bu = gt_under(cur);
+        if (bu != null && bu.kind == "pointer") {
+            cur_addr = 1;
+        } else {
+            cur_addr = chk_addressable(c, node.expr, 1);
+        }
+        var i = 0;
+        while (i < len(path)) {
+            cur = chk_field_base(c, cur);
+            if (cur != null && cur.kind == "pointer") {
+                cur_addr = 1;
+                cur = cur.elem;
+            }
+            cur = chk_field_base(c, cur);
+            if (cur == null || cur.kind != "struct") {
+                return [0, eff];
+            }
+            var ftyp = null;
+            var j = 0;
+            while (j < len(cur.fields)) {
+                if (cur.fields[j].name == path[i]) {
+                    ftyp = cur.fields[j].typ;
+                }
+                j += 1;
+            }
+            cur = ftyp;
+            let cu = gt_under(cur);
+            if (cu != null && cu.kind == "pointer") {
+                # field is a pointer: the pointer value itself is addressable
+                # if the struct is, but we don't need its address - we have it.
+                # however if this is not the final receiver target in pointer
+                # form, following further would deref it.
+                cur_addr = 1;
+            }
+            # for value fields, addressability is inherited from container.
+            i += 1;
+        }
+        addr = cur_addr;
+    }
+    return [addr ? 1 : 0, eff];
+}
+
+fn chk_std_needs_ptr_recv(stdname) {
+    return stdname == "strings.Builder" || stdname == "bytes.Buffer"
+        || stdname == "bytes.Reader" || stdname == "strings.Reader"
+        || stdname == "bufio.Reader" || stdname == "bufio.Writer"
+        || stdname == "bufio.Scanner" || stdname == "bufio.ReadWriter"
+        || stdname == "strings.Replacer"
+        || stdname == "hash.Hash" || stdname == "hash.Hash32"
+        || stdname == "hash.Hash64"
+        || stdname == "csv.Reader" || stdname == "csv.Writer"
+        || stdname == "rand.Rand" || stdname == "rand.Zipf"
+        || stdname == "randv2.PCG" || stdname == "randv2.ChaCha8"
+        || stdname == "randv2.Rand" || stdname == "randv2.Zipf"
+        || stdname == "log.Logger"
+        || stdname == "list.List" || stdname == "list.Element"
+        || stdname == "time.Timer" || stdname == "time.Ticker";
+}
+
+# builds a method value for selector node on a value receiver. recv_type is the
+# type of the base expression (already checked).
+fn chk_try_method_value(c, node, recv_type) {
+    if (recv_type == null) {
+        return null;
+    }
+    let bu = gt_under(recv_type);
+    # error.Error()
+    if (chk_is_error_type(recv_type) && node.name == "Error") {
+        node.mval_kind = "method_value";
+        node.mval_recv = recv_type;
+        node.mval_ptr = 0;
+        node.mval_decl = null;
+        node.mval_std = "error";
+        node.path = [];
+        return gt_func([], [gt_basic("string")], 0);
+    }
+    # stdlib and sync method values
+    if (bu != null && bu.kind == "std") {
+        let mt = chk_std_method_sig(c, bu.name, node.name);
+        if (mt != null) {
+            if (chk_std_needs_ptr_recv(bu.name) && !chk_addressable(c, node.expr, 1)) {
+                chk_error(c, node.line, node.col,
+                    "cannot take the address of " + gt_display(recv_type)
+                    + " to get method " + node.name);
+                node.typ = gt_untyped("int");
+                return gt_untyped("int");
+            }
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = bu.name;
+            node.path = [];
+            return mt;
+        }
+        return null;
+    }
+    if (bu != null && bu.kind == "sync") {
+        let mt = chk_sync_method_sig(c, bu.name, node.name);
+        if (mt != null) {
+            if (!chk_addressable(c, node.expr, 1)) {
+                chk_error(c, node.line, node.col,
+                    "cannot take the address of " + gt_display(recv_type)
+                    + " to get method " + node.name);
+                node.typ = gt_untyped("int");
+                return gt_untyped("int");
+            }
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "sync." + bu.name;
+            node.path = [];
+            return mt;
+        }
+        return null;
+    }
+    if (bu != null && bu.kind == "pointer") {
+        let inner = gt_under(bu.elem);
+        if (inner != null && inner.kind == "std") {
+            let mt = chk_std_method_sig(c, inner.name, node.name);
+            if (mt != null) {
+                node.mval_kind = "method_value";
+                node.mval_recv = recv_type;
+                node.mval_ptr = 0;
+                node.mval_decl = null;
+                node.mval_std = inner.name;
+                node.path = [];
+                return mt;
+            }
+        }
+        if (inner != null && inner.kind == "sync") {
+            let mt = chk_sync_method_sig(c, inner.name, node.name);
+            if (mt != null) {
+                node.mval_kind = "method_value";
+                node.mval_recv = recv_type;
+                node.mval_ptr = 0;
+                node.mval_decl = null;
+                node.mval_std = "sync." + inner.name;
+                node.path = [];
+                return mt;
+            }
+        }
+    }
+    let named = chk_struct_name_of(recv_type);
+    if (named == "os.FileMode") {
+        let mt = chk_filemode_method_sig(c, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "os.FileMode";
+            node.path = [];
+            return mt;
+        }
+    }
+    if (named == "time.Duration") {
+        let mt = chk_duration_method_sig(c, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "time.Duration";
+            node.path = [];
+            return mt;
+        }
+    }
+    # interface receiver: method value dispatches dynamically.
+    if (bu != null && bu.kind == "interface") {
+        let mt = chk_iface_method(recv_type, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.iface = 1;
+            node.path = [];
+            return chk_method_func_type(mt);
+        }
+        return null;
+    }
+    # type parameter with interface constraint
+    if (bu != null && bu.kind == "typeparam") {
+        let con = gt_under(bu.elem);
+        if (con != null && con.kind == "basic" && con.name == "error"
+            && node.name == "Error") {
+            node.mval_kind = "method_value";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.path = [];
+            return gt_func([], [gt_basic("string")], 0);
+        }
+        if (con != null && con.kind == "interface") {
+            let mt = chk_iface_method(con, node.name);
+            if (mt != null) {
+                node.mval_kind = "method_value";
+                node.mval_recv = recv_type;
+                node.mval_ptr = 0;
+                node.mval_decl = null;
+                node.iface = 1;
+                node.path = [];
+                return chk_method_func_type(mt);
+            }
+        }
+        return null;
+    }
+    let recv_name = chk_struct_name_of(recv_type);
+    if (recv_name == "") {
+        return null;
+    }
+    var info = null;
+    var path = [];
+    let key = chk_method_key(recv_name, node.name);
+    if (has(c.methods, key)) {
+        info = get(c.methods, key);
+    } else {
+        let acc = [0, -1, [], null];
+        chk_find_method(c, recv_type, node.name, 0, [], [], acc);
+        if (acc[0] == 1) {
+            info = acc[3];
+            path = acc[2];
+        } else if (acc[0] > 1) {
+            chk_error(c, node.line, node.col, "ambiguous selector " + node.name
+                + " in " + gt_display(recv_type));
+            node.typ = gt_untyped("int");
+            return gt_untyped("int");
+        }
+    }
+    if (info == null) {
+        return null;
+    }
+    var method_pointer = info.pointer == 1;
+    # check addressability for pointer-receiver method values when the
+    # effective receiver (after following promotion path) must be addressed.
+    if (method_pointer == 1) {
+        let ok_eff = chk_method_value_recv_ok(c, node, recv_type, path, 1);
+        if (ok_eff[0] == 0) {
+            chk_error(c, node.line, node.col,
+                "cannot take the address of " + gt_display(recv_type)
+                + " to get method " + node.name);
+            node.typ = gt_untyped("int");
+            return gt_untyped("int");
+        }
+    }
+    node.mval_kind = "method_value";
+    node.mval_recv = recv_type;
+    node.mval_ptr = method_pointer ? 1 : 0;
+    node.mval_decl = info;
+    node.path = path;
+    return chk_method_func_type(chk_method_sig(c, info, recv_type));
+}
+
+# try to resolve node as a method expression base type name: pkg.Type for types
+# in imported packages (including stdlib). we only handle simple cases.
+fn chk_method_expr_base_type_pkg(c, node) {
+    # already handled in chk_method_expr_base_type for ident/paren/unary*/selector(pkg,std)
+    return chk_method_expr_base_type(c, node);
+}
+
+# method expression: T.M or (*T).M yields func(recv T, params...) results.
+fn chk_method_expr(c, node, recv_type) {
+    if (recv_type == null) {
+        chk_error(c, node.line, node.col, "invalid method expression");
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    let bu = gt_under(recv_type);
+    # interface method expression
+    if (bu != null && bu.kind == "interface") {
+        let mt = chk_iface_method(recv_type, node.name);
+        if (mt == null) {
+            chk_error(c, node.line, node.col, "undefined method " + node.name
+                + " on " + gt_display(recv_type));
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+        node.mval_kind = "method_expr";
+        node.mval_recv = recv_type;
+        node.mval_ptr = 0;
+        node.mval_decl = null;
+        node.mval_std = null;
+        node.iface = 1;
+        node.path = [];
+        var params = [recv_type];
+        var i = 0;
+        while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+        return gt_func(params, mt.results, mt.variadic);
+    }
+    # error.Error
+    if (chk_is_error_type(recv_type) && node.name == "Error") {
+        node.mval_kind = "method_expr";
+        node.mval_recv = recv_type;
+        node.mval_ptr = 0;
+        node.mval_decl = null;
+        node.mval_std = "error";
+        node.path = [];
+        return gt_func([recv_type], [gt_basic("string")], 0);
+    }
+    # stdlib types
+    if (bu != null && bu.kind == "std") {
+        let mt = chk_std_method_sig(c, bu.name, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_expr";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = bu.name;
+            node.path = [];
+            var params = [recv_type];
+            var i = 0;
+            while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+            return gt_func(params, mt.results, mt.variadic);
+        }
+    }
+    # pointer to stdlib/sync
+    if (bu != null && bu.kind == "pointer") {
+        let inner = gt_under(bu.elem);
+        if (inner != null && inner.kind == "std") {
+            let mt = chk_std_method_sig(c, inner.name, node.name);
+            if (mt != null) {
+                node.mval_kind = "method_expr";
+                node.mval_recv = recv_type;
+                node.mval_ptr = 0;
+                node.mval_decl = null;
+                node.mval_std = inner.name;
+                node.path = [];
+                var params = [recv_type];
+                var i = 0;
+                while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+                return gt_func(params, mt.results, mt.variadic);
+            }
+        }
+        if (inner != null && inner.kind == "sync") {
+            let mt = chk_sync_method_sig(c, inner.name, node.name);
+            if (mt != null) {
+                node.mval_kind = "method_expr";
+                node.mval_recv = recv_type;
+                node.mval_ptr = 0;
+                node.mval_decl = null;
+                node.mval_std = "sync." + inner.name;
+                node.path = [];
+                var params = [recv_type];
+                var i = 0;
+                while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+                return gt_func(params, mt.results, mt.variadic);
+            }
+        }
+    }
+    # sync types
+    if (bu != null && bu.kind == "sync") {
+        let mt = chk_sync_method_sig(c, bu.name, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_expr";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "sync." + bu.name;
+            node.path = [];
+            var params = [recv_type];
+            var i = 0;
+            while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+            return gt_func(params, mt.results, mt.variadic);
+        }
+    }
+    # named special types (FileMode, Duration)
+    let named = chk_struct_name_of(recv_type);
+    if (named == "os.FileMode") {
+        let mt = chk_filemode_method_sig(c, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_expr";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "os.FileMode";
+            node.path = [];
+            var params = [recv_type];
+            var i = 0;
+            while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+            return gt_func(params, mt.results, mt.variadic);
+        }
+    }
+    if (named == "time.Duration") {
+        let mt = chk_duration_method_sig(c, node.name);
+        if (mt != null) {
+            node.mval_kind = "method_expr";
+            node.mval_recv = recv_type;
+            node.mval_ptr = 0;
+            node.mval_decl = null;
+            node.mval_std = "time.Duration";
+            node.path = [];
+            var params = [recv_type];
+            var i = 0;
+            while (i < len(mt.params)) { push(params, mt.params[i]); i += 1; }
+            return gt_func(params, mt.results, mt.variadic);
+        }
+    }
+    let recv_name = chk_struct_name_of(recv_type);
+    if (recv_name == "") {
+        chk_error(c, node.line, node.col,
+            "invalid method expression on " + gt_display(recv_type));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    # find method in method set of recv_type
+    var info = null;
+    var path = [];
+    let key = chk_method_key(recv_name, node.name);
+    if (has(c.methods, key)) {
+        info = get(c.methods, key);
+    } else {
+        let acc = [0, -1, [], null];
+        chk_find_method(c, recv_type, node.name, 0, [], [], acc);
+        if (acc[0] == 1) {
+            info = acc[3];
+            path = acc[2];
+        } else if (acc[0] > 1) {
+            chk_error(c, node.line, node.col, "ambiguous selector " + node.name
+                + " in " + gt_display(recv_type));
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+    }
+    if (info == null) {
+        chk_error(c, node.line, node.col, "undefined method " + node.name
+            + " on " + gt_display(recv_type));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    # method expression rules:
+    # - (*T).M: method set of *T includes value and pointer receiver methods.
+    # - T.M: method set of T includes value receiver methods, and pointer
+    #   receiver promoted methods only when the effective receiver is obtained
+    #   as a pointer through pointer embedding (so no implicit address needed).
+    var recv_pointer = bu != null && bu.kind == "pointer";
+    var method_pointer = info.pointer == 1;
+    if (method_pointer == 1 && recv_pointer == 0) {
+        var eff = recv_type;
+        if (len(path) > 0) {
+            eff = chk_path_type(c, recv_type, path);
+        }
+        let eff_u = gt_under(eff);
+        var eff_is_ptr = eff_u != null && eff_u.kind == "pointer";
+        if (eff_is_ptr == 0) {
+            chk_error(c, node.line, node.col, "invalid method expression "
+                + node.name + " (needs pointer receiver)");
+            node.typ = gt_untyped("int");
+            return node.typ;
+        }
+    }
+    node.mval_kind = "method_expr";
+    node.mval_recv = recv_type;
+    node.mval_ptr = info.pointer;
+    node.mval_decl = info;
+    node.mval_std = null;
+    node.path = path;
+    let sig = chk_method_sig(c, info, recv_type);
+    var params = [recv_type];
+    var i = 0;
+    while (i < len(sig.params)) {
+        push(params, sig.params[i]);
+        i += 1;
+    }
+    return gt_func(params, sig.results, sig.variadic);
+}
+
+fn chk_field_or_method_value(c, node) {
+    let base = chk_expr(c, node.expr);
+    let bu = gt_under(base);
+    var inner = bu;
+    if (bu != null && bu.kind == "pointer") {
+        inner = gt_under(bu.elem);
+    }
+    # --- same special field handling as chk_field_selector ---
+    if (inner != null && inner.kind == "std"
+        && (inner.name == "time.Timer" || inner.name == "time.Ticker")
+        && node.name == "C") {
+        node.typ = gt_chan(gt_std("time.Time"), 2);
+        return node.typ;
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "list.Element"
+        && node.name == "Value") {
+        node.typ = gt_basic("any");
+        return node.typ;
+    }
+    if (inner != null && inner.kind == "std"
+        && inner.name == "bufio.ReadWriter") {
+        if (node.name == "Reader") {
+            node.typ = gt_pointer(gt_std("bufio.Reader"));
+            return node.typ;
+        }
+        if (node.name == "Writer") {
+            node.typ = gt_pointer(gt_std("bufio.Writer"));
+            return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "sync" && inner.name == "Pool"
+        && node.name == "New") {
+        node.typ = gt_func([], [gt_basic("any")], 0);
+        return node.typ;
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "url.URL") {
+        let st = chk_url_struct();
+        var f = 0;
+        while (f < len(st.fields)) {
+            if (st.fields[f].name == node.name) {
+                node.typ = st.fields[f].typ;
+                return node.typ;
+            }
+            f += 1;
+        }
+        # not a field, try method value
+        let mv = chk_try_method_value(c, node, base);
+        if (mv != null) { node.typ = mv; return mv; }
+        chk_error(c, node.line, node.col, "undefined field " + node.name
+            + " in url.URL");
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "csv.Reader") {
+        if (node.name == "Comma" || node.name == "Comment") {
+            node.typ = gt_basic("rune"); return node.typ;
+        }
+        if (node.name == "FieldsPerRecord") {
+            node.typ = gt_basic("int"); return node.typ;
+        }
+        if (node.name == "LazyQuotes" || node.name == "TrimLeadingSpace"
+            || node.name == "ReuseRecord" || node.name == "TrailingComma") {
+            node.typ = gt_basic("bool"); return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "csv.Writer") {
+        if (node.name == "Comma") {
+            node.typ = gt_basic("rune"); return node.typ;
+        }
+        if (node.name == "UseCRLF") {
+            node.typ = gt_basic("bool"); return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "exec.Cmd") {
+        if (node.name == "Args" || node.name == "Env") {
+            node.typ = gt_slice(gt_basic("string")); return node.typ;
+        }
+        if (node.name == "Path" || node.name == "Dir") {
+            node.typ = gt_basic("string"); return node.typ;
+        }
+        if (node.name == "Stdin" || node.name == "Stdout"
+            || node.name == "Stderr") {
+            node.typ = gt_basic("any"); return node.typ;
+        }
+        if (node.name == "Err") {
+            node.typ = gt_basic("error"); return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std"
+        && (inner.name == "cipher.StreamReader"
+            || inner.name == "cipher.StreamWriter")) {
+        if (node.name == "S") {
+            node.typ = gt_std("cipher.Stream"); return node.typ;
+        }
+        if (node.name == "Err" && inner.name == "cipher.StreamWriter") {
+            node.typ = gt_basic("error"); return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std"
+        && inner.name == "exec.ExitError" && node.name == "Stderr") {
+        node.typ = gt_slice(gt_basic("byte")); return node.typ;
+    }
+    # generic struct field lookup
+    let acc = [0, -1, [], null];
+    chk_find_field(c, base, node.name, 0, [], [], acc);
+    if (acc[0] == 1) {
+        node.path = acc[2];
+        node.typ = acc[3];
+        return node.typ;
+    }
+    if (acc[0] > 1) {
+        # ambiguous field - could also conflict with method? in Go fields and
+        # methods share namespace; ambiguous field means error.
+        chk_error(c, node.line, node.col, "ambiguous selector " + node.name
+            + " in " + gt_display(base));
+        node.typ = gt_untyped("int");
+        return node.typ;
+    }
+    # no field found: try method value
+    let mv = chk_try_method_value(c, node, base);
+    if (mv != null) {
+        node.typ = mv;
+        return mv;
+    }
+    # report same error as chk_field_selector would
+    var cur = base;
+    if (cur != null && cur.kind == "pointer") {
+        cur = cur.elem;
+    }
+    cur = chk_field_base(c, cur);
+    if (cur == null || cur.kind != "struct") {
+        chk_error(c, node.line, node.col, "cannot select field "
+            + node.name + " on " + gt_display(base));
+    } else {
+        chk_error(c, node.line, node.col, "undefined field " + node.name
+            + " in " + gt_display(cur));
+    }
+    node.typ = gt_untyped("int");
+    return node.typ;
+}
+
 
 fn chk_field_selector(c, node) {
     let base = chk_expr(c, node.expr);
@@ -7048,6 +7843,53 @@ fn chk_generic_call(c, name, decl, node, explicit) {
     return chk_call_args_checked(c, name, concrete, node, ats);
 }
 
+
+fn chk_sync_method_sig(c, kind, name) {
+    if (kind == "Mutex") {
+        if (name == "Lock" || name == "Unlock") { return gt_func([], [], 0); }
+        if (name == "TryLock") { return gt_func([], [gt_basic("bool")], 0); }
+    } else if (kind == "RWMutex") {
+        if (name == "Lock" || name == "Unlock" || name == "RLock" || name == "RUnlock") {
+            return gt_func([], [], 0);
+        }
+        if (name == "TryLock" || name == "TryRLock") {
+            return gt_func([], [gt_basic("bool")], 0);
+        }
+    } else if (kind == "WaitGroup") {
+        if (name == "Add") { return gt_func([gt_basic("int")], [], 0); }
+        if (name == "Done" || name == "Wait") { return gt_func([], [], 0); }
+    } else if (kind == "Once") {
+        if (name == "Do") { return gt_func([gt_func([], [], 0)], [], 0); }
+    } else if (kind == "Map") {
+        let any = gt_basic("any");
+        if (name == "Store") { return gt_func([any, any], [], 0); }
+        if (name == "Load" || name == "LoadAndDelete") {
+            return gt_func([any], [any, gt_basic("bool")], 0);
+        }
+        if (name == "LoadOrStore" || name == "Swap") {
+            return gt_func([any, any], [any, gt_basic("bool")], 0);
+        }
+        if (name == "Delete") { return gt_func([any], [], 0); }
+        if (name == "CompareAndDelete" || name == "CompareAndSwap") {
+            return gt_func([any, any], [gt_basic("bool")], 0);
+        }
+        if (name == "Range") {
+            let cb = gt_func([any, any], [gt_basic("bool")], 0);
+            return gt_func([cb], [], 0);
+        }
+    } else if (kind == "Pool") {
+        let any = gt_basic("any");
+        if (name == "Get") { return gt_func([], [any], 0); }
+        if (name == "Put") { return gt_func([any], [], 0); }
+    } else if (kind == "Cond") {
+        if (name == "Wait" || name == "Signal" || name == "Broadcast") {
+            return gt_func([], [], 0);
+        }
+    }
+    return null;
+}
+
+
 fn chk_sync_method(c, kind, sel, node) {
     let name = sel.name;
     let what = "sync." + kind + "." + name;
@@ -7904,6 +8746,531 @@ fn chk_io_wrapper_method(c, stdname, sel, node) {
     chk_any_args(c, node.args);
     return gt_untyped("int");
 }
+
+
+# returns the method signature for a stdlib type method as a value, or null.
+fn chk_std_method_sig(c, stdname, name) {
+    let bytes = gt_slice(gt_basic("byte"));
+    let text = gt_basic("string");
+    let i = gt_basic("int");
+    let i64 = gt_basic("int64");
+    let b = gt_basic("bool");
+    let e = gt_basic("error");
+    let any = gt_basic("any");
+    let f64 = gt_basic("float64");
+    let f32 = gt_basic("float32");
+    let u32 = gt_basic("uint32");
+    let u64 = gt_basic("uint64");
+    let dur = gt_named_under("time.Duration", gt_basic("int64"));
+    let gtime = gt_std("time.Time");
+    let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
+    let info = gt_std("os.FileInfo");
+
+    # atomic types
+    if (stdname == "atomic.Bool") {
+        if (name == "Load") { return gt_func([], [b], 0); }
+        if (name == "Store") { return gt_func([b], [], 0); }
+        if (name == "Swap") { return gt_func([b], [b], 0); }
+        if (name == "CompareAndSwap") { return gt_func([b, b], [b], 0); }
+        return null;
+    }
+    if (stdname == "atomic.Value") {
+        if (name == "Load") { return gt_func([], [any], 0); }
+        if (name == "Store") { return gt_func([any], [], 0); }
+        if (name == "Swap") { return gt_func([any], [any], 0); }
+        if (name == "CompareAndSwap") { return gt_func([any, any], [b], 0); }
+        return null;
+    }
+    let ascalar = chk_atomic_scalar(stdname);
+    if (ascalar != "") {
+        let t = gt_basic(ascalar);
+        if (name == "Add") { return gt_func([t], [t], 0); }
+        if (name == "Load") { return gt_func([], [t], 0); }
+        if (name == "Store") { return gt_func([t], [], 0); }
+        if (name == "Swap") { return gt_func([t], [t], 0); }
+        if (name == "CompareAndSwap") { return gt_func([t, t], [b], 0); }
+        return null;
+    }
+
+    # log.Logger
+    if (stdname == "log.Logger") {
+        if (name == "Print" || name == "Println" || name == "Fatal"
+            || name == "Fatalln" || name == "Panic" || name == "Panicln") {
+            return gt_func([gt_slice(any)], [], 1);
+        }
+        if (name == "Printf" || name == "Fatalf" || name == "Panicf") {
+            return gt_func([text, gt_slice(any)], [], 1);
+        }
+        if (name == "Output") { return gt_func([i, text], [e], 0); }
+        if (name == "Flags") { return gt_func([], [i], 0); }
+        if (name == "Prefix") { return gt_func([], [text], 0); }
+        if (name == "SetFlags") { return gt_func([i], [], 0); }
+        if (name == "SetPrefix") { return gt_func([text], [], 0); }
+        return null;
+    }
+
+    # list
+    if (stdname == "list.Element") {
+        let elem = gt_pointer(gt_std("list.Element"));
+        if (name == "Next" || name == "Prev") { return gt_func([], [elem], 0); }
+        return null;
+    }
+    if (stdname == "list.List") {
+        let elem = gt_pointer(gt_std("list.Element"));
+        let list = gt_pointer(gt_std("list.List"));
+        if (name == "Init") { return gt_func([], [list], 0); }
+        if (name == "Len") { return gt_func([], [i], 0); }
+        if (name == "Front" || name == "Back") { return gt_func([], [elem], 0); }
+        if (name == "PushFront" || name == "PushBack") { return gt_func([any], [elem], 0); }
+        if (name == "InsertBefore" || name == "InsertAfter") { return gt_func([any, elem], [elem], 0); }
+        if (name == "Remove") { return gt_func([elem], [any], 0); }
+        if (name == "MoveToFront" || name == "MoveToBack") { return gt_func([elem], [], 0); }
+        if (name == "MoveBefore" || name == "MoveAfter") { return gt_func([elem, elem], [], 0); }
+        if (name == "PushFrontList" || name == "PushBackList") { return gt_func([list], [], 0); }
+        return null;
+    }
+
+    # hash
+    if (stdname == "hash.Hash" || stdname == "hash.Hash32" || stdname == "hash.Hash64") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Sum") { return gt_func([bytes], [bytes], 0); }
+        if (name == "Reset") { return gt_func([], [], 0); }
+        if (name == "Size" || name == "BlockSize") { return gt_func([], [i], 0); }
+        if (stdname == "hash.Hash32" && name == "Sum32") { return gt_func([], [u32], 0); }
+        if (stdname == "hash.Hash64" && name == "Sum64") { return gt_func([], [u64], 0); }
+        return null;
+    }
+
+    # base64 / base32 / ascii85 encoding streams
+    if (stdname == "base64.Encoder" || stdname == "base32.Encoder" || stdname == "ascii85.Encoder") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Close") { return gt_func([], [e], 0); }
+        return null;
+    }
+    if (stdname == "base64.Decoder" || stdname == "base32.Decoder" || stdname == "ascii85.Decoder") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "base64.Encoding") {
+        let enc = gt_pointer(gt_std("base64.Encoding"));
+        if (name == "Encode") { return gt_func([bytes, bytes], [], 0); }
+        if (name == "EncodeToString") { return gt_func([bytes], [text], 0); }
+        if (name == "DecodeString") { return gt_func([text], [bytes, e], 0); }
+        if (name == "Decode") { return gt_func([bytes, bytes], [i, e], 0); }
+        if (name == "EncodedLen" || name == "DecodedLen") { return gt_func([i], [i], 0); }
+        if (name == "WithPadding") { return gt_func([gt_basic("rune")], [enc], 0); }
+        if (name == "Strict") { return gt_func([], [enc], 0); }
+        return null;
+    }
+    if (stdname == "base32.Encoding") {
+        let enc = gt_pointer(gt_std("base32.Encoding"));
+        if (name == "Encode") { return gt_func([bytes, bytes], [], 0); }
+        if (name == "EncodeToString") { return gt_func([bytes], [text], 0); }
+        if (name == "Decode") { return gt_func([bytes, bytes], [i, e], 0); }
+        if (name == "DecodeString") { return gt_func([text], [bytes, e], 0); }
+        if (name == "EncodedLen" || name == "DecodedLen") { return gt_func([i], [i], 0); }
+        if (name == "WithPadding") { return gt_func([gt_basic("rune")], [enc], 0); }
+        if (name == "AppendEncode") { return gt_func([bytes, bytes], [bytes], 0); }
+        if (name == "AppendDecode") { return gt_func([bytes, bytes], [bytes, e], 0); }
+        return null;
+    }
+
+    # binary.ByteOrder
+    if (stdname == "binary.ByteOrder") {
+        if (name == "Uint16") { return gt_func([bytes], [gt_basic("uint16")], 0); }
+        if (name == "Uint32") { return gt_func([bytes], [u32], 0); }
+        if (name == "Uint64") { return gt_func([bytes], [u64], 0); }
+        if (name == "PutUint16") { return gt_func([bytes, gt_basic("uint16")], [], 0); }
+        if (name == "PutUint32") { return gt_func([bytes, u32], [], 0); }
+        if (name == "PutUint64") { return gt_func([bytes, u64], [], 0); }
+        if (name == "AppendUint16") { return gt_func([bytes, gt_basic("uint16")], [bytes], 0); }
+        if (name == "AppendUint32") { return gt_func([bytes, u32], [bytes], 0); }
+        if (name == "AppendUint64") { return gt_func([bytes, u64], [bytes], 0); }
+        if (name == "String") { return gt_func([], [text], 0); }
+        return null;
+    }
+
+    # cipher
+    if (stdname == "cipher.Block") {
+        if (name == "BlockSize") { return gt_func([], [i], 0); }
+        if (name == "Encrypt" || name == "Decrypt") { return gt_func([bytes, bytes], [], 0); }
+        return null;
+    }
+    if (stdname == "cipher.BlockMode") {
+        if (name == "BlockSize") { return gt_func([], [i], 0); }
+        if (name == "CryptBlocks") { return gt_func([bytes, bytes], [], 0); }
+        return null;
+    }
+    if (stdname == "cipher.Stream") {
+        if (name == "XORKeyStream") { return gt_func([bytes, bytes], [], 0); }
+        return null;
+    }
+    if (stdname == "cipher.StreamReader") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "cipher.StreamWriter") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Close") { return gt_func([], [e], 0); }
+        return null;
+    }
+    if (stdname == "cipher.AEAD") {
+        if (name == "NonceSize" || name == "Overhead") { return gt_func([], [i], 0); }
+        if (name == "Seal") { return gt_func([bytes, bytes, bytes, bytes], [bytes], 0); }
+        if (name == "Open") { return gt_func([bytes, bytes, bytes, bytes], [bytes, e], 0); }
+        return null;
+    }
+
+    # io wrappers
+    if (stdname == "io.MultiWriter") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "io.TeeReader" || stdname == "io.LimitReader" || stdname == "io.MultiReader") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "io.NopCloser") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Close") { return gt_func([], [e], 0); }
+        return null;
+    }
+
+    # rand (v1)
+    if (stdname == "rand.Rand") {
+        if (name == "Seed") { return gt_func([i64], [], 0); }
+        if (name == "Int63") { return gt_func([], [i64], 0); }
+        if (name == "Uint32") { return gt_func([], [u32], 0); }
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        if (name == "Int31") { return gt_func([], [gt_basic("int32")], 0); }
+        if (name == "Int") { return gt_func([], [i], 0); }
+        if (name == "Int63n") { return gt_func([i64], [i64], 0); }
+        if (name == "Int31n") { return gt_func([gt_basic("int32")], [gt_basic("int32")], 0); }
+        if (name == "Intn") { return gt_func([i], [i], 0); }
+        if (name == "Float64") { return gt_func([], [f64], 0); }
+        if (name == "Float32") { return gt_func([], [f32], 0); }
+        if (name == "Perm") { return gt_func([i], [gt_slice(i)], 0); }
+        if (name == "Shuffle") { return gt_func([i, gt_func([i, i], [], 0)], [], 0); }
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "NormFloat64" || name == "ExpFloat64") { return gt_func([], [f64], 0); }
+        return null;
+    }
+    if (stdname == "rand.Source") {
+        if (name == "Int63") { return gt_func([], [i64], 0); }
+        if (name == "Seed") { return gt_func([i64], [], 0); }
+        return null;
+    }
+    if (stdname == "rand.Source64") {
+        if (name == "Int63") { return gt_func([], [i64], 0); }
+        if (name == "Seed") { return gt_func([i64], [], 0); }
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        return null;
+    }
+    if (stdname == "rand.Zipf") {
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        return null;
+    }
+
+    # rand/v2
+    if (stdname == "randv2.PCG") {
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        if (name == "Seed") { return gt_func([u64, u64], [], 0); }
+        return null;
+    }
+    if (stdname == "randv2.ChaCha8") {
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        if (name == "Seed") { return gt_func([gt_array(32, gt_basic("byte"))], [], 0); }
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "randv2.Zipf") {
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        return null;
+    }
+    if (stdname == "randv2.Rand") {
+        if (name == "Int64") { return gt_func([], [i64], 0); }
+        if (name == "Uint64") { return gt_func([], [u64], 0); }
+        if (name == "Uint32") { return gt_func([], [u32], 0); }
+        if (name == "Int32") { return gt_func([], [gt_basic("int32")], 0); }
+        if (name == "Int") { return gt_func([], [i], 0); }
+        if (name == "Uint") { return gt_func([], [gt_basic("uint")], 0); }
+        if (name == "Int64N") { return gt_func([i64], [i64], 0); }
+        if (name == "Uint64N") { return gt_func([u64], [u64], 0); }
+        if (name == "Int32N") { return gt_func([gt_basic("int32")], [gt_basic("int32")], 0); }
+        if (name == "Uint32N") { return gt_func([u32], [u32], 0); }
+        if (name == "IntN") { return gt_func([i], [i], 0); }
+        if (name == "UintN") { return gt_func([gt_basic("uint")], [gt_basic("uint")], 0); }
+        if (name == "Float64") { return gt_func([], [f64], 0); }
+        if (name == "Float32") { return gt_func([], [f32], 0); }
+        if (name == "Perm") { return gt_func([i], [gt_slice(i)], 0); }
+        if (name == "Shuffle") { return gt_func([i, gt_func([i, i], [], 0)], [], 0); }
+        if (name == "NormFloat64" || name == "ExpFloat64") { return gt_func([], [f64], 0); }
+        return null;
+    }
+
+    # exec
+    if (stdname == "exec.Cmd") {
+        if (name == "Run" || name == "Start" || name == "Wait") { return gt_func([], [e], 0); }
+        if (name == "Output" || name == "CombinedOutput") { return gt_func([], [bytes, e], 0); }
+        if (name == "String") { return gt_func([], [text], 0); }
+        if (name == "Environ") { return gt_func([], [gt_slice(text)], 0); }
+        return null;
+    }
+    if (stdname == "exec.ExitError") {
+        if (name == "Error" || name == "String") { return gt_func([], [text], 0); }
+        if (name == "ExitCode") { return gt_func([], [i], 0); }
+        return null;
+    }
+
+    # compress readers/writers
+    if (stdname == "flate.Reader" || stdname == "zlib.Reader" || stdname == "gzip.Reader") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Close") { return gt_func([], [e], 0); }
+        if (name == "Reset") {
+            if (stdname == "flate.Reader") { return null; }
+            if (stdname == "gzip.Reader") { return gt_func([gt_basic("any")], [e], 0); }
+            # zlib.Reader.Reset(r io.Reader, dict []byte) error
+            return gt_func([gt_basic("any"), bytes], [e], 0);
+        }
+        if (stdname == "gzip.Reader" && name == "Multistream") { return gt_func([b], [], 0); }
+        return null;
+    }
+    if (stdname == "flate.Writer" || stdname == "zlib.Writer" || stdname == "gzip.Writer") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Close" || name == "Flush") { return gt_func([], [e], 0); }
+        if (name == "Reset") { return gt_func([gt_basic("any")], [], 0); }
+        return null;
+    }
+
+    # os
+    if (stdname == "os.File") {
+        if (name == "Read" || name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "WriteString") { return gt_func([text], [i, e], 0); }
+        if (name == "Close" || name == "Sync") { return gt_func([], [e], 0); }
+        if (name == "Name") { return gt_func([], [text], 0); }
+        if (name == "Seek") { return gt_func([i64, i], [i64, e], 0); }
+        if (name == "Truncate") { return gt_func([i64], [e], 0); }
+        if (name == "Stat") { return gt_func([], [info, e], 0); }
+        if (name == "Chmod") { return gt_func([filemode], [e], 0); }
+        if (name == "ReadAt" || name == "WriteAt") { return gt_func([bytes, i64], [i, e], 0); }
+        if (name == "Readdir") { return gt_func([i], [gt_slice(info), e], 0); }
+        if (name == "Readdirnames") { return gt_func([i], [gt_slice(text), e], 0); }
+        if (name == "ReadDir") { return gt_func([i], [gt_slice(gt_std("os.DirEntry")), e], 0); }
+        return null;
+    }
+    if (stdname == "os.FileInfo") {
+        if (name == "Name") { return gt_func([], [text], 0); }
+        if (name == "Size") { return gt_func([], [i64], 0); }
+        if (name == "Mode") { return gt_func([], [filemode], 0); }
+        if (name == "ModTime") { return gt_func([], [gtime], 0); }
+        if (name == "IsDir") { return gt_func([], [b], 0); }
+        return null;
+    }
+    if (stdname == "os.DirEntry") {
+        if (name == "Name") { return gt_func([], [text], 0); }
+        if (name == "IsDir") { return gt_func([], [b], 0); }
+        if (name == "Type") { return gt_func([], [filemode], 0); }
+        if (name == "Info") { return gt_func([], [info, e], 0); }
+        return null;
+    }
+
+    # bufio
+    if (stdname == "bufio.Reader") {
+        if (name == "ReadString" || name == "ReadBytes") {
+            if (name == "ReadString") { return gt_func([gt_basic("byte")], [text, e], 0); }
+            return gt_func([gt_basic("byte")], [bytes, e], 0);
+        }
+        if (name == "ReadByte") { return gt_func([], [gt_basic("byte"), e], 0); }
+        if (name == "ReadRune") { return gt_func([], [gt_basic("rune"), i, e], 0); }
+        if (name == "ReadLine") { return gt_func([], [bytes, b, e], 0); }
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "Peek") { return gt_func([i], [bytes, e], 0); }
+        if (name == "Buffered" || name == "Size") { return gt_func([], [i], 0); }
+        if (name == "ReadSlice") { return gt_func([gt_basic("byte")], [bytes, e], 0); }
+        if (name == "Discard") { return gt_func([i], [i, e], 0); }
+        if (name == "UnreadByte" || name == "UnreadRune") { return gt_func([], [e], 0); }
+        if (name == "WriteTo") { return gt_func([gt_basic("any")], [i64, e], 0); }
+        return null;
+    }
+    if (stdname == "bufio.Writer") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "WriteString") { return gt_func([text], [i, e], 0); }
+        if (name == "WriteByte") { return gt_func([gt_basic("byte")], [e], 0); }
+        if (name == "WriteRune") { return gt_func([gt_basic("rune")], [i, e], 0); }
+        if (name == "Flush") { return gt_func([], [e], 0); }
+        if (name == "Buffered" || name == "Available" || name == "Size") { return gt_func([], [i], 0); }
+        if (name == "ReadFrom") { return gt_func([gt_basic("any")], [i64, e], 0); }
+        return null;
+    }
+    if (stdname == "bufio.Scanner") {
+        if (name == "Scan") { return gt_func([], [b], 0); }
+        if (name == "Text") { return gt_func([], [text], 0); }
+        if (name == "Bytes") { return gt_func([], [bytes], 0); }
+        if (name == "Err") { return gt_func([], [e], 0); }
+        # Split takes a SplitFunc in Go but checker may represent differently; return null to be safe if unsure
+        if (name == "Buffer") { return gt_func([bytes, i], [], 0); }
+        return null;
+    }
+    if (stdname == "bufio.ReadWriter") {
+        # ambiguous/forwarded methods: return null to avoid incorrect sigs
+        return null;
+    }
+
+    # strings
+    if (stdname == "strings.Builder") {
+        if (name == "String") { return gt_func([], [text], 0); }
+        if (name == "Len" || name == "Cap") { return gt_func([], [i], 0); }
+        if (name == "Reset") { return gt_func([], [], 0); }
+        if (name == "Grow") { return gt_func([i], [], 0); }
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "WriteString") { return gt_func([text], [i, e], 0); }
+        if (name == "WriteByte") { return gt_func([gt_basic("byte")], [e], 0); }
+        if (name == "WriteRune") { return gt_func([gt_basic("rune")], [i, e], 0); }
+        return null;
+    }
+    if (stdname == "strings.Reader") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "ReadAt") { return gt_func([bytes, i64], [i, e], 0); }
+        if (name == "ReadByte") { return gt_func([], [gt_basic("byte"), e], 0); }
+        if (name == "ReadRune") { return gt_func([], [gt_basic("rune"), i, e], 0); }
+        if (name == "UnreadByte" || name == "UnreadRune") { return gt_func([], [e], 0); }
+        if (name == "Seek") { return gt_func([i64, i], [i64, e], 0); }
+        if (name == "Size") { return gt_func([], [i64], 0); }
+        if (name == "Len") { return gt_func([], [i], 0); }
+        if (name == "Reset") { return gt_func([text], [], 0); }
+        if (name == "WriteTo") { return gt_func([gt_basic("any")], [i64, e], 0); }
+        return null;
+    }
+    if (stdname == "strings.Replacer") {
+        if (name == "Replace") { return gt_func([text], [text], 0); }
+        if (name == "WriteString") { return gt_func([gt_basic("any"), text], [i, e], 0); }
+        return null;
+    }
+
+    # bytes
+    if (stdname == "bytes.Buffer") {
+        if (name == "Write") { return gt_func([bytes], [i, e], 0); }
+        if (name == "WriteString") { return gt_func([text], [i, e], 0); }
+        if (name == "WriteByte") { return gt_func([gt_basic("byte")], [e], 0); }
+        if (name == "WriteRune") { return gt_func([gt_basic("rune")], [i, e], 0); }
+        if (name == "WriteTo") { return gt_func([gt_basic("any")], [i64, e], 0); }
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "ReadByte") { return gt_func([], [gt_basic("byte"), e], 0); }
+        if (name == "ReadRune") { return gt_func([], [gt_basic("rune"), i, e], 0); }
+        if (name == "UnreadByte" || name == "UnreadRune") { return gt_func([], [e], 0); }
+        if (name == "ReadString") { return gt_func([gt_basic("byte")], [text, e], 0); }
+        if (name == "ReadBytes") { return gt_func([gt_basic("byte")], [bytes, e], 0); }
+        if (name == "Next") { return gt_func([i], [bytes], 0); }
+        if (name == "Bytes") { return gt_func([], [bytes], 0); }
+        if (name == "String") { return gt_func([], [text], 0); }
+        if (name == "Len" || name == "Cap" || name == "Available") { return gt_func([], [i], 0); }
+        if (name == "Reset") { return gt_func([], [], 0); }
+        if (name == "Grow" || name == "Truncate") { return gt_func([i], [], 0); }
+        return null;
+    }
+    if (stdname == "bytes.Reader") {
+        if (name == "Read") { return gt_func([bytes], [i, e], 0); }
+        if (name == "ReadAt") { return gt_func([bytes, i64], [i, e], 0); }
+        if (name == "ReadByte") { return gt_func([], [gt_basic("byte"), e], 0); }
+        if (name == "ReadRune") { return gt_func([], [gt_basic("rune"), i, e], 0); }
+        if (name == "UnreadByte" || name == "UnreadRune") { return gt_func([], [e], 0); }
+        if (name == "Seek") { return gt_func([i64, i], [i64, e], 0); }
+        if (name == "Size") { return gt_func([], [i64], 0); }
+        if (name == "Len") { return gt_func([], [i], 0); }
+        if (name == "Reset") { return gt_func([bytes], [], 0); }
+        if (name == "WriteTo") { return gt_func([gt_basic("any")], [i64, e], 0); }
+        return null;
+    }
+
+    # time
+    if (stdname == "time.Time") {
+        if (name == "String") { return gt_func([], [text], 0); }
+        if (name == "Format") { return gt_func([text], [text], 0); }
+        if (name == "Unix" || name == "UnixNano" || name == "UnixMilli" || name == "UnixMicro") { return gt_func([], [i64], 0); }
+        if (name == "Year" || name == "Day" || name == "Hour" || name == "Minute" || name == "Second" || name == "Nanosecond" || name == "YearDay") { return gt_func([], [i], 0); }
+        if (name == "Month") { return gt_func([], [gt_std("time.Month")], 0); }
+        if (name == "Weekday") { return gt_func([], [gt_std("time.Weekday")], 0); }
+        if (name == "IsZero") { return gt_func([], [b], 0); }
+        if (name == "Before" || name == "After" || name == "Equal") { return gt_func([gtime], [b], 0); }
+        if (name == "Compare") { return gt_func([gtime], [i], 0); }
+        if (name == "Add") { return gt_func([dur], [gtime], 0); }
+        if (name == "Sub") { return gt_func([gtime], [dur], 0); }
+        if (name == "Round" || name == "Truncate") { return gt_func([dur], [gtime], 0); }
+        if (name == "UTC" || name == "Local") { return gt_func([], [gtime], 0); }
+        if (name == "Clock") { return gt_func([], [i, i, i], 0); }
+        if (name == "Date") { return gt_func([], [i, gt_std("time.Month"), i], 0); }
+        return null;
+    }
+    if (stdname == "time.Month" || stdname == "time.Weekday") {
+        if (name == "String") { return gt_func([], [text], 0); }
+        return null;
+    }
+    if (stdname == "time.Timer") {
+        if (name == "Stop") { return gt_func([], [b], 0); }
+        if (name == "Reset") { return gt_func([dur], [b], 0); }
+        return null;
+    }
+    if (stdname == "time.Ticker") {
+        if (name == "Stop") { return gt_func([], [], 0); }
+        if (name == "Reset") { return gt_func([dur], [], 0); }
+        return null;
+    }
+
+    # context
+    if (stdname == "context.Context") {
+        if (name == "Deadline") { return gt_func([], [gtime, b], 0); }
+        if (name == "Done") { return gt_func([], [chk_done_chan()], 0); }
+        if (name == "Err") { return gt_func([], [e], 0); }
+        if (name == "Value") { return gt_func([any], [any], 0); }
+        return null;
+    }
+
+    # url
+    if (stdname == "url.URL") {
+        if (name == "String" || name == "EscapedPath" || name == "EscapedFragment"
+            || name == "RequestURI" || name == "Hostname" || name == "Port"
+            || name == "Redacted") { return gt_func([], [text], 0); }
+        if (name == "IsAbs") { return gt_func([], [b], 0); }
+        if (name == "Query") { return gt_func([], [gt_std("url.Values")], 0); }
+        if (name == "ResolveReference") { return gt_func([gt_pointer(gt_std("url.URL"))], [gt_pointer(gt_std("url.URL"))], 0); }
+        if (name == "Parse") { return gt_func([text], [gt_pointer(gt_std("url.URL")), e], 0); }
+        if (name == "JoinPath") { return gt_func([gt_slice(text)], [gt_pointer(gt_std("url.URL"))], 1); }
+        return null;
+    }
+    if (stdname == "url.Values") {
+        if (name == "Get") { return gt_func([text], [text], 0); }
+        if (name == "Set" || name == "Add") { return gt_func([text, text], [], 0); }
+        if (name == "Del") { return gt_func([text], [], 0); }
+        if (name == "Has") { return gt_func([text], [b], 0); }
+        if (name == "Encode") { return gt_func([], [text], 0); }
+        return null;
+    }
+    if (stdname == "url.Userinfo") {
+        if (name == "Username") { return gt_func([], [text], 0); }
+        if (name == "Password") { return gt_func([], [text, b], 0); }
+        if (name == "String") { return gt_func([], [text], 0); }
+        return null;
+    }
+
+    # csv
+    if (stdname == "csv.Reader") {
+        if (name == "Read") { return gt_func([], [gt_slice(text), e], 0); }
+        if (name == "ReadAll") { return gt_func([], [gt_slice(gt_slice(text)), e], 0); }
+        if (name == "FieldPos") { return gt_func([i], [i, i], 0); }
+        if (name == "InputOffset") { return gt_func([], [i64], 0); }
+        return null;
+    }
+    if (stdname == "csv.Writer") {
+        if (name == "Write") { return gt_func([gt_slice(text)], [e], 0); }
+        if (name == "WriteAll") { return gt_func([gt_slice(gt_slice(text))], [e], 0); }
+        if (name == "Flush") { return gt_func([], [], 0); }
+        if (name == "Error") { return gt_func([], [e], 0); }
+        return null;
+    }
+
+    return null;
+}
+
 
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
@@ -8812,6 +10179,42 @@ fn chk_std_method(c, stdname, sel, node) {
     return gt_untyped("int");
 }
 
+
+fn chk_filemode_method_sig(c, name) {
+    let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
+    if (name == "IsDir" || name == "IsRegular") {
+        return gt_func([], [gt_basic("bool")], 0);
+    }
+    if (name == "Perm") {
+        return gt_func([], [filemode], 0);
+    }
+    if (name == "String") {
+        return gt_func([], [gt_basic("string")], 0);
+    }
+    return null;
+}
+
+fn chk_duration_method_sig(c, name) {
+    let duration = gt_named_under("time.Duration", gt_basic("int64"));
+    if (name == "String") {
+        return gt_func([], [gt_basic("string")], 0);
+    }
+    if (name == "Nanoseconds" || name == "Microseconds" || name == "Milliseconds") {
+        return gt_func([], [gt_basic("int64")], 0);
+    }
+    if (name == "Seconds" || name == "Minutes" || name == "Hours") {
+        return gt_func([], [gt_basic("float64")], 0);
+    }
+    if (name == "Abs") {
+        return gt_func([], [duration], 0);
+    }
+    if (name == "Round" || name == "Truncate") {
+        return gt_func([duration], [duration], 0);
+    }
+    return null;
+}
+
+
 fn chk_filemode_method(c, sel, node) {
     let name = sel.name;
     let what = "os.FileMode." + name;
@@ -8995,6 +10398,18 @@ fn chk_method_call(c, sel, node) {
             + " on " + recv_name);
         chk_any_args(c, node.args);
         return gt_untyped("int");
+    }
+    # pointer-receiver methods require an addressable receiver when called on a
+    # non-pointer effective value (Go auto-takes the address).
+    if (info.pointer == 1) {
+        let ok_eff = chk_method_value_recv_ok(c, sel, recv_type, path, 1);
+        if (ok_eff[0] == 0) {
+            chk_error(c, sel.line, sel.col,
+                "cannot call pointer method " + sel.name + " on "
+                + gt_display(recv_type));
+            chk_any_args(c, node.args);
+            return gt_untyped("int");
+        }
     }
     sel.path = path;
     return chk_call_signature(c, recv_name + "." + sel.name,
@@ -9642,12 +11057,7 @@ fn chk_expr(c, node) {
         return t;
     }
     if (node.kind == "selector") {
-        var t = gt_untyped("int");
-        if (chk_package_name(c, node) != "") {
-            t = chk_package_constant(c, node);
-        } else {
-            t = chk_field_selector(c, node);
-        }
+        let t = chk_selector_value(c, node);
         node.typ = t;
         return t;
     }

@@ -127,6 +127,11 @@ inline void strings_builder_grow(StrBuilder* b, std::int64_t n) {
     strings_builder_grow(*b, n);
 }
 
+// forward declarations needed by WriteTo dispatch across reader/buffer types.
+struct ByteBuffer;
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_string(ByteBuffer& b, const std::string& s);
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_string(ByteBuffer* b, const std::string& s);
+
 // ---------------------------------------------------------------- strings.Reader
 
 // a reader over a string. i is the next byte to read and prev remembers how far
@@ -331,6 +336,61 @@ inline std::tuple<std::int64_t, Error> strings_reader_write_to_writer(
     return std::make_tuple(n, Error{});
 }
 
+inline std::tuple<std::int64_t, Error> strings_reader_write_to(
+    StrReader* r, StrBuilder* w) {
+    strings_reader_check(r);
+    const std::string rest = r->s.substr(static_cast<std::size_t>(r->i));
+    auto [n, err] = strings_builder_write_string(w, rest);
+    if (!err.nil) {
+        return std::make_tuple(n, err);
+    }
+    r->i = static_cast<std::int64_t>(r->s.size());
+    return std::make_tuple(n, Error{});
+}
+
+inline std::tuple<std::int64_t, Error> strings_reader_write_to(
+    StrReader* r, ByteBuffer* w) {
+    strings_reader_check(r);
+    const std::string rest = r->s.substr(static_cast<std::size_t>(r->i));
+    auto [n, err] = bytes_buffer_write_string(w, rest);
+    if (!err.nil) {
+        return std::make_tuple(n, err);
+    }
+    r->i = static_cast<std::int64_t>(r->s.size());
+    return std::make_tuple(n, Error{});
+}
+
+inline std::tuple<std::int64_t, Error> strings_reader_write_to(
+    StrReader* r, OsFile* w) {
+    return strings_reader_write_to_file(r, w);
+}
+
+inline std::tuple<std::int64_t, Error> strings_reader_write_to(
+    StrReader* r, BufWriter* w) {
+    return strings_reader_write_to_writer(r, w);
+}
+
+inline std::tuple<std::int64_t, Error> strings_reader_write_to(
+    StrReader* r, const Any& w) {
+    strings_reader_check(r);
+    // try common concrete writer types
+    if (w.holds<StrBuilder*>()) {
+        return strings_reader_write_to(r, any_assert<StrBuilder*>(w));
+    }
+    if (w.holds<ByteBuffer*>()) {
+        return strings_reader_write_to(r, any_assert<ByteBuffer*>(w));
+    }
+    if (w.holds<OsFile*>()) {
+        return strings_reader_write_to(r, any_assert<OsFile*>(w));
+    }
+    if (w.holds<BufWriter*>()) {
+        return strings_reader_write_to(r, any_assert<BufWriter*>(w));
+    }
+    // fallback: write via io_write_raw if possible - not generally supported
+    return std::make_tuple(std::int64_t(0),
+                           new_error("strings.Reader.WriteTo: unsupported writer type"));
+}
+
 // ---------------------------------------------------------------- bytes.Reader
 
 // bytes.Reader has the same shape as strings.Reader, so the storage is shared
@@ -396,6 +456,27 @@ inline std::tuple<std::int64_t, Error> bytes_reader_write_to_file(
 inline std::tuple<std::int64_t, Error> bytes_reader_write_to_writer(
     ByteReader* r, BufWriter* w) {
     return strings_reader_write_to_writer(r, w);
+}
+
+inline std::tuple<std::int64_t, Error> bytes_reader_write_to(
+    ByteReader* r, StrBuilder* w) {
+    return strings_reader_write_to(r, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_reader_write_to(
+    ByteReader* r, ByteBuffer* w) {
+    return strings_reader_write_to(r, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_reader_write_to(
+    ByteReader* r, OsFile* w) {
+    return strings_reader_write_to_file(r, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_reader_write_to(
+    ByteReader* r, BufWriter* w) {
+    return strings_reader_write_to_writer(r, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_reader_write_to(
+    ByteReader* r, const Any& w) {
+    return strings_reader_write_to(r, w);
 }
 
 // ---------------------------------------------------------------- bytes.Buffer
@@ -667,6 +748,57 @@ inline std::tuple<std::int64_t, Error> bytes_buffer_write_to_writer(
     return std::make_tuple(n, Error{});
 }
 
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer& b, StrBuilder* w) {
+    const std::string rest = bytes_buffer_string(b);
+    auto [n, err] = strings_builder_write_string(w, rest);
+    if (!err.nil) {
+        return std::make_tuple(n, err);
+    }
+    bytes_buffer_reset(b);
+    return std::make_tuple(n, Error{});
+}
+
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer& b, ByteBuffer* w) {
+    const std::string rest = bytes_buffer_string(b);
+    auto [n, err] = bytes_buffer_write_string(w, rest);
+    if (!err.nil) {
+        return std::make_tuple(n, err);
+    }
+    bytes_buffer_reset(b);
+    return std::make_tuple(n, Error{});
+}
+
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer& b, OsFile* w) {
+    return bytes_buffer_write_to_file(b, w);
+}
+
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer& b, BufWriter* w) {
+    return bytes_buffer_write_to_writer(b, w);
+}
+
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer& b, const Any& w) {
+    // try common concrete writer types
+    if (w.holds<StrBuilder*>()) {
+        return bytes_buffer_write_to(b, any_assert<StrBuilder*>(w));
+    }
+    if (w.holds<ByteBuffer*>()) {
+        return bytes_buffer_write_to(b, any_assert<ByteBuffer*>(w));
+    }
+    if (w.holds<OsFile*>()) {
+        return bytes_buffer_write_to(b, any_assert<OsFile*>(w));
+    }
+    if (w.holds<BufWriter*>()) {
+        return bytes_buffer_write_to(b, any_assert<BufWriter*>(w));
+    }
+    return std::make_tuple(std::int64_t(0),
+                           new_error("bytes.Buffer.WriteTo: unsupported writer type"));
+}
+
 // pointer forwarding overloads for the mutable buffer.
 inline std::int64_t bytes_buffer_len(ByteBuffer* b) {
     bytes_buffer_check(b);
@@ -785,6 +917,32 @@ inline std::tuple<std::int64_t, Error> bytes_buffer_write_to_writer(
     ByteBuffer* b, BufWriter* w) {
     bytes_buffer_check(b);
     return bytes_buffer_write_to_writer(*b, w);
+}
+
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer* b, StrBuilder* w) {
+    bytes_buffer_check(b);
+    return bytes_buffer_write_to(*b, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer* b, ByteBuffer* w) {
+    bytes_buffer_check(b);
+    return bytes_buffer_write_to(*b, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer* b, OsFile* w) {
+    bytes_buffer_check(b);
+    return bytes_buffer_write_to(*b, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer* b, BufWriter* w) {
+    bytes_buffer_check(b);
+    return bytes_buffer_write_to(*b, w);
+}
+inline std::tuple<std::int64_t, Error> bytes_buffer_write_to(
+    ByteBuffer* b, const Any& w) {
+    bytes_buffer_check(b);
+    return bytes_buffer_write_to(*b, w);
 }
 
 // ---------------------------------------------------------------- strings.Replacer

@@ -528,6 +528,136 @@ inline int log_logger_flags(GoLogger* l) {
     return log_logger_flags(*l);
 }
 
+
+// slice-arg variants for method values of variadic log methods.
+template <typename T>
+inline void log_logger_print(GoLogger& l, const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprint_slice(args));
+}
+template <typename T>
+inline void log_logger_print(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_print(*l, args);
+}
+template <typename T>
+inline void log_logger_println(GoLogger& l, const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprintln_slice(args));
+}
+template <typename T>
+inline void log_logger_println(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_println(*l, args);
+}
+template <typename T>
+inline void log_logger_printf(GoLogger& l, const std::string& format,
+                              const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprintf_slice(format, args));
+}
+template <typename T>
+inline void log_logger_printf(GoLogger* l, const std::string& format,
+                              const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_printf(*l, format, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatal(GoLogger& l, const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprint_slice(args));
+    std::exit(1);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatal(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_fatal(*l, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatalln(GoLogger& l, const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprintln_slice(args));
+    std::exit(1);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatalln(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_fatalln(*l, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatalf(GoLogger& l,
+                                           const std::string& format,
+                                           const Slice<T>& args) {
+    log_emit(log_logger_core(l), sprintf_slice(format, args));
+    std::exit(1);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_fatalf(GoLogger* l,
+                                           const std::string& format,
+                                           const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_fatalf(*l, format, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panic(GoLogger& l, const Slice<T>& args) {
+    const std::string text = sprint_slice(args);
+    log_emit(log_logger_core(l), text);
+    panic(text);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panic(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_panic(*l, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panicln(GoLogger& l, const Slice<T>& args) {
+    const std::string text = sprintln_slice(args);
+    log_emit(log_logger_core(l), text);
+    panic(text);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panicln(GoLogger* l, const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_panicln(*l, args);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panicf(GoLogger& l,
+                                           const std::string& format,
+                                           const Slice<T>& args) {
+    const std::string text = sprintf_slice(format, args);
+    log_emit(log_logger_core(l), text);
+    panic(text);
+}
+template <typename T>
+[[noreturn]] inline void log_logger_panicf(GoLogger* l,
+                                           const std::string& format,
+                                           const Slice<T>& args) {
+    if (l == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+    log_logger_panicf(*l, format, args);
+}
+
 inline void write_value(std::ostream& out, const GoLogger&) {
     out << "{}";
 }
