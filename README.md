@@ -2032,7 +2032,9 @@ shared `New` constructor field), and `sync.Cond` (`NewCond` over
 `*sync.Mutex` or `*sync.RWMutex` with `Wait`/`Signal`/`Broadcast`). m33 adds
 the `io` composition adapters: `MultiWriter`, `TeeReader`, `LimitReader`,
 `MultiReader`, and `NopCloser`, which compose freely with each other and with
-the existing `io` and `fmt` helpers.
+the existing `io` and `fmt` helpers. m34 adds streaming base64:
+`NewEncoder`/`NewDecoder` handles with padded and raw encodings, chunked
+writes, sticky decode errors, and composition with the `io` helpers.
 
 differential tests compare stdout and exit status against the go toolchain:
 

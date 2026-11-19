@@ -1221,8 +1221,9 @@ level encodings:
 
 m16 base64 deviations:
 
-- `base64.NewEncoder` and `NewDecoder` are not supported, since the subset has
-  no `io.Reader` or `io.Writer` interface values
+- `base64.NewEncoder` and `NewDecoder` are supported from m34 on, over the
+  concrete io handles described below; the `io.Reader` and `io.Writer`
+  interfaces themselves are still not modelled as named types
 - `AppendEncode` and `AppendDecode` are not supported yet
 - `base64.CorruptInputError` is returned as an ordinary `error` with go's
   message, so `errors.As` to that concrete type is not available
@@ -2001,6 +2002,32 @@ m33 deviations:
   `WriteString` is not available on the wrapper
 - `io.Pipe`, `io.SectionReader`, `io.OffsetWriter`, and `io.ReadAll` on
   user-defined readers are not implemented
+
+#### m34: streaming base64 encoders and decoders
+
+`base64.NewEncoder` and `base64.NewDecoder` build handles over the concrete io
+streams introduced in m33. The encoder buffers one or two source bytes until a
+three-byte quantum is complete, writes each encoded quantum to its sink, and
+flushes the remainder on `Close` using the encoding's padding mode, so the raw
+encodings produce an unpadded tail instead of Go's invalid-length error. The
+decoder strips `\r` and `\n`, decodes one four-character quantum at a time with
+the same `decodeQuantum` step as the one-shot helpers, and reports a short
+final quantum as `io.ErrUnexpectedEOF` while a corrupt character in a complete
+quantum keeps its byte position. Errors are sticky: every later `Read` reports
+the same error, as Go's decoder does. The handles compose with `io.ReadAll`,
+`io.Copy`, `io.WriteString`, and `fmt.Fprint`/`Fprintln`/`Fprintf`.
+
+m34 deviations:
+
+- the decoder reads its whole source once on the first `Read`; a writer that
+  appends to the source after decoding starts is not seen
+- an error is returned on a separate `Read` from the decoded bytes that precede
+  it, where Go may return both from the same call
+- `base64.Encoder` and `base64.Decoder` are internal handle types, so passing
+  them through a user-defined interface is not supported
+- `AppendEncode` and `AppendDecode` remain unsupported
+- `io.ReadAll` now returns bytes read before an error; the m33 wrappers and
+  the streaming base64 decoder both follow Go's partial-result behaviour
 
 ## printing compatibility
 
