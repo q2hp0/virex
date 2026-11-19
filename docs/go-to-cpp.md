@@ -234,9 +234,22 @@ the first versions are deliberately concrete.
 
 - general interfaces, type assertions, and type switches: implemented in m11
 - embedded fields with promoted fields and methods: implemented in m6b
+- method values and method expressions (implemented): `x.M` forms a bound
+  method value and `T.M` / `(*T).M` form a method expression for user-defined
+  methods on named types, including promoted methods from embedded fields and
+  pointer embedding. value and pointer receivers follow Go addressability and
+  method-set rules, and the receiver is evaluated/captured once. interface
+  method values and expressions, `error.Error` method values and expressions,
+  and method values/expressions for supported standard-library/runtime methods
+  are implemented, including `time.Time`, `time.Duration`, `os.FileMode`,
+  `sync` package types, and covered methods on types such as `strings.Builder`,
+  `strings.Reader`, `bytes.Buffer`, `bytes.Reader`, and `log.Logger` (including
+  variadic logging methods and supported `WriteTo` sinks). variadic
+  function/method values use the existing slice-packed call convention. coverage
+  follows the method signatures and receiver semantics modeled by the compiler;
+  additional stdlib method forms may still need explicit handling.
 - anonymous struct types used directly as variable or parameter types: still
   planned
-- method values and method expressions: still planned
 
 ### m4: maps and the standard library bridge (implemented)
 
@@ -744,8 +757,6 @@ deviations in this milestone:
 - `error` is an adapter that captures the message when a value is assigned. a
   type assertion whose source is an `error` value is rejected, because the
   adapter does not keep the concrete payload
-- interface method values (`f := x.Method`) and method expressions are not
-  implemented
 - `io`, `bufio`, `regexp`, and `encoding/*` wrappers that would build on
   interfaces are still planned
 

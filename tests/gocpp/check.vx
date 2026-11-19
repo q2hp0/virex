@@ -2269,6 +2269,44 @@ fn main() {
         "package main\nfunc main() {\nL:\n\tprintln(1)\nL:\n\tprintln(2)\n}\n",
         "label L already defined");
 
-    println("446 diagnostic case(s) passed");
+    check_case("method_value_nonaddr_composite",
+        "package main\ntype T struct{x int}\n"
+        + "func (t *T) Inc() { t.x++ }\n"
+        + "func main() { _ = T{}.Inc }\n",
+        "cannot take the address of T to get method Inc");
+
+    check_case("method_value_nonaddr_result",
+        "package main\ntype T struct{x int}\n"
+        + "func (t *T) Inc() { t.x++ }\n"
+        + "func f() T { return T{} }\n"
+        + "func main() { _ = f().Inc }\n",
+        "cannot take the address of T to get method Inc");
+
+    check_case("method_call_nonaddr_result",
+        "package main\ntype T struct{x int}\n"
+        + "func (t *T) Inc() { t.x++ }\n"
+        + "func f() T { return T{} }\n"
+        + "func main() { f().Inc() }\n",
+        "cannot call pointer method Inc on T");
+
+    check_case("method_expr_ptr_recv_on_value",
+        "package main\ntype T struct{x int}\n"
+        + "func (t *T) Inc() { t.x++ }\n"
+        + "func main() { _ = T.Inc }\n",
+        "invalid method expression Inc (needs pointer receiver)");
+
+    check_case("method_value_nonaddr_map_index",
+        "package main\ntype T struct{x int}\n"
+        + "func (t *T) Inc() { t.x++ }\n"
+        + "func main() { m := map[int]T{0: {}}; _ = m[0].Inc }\n",
+        "cannot take the address of T to get method Inc");
+
+    check_case("method_expr_undefined",
+        "package main\ntype T struct{x int}\n"
+        + "func (t T) Get() int { return t.x }\n"
+        + "func main() { _ = T.Missing }\n",
+        "undefined method Missing on T");
+
+    println("452 diagnostic case(s) passed");
     exit(0);
 }
