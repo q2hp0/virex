@@ -1131,6 +1131,58 @@ fn main() {
         + "func main() { cmp.Compare([]int{}, []int{}) }\n",
         "argument 1 of cmp.Compare is []int, want an ordered type");
 
-    println("213 diagnostic case(s) passed");
+    check_case("maps_clone_arg",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.Clone(1) }\n",
+        "maps.Clone argument 1 is int, want a map");
+
+    check_case("maps_copy_arg",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { m := map[string]int{}; maps.Copy(m, 1) }\n",
+        "maps.Copy argument 2 is int, want a map");
+
+    check_case("maps_equal_arity",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.Equal(map[int]int{}) }\n",
+        "maps.Equal expects 2 arguments, got 1");
+
+    check_case("maps_equal_key",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.Equal(map[int]int{}, map[string]int{}) }\n",
+        "maps.Equal key type string does not match int");
+
+    check_case("maps_equalfunc_bad",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.EqualFunc(map[int]int{}, map[int]int{}, func(a, b string) bool { return true }) }\n",
+        "argument 3 of maps.EqualFunc is func(string, string) bool, want func(int, int) bool");
+
+    check_case("maps_deletefunc_bad",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.DeleteFunc(map[int]int{}, func(a string) bool { return true }) }\n",
+        "argument 2 of maps.DeleteFunc is func(string) bool, want func(int, int) bool");
+
+    check_case("maps_keys_arity",
+        "package main\nimport (\n\"maps\"\n)\nfunc main() { maps.Keys() }\n",
+        "maps.Keys expects 1 argument, got 0");
+
+    check_case("hex_encode_type",
+        "package main\nimport (\n\"encoding/hex\"\n)\nfunc main() { hex.Encode(\"x\", []byte(\"a\")) }\n",
+        "argument 1 of hex.Encode is string, want []byte");
+
+    check_case("hex_decode_arity",
+        "package main\nimport (\n\"encoding/hex\"\n)\nfunc main() { hex.Decode([]byte(\"a\")) }\n",
+        "hex.Decode expects 2 arguments, got 1");
+
+    check_case("hex_dump_type",
+        "package main\nimport (\n\"encoding/hex\"\n)\nfunc main() { hex.Dump(\"x\") }\n",
+        "argument 1 of hex.Dump is string, want []byte");
+
+    check_case("binary_put_type",
+        "package main\nimport (\n\"encoding/binary\"\n)\nfunc main() { binary.PutUvarint([]byte{}, \"x\") }\n",
+        "argument 2 of binary.PutUvarint is string, want uint64");
+
+    check_case("binary_uvarint_arity",
+        "package main\nimport (\n\"encoding/binary\"\n)\nfunc main() { binary.Uvarint() }\n",
+        "binary.Uvarint expects 1 arguments, got 0");
+
+    check_case("os_readdir_method_type",
+        "package main\nimport (\n\"os\"\n)\nfunc main() { f, _ := os.Open(\"x\"); f.ReadDir(\"s\") }\n",
+        "argument 1 of os.File.ReadDir is string, want int");
+
+    println("226 diagnostic case(s) passed");
     exit(0);
 }
