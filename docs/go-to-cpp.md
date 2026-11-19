@@ -1646,6 +1646,49 @@ m24 deviations:
 - `UnquoteChar`, `FormatComplex`, `ParseComplex`, and the `Append*ToGraphic`
   helpers are not implemented
 
+#### m25: encoding/binary
+
+`binary.Size`, `binary.Read`, and `binary.Write` resolve the encoded shape
+from the static type of the argument and build a small runtime descriptor once
+per call site. The descriptor records Go's packed byte size and the C++ object
+size separately, so a struct whose C++ layout has alignment padding still
+decodes into the right field offsets: the decode loop walks the packed Go
+bytes and writes each field through its `offsetof`, while slices and arrays
+stride by the C++ element size. `int`, `uint`, and `uintptr` are rejected just
+as Go rejects them, because their width depends on the machine, and untyped
+constants take their default type first, so `Size(0)` is `-1` while
+`Size(1.5)` is `8` and `Size('a')` is `4`.
+
+`ByteOrder` is a plain value with a `native` marker, so `BigEndian`,
+`LittleEndian`, and `NativeEndian` can be stored in variables, passed to
+functions, and compared, and `NativeEndian.String()` reports its own name
+while encoding in the host's byte order. The `Uint16`, `Uint32`, `Uint64`,
+`PutUint*`, `AppendUint*`, and `String` methods work on all three values.
+
+The varint helpers — `PutUvarint`, `PutVarint`, `Uvarint`, `Varint`,
+`AppendUvarint`, and `AppendVarint` — share the same runtime as the m17
+implementation and report Go's truncated (`0, 0`) and overflow (`0, -(i+1)`)
+results.
+
+Reads use `io.ReadFull` semantics, so an empty source reports `EOF` and a
+short source reports `unexpected EOF`. A nil scalar destination reads first
+and panics only when bytes actually arrived, matching Go's fast path, while a
+nil struct or slice destination reports `binary.Read: invalid type ...` without
+reading. Unsupported shapes report `binary.Read: invalid type <T>` and
+`binary.Write: some values are not fixed-sized in type <T>` with the Go
+spelling of the type.
+
+m25 deviations:
+
+- an argument whose static type is an interface or a type parameter is rejected
+  at compile time instead of being resolved dynamically at run time
+- reading into a struct with a non-blank unexported field does not panic like
+  Go's reflect-based decoder does
+- blank (`_`) struct fields are rejected when the struct is declared, so
+  binary padding written through a blank field is not available
+- type names in error messages for linked packages use the linker prefix
+  heuristic rather than the original import path
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

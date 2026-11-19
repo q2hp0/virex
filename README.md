@@ -1993,6 +1993,12 @@ for `f`, `e`, `E`, `g`, and `G` at both bit sizes, the `Append*` family,
 `QuoteToASCII`/`QuoteRuneToASCII`, and `Unquote`, `QuotedPrefix`,
 `CanBackquote`, `IsPrint`, and `IsGraphic`. `fmt`'s `%q` now shares the same
 printable table, so non-printable Unicode is escaped instead of written raw.
+m25 adds `encoding/binary`: `Size`, `Read`, and `Write` over scalars, arrays,
+structs, and slices with a static type descriptor that separates Go's packed
+size from the C++ object size, so structs with alignment padding round-trip
+correctly; the `BigEndian`, `LittleEndian`, and `NativeEndian` byte orders with
+their `Uint*`, `PutUint*`, `AppendUint*`, and `String` methods; and the varint
+helpers. `int`, `uint`, and `uintptr` are rejected exactly as Go rejects them.
 the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
