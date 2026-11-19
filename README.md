@@ -2005,7 +2005,13 @@ CTR/OFB/CFB streams that keep their position across calls, and GCM with
 standard or custom nonce and tag sizes, including `Seal`, `Open`, and Go's
 authentication-failure text. The four cipher interfaces are concrete handles,
 so a zero value compares equal to `nil` and panics on use just like the nil
-interface. the design, scope matrix, and honest gaps are in
+interface. m27 adds the full `unicode/utf8` and `unicode/utf16` APIs over a
+table-driven decoder copied from the Go source, so `Valid`, `DecodeRune`,
+`DecodeLastRune`, `FullRune`, `RuneLen`, `EncodeRune`, and `AppendRune` accept
+and reject exactly the same byte sequences, including the shortest-form and
+surrogate rules; it also completes `path` with `Split`, `IsAbs`, `Match`, and
+`ErrBadPattern`, and fixes `filepath.Dir`/`Ext` to match Go for trailing
+separators. the design, scope matrix, and honest gaps are in
 `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:

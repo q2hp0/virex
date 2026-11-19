@@ -1739,6 +1739,49 @@ m26 deviations:
 - on a GCM tag mismatch the destination tail is not cleared, though the
   returned slice is still nil
 
+#### m27: unicode/utf8, unicode/utf16, and path
+
+`unicode/utf8` is a direct port of the reference decoder: the 256-entry
+first-byte table and the sixteen accept ranges are copied verbatim, so
+`Valid`, `ValidString`, `DecodeRune`, `DecodeRuneInString`, `DecodeLastRune`,
+`DecodeLastRuneInString`, `FullRune`, `FullRuneInString`, and `RuneCount`
+agree with Go on ASCII, multi-byte runes, truncated sequences, stray
+continuation bytes, overlong encodings, and surrogate code points. The
+decoder reports `RuneError` with width 1 for an invalid byte and width 0 for an
+empty input, exactly like the reference implementation.
+
+`RuneLen`, `ValidRune`, `EncodeRune`, and `AppendRune` share the same rules:
+negative runes, surrogates, and values above `MaxRune` are invalid, and
+encoding an invalid rune writes the three-byte replacement character. The
+`RuneError`, `RuneSelf`, `MaxRune`, and `UTFMax` constants are exported.
+
+`unicode/utf16` implements `IsSurrogate`, `DecodeRune`, `EncodeRune`,
+`RuneLen`, `Encode`, `AppendRune`, and `Decode`. Surrogate pairs combine with
+Go's exact precedence (`((r1-surr1)<<10 | (r2-surr2)) + 0x10000`), unpaired
+surrogates decode to `U+FFFD`, and `Encode` and `AppendRune` substitute the
+replacement character for invalid runes.
+
+`path` gains `Split`, `IsAbs`, `Match`, and `ErrBadPattern`. Matching reuses
+the same glob engine as `path/filepath`, so `*`, `?`, character classes,
+negation, ranges, escapes, and the `syntax error in pattern` failure agree,
+while `path.ErrBadPattern` and `filepath.ErrBadPattern` keep distinct
+identities for `errors.Is`.
+
+`filepath.Dir` and `filepath.Ext` were corrected while adding these: `Dir`
+walks back to the separator that follows the last element and then cleans the
+prefix through it, so `Dir("a//b/")` is `"a/b"`, and `Ext` scans backward from
+the end of the raw path, so a trailing separator never contributes an
+extension.
+
+m27 deviations:
+
+- `utf8.EncodeRune` requires a destination with room for four bytes and panics
+  with a slice bounds message instead of Go's runtime panic text
+- `path` and `filepath` both assume a Unix host; the Windows volume and
+  separator branches are not modelled
+- `filepath.Match` and `path.Match` accept the same patterns, but the
+  filesystem separator is always `/`
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
