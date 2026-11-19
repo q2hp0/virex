@@ -1671,5 +1671,76 @@ fn main() {
         + "func main() { rand.Bogus(1) }\n",
         "rand.Bogus is not supported yet");
 
-    println("326 diagnostic case(s) passed");
+    check_case("base32_newencoding_arity",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewEncoding() }\n",
+        "base32.NewEncoding expects 1 arguments, got 0");
+
+    check_case("base32_newencoding_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewEncoding(32) }\n",
+        "argument 1 of base32.NewEncoding is int, want string");
+
+    check_case("base32_encodedlen_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.EncodedLen(\"x\") }\n",
+        "argument 1 of base32.Encoding.EncodedLen is string, want int");
+
+    check_case("base32_encode_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.Encode(\"x\", []byte{1}) }\n",
+        "argument 1 of base32.Encoding.Encode is string, want []byte");
+
+    check_case("base32_decode_arity",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.Decode([]byte{1}) }\n",
+        "base32.Encoding.Decode expects 2 arguments, got 1");
+
+    check_case("base32_withpadding_type",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.WithPadding(\"=\") }\n",
+        "argument 1 of base32.Encoding.WithPadding is string, want rune");
+
+    check_case("base32_appenddecode_arity",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.AppendDecode([]byte{1}) }\n",
+        "base32.Encoding.AppendDecode expects 2 arguments, got 1");
+
+    check_case("base32_method_unknown",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.StdEncoding.Bogus() }\n",
+        "undefined method Bogus on base32.Encoding");
+
+    check_case("base32_unknown",
+        "package main\nimport (\n\"encoding/base32\"\n)\n"
+        + "func main() { base32.NewEncoder(nil) }\n",
+        "base32.NewEncoder is not supported yet");
+
+    check_case("ascii85_encode_type",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.Encode(\"x\", []byte{1}) }\n",
+        "argument 1 of ascii85.Encode is string, want []byte");
+
+    check_case("ascii85_decode_arity",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.Decode([]byte{1}, []byte{2}) }\n",
+        "ascii85.Decode expects 3 arguments, got 2");
+
+    check_case("ascii85_decode_type",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.Decode(nil, nil, 1) }\n",
+        "argument 3 of ascii85.Decode is int, want bool");
+
+    check_case("ascii85_maxencodedlen_arity",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.MaxEncodedLen() }\n",
+        "ascii85.MaxEncodedLen expects 1 arguments, got 0");
+
+    check_case("ascii85_unknown",
+        "package main\nimport (\n\"encoding/ascii85\"\n)\n"
+        + "func main() { ascii85.NewEncoder(nil) }\n",
+        "ascii85.NewEncoder is not supported yet");
+
+    println("340 diagnostic case(s) passed");
+    exit(0);
 }
