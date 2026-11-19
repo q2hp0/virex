@@ -886,10 +886,10 @@ fn main() {
         + "func main() { base64.StdEncoding.AppendEncode(nil, nil) }\n",
         "base64.Encoding.AppendEncode is not supported yet");
 
-    check_case("base64_stream_unsupported",
+    check_case("base64_stream_writer_type",
         "package main\nimport \"encoding/base64\"\n"
-        + "func main() { base64.NewEncoder(nil, nil) }\n",
-        "base64.NewEncoder is not supported yet");
+        + "func main() { base64.NewEncoder(base64.StdEncoding, nil) }\n",
+        "argument 2 of base64.NewEncoder is nil, want io.Writer");
 
     check_case("crc64_make_arity",
         "package main\nimport \"hash/crc64\"\n"
@@ -1968,6 +1968,55 @@ fn main() {
         + "func main() { var lr = io.LimitReader(os.Stdin, 3); lr.Close() }\n",
         "undefined method Close on io.LimitReader");
 
-    println("386 diagnostic case(s) passed");
+    check_case("base64_new_encoder_encoding_type",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { base64.NewEncoder(1, os.Stdout) }\n",
+        "argument 1 of base64.NewEncoder is int, want *base64.Encoding");
+
+    check_case("base64_new_encoder_writer_type",
+        "package main\nimport (\n\"encoding/base64\"\n)\n"
+        + "func main() { base64.NewEncoder(base64.StdEncoding, 1) }\n",
+        "argument 2 of base64.NewEncoder is int, want io.Writer");
+
+    check_case("base64_new_decoder_encoding_type",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { base64.NewDecoder(1, os.Stdin) }\n",
+        "argument 1 of base64.NewDecoder is int, want *base64.Encoding");
+
+    check_case("base64_new_decoder_reader_type",
+        "package main\nimport (\n\"encoding/base64\"\n)\n"
+        + "func main() { base64.NewDecoder(base64.StdEncoding, 1) }\n",
+        "argument 2 of base64.NewDecoder is int, want io.Reader");
+
+    check_case("base64_new_encoder_arity",
+        "package main\nimport (\n\"encoding/base64\"\n)\n"
+        + "func main() { base64.NewEncoder() }\n",
+        "base64.NewEncoder expects 2 arguments, got 0");
+
+    check_case("base64_encoder_close_arity",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { var w = base64.NewEncoder(base64.StdEncoding, os.Stdout);"
+        + " w.Close(1) }\n",
+        "base64.Encoder.Close expects 0 arguments, got 1");
+
+    check_case("base64_decoder_write_method",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { var d = base64.NewDecoder(base64.StdEncoding, os.Stdin);"
+        + " d.Write(nil) }\n",
+        "undefined method Write on base64.Decoder");
+
+    check_case("base64_encoder_read_method",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { var w = base64.NewEncoder(base64.StdEncoding, os.Stdout);"
+        + " w.Read(nil) }\n",
+        "undefined method Read on base64.Encoder");
+
+    check_case("base64_decoder_read_arity",
+        "package main\nimport (\n\"encoding/base64\"\n\"os\"\n)\n"
+        + "func main() { var d = base64.NewDecoder(base64.StdEncoding, os.Stdin);"
+        + " d.Read() }\n",
+        "base64.Decoder.Read expects 1 arguments, got 0");
+
+    println("395 diagnostic case(s) passed");
     exit(0);
 }
