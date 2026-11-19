@@ -673,7 +673,9 @@ fn em_sem_type(e, node) {
                 || name == "gzip.Reader" || name == "flate.Writer"
                 || name == "zlib.Writer" || name == "gzip.Writer"
                 || name == "rand.Rand" || name == "rand.Source"
-                || name == "rand.Source64" || name == "rand.Zipf") {
+                || name == "rand.Source64" || name == "rand.Zipf"
+                || name == "url.URL" || name == "url.Userinfo"
+                || name == "url.Values") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1633,7 +1635,9 @@ fn em_builtin(e, name, node) {
             sem = gt_under(sem);
         }
         var built = "";
-        if (sem.kind == "map") {
+        if (sem.kind == "std" && sem.name == "url.Values") {
+            built = "gocpp::make_map<std::string, gocpp::Slice<std::string>>()";
+        } else if (sem.kind == "map") {
             built = "gocpp::make_map<" + gt_cpp(sem.key) + ", "
                 + gt_cpp(sem.elem) + ">()";
         } else if (sem.kind == "chan") {
@@ -3261,6 +3265,50 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::ascii85_max_encoded_len(" + args + ")";
         }
     }
+    if (path == "net/url") {
+        if (name == "Parse") {
+            return "gocpp::url_parse_public(" + args + ")";
+        }
+        if (name == "ParseRequestURI") {
+            return "gocpp::url_parse_request_uri(" + args + ")";
+        }
+        if (name == "QueryEscape") {
+            return "gocpp::url_escape(" + args
+                + ", gocpp::url_encode_query_component)";
+        }
+        if (name == "PathEscape") {
+            return "gocpp::url_escape(" + args
+                + ", gocpp::url_encode_path_segment)";
+        }
+        if (name == "QueryUnescape") {
+            return "gocpp::url_unescape(" + args
+                + ", gocpp::url_encode_query_component)";
+        }
+        if (name == "PathUnescape") {
+            return "gocpp::url_unescape(" + args
+                + ", gocpp::url_encode_path_segment)";
+        }
+        if (name == "User") {
+            return "gocpp::url_user(" + args + ")";
+        }
+        if (name == "UserPassword") {
+            return "gocpp::url_user_password(" + args + ")";
+        }
+        if (name == "ParseQuery") {
+            return "gocpp::url_parse_query(" + args + ")";
+        }
+        if (name == "JoinPath") {
+            var elems = [];
+            var i = 1;
+            while (i < len(node.args)) {
+                push(elems, em_expr(e, node.args[i]));
+                i += 1;
+            }
+            return "gocpp::url_package_join_path("
+                + em_expr(e, node.args[0]) + ", gocpp::slice_lit<std::string>({"
+                + join(elems, ", ") + "}))";
+        }
+    }
     if (path == "encoding/json") {
         if (name == "Marshal") {
             return "gocpp::json_marshal(" + args + ")";
@@ -3851,6 +3899,39 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "." + field;
         }
     }
+    if (bu != null && bu.kind == "std" && bu.name == "url.URL") {
+        var field = "";
+        if (node.name == "Scheme") {
+            field = "scheme";
+        } else if (node.name == "Opaque") {
+            field = "opaque";
+        } else if (node.name == "User") {
+            field = "user";
+        } else if (node.name == "Host") {
+            field = "host";
+        } else if (node.name == "Path") {
+            field = "path";
+        } else if (node.name == "RawPath") {
+            field = "raw_path";
+        } else if (node.name == "OmitHost") {
+            field = "omit_host";
+        } else if (node.name == "ForceQuery") {
+            field = "force_query";
+        } else if (node.name == "RawQuery") {
+            field = "raw_query";
+        } else if (node.name == "Fragment") {
+            field = "fragment";
+        } else if (node.name == "RawFragment") {
+            field = "raw_fragment";
+        }
+        if (field != "") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
     if (bu != null && bu.kind == "std" && bu.name == "csv.Reader") {
         var field = "";
         if (node.name == "Comma") {
@@ -4071,6 +4152,15 @@ fn em_std_prefix(name) {
     if (name == "rand.Zipf") {
         return "rand_zipf_";
     }
+    if (name == "url.URL") {
+        return "url_";
+    }
+    if (name == "url.Values") {
+        return "url_values_";
+    }
+    if (name == "url.Userinfo") {
+        return "url_userinfo_";
+    }
     if (name == "time.Time") {
         return "time_";
     }
@@ -4111,6 +4201,10 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     if (method == "XORKeyStream") {
         snake = "xor_key_stream";
     }
+    # RequestURI is an acronym too.
+    if (method == "RequestURI") {
+        snake = "request_uri";
+    }
     # WriteTo dispatches on the concrete sink, so the helper name says which
     # writer overload the runtime should pick.
     if (method == "WriteTo" && len(node.args) == 1) {
@@ -4130,7 +4224,15 @@ fn em_std_method_call(e, prefix, method, recv, node) {
         }
     }
     var args = "";
-    if (pfx == "compress_reader_" && method == "Reset"
+    if (pfx == "url_" && method == "JoinPath") {
+        var elems = [];
+        var i = 0;
+        while (i < len(node.args)) {
+            push(elems, em_expr(e, node.args[i]));
+            i += 1;
+        }
+        args = "gocpp::slice_lit<std::string>({" + join(elems, ", ") + "})";
+    } else if (pfx == "compress_reader_" && method == "Reset"
         && len(node.args) == 2) {
         # zlib.Reader.Reset carries a preset dictionary that this runtime does
         # not use; the argument is still evaluated for its side effects.
@@ -5268,7 +5370,11 @@ fn em_is_map_index(node) {
         return false;
     }
     let t = gt_typeparam_under(node.expr.typ);
-    return t != null && t.kind == "map";
+    if (t == null) {
+        return false;
+    }
+    return t.kind == "map"
+        || (t.kind == "std" && t.name == "url.Values");
 }
 
 # map reads never insert, so writes go through the bridge instead of operator[].
@@ -5299,7 +5405,7 @@ fn em_index(e, node) {
     let index = em_expr(e, node.index);
     if (node.expr.typ != null) {
         let t = gt_typeparam_under(node.expr.typ);
-        if (t.kind == "map") {
+        if (t.kind == "map" || (t.kind == "std" && t.name == "url.Values")) {
             if (node.typ != null && node.typ.kind == "tuple") {
                 return "gocpp::map_get_ok(" + base + ", " + index + ")";
             }
@@ -5350,6 +5456,47 @@ fn em_struct_literal_as(e, node, t, cpp) {
         i += 1;
     }
     return cpp + "{" + join(values, ", ") + "}";
+}
+
+# url.URL has an eleven field positional helper in the runtime, so the literal
+# fills every field in declaration order and then calls it.
+fn em_url_literal(e, node) {
+    let t = gt_url_struct();
+    var values = [];
+    var i = 0;
+    while (i < len(t.fields)) {
+        push(values, em_zero(t.fields[i].typ));
+        i += 1;
+    }
+    var positional = 0;
+    i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        if (elem.kind == "keyvalue") {
+            var index = -1;
+            if (elem.key.kind == "ident") {
+                var f = 0;
+                while (f < len(t.fields)) {
+                    if (t.fields[f].name == elem.key.name) {
+                        index = f;
+                        break;
+                    }
+                    f += 1;
+                }
+            }
+            if (index >= 0) {
+                values[index] = em_value_for(e, elem.value,
+                    t.fields[index].typ);
+            }
+        } else {
+            if (positional < len(values)) {
+                values[positional] = em_value_for(e, elem, t.fields[positional].typ);
+            }
+            positional += 1;
+        }
+        i += 1;
+    }
+    return "gocpp::url_make_url(" + join(values, ", ") + ")";
 }
 
 fn em_struct_literal(e, node, t) {
@@ -5445,7 +5592,25 @@ fn em_expr(e, node) {
             t = gt_under(t);
         }
         var built = "";
-        if (t.kind == "pointer" && gt_under(t.elem).kind == "struct") {
+        if (t.kind == "std" && t.name == "url.URL") {
+            built = em_url_literal(e, node);
+        } else if (t.kind == "std" && t.name == "url.Values") {
+            var pairs = [];
+            var i = 0;
+            while (i < len(node.elems)) {
+                let elem = node.elems[i];
+                if (elem.kind == "keyvalue") {
+                    push(pairs, "{" + em_value_for(e, elem.key, gt_basic("string"))
+                        + ", " + em_value_for(e, elem.value,
+                        gt_slice(gt_basic("string"))) + "}");
+                }
+                i += 1;
+            }
+            built = "gocpp::map_lit<std::string, gocpp::Slice<std::string>>({"
+                + join(pairs, ", ") + "})";
+        } else if (t.kind == "std" && t.name == "url.Userinfo") {
+            built = "gocpp::GoUserinfo{}";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "struct") {
             # an elided element in []*T or map[K]*T means &T{...}.
             built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
                 gt_under(t.elem), gt_cpp(t.elem)) + ")";
@@ -5529,6 +5694,8 @@ fn em_assign_one(e, lhs, op, rhs_node) {
         let mt = gt_under(lhs.expr.typ);
         if (mt != null && mt.kind == "map") {
             elem = mt.elem;
+        } else if (mt != null && mt.kind == "std" && mt.name == "url.Values") {
+            elem = gt_slice(gt_basic("string"));
         }
         em_line(e, em_map_assign(e, lhs, op,
             em_value_for(e, rhs_node, elem)) + ";");
@@ -6126,7 +6293,8 @@ fn em_range_for(e, stmt) {
     let count_name = em_tmp(e);
     let index_name = em_tmp(e);
     let range_type = gt_typeparam_under(stmt.expr.typ);
-    var is_map = range_type != null && range_type.kind == "map";
+    var is_map = range_type != null && (range_type.kind == "map"
+        || (range_type.kind == "std" && range_type.name == "url.Values"));
     var is_chan = range_type != null && range_type.kind == "chan";
     em_line(e, "{");
     e.depth += 1;

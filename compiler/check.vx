@@ -337,6 +337,11 @@ fn chk_stdlib_type(name) {
         || name == "rand.Source" || name == "rand.Source64") {
         return gt_std(name);
     }
+    # net/url records. Values is a map type, but it keeps the std kind so its
+    # methods dispatch to the sorted encoder.
+    if (name == "url.URL" || name == "url.Userinfo" || name == "url.Values") {
+        return gt_std(name);
+    }
     # sort and heap are driven through their interfaces, so they resolve to the
     # same semantic interface types a user declared interface would have.
     if (name == "sort.Interface") {
@@ -1283,6 +1288,11 @@ fn chk_map_ok(c, rhs, want) {
     }
     let base = rhs[0].expr.typ;
     let bu = gt_under(base);
+    if (bu != null && bu.kind == "std" && bu.name == "url.Values") {
+        let target = rhs[0];
+        target.typ = gt_tuple([gt_slice(gt_basic("string")), gt_basic("bool")]);
+        return true;
+    }
     if (bu == null || bu.kind != "map") {
         return false;
     }
@@ -2276,6 +2286,15 @@ fn chk_find_method(c, t, name, depth, prefix, seen, acc) {
     return null;
 }
 
+# the exported fields of url.URL in declaration order.
+fn chk_url_struct() {
+    return gt_url_struct();
+}
+
+fn chk_url_values_type() {
+    return gt_map(gt_basic("string"), gt_slice(gt_basic("string")));
+}
+
 fn chk_field_selector(c, node) {
     let base = chk_expr(c, node.expr);
     let bu = gt_under(base);
@@ -2299,6 +2318,21 @@ fn chk_field_selector(c, node) {
             node.typ = gt_pointer(gt_std("bufio.Writer"));
             return node.typ;
         }
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "url.URL") {
+        let st = chk_url_struct();
+        var f = 0;
+        while (f < len(st.fields)) {
+            if (st.fields[f].name == node.name) {
+                node.typ = st.fields[f].typ;
+                return node.typ;
+            }
+            f += 1;
+        }
+        chk_error(c, node.line, node.col, "undefined field " + node.name
+            + " in url.URL");
+        node.typ = gt_untyped("int");
+        return node.typ;
     }
     if (inner != null && inner.kind == "std" && inner.name == "csv.Reader") {
         if (node.name == "Comma" || node.name == "Comment") {
@@ -5403,6 +5437,56 @@ fn chk_package_call(c, sel, args, line, col) {
             + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "net/url") {
+        let stype = gt_basic("string");
+        if (name == "Parse" || name == "ParseRequestURI") {
+            chk_fixed_call(c, args, [stype], line, col, "url." + name);
+            return gt_tuple([gt_pointer(gt_std("url.URL")),
+                gt_basic("error")]);
+        }
+        if (name == "QueryEscape" || name == "PathEscape") {
+            chk_fixed_call(c, args, [stype], line, col, "url." + name);
+            return stype;
+        }
+        if (name == "QueryUnescape" || name == "PathUnescape") {
+            chk_fixed_call(c, args, [stype], line, col, "url." + name);
+            return gt_tuple([stype, gt_basic("error")]);
+        }
+        if (name == "User") {
+            chk_fixed_call(c, args, [stype], line, col, "url.User");
+            return gt_pointer(gt_std("url.Userinfo"));
+        }
+        if (name == "UserPassword") {
+            chk_fixed_call(c, args, [stype, stype], line, col,
+                "url.UserPassword");
+            return gt_pointer(gt_std("url.Userinfo"));
+        }
+        if (name == "ParseQuery") {
+            chk_fixed_call(c, args, [stype], line, col, "url.ParseQuery");
+            return gt_tuple([gt_std("url.Values"), gt_basic("error")]);
+        }
+        if (name == "JoinPath") {
+            if (len(args) < 1) {
+                chk_error(c, line, col,
+                    "url.JoinPath expects at least 1 argument, got 0");
+                return gt_tuple([stype, gt_basic("error")]);
+            }
+            var i = 0;
+            while (i < len(args)) {
+                let t = chk_expr(c, args[i]);
+                if (!chk_is_stringish(t)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of url.JoinPath is " + gt_display(t)
+                        + ", want string");
+                }
+                i += 1;
+            }
+            return gt_tuple([stype, gt_basic("error")]);
+        }
+        chk_error(c, line, col, "url." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "encoding/json") {
         if (name == "Marshal") {
             if (len(args) != 1) {
@@ -5640,7 +5724,8 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         let t = chk_expr(c, args[0]);
         let u = gt_typeparam_under(t);
         if (!chk_is_stringish(t) && u.kind != "slice" && u.kind != "array"
-            && u.kind != "map" && u.kind != "chan") {
+            && u.kind != "map" && u.kind != "chan"
+            && !(u.kind == "std" && u.name == "url.Values")) {
             chk_error(c, args[0].line, args[0].col,
                 "len does not accept " + gt_display(t));
         }
@@ -5702,7 +5787,7 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
             }
             return t;
         }
-        if (u.kind == "map") {
+        if (u.kind == "map" || (u.kind == "std" && u.name == "url.Values")) {
             if (len(args) != 1) {
                 chk_error(c, line, col, "make of map takes only a type");
             }
@@ -7036,6 +7121,91 @@ fn chk_std_method(c, stdname, sel, node) {
         }
         chk_error(c, sel.line, sel.col, "undefined method " + name
             + " on cipher.AEAD");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "url.URL") {
+        if (name == "String" || name == "EscapedPath" || name == "EscapedFragment"
+            || name == "RequestURI" || name == "Hostname" || name == "Port"
+            || name == "Redacted") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "IsAbs") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("bool");
+        }
+        if (name == "Query") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_std("url.Values");
+        }
+        if (name == "ResolveReference") {
+            chk_fixed_call(c, node.args,
+                [gt_pointer(gt_std("url.URL"))], node.line, node.col, what);
+            return gt_pointer(gt_std("url.URL"));
+        }
+        if (name == "Parse") {
+            chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                node.col, what);
+            return gt_tuple([gt_pointer(gt_std("url.URL")),
+                gt_basic("error")]);
+        }
+        if (name == "JoinPath") {
+            var i = 0;
+            while (i < len(node.args)) {
+                let t = chk_expr(c, node.args[i]);
+                if (!chk_is_stringish(t)) {
+                    chk_error(c, node.args[i].line, node.args[i].col,
+                        "argument " + str(i + 1) + " of " + what + " is "
+                        + gt_display(t) + ", want string");
+                }
+                i += 1;
+            }
+            return gt_pointer(gt_std("url.URL"));
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on url.URL");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "url.Values") {
+        if (name == "Get" || name == "Del" || name == "Has") {
+            chk_fixed_call(c, node.args, [gt_basic("string")], node.line,
+                node.col, what);
+            if (name == "Has") {
+                return gt_basic("bool");
+            }
+            return gt_basic("string");
+        }
+        if (name == "Set" || name == "Add") {
+            chk_fixed_call(c, node.args, [gt_basic("string"),
+                gt_basic("string")], node.line, node.col, what);
+            return gt_void();
+        }
+        if (name == "Encode") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on url.Values");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "url.Userinfo") {
+        if (name == "Username") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Password") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([gt_basic("string"), gt_basic("bool")]);
+        }
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on url.Userinfo");
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
@@ -8454,6 +8624,14 @@ fn chk_expr(c, node) {
             node.typ = bu.elem;
             return node.typ;
         }
+        if (bu.kind == "std" && bu.name == "url.Values") {
+            if (!chk_assignable(c, gt_basic("string"), idx)) {
+                chk_error(c, node.index.line, node.index.col, "map key is "
+                    + gt_display(idx) + ", want string");
+            }
+            node.typ = gt_slice(gt_basic("string"));
+            return node.typ;
+        }
         if (!chk_is_intish(idx)) {
             chk_error(c, node.index.line, node.index.col,
                 "index must be an integer");
@@ -8488,6 +8666,24 @@ fn chk_expr(c, node) {
         if (u.kind == "map") {
             node.typ = t;
             chk_map_literal(c, node, u);
+            return t;
+        }
+        if (u.kind == "std" && u.name == "url.URL") {
+            node.typ = t;
+            chk_struct_literal(c, node, chk_url_struct());
+            return t;
+        }
+        if (u.kind == "std" && u.name == "url.Values") {
+            node.typ = t;
+            chk_map_literal(c, node, chk_url_values_type());
+            return t;
+        }
+        if (u.kind == "std" && u.name == "url.Userinfo") {
+            node.typ = t;
+            if (len(node.elems) > 0) {
+                chk_error(c, node.line, node.col,
+                    "url.Userinfo has no exported fields");
+            }
             return t;
         }
         if (u.kind != "slice" && u.kind != "array") {
@@ -8580,6 +8776,14 @@ fn chk_lvalue(c, node) {
                     + gt_display(idx) + ", want " + gt_display(bu.key));
             }
             node.typ = bu.elem;
+            return node.typ;
+        }
+        if (bu.kind == "std" && bu.name == "url.Values") {
+            if (!chk_assignable(c, gt_basic("string"), idx)) {
+                chk_error(c, node.index.line, node.index.col, "map key is "
+                    + gt_display(idx) + ", want string");
+            }
+            node.typ = gt_slice(gt_basic("string"));
             return node.typ;
         }
         if (!chk_is_intish(idx)) {
@@ -8981,6 +9185,9 @@ fn chk_range_for(c, stmt) {
     } else if (u.kind == "map") {
         key_type = u.key;
         value_type = u.elem;
+    } else if (u.kind == "std" && u.name == "url.Values") {
+        key_type = gt_basic("string");
+        value_type = gt_slice(gt_basic("string"));
     } else if (u.kind == "chan") {
         # a channel range yields only the received value, and stops when the
         # channel is closed. ranging implies receiving, so a send only channel

@@ -590,6 +590,25 @@ fn gt_struct(name, fields) {
     return GoType("struct", name, null, null, -1, null, null, 0, fields, 0, 0, null);
 }
 
+# the exported fields of net/url's URL in declaration order. both the checker
+# and the emitter use this shape so field selection, literals, and diagnostics
+# agree without duplicating the list.
+fn gt_url_struct() {
+    return gt_struct("url.URL", [
+        ast_param("Scheme", gt_basic("string"), 0, 0),
+        ast_param("Opaque", gt_basic("string"), 0, 0),
+        ast_param("User", gt_pointer(gt_std("url.Userinfo")), 0, 0),
+        ast_param("Host", gt_basic("string"), 0, 0),
+        ast_param("Path", gt_basic("string"), 0, 0),
+        ast_param("RawPath", gt_basic("string"), 0, 0),
+        ast_param("OmitHost", gt_basic("bool"), 0, 0),
+        ast_param("ForceQuery", gt_basic("bool"), 0, 0),
+        ast_param("RawQuery", gt_basic("string"), 0, 0),
+        ast_param("Fragment", gt_basic("string"), 0, 0),
+        ast_param("RawFragment", gt_basic("string"), 0, 0)
+    ]);
+}
+
 fn gt_cpp_join(types) {
     var out = "";
     var i = 0;
@@ -1227,6 +1246,17 @@ fn gt_cpp(t) {
         }
         if (t.name == "rand.Source" || t.name == "rand.Source64") {
             return "gocpp::RandSource*";
+        }
+        # net/url records. Values is go's map[string][]string, so it shares the
+        # map spelling and every ordinary map operation keeps working.
+        if (t.name == "url.URL") {
+            return "gocpp::GoURL";
+        }
+        if (t.name == "url.Userinfo") {
+            return "gocpp::GoUserinfo";
+        }
+        if (t.name == "url.Values") {
+            return "gocpp::GoValues";
         }
         return "gocpp::" + gt_ident(t.name);
     }
