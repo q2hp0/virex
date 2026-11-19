@@ -1950,8 +1950,13 @@ containers with `maps` (`Clone`, `Copy`, `Equal`, `EqualFunc`, `Keys`,
 `Values`, and `DeleteFunc`) and the byte level packages: `encoding/hex` gains
 `Encode`, `Decode`, and `Dump`, and `encoding/binary` gains the varint family
 with Go's truncation and overflow reporting. `os.File.ReadDir` joins `Readdir`
-on the shared directory stream. the design, scope matrix, and honest gaps are
-in `docs/go-to-cpp.md`.
+on the shared directory stream. m18 expands `math` to the full numeric
+constant set and the common function families (rounding, roots, exponents,
+logarithms, trigonometry, hyperbolics, special values, decomposition, and bit
+access), and implements every exported `math/bits` helper across the 8, 16, 32,
+and 64 bit widths, including carry aware add/subtract, full width multiply and
+divide, rotations, reversals, and population counts. the design, scope matrix,
+and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

@@ -1354,6 +1354,46 @@ m17 deviations:
   `iter.Seq`, because the subset has no range-over-func. The contents match
 - Go has no `maps.Clear`; clearing is written as `m = map[K]V{}`
 
+#### m18: math and math/bits
+
+`math` now covers the numeric constants and the full common function set:
+
+- constants: `Pi`, `E`, `Phi`, `Sqrt2`, `SqrtE`, `SqrtPi`, `SqrtPhi`, `Ln2`,
+  `Log2E`, `Ln10`, `Log10E`, the four float limits, and every integer limit
+  from `MaxInt` through `MaxUint64`
+- rounding and roots: `Abs`, `Floor`, `Ceil`, `Trunc`, `Round`, `RoundToEven`,
+  `Sqrt`, `Cbrt`, `Pow`, `Pow10`, `Hypot`, `Mod`, `Remainder`, `Dim`
+- exponents and logs: `Exp`, `Exp2`, `Expm1`, `Log`, `Log2`, `Log10`, `Log1p`
+- trigonometry and hyperbolics: `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`,
+  `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh`
+- special values: `Inf`, `NaN`, `IsNaN`, `IsInf`, `Signbit`, `Copysign`,
+  `Max`, `Min`
+- decomposition: `Modf`, `Frexp`, `Ldexp`
+- bit access: `Float32bits`, `Float32frombits`, `Float64bits`,
+  `Float64frombits`
+- `Gamma`, `Erf`, `Erfc`, `J0`, `J1`, `Y0`, and `Y1`
+
+`math/bits` covers every exported helper:
+
+- `LeadingZeros`, `TrailingZeros`, `OnesCount`, `Len`, and `Reverse` in the
+  unsuffixed `uint` form and in the `8`, `16`, `32`, and `64` widths
+- `ReverseBytes16`, `ReverseBytes32`, `ReverseBytes64`, and the unsuffixed
+  form, plus `RotateLeft` and its four widths
+- `Add`, `Sub`, `Mul`, `Div`, and `Rem` with their `32` and `64` variants;
+  `Div` panics with Go's `integer divide by zero` and `integer overflow`
+  texts, while `Rem` only panics on a zero divisor
+- `UintSize` is 64
+
+m18 deviations:
+
+- transcendental functions delegate to the host libm. Results can differ from
+  Go's pure-Go implementations in the last unit in the last place, so the
+  differential cases compare them at six decimals. Exact operations such as
+  `Modf`, `Frexp`, `Ldexp`, the bit accessors, and all of `math/bits` match
+  bit for bit
+- `math.Log2E` and `math.Log10E` use correctly rounded literals, matching Go's
+  arbitrary precision constant arithmetic rather than a runtime division
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
