@@ -7722,3 +7722,7 @@ inline std::int64_t sort_search(
 // math/rand/v2 is the PCG-DXSM and ChaCha8 generator set. it shares the
 // ziggurat tables with math/rand, so it must be included after it.
 #include "gocpp_rand_v2.hpp"
+
+// io composition wrappers. they build on every concrete stream helper above,
+// so they come last.
+#include "gocpp_io.hpp"
