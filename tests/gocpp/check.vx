@@ -1296,6 +1296,51 @@ fn main() {
         + "func main() { json.NewEncoder(nil) }\n",
         "json.NewEncoder is not supported yet");
 
-    println("252 diagnostic case(s) passed");
+    check_case("exec_command_no_args",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.Command() }\n",
+        "exec.Command expects at least 1 argument, got 0");
+
+    check_case("exec_command_arg_type",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { var n int; exec.Command(n) }\n",
+        "argument 1 of exec.Command is int, want string");
+
+    check_case("exec_lookpath_arg_type",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.LookPath(1) }\n",
+        "argument 1 of exec.LookPath is int, want string");
+
+    check_case("exec_unsupported",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.NewCmd() }\n",
+        "exec.NewCmd is not supported yet");
+
+    check_case("exec_output_arity",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.Command(\"true\").Output(1) }\n",
+        "exec.Cmd.Output expects 0 arguments, got 1");
+
+    check_case("exec_run_arity",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.Command(\"true\").Run(1) }\n",
+        "exec.Cmd.Run expects 0 arguments, got 1");
+
+    check_case("exec_cmd_undefined",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { exec.Command(\"true\").Bogus() }\n",
+        "undefined method Bogus on exec.Cmd");
+
+    check_case("exec_exit_undefined",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { var e *exec.ExitError; e.Bogus() }\n",
+        "undefined method Bogus on exec.ExitError");
+
+    check_case("exec_path_field_type",
+        "package main\nimport (\n\"os/exec\"\n)\n"
+        + "func main() { var c *exec.Cmd; c.Path = 1 }\n",
+        "cannot use int as string");
+
+    println("262 diagnostic case(s) passed");
     exit(0);
 }
