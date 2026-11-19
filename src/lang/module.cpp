@@ -1,13 +1,13 @@
 #include "lang/module.h"
 
 #include "common/error.h"
+#include "stdlib/native/fs/fs_io.h"
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -28,48 +28,84 @@ struct loaded_module {
 };
 
 bool read_text(const fs::path& path, std::string& out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        return false;
-    }
-    std::ostringstream s;
-    s << f.rdbuf();
-    out = s.str();
-    return true;
+    std::error_code ec;
+    constexpr std::size_t max_module_read = 64 * 1024 * 1024;
+    return fsx::read_file(path.string(), out, max_module_read, ec);
 }
 
-fs::path real_path(const fs::path& path) {
+fs::path canonical_or_throw(const fs::path& path, const std::string& what) {
     std::error_code ec;
     fs::path result = fs::weakly_canonical(path, ec);
     if (ec) {
-        return fs::absolute(path);
+        throw std::runtime_error("cannot resolve " + what + ": " +
+                                 path.string());
     }
     return result;
 }
-// who write thats shit ?
 
-// ok now its nice but could cache the resolved path instead of calling real_path twice,
-// also make sure two different paths pointing to the same file don't
-// end up loading it twice. might be worth checking how failed loads
-// are handled too, because cleaning up half-loaded modules later is
-// probably not something anyone wants to deal with.
+bool contained_in(const fs::path& path, const fs::path& root) {
+    auto pit = path.begin();
+    auto rit = root.begin();
+    for (; rit != root.end(); ++rit, ++pit) {
+        if (pit == path.end() || *pit != *rit) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool has_parent_component(const fs::path& p) {
+    for (const auto& part : p) {
+        if (part == "..") {
+            return true;
+        }
+    }
+    return false;
+}
 
 struct loader {
     module_options options;
+    std::vector<fs::path> module_roots;
     std::vector<loaded_module> modules;
     std::unordered_map<std::string, std::size_t> index_of;
     std::vector<std::size_t> order;
     std::vector<std::string> stack;
 
+    fs::path real_path(const fs::path& path) const {
+        return canonical_or_throw(path, "path");
+    }
+
+    void init_roots(const fs::path& entry) {
+        module_roots.clear();
+        module_roots.push_back(real_path(entry.parent_path()));
+        for (const auto& dir : options.include_dirs) {
+            module_roots.push_back(real_path(fs::path(dir)));
+        }
+    }
+
+    bool allowed(const fs::path& candidate) const {
+        for (const auto& root : module_roots) {
+            if (contained_in(candidate, root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::size_t intern(const fs::path& path) {
-        std::string key = real_path(path).string();
+        fs::path canon = real_path(path);
+        std::string key = canon.string();
         auto it = index_of.find(key);
         if (it != index_of.end()) {
             return it->second;
         }
+        if (!allowed(canon)) {
+            throw std::runtime_error("module path escapes allowed roots: " +
+                                     canon.string());
+        }
         std::size_t id = modules.size();
         loaded_module m;
-        m.path = real_path(path);
+        m.path = canon;
         if (!read_text(m.path, m.source)) {
             throw std::runtime_error("cannot read module: " + m.path.string());
         }
@@ -80,24 +116,57 @@ struct loader {
     }
 
     fs::path resolve(const std::string& spec, const fs::path& importer) const {
-        std::vector<fs::path> candidates;
         fs::path raw(spec);
-        fs::path base = importer.parent_path();
-        candidates.push_back(base / raw);
-        if (raw.extension().empty()) {
-            candidates.push_back(base / (spec + ".vx"));
+        if (raw.is_absolute()) {
+            throw std::runtime_error("absolute import paths are not allowed: " +
+                                     spec);
         }
-        for (const auto& dir : options.include_dirs) {
-            fs::path root(dir);
-            candidates.push_back(root / raw);
-            if (raw.extension().empty()) {
-                candidates.push_back(root / (spec + ".vx"));
+        if (has_parent_component(raw)) {
+            throw std::runtime_error("import path escapes module root: " + spec);
+        }
+        auto try_candidate = [&](const fs::path& base, const fs::path& root,
+                                 const fs::path& candidate,
+                                 fs::path& out) -> bool {
+            fs::path lex = candidate.lexically_normal();
+            fs::path lex_base = base.lexically_normal();
+            if (!contained_in(lex, lex_base)) {
+                throw std::runtime_error("import path escapes module root: " +
+                                         spec);
             }
-        }
-        for (const auto& candidate : candidates) {
             std::error_code ec;
-            if (fs::is_regular_file(candidate, ec)) {
-                return real_path(candidate);
+            if (!fs::is_regular_file(candidate, ec) || ec) {
+                return false;
+            }
+            fs::path canon = canonical_or_throw(candidate, "import");
+            if (!contained_in(canon, root)) {
+                throw std::runtime_error("import path escapes module root: " +
+                                         spec);
+            }
+            out = canon;
+            return true;
+        };
+
+        const fs::path base = importer.parent_path();
+        const fs::path base_root = real_path(base);
+        std::vector<std::pair<fs::path, fs::path>> search_bases;
+        search_bases.push_back({base, base_root});
+        for (std::size_t i = 0; i < options.include_dirs.size(); ++i) {
+            // module_roots layout: [entry_dir, include_dir_0, include_dir_1, ...]
+            search_bases.push_back(
+                {fs::path(options.include_dirs[i]), module_roots[i + 1]});
+        }
+
+        for (const auto& sb : search_bases) {
+            fs::path candidate = sb.first / raw;
+            fs::path out;
+            if (try_candidate(sb.first, sb.second, candidate, out)) {
+                return out;
+            }
+            if (raw.extension().empty()) {
+                candidate = sb.first / (spec + ".vx");
+                if (try_candidate(sb.first, sb.second, candidate, out)) {
+                    return out;
+                }
             }
         }
         throw std::runtime_error("cannot resolve import \"" + spec +
@@ -150,8 +219,9 @@ struct loader {
         std::vector<module_unit> units;
         units.reserve(order.size());
 
-        std::size_t entry_id = intern(entry);
-        const fs::path entry_dir = entry.parent_path();
+        fs::path canon_entry = real_path(entry);
+        std::size_t entry_id = intern(canon_entry);
+        const fs::path entry_dir = canon_entry.parent_path();
 
         // Dependencies arrive first, so imported names have a real place to point.
         // dependencies first, importer after. compiling in random order would be a fun little disaster.
@@ -225,8 +295,9 @@ struct loader {
                       context.visible_types.end());
             context.visible_interfaces.clear();
             context.visible_interfaces.reserve(visible_interfaces.size());
-            for (auto& entry : visible_interfaces) {
-                context.visible_interfaces.push_back(std::move(entry.second));
+            for (auto& entry_map : visible_interfaces) {
+                context.visible_interfaces.push_back(
+                    std::move(entry_map.second));
             }
             std::sort(context.visible_interfaces.begin(),
                       context.visible_interfaces.end(),
@@ -236,7 +307,7 @@ struct loader {
 
             module_unit unit = compile_module(source, context);
             global_base += unit.global_count;
-            unit_index[real_path(module_path).string()] = units.size();
+            unit_index[module_path.string()] = units.size();
             if (id == entry_id) {
                 entry_unit = units.size();
             }
@@ -255,10 +326,11 @@ program compile_module_file(const std::string& entry_path,
     l.options = options;
     fs::path entry(entry_path);
     std::error_code ec;
-    if (!fs::is_regular_file(entry, ec)) {
+    if (!fs::is_regular_file(entry, ec) || ec) {
         throw std::runtime_error("cannot read " + entry_path);
     }
-    entry = real_path(entry);
+    entry = canonical_or_throw(entry, "entry module");
+    l.init_roots(entry);
     l.load(entry);
     return l.compile(entry, entry_path);
 }

@@ -21,6 +21,13 @@ using native::want_text;
 
 constexpr std::size_t group_limit = 10;
 constexpr std::size_t match_limit = 10000;
+constexpr std::size_t max_pattern_len = 64 * 1024;
+constexpr std::size_t max_subject_len = 4 * 1024 * 1024;
+
+// POSIX regex (regcomp/regexec) provides no portable execution budget or
+// cancellation. Pattern and subject length caps bound the most obvious inputs,
+// but pathological expressions can still be expensive within those limits;
+// there is no hard time or step limit here.
 
 struct compiled {
     regex_t regex{};
@@ -52,8 +59,23 @@ std::string error_text(const regex_t& regex, int code) {
     return out;
 }
 
+void check_pattern(native_context& ctx, const std::string& pattern,
+                   const char* what) {
+    if (pattern.size() > max_pattern_len) {
+        throw vm_error(std::string(what) + ": pattern too long", ctx.pc);
+    }
+}
+
+void check_subject(native_context& ctx, const std::string& subject,
+                   const char* what) {
+    if (subject.size() > max_subject_len) {
+        throw vm_error(std::string(what) + ": subject too long", ctx.pc);
+    }
+}
+
 void compile(native_context& ctx, compiled& out, const std::string& pattern,
              int flags, const char* what) {
+    check_pattern(ctx, pattern, what);
     int options = REG_EXTENDED;
     if ((flags & 1) != 0) {
         options |= REG_ICASE;
@@ -136,6 +158,7 @@ value n_match(native_context& ctx, const value* args, std::size_t argc) {
     const std::string pattern = want_text(ctx, args[0], "regex_match");
     const std::string subject = want_text(ctx, args[1], "regex_match");
     const int flags = flags_at(ctx, args, argc, 2, "regex_match");
+    check_subject(ctx, subject, "regex_match");
     compiled re;
     compile(ctx, re, pattern, flags, "regex_match");
     regmatch_t groups[1] = {};
@@ -145,6 +168,9 @@ value n_match(native_context& ctx, const value* args, std::size_t argc) {
 value n_valid(native_context& ctx, const value* args, std::size_t argc) {
     const std::string pattern = want_text(ctx, args[0], "regex_valid");
     const int flags = flags_at(ctx, args, argc, 1, "regex_valid");
+    if (pattern.size() > max_pattern_len) {
+        return make_int(0);
+    }
     compiled re;
     try {
         compile(ctx, re, pattern, flags, "regex_valid");
@@ -158,6 +184,7 @@ value n_find(native_context& ctx, const value* args, std::size_t argc) {
     const std::string pattern = want_text(ctx, args[0], "regex_find");
     const std::string subject = want_text(ctx, args[1], "regex_find");
     const int flags = flags_at(ctx, args, argc, 2, "regex_find");
+    check_subject(ctx, subject, "regex_find");
     compiled re;
     compile(ctx, re, pattern, flags, "regex_find");
     regmatch_t groups[group_limit] = {};
@@ -171,6 +198,7 @@ value n_find_all(native_context& ctx, const value* args, std::size_t argc) {
     const std::string pattern = want_text(ctx, args[0], "regex_find_all");
     const std::string subject = want_text(ctx, args[1], "regex_find_all");
     const int flags = flags_at(ctx, args, argc, 2, "regex_find_all");
+    check_subject(ctx, subject, "regex_find_all");
     compiled re;
     compile(ctx, re, pattern, flags, "regex_find_all");
 
@@ -231,6 +259,7 @@ value n_replace(native_context& ctx, const value* args, std::size_t argc) {
     const std::string subject = want_text(ctx, args[1], "regex_replace");
     const std::string replacement = want_text(ctx, args[2], "regex_replace");
     const int flags = flags_at(ctx, args, argc, 3, "regex_replace");
+    check_subject(ctx, subject, "regex_replace");
     compiled re;
     compile(ctx, re, pattern, flags, "regex_replace");
 
@@ -271,6 +300,7 @@ value n_split(native_context& ctx, const value* args, std::size_t argc) {
     const std::string pattern = want_text(ctx, args[0], "regex_split");
     const std::string subject = want_text(ctx, args[1], "regex_split");
     const int flags = flags_at(ctx, args, argc, 2, "regex_split");
+    check_subject(ctx, subject, "regex_split");
     compiled re;
     compile(ctx, re, pattern, flags, "regex_split");
 

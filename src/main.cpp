@@ -18,6 +18,7 @@
 #include "module/encoder.h"
 #include "module/vxc_format.h"
 #include "stdlib/builtins.h"
+#include "stdlib/native/fs/fs_io.h"
 
 #include <cctype>
 #include <cstdint>
@@ -26,6 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -67,14 +69,9 @@ bool ends_with(const std::string& s, const std::string& suffix) {
 }
 
 bool read_file(const std::string& path, std::string& out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        return false;
-    }
-    std::ostringstream s;
-    s << f.rdbuf();
-    out = s.str();
-    return true;
+    std::error_code ec;
+    constexpr std::size_t max_source_read = 64 * 1024 * 1024;
+    return virex::fsx::read_file(path, out, max_source_read, ec);
 }
 
 bool write_text(const std::string& path, const std::string& text) {

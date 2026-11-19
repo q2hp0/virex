@@ -14,6 +14,7 @@
 #include "stdlib/native/bits/bits_native.h"
 #include "stdlib/native/math/math_native.h"
 #include "stdlib/native/fs/fs_native.h"
+#include "stdlib/native/fs/fs_io.h"
 #include "stdlib/native/sys/sys_native.h"
 #include "stdlib/native/text/text_native.h"
 #include "stdlib/native/data/data_native.h"
@@ -54,6 +55,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -98,23 +100,17 @@ std::string text_of(value v, const heap& h, std::size_t pc) {
     return format_value(v, h, pc);
 }
 
-bool read_whole_file(const std::string& path, std::string& out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
-        return false;
-    }
-    std::ostringstream s;
-    s << f.rdbuf();
-    out = s.str();
-    return true;
-}
-
 // io
 
 value n_read_file(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_string(ctx, args[0], "read_file");
     std::string text;
-    if (!read_whole_file(path, text)) {
+    std::error_code ec;
+    constexpr std::size_t max_native_read = 64 * 1024 * 1024;
+    if (!fsx::read_file(path, text, max_native_read, ec)) {
+        if (ec == std::errc::file_too_large) {
+            throw vm_error("read_file: file is too large: " + path, ctx.pc);
+        }
         throw vm_error("read_file: cannot read " + path, ctx.pc);
     }
     return make_text(ctx, text);
@@ -185,8 +181,12 @@ value n_remove_file(native_context& ctx, const value* args, std::size_t) {
 value n_list_dir(native_context& ctx, const value* args, std::size_t) {
     std::string path = want_string(ctx, args[0], "list_dir");
     std::error_code ec;
+    constexpr std::size_t max_dir_entries = 65536;
     std::vector<std::string> names;
     for (const auto& entry : fs::directory_iterator(path, ec)) {
+        if (names.size() >= max_dir_entries) {
+            throw vm_error("list_dir: too many entries in " + path, ctx.pc);
+        }
         names.push_back(entry.path().filename().string());
     }
     if (ec) {

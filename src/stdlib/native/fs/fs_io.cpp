@@ -43,18 +43,51 @@ bool join_path(std::string& out, const std::string& dir,
 
 bool read_file(const std::string& path, std::string& out, std::size_t limit,
                std::error_code& ec) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // O_NONBLOCK prevents an indefinite block when opening a FIFO; regular
+    // files are unaffected and we verify the type before reading any data.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         ec = errno_code();
         return false;
     }
+    struct stat st;
+    if (::fstat(fd, &st) != 0) {
+        ec = errno_code();
+        ::close(fd);
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        ::close(fd);
+        ec = std::make_error_code(std::errc::invalid_argument);
+        return false;
+    }
+    if (st.st_size >= 0 &&
+        static_cast<unsigned long long>(st.st_size) > limit) {
+        ::close(fd);
+        ec = std::make_error_code(std::errc::file_too_large);
+        return false;
+    }
+    // Regular-file reads do not benefit from non-blocking mode; clear it so a
+    // short read behaves predictably on filesystems that report readiness oddly.
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags != -1 && (flags & O_NONBLOCK) != 0) {
+        ::fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+
     out.clear();
+    if (st.st_size > 0) {
+        const std::size_t reserve = static_cast<std::size_t>(st.st_size);
+        if (reserve <= limit) {
+            out.reserve(reserve);
+        }
+    }
     char buffer[8192];
     while (true) {
         const ssize_t got = ::read(fd, buffer, sizeof(buffer));
         if (got > 0) {
             if (out.size() + static_cast<std::size_t>(got) > limit) {
                 ::close(fd);
+                out.clear();
                 ec = std::make_error_code(std::errc::file_too_large);
                 return false;
             }
@@ -69,6 +102,7 @@ bool read_file(const std::string& path, std::string& out, std::size_t limit,
         }
         ec = errno_code();
         ::close(fd);
+        out.clear();
         return false;
     }
     ::close(fd);

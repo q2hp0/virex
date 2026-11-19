@@ -3,8 +3,10 @@
 #include "common/error.h"
 #include "gc/heap/heap.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -12,15 +14,66 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
+
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <linux/close_range.h>
+#endif
+
+extern char** environ;
 
 namespace virex {
 
 namespace {
 
 constexpr std::size_t output_limit = 64 * 1024 * 1024;
+
+std::recursive_mutex& process_env_mutex() {
+    static std::recursive_mutex m;
+    return m;
+}
+
+void closefrom_except(int low, int except_fd) {
+    if (low < 0) {
+        low = 0;
+    }
+#if defined(__linux__)
+    auto try_close_range = [](unsigned int first, unsigned int last) {
+        if (first > last) {
+            return;
+        }
+#if defined(__NR_close_range)
+        (void)::syscall(__NR_close_range, first, last, 0u);
+#else
+        (void)first;
+        (void)last;
+#endif
+    };
+    const unsigned int lo = static_cast<unsigned int>(low);
+    if (except_fd < low) {
+        try_close_range(lo, ~0u);
+    } else {
+        const unsigned int ex = static_cast<unsigned int>(except_fd);
+        if (ex > lo) {
+            try_close_range(lo, ex - 1u);
+        }
+        if (ex < ~0u) {
+            try_close_range(ex + 1u, ~0u);
+        }
+    }
+#endif
+    for (int fd = low; fd < 65536; ++fd) {
+        if (fd == except_fd) {
+            continue;
+        }
+        (void)::close(fd);
+    }
+}
 
 std::string want_text(native_context& ctx, value v, const char* what) {
     object_header* o = ctx.h.object_of(v);
@@ -60,6 +113,40 @@ std::vector<std::string> want_argv(native_context& ctx, value v,
     return argv;
 }
 
+bool resolve_exec_path(const std::string& file, std::string& out) {
+    if (file.find('/') != std::string::npos) {
+        out = file;
+        return true;
+    }
+    std::string path;
+    {
+        std::lock_guard<std::recursive_mutex> lock(process_env_mutex());
+        const char* path_env = std::getenv("PATH");
+        path = path_env != nullptr ? path_env : "";
+    }
+    std::size_t start = 0;
+    while (true) {
+        std::size_t end = path.find(':', start);
+        std::string dir = end == std::string::npos
+            ? path.substr(start)
+            : path.substr(start, end - start);
+        if (!dir.empty()) {
+            std::string candidate = dir + "/" + file;
+            struct stat st;
+            if (::stat(candidate.c_str(), &st) == 0 && !S_ISDIR(st.st_mode)
+                && ::access(candidate.c_str(), X_OK) == 0) {
+                out = candidate;
+                return true;
+            }
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
 // one event loop covers stdin, stdout, and stderr. writing the whole input
 // first would deadlock as soon as the child fills an output pipe while we are
 // still blocked on its input.
@@ -90,8 +177,38 @@ value run_child(native_context& ctx, std::vector<std::string> argv,
                        ctx.pc);
     }
 
-    // writing to a pipe whose reader exited must not kill the vm.
-    std::signal(SIGPIPE, SIG_IGN);
+    // writing to a pipe whose reader exited must not kill the vm. keep the
+    // disposition process-wide once, with explicit flags.
+    static std::once_flag sigpipe_once;
+    std::call_once(sigpipe_once, []() {
+        struct sigaction sa;
+        std::memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = SIG_IGN;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        (void)::sigaction(SIGPIPE, &sa, nullptr);
+    });
+
+    std::string exec_path;
+    if (!resolve_exec_path(argv[0], exec_path)) {
+        exec_path = argv[0];
+    }
+
+    std::vector<std::string> env_store;
+    std::vector<char*> envp;
+    {
+        std::lock_guard<std::recursive_mutex> lock(process_env_mutex());
+        char** p = ::environ;
+        while (p != nullptr && *p != nullptr) {
+            env_store.push_back(*p);
+            ++p;
+        }
+    }
+    envp.reserve(env_store.size() + 1);
+    for (std::string& s : env_store) {
+        envp.push_back(s.data());
+    }
+    envp.push_back(nullptr);
 
     std::vector<char*> raw;
     raw.reserve(argv.size() + 1);
@@ -108,23 +225,20 @@ value run_child(native_context& ctx, std::vector<std::string> argv,
     }
     if (pid == 0) {
         if (input != nullptr) {
-            ::dup2(in_pipe[0], STDIN_FILENO);
+            (void)::dup2(in_pipe[0], STDIN_FILENO);
         } else {
-            const int null = ::open("/dev/null", O_RDONLY);
+            const int null = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
             if (null >= 0) {
-                ::dup2(null, STDIN_FILENO);
-                ::close(null);
+                (void)::dup2(null, STDIN_FILENO);
+                if (null != STDIN_FILENO) {
+                    (void)::close(null);
+                }
             }
         }
-        ::dup2(out_pipe[1], STDOUT_FILENO);
-        ::dup2(err_pipe[1], STDERR_FILENO);
-        for (int fd : {in_pipe[0], in_pipe[1], out_pipe[0], out_pipe[1],
-                       err_pipe[0], err_pipe[1]}) {
-            if (fd >= 0) {
-                ::close(fd);
-            }
-        }
-        ::execvp(raw[0], raw.data());
+        (void)::dup2(out_pipe[1], STDOUT_FILENO);
+        (void)::dup2(err_pipe[1], STDERR_FILENO);
+        closefrom_except(3, -1);
+        ::execve(exec_path.c_str(), raw.data(), envp.data());
         // the usual shell convention for a program that could not start
         ::_exit(127);
     }

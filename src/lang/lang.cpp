@@ -1699,6 +1699,7 @@ private:
     }
 
     void statement() {
+        depth_guard guard(*this);
         if (accept(";")) {
             return;
         }
@@ -2875,6 +2876,7 @@ private:
     }
 
     void scoped_statement() {
+        depth_guard guard(*this);
         push_scope();
         if (accept("{")) {
             predeclare_local_functions();
@@ -2891,6 +2893,7 @@ private:
     }
 
     void expr() {
+        depth_guard guard(*this);
         binary(1);
         // cond ? a : b, lowest precedence and right associative
         if (accept("?")) {
@@ -2955,6 +2958,7 @@ private:
     }
 
     void binary(int min_prec) {
+        depth_guard guard(*this);
         unary();
         while (true) {
             const token& op_tok = peek();
@@ -3009,6 +3013,7 @@ private:
     }
 
     void unary() {
+        depth_guard guard(*this);
         if (accept("-")) {
             unary();
             emit("neg");
@@ -3088,6 +3093,7 @@ private:
     }
 
     void primary() {
+        depth_guard guard(*this);
         const token& t = peek();
         if (t.kind == tk::number) {
             take();
@@ -3251,6 +3257,7 @@ private:
     // a named local function reuses the literal form but gets a stable symbol
     // so a debugger and disassembly read better than a synthetic id.
     void parse_lambda(const std::string& named = "") {
+        depth_guard guard(*this);
         const token& where = peek();
         std::string local_name;
         if (named.empty()) {
@@ -3554,6 +3561,19 @@ private:
     std::string prefix_;
     std::vector<loop_scope> loops_;
     std::size_t try_depth_ = 0;
+    std::size_t parse_depth_ = 0;
+
+    static constexpr std::size_t max_parse_depth = 512;
+    struct depth_guard {
+        parser& self;
+        explicit depth_guard(parser& p) : self(p) {
+            if (++self.parse_depth_ > max_parse_depth) {
+                throw lang_error("expression nesting too deep",
+                                 self.peek().line, self.peek().column);
+            }
+        }
+        ~depth_guard() { --self.parse_depth_; }
+    };
 };
 
 }
