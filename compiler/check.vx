@@ -2692,6 +2692,21 @@ fn chk_strconv_func_value_type(name) {
     return null;
 }
 
+fn chk_errors_func_value_type(name) {
+    let err = gt_basic("error");
+    let text = gt_basic("string");
+    if (name == "New") {
+        return gt_func([text], [err], 0);
+    }
+    if (name == "Is") {
+        return gt_func([err, err], [gt_basic("bool")], 0);
+    }
+    if (name == "Unwrap") {
+        return gt_func([err], [err], 0);
+    }
+    return null;
+}
+
 fn chk_stdlib_func_value_type(path, name) {
     if (path == "math") {
         return chk_math_func_value_type(name);
@@ -2701,6 +2716,9 @@ fn chk_stdlib_func_value_type(path, name) {
     }
     if (path == "strconv") {
         return chk_strconv_func_value_type(name);
+    }
+    if (path == "errors") {
+        return chk_errors_func_value_type(name);
     }
     return null;
 }

@@ -4303,6 +4303,18 @@ fn em_stdlib_func_value(e, path, name) {
         }
         return null;
     }
+    if (path == "errors") {
+        if (name == "New") {
+            return "gocpp::new_error";
+        }
+        if (name == "Is") {
+            return "gocpp::errors_is";
+        }
+        if (name == "Unwrap") {
+            return "gocpp::errors_unwrap";
+        }
+        return null;
+    }
     return null;
 }
 
