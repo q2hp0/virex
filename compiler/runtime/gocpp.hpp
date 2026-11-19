@@ -419,6 +419,20 @@ inline const void* any_tag() {
     return &marker;
 }
 
+// a generic function boxes a type parameter without knowing its concrete go
+// type. the emitter threads the concrete type's dynamic tag through a second
+// template argument, so a defined type keeps its identity even when its c++
+// spelling matches another type. Tag = void means the c++ type is unique and
+// its own address is the tag.
+template <typename Tag, typename T>
+inline const void* generic_tag() {
+    if constexpr (std::is_void<Tag>::value) {
+        return any_tag<T>();
+    } else {
+        return any_tag<Tag>();
+    }
+}
+
 struct IfaceTable;
 
 // an ordinary type registers its method table in a static initializer. a
@@ -600,6 +614,34 @@ inline std::tuple<Any, bool> any_assert_any_ok(const Any& a) {
     return std::tuple<Any, bool>(a, true);
 }
 
+// a defined go type may share its c++ spelling with another defined type (for
+// example type ByAge []Person and type ByName []Person). the emitter passes a
+// per-type marker tag so the dynamic identity stays the go type, not the c++
+// type. assertions compare that tag and unbox the shared payload type.
+template <typename T>
+inline T any_assert_tagged(const Any& a, const void* tag) {
+    using U = typename std::decay<T>::type;
+    if (a.is_nil()) {
+        panic(std::string("interface conversion: interface {} is nil, not ")
+              + any_type_name<U>());
+    }
+    if (a.tag != tag) {
+        panic(std::string("interface conversion: interface {} is ") + a.name
+              + ", not " + any_type_name<U>());
+    }
+    return *static_cast<const U*>(a.data.get());
+}
+
+template <typename T>
+inline std::tuple<T, bool> any_assert_tagged_ok(const Any& a,
+                                                const void* tag) {
+    using U = typename std::decay<T>::type;
+    if (a.is_nil() || a.tag != tag) {
+        return std::tuple<T, bool>(T(), false);
+    }
+    return std::tuple<T, bool>(*static_cast<const U*>(a.data.get()), true);
+}
+
 // a non-empty go interface is a dynamic value plus a dispatch table for the
 // concrete type. the table is emitted once per concrete type that has methods,
 // and registered by the identity tag of its c++ type. this keeps interface
@@ -700,6 +742,24 @@ inline Iface make_iface(const T& value) {
     static_cast<Any&>(f) = Any(value);
     using U = typename std::decay<T>::type;
     f.vt = iface_table_for(any_tag<U>());
+    return f;
+}
+
+// a defined go type over a shared c++ spelling carries its own tag. the
+// payload still uses the c++ type, only the dynamic identity changes, so the
+// interface table registered for the go type is the one dispatch finds.
+template <typename T>
+inline Any any_of_tagged(const T& value, const void* tag) {
+    Any a(value);
+    a.tag = tag;
+    return a;
+}
+
+template <typename T>
+inline Iface iface_of_tagged(const T& value, const void* tag) {
+    Iface f;
+    static_cast<Any&>(f) = any_of_tagged(value, tag);
+    f.vt = iface_table_for(tag);
     return f;
 }
 

@@ -6629,3 +6629,7 @@ inline void rand_shuffle(
 
 // math/bits wraps the compiler builtins and __int128 arithmetic.
 #include "gocpp_math.hpp"
+
+// sort.Interface and container/heap drive user types through the dynamic
+// interface dispatch layer.
+#include "gocpp_sort.hpp"
