@@ -1922,6 +1922,52 @@ fn main() {
         + "func main() { var m sync.Map; m.CompareAndSwap(\"a\", 1) }\n",
         "sync.Map.CompareAndSwap expects 3 arguments, got 2");
 
-    println("377 diagnostic case(s) passed");
+    check_case("io_tee_reader_type",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.TeeReader(1, os.Stdout) }\n",
+        "argument 1 of io.TeeReader is int, want io.Reader");
+
+    check_case("io_tee_reader_arity",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.TeeReader(os.Stdin) }\n",
+        "io.TeeReader expects 2 arguments, got 1");
+
+    check_case("io_tee_writer_type",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.TeeReader(os.Stdin, 1) }\n",
+        "argument 2 of io.TeeReader is int, want io.Writer");
+
+    check_case("io_limit_reader_type",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { io.LimitReader(os.Stdin, \"x\") }\n",
+        "argument 2 of io.LimitReader is string, want int64");
+
+    check_case("io_multi_writer_type",
+        "package main\nimport (\n\"io\"\n)\n"
+        + "func main() { io.MultiWriter(1) }\n",
+        "argument 1 of io.MultiWriter is int, want io.Writer");
+
+    check_case("io_multi_reader_type",
+        "package main\nimport (\n\"io\"\n)\n"
+        + "func main() { io.MultiReader(1) }\n",
+        "argument 1 of io.MultiReader is int, want io.Reader");
+
+    check_case("io_nop_closer_type",
+        "package main\nimport (\n\"io\"\n)\n"
+        + "func main() { io.NopCloser(1) }\n",
+        "argument 1 of io.NopCloser is int, want io.Reader");
+
+    check_case("io_multi_writer_method",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { var mw = io.MultiWriter(os.Stdout);"
+        + " mw.WriteString(\"x\") }\n",
+        "undefined method WriteString on io.MultiWriter");
+
+    check_case("io_limit_reader_method",
+        "package main\nimport (\n\"io\"\n\"os\"\n)\n"
+        + "func main() { var lr = io.LimitReader(os.Stdin, 3); lr.Close() }\n",
+        "undefined method Close on io.LimitReader");
+
+    println("386 diagnostic case(s) passed");
     exit(0);
 }
