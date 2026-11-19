@@ -7726,3 +7726,7 @@ inline std::int64_t sort_search(
 // io composition wrappers. they build on every concrete stream helper above,
 // so they come last.
 #include "gocpp_io.hpp"
+
+// streaming base64 encoders and decoders build on the one-shot helpers and on
+// the io callable adapters.
+#include "gocpp_base64_stream.hpp"

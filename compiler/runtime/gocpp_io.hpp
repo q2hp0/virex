@@ -263,7 +263,12 @@ inline std::tuple<Slice<std::uint8_t>, Error> io_read_all(Src* r) {
             if (err.ident == -1) {
                 break;
             }
-            return std::make_tuple(Slice<std::uint8_t>(), err);
+            // io.ReadAll returns the bytes read before the error too.
+            auto part = std::make_shared<std::vector<std::uint8_t>>(
+                std::move(out));
+            const std::size_t pn = part->size();
+            return std::make_tuple(
+                Slice<std::uint8_t>(part, 0, pn, pn), err);
         }
         if (n == 0) {
             break;
