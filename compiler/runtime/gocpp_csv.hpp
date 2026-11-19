@@ -62,7 +62,7 @@ inline Error csv_parse_error(std::int64_t start_line, std::int64_t line,
             + std::to_string(col) + ": " + cause.msg;
     }
     Error e = error_from_string(text);
-    e.cause = std::make_shared<Error>(cause);
+    e.causes.push_back(std::make_shared<Error>(cause));
     return e;
 }
 

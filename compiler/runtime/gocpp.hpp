@@ -340,8 +340,11 @@ struct Error {
     // a unique identity for errors.New and fmt.Errorf, which errors.Is
     // compares. zero means the error has no identity of its own.
     std::int64_t ident = 0;
-    // the wrapped error of a fmt.Errorf("%w", err) chain.
-    std::shared_ptr<Error> cause;
+    // the wrapped errors of a fmt.Errorf("%w", ...) chain or an errors.Join.
+    // a single cause means Unwrap() error; a multi error exposes Unwrap()
+    // []error instead, which errors.Unwrap does not follow.
+    std::vector<std::shared_ptr<Error>> causes;
+    bool multi = false;
     // the dynamic type and a copy of the original value, used by errors.As to
     // recover a concrete error type from the chain.
     const void* tag = nullptr;
@@ -961,14 +964,59 @@ inline Error new_wrapped_error(const std::string& text, const Error& cause) {
     e.msg = text;
     e.ident = next_error_ident();
     if (!cause.nil) {
-        e.cause = std::make_shared<Error>(cause);
+        e.causes.push_back(std::make_shared<Error>(cause));
     }
     return e;
 }
 
+// an error with Unwrap() []error: a fmt.Errorf with several %w verbs or an
+// errors.Join. the text is supplied by the caller, so Errorf keeps its full
+// formatted message while Join uses the newline separated messages.
+inline Error new_multi_error(const std::string& text,
+                             const std::vector<Error>& errs) {
+    Error e;
+    e.nil = false;
+    e.msg = text;
+    e.ident = next_error_ident();
+    e.multi = true;
+    std::size_t i = 0;
+    while (i < errs.size()) {
+        if (!errs[i].nil) {
+            e.causes.push_back(std::make_shared<Error>(errs[i]));
+        }
+        i += 1;
+    }
+    return e;
+}
+
+// errors.Join returns nil when every operand is nil, the sole operand when
+// there is only one non-nil error, and a joined error with newline separated
+// messages otherwise. even a single non-nil operand is wrapped, so the result
+// is never identical to an argument and errors.Unwrap reports nil.
+inline Error errors_join(const std::vector<Error>& errs) {
+    std::vector<Error> non_nil;
+    std::size_t i = 0;
+    while (i < errs.size()) {
+        if (!errs[i].nil) {
+            non_nil.push_back(errs[i]);
+        }
+        i += 1;
+    }
+    if (non_nil.empty()) {
+        return Error{};
+    }
+    std::string text = non_nil[0].msg;
+    i = 1;
+    while (i < non_nil.size()) {
+        text += "\n" + non_nil[i].msg;
+        i += 1;
+    }
+    return new_multi_error(text, non_nil);
+}
+
 // errors.Is follows the same rule as the go package: identity first, then the
 // wrapped chain. os errors compare by errno so the exported sentinels work
-// without a distinct payload type.
+// without a distinct payload type. a multi error visits every cause.
 inline bool errors_is(const Error& err, const Error& target) {
     if (target.nil) {
         return err.nil;
@@ -982,8 +1030,12 @@ inline bool errors_is(const Error& err, const Error& target) {
     if (target.sys != 0 && err.sys == target.sys) {
         return true;
     }
-    if (err.cause) {
-        return errors_is(*err.cause, target);
+    std::size_t i = 0;
+    while (i < err.causes.size()) {
+        if (errors_is(*err.causes[i], target)) {
+            return true;
+        }
+        i += 1;
     }
     return false;
 }
@@ -1003,8 +1055,14 @@ inline bool error_equal(const Error& a, const Error& b) {
 // the dynamic type recorded when the value was assigned to error.
 template <typename T>
 inline bool errors_as(const Error& err, T* target) {
-    const Error* cur = &err;
-    while (cur != nullptr && !cur->nil) {
+    std::vector<const Error*> pending;
+    pending.push_back(&err);
+    while (!pending.empty()) {
+        const Error* cur = pending.back();
+        pending.pop_back();
+        if (cur == nullptr || cur->nil) {
+            continue;
+        }
         if constexpr (std::is_same<T, Error>::value) {
             *target = *cur;
             return true;
@@ -1014,16 +1072,24 @@ inline bool errors_as(const Error& err, T* target) {
                 return true;
             }
         }
-        cur = cur->cause.get();
+        // depth first preorder: push the causes in reverse so the first one
+        // is examined first, matching go's walk over Unwrap() []error.
+        std::size_t i = cur->causes.size();
+        while (i > 0) {
+            i -= 1;
+            pending.push_back(cur->causes[i].get());
+        }
     }
     return false;
 }
 
 inline Error errors_unwrap(const Error& err) {
-    if (err.nil || !err.cause) {
+    // a multi error implements Unwrap() []error, which errors.Unwrap does not
+    // recognise; it returns nil rather than the first cause.
+    if (err.nil || err.multi || err.causes.empty()) {
         return Error{};
     }
-    return *err.cause;
+    return *err.causes[0];
 }
 
 // recover reports the panic that is currently being handled by a deferred
@@ -3643,7 +3709,13 @@ inline std::int64_t printf(const std::string& fmt, const Args&... args) {
 // finds the argument consumed by the first %w so fmt.Errorf can keep the
 // wrapped error alongside the formatted text. indexed and star operands are
 // handled because they change which argument the verb refers to.
-inline std::size_t errorf_wrap_index(const std::string& fmt) {
+struct errorf_wraps {
+    std::vector<std::size_t> indices;
+    bool reordered = false;
+};
+
+inline errorf_wraps errorf_wrap_indices(const std::string& fmt) {
+    errorf_wraps wraps;
     std::size_t arg = 0;
     std::size_t i = 0;
     while (i < fmt.size()) {
@@ -3674,6 +3746,7 @@ inline std::size_t errorf_wrap_index(const std::string& fmt) {
             }
             if (any && j < fmt.size() && fmt[j] == ']') {
                 explicit_index = true;
+                wraps.reordered = true;
                 explicit_arg = value > 0 ? value - 1 : 0;
                 i = j + 1;
             }
@@ -3703,7 +3776,7 @@ inline std::size_t errorf_wrap_index(const std::string& fmt) {
         const char verb = fmt[i];
         i += 1;
         if (verb == 'w') {
-            return explicit_index ? explicit_arg : arg;
+            wraps.indices.push_back(explicit_index ? explicit_arg : arg);
         }
         if (explicit_index) {
             arg = explicit_arg + 1;
@@ -3711,24 +3784,41 @@ inline std::size_t errorf_wrap_index(const std::string& fmt) {
             arg += 1;
         }
     }
-    return static_cast<std::size_t>(-1);
+    return wraps;
 }
 
-// fmt.Errorf builds an error whose message is the formatted text. %w also
-// records the operand as the wrapped cause so errors.Is and errors.As can walk
-// the chain.
+// fmt.Errorf builds an error whose message is the formatted text. every %w
+// records its operand: one becomes the single cause of a wrapError, several
+// become the Unwrap() []error list of a wrapErrors. repeated operands are
+// deduplicated, as in go.
 template <typename... Args>
 inline Error errorf(const std::string& fmt, const Args&... args) {
     std::vector<format_arg> collected;
     collect_format_args(collected, args...);
-    const std::size_t wrap = errorf_wrap_index(fmt);
-    Error cause;
-    if (wrap != static_cast<std::size_t>(-1) && wrap < collected.size()) {
-        collected[wrap].as_error(cause);
+    errorf_wraps wraps = errorf_wrap_indices(fmt);
+    if (wraps.reordered) {
+        std::sort(wraps.indices.begin(), wraps.indices.end());
+    }
+    std::vector<Error> causes;
+    std::size_t previous = static_cast<std::size_t>(-1);
+    std::size_t i = 0;
+    while (i < wraps.indices.size()) {
+        const std::size_t index = wraps.indices[i];
+        if (index != previous && index < collected.size()) {
+            Error cause;
+            if (collected[index].as_error(cause) && !cause.nil) {
+                causes.push_back(cause);
+            }
+        }
+        previous = index;
+        i += 1;
     }
     const std::string text = format_apply(fmt, collected);
-    if (!cause.nil) {
-        return new_wrapped_error(text, cause);
+    if (causes.size() == 1) {
+        return new_wrapped_error(text, causes[0]);
+    }
+    if (causes.size() > 1) {
+        return new_multi_error(text, causes);
     }
     return new_error(text);
 }
