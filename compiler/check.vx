@@ -316,6 +316,9 @@ fn chk_stdlib_type(name) {
     if (name == "csv.Reader" || name == "csv.Writer") {
         return gt_std(name);
     }
+    if (name == "exec.Cmd" || name == "exec.ExitError") {
+        return gt_std(name);
+    }
     # sort and heap are driven through their interfaces, so they resolve to the
     # same semantic interface types a user declared interface would have.
     if (name == "sort.Interface") {
@@ -1883,6 +1886,10 @@ fn chk_package_constant(c, sel) {
     if (path == "math/bits" && sel.name == "UintSize") {
         return gt_untyped("int");
     }
+    if (path == "os/exec" && (sel.name == "ErrNotFound"
+        || sel.name == "ErrWaitDelay")) {
+        return gt_basic("error");
+    }
     if (path == "os" && sel.name == "Args") {
         return gt_slice(gt_basic("string"));
     }
@@ -2261,6 +2268,30 @@ fn chk_field_selector(c, node) {
             node.typ = gt_basic("bool");
             return node.typ;
         }
+    }
+    if (inner != null && inner.kind == "std" && inner.name == "exec.Cmd") {
+        if (node.name == "Args" || node.name == "Env") {
+            node.typ = gt_slice(gt_basic("string"));
+            return node.typ;
+        }
+        if (node.name == "Path" || node.name == "Dir") {
+            node.typ = gt_basic("string");
+            return node.typ;
+        }
+        if (node.name == "Stdin" || node.name == "Stdout"
+            || node.name == "Stderr") {
+            node.typ = gt_basic("any");
+            return node.typ;
+        }
+        if (node.name == "Err") {
+            node.typ = gt_basic("error");
+            return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std"
+        && inner.name == "exec.ExitError" && node.name == "Stderr") {
+        node.typ = gt_slice(gt_basic("byte"));
+        return node.typ;
     }
     let acc = [0, -1, [], null];
     chk_find_field(c, base, node.name, 0, [], [], acc);
@@ -4919,6 +4950,35 @@ fn chk_package_call(c, sel, args, line, col) {
             + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "os/exec") {
+        if (name == "Command") {
+            if (len(args) < 1) {
+                chk_error(c, line, col,
+                    "exec.Command expects at least 1 argument, got 0");
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("exec.Cmd"));
+            }
+            var i = 0;
+            while (i < len(args)) {
+                let t = chk_expr(c, args[i]);
+                if (!chk_is_stringish(t)) {
+                    chk_error(c, args[i].line, args[i].col,
+                        "argument " + str(i + 1) + " of exec.Command is "
+                        + gt_display(t) + ", want string");
+                }
+                i += 1;
+            }
+            return gt_pointer(gt_std("exec.Cmd"));
+        }
+        if (name == "LookPath") {
+            chk_fixed_call(c, args, [gt_basic("string")], line, col,
+                "exec.LookPath");
+            return gt_tuple([gt_basic("string"), gt_basic("error")]);
+        }
+        chk_error(c, line, col, "exec." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     chk_error(c, line, col, "package " + path + " is not supported yet");
     return gt_untyped("int");
 }
@@ -6116,6 +6176,42 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "csv.Writer") {
         return chk_csv_writer_method(c, sel, node);
+    }
+    if (stdname == "exec.Cmd") {
+        if (name == "Run" || name == "Start" || name == "Wait") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        if (name == "Output" || name == "CombinedOutput") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        if (name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "Environ") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_slice(gt_basic("string"));
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on exec.Cmd");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "exec.ExitError") {
+        if (name == "Error" || name == "String") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("string");
+        }
+        if (name == "ExitCode") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on exec.ExitError");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
     }
     if (stdname == "os.File") {
         if (name == "Read" || name == "Write") {

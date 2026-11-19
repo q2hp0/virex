@@ -663,7 +663,8 @@ fn em_sem_type(e, node) {
                 || name == "hash.Hash32" || name == "hash.Hash64"
                 || name == "crc32.Table"
                 || name == "crc64.Table" || name == "base64.Encoding"
-                || name == "csv.Reader" || name == "csv.Writer") {
+                || name == "csv.Reader" || name == "csv.Writer"
+                || name == "exec.Cmd" || name == "exec.ExitError") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
@@ -1937,7 +1938,16 @@ fn em_package_call(e, path, name, node) {
             + em_call_args_pack(e, node.args,
                 [gt_heap_interface(), gt_basic("int")], 0, 0) + ")";
     }
+    if (path == "os/exec" && name == "Command") {
+        return "gocpp::exec_command("
+            + em_call_args_pack(e, node.args,
+                [gt_basic("string"), gt_slice(gt_basic("string"))], 1, 0)
+            + ")";
+    }
     let args = em_call_args(e, node.args);
+    if (path == "os/exec" && name == "LookPath") {
+        return "gocpp::exec_look_path(" + args + ")";
+    }
     if (path == "sync/atomic") {
         # the package level functions take a pointer to a plain scalar.
         let ops = ["CompareAndSwap", "Add", "Load", "Store", "Swap"];
@@ -2966,6 +2976,14 @@ fn em_selector(e, node) {
                 return "gocpp::csv_err_trailing_comma()";
             }
         }
+        if (path == "os/exec") {
+            if (node.name == "ErrNotFound") {
+                return "gocpp::exec_err_not_found()";
+            }
+            if (node.name == "ErrWaitDelay") {
+                return "gocpp::exec_err_wait_delay()";
+            }
+        }
         if (path == "encoding/base64") {
             if (node.name == "StdEncoding") {
                 return "gocpp::base64_std_encoding()";
@@ -3153,6 +3171,41 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "." + field;
         }
     }
+    if (bu != null && bu.kind == "std" && bu.name == "exec.Cmd") {
+        var field = "";
+        if (node.name == "Args") {
+            field = "args";
+        } else if (node.name == "Path") {
+            field = "path";
+        } else if (node.name == "Dir") {
+            field = "dir";
+        } else if (node.name == "Env") {
+            field = "env";
+        } else if (node.name == "Stdin") {
+            field = "stdin_any";
+        } else if (node.name == "Stdout") {
+            field = "stdout_any";
+        } else if (node.name == "Stderr") {
+            field = "stderr_any";
+        } else if (node.name == "Err") {
+            field = "err";
+        }
+        if (field != "") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
+    if (bu != null && bu.kind == "std" && bu.name == "exec.ExitError"
+        && node.name == "Stderr") {
+        let pt = gt_under(node.expr.typ);
+        if (pt != null && pt.kind == "pointer") {
+            return em_expr(e, node.expr) + "->stderr_bytes";
+        }
+        return em_expr(e, node.expr) + ".stderr_bytes";
+    }
     var path = node.path;
     if (len(path) == 0) {
         path = [node.name];
@@ -3256,6 +3309,12 @@ fn em_std_prefix(name) {
     }
     if (name == "csv.Writer") {
         return "csv_writer_";
+    }
+    if (name == "exec.Cmd") {
+        return "exec_";
+    }
+    if (name == "exec.ExitError") {
+        return "exec_exit_";
     }
     if (name == "time.Time") {
         return "time_";

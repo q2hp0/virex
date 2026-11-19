@@ -1170,6 +1170,12 @@ fn gt_cpp(t) {
         if (t.name == "csv.Writer") {
             return "gocpp::CsvWriter";
         }
+        if (t.name == "exec.Cmd") {
+            return "gocpp::OsCmd";
+        }
+        if (t.name == "exec.ExitError") {
+            return "gocpp::ExecExitError";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {
