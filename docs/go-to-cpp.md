@@ -183,7 +183,7 @@ the first versions are deliberately concrete.
 - a nested literal may elide its type: `[][]int{{1}}`, and for a map element
   `map[string]Point{"a": {1, 2}}`
 - `append`, `copy`, `make`, including `append(s, other...)`
-- `for ... range` over slices, arrays, and strings
+- `for ... range` over slices, arrays, strings, and integers (Go 1.22+)
 - `[]byte` and `[]rune` conversions in both directions
 - bounds checks with go style panic messages
 - slice headers share storage, so sub-slices and `append` follow go aliasing;
@@ -2413,6 +2413,7 @@ m2 adds these checks on top of m1:
 - slice capacity after append follows go's size classes, not just a doubling
 - `nil` slices print as `[]`, compare equal to `nil`, and can be appended to
 - range variables are scoped to the loop and can use `=` or `:=`
+- integer ranges iterate from 0 to n-1 and work with labeled `break`/`continue`
 - arrays keep value semantics when passed to a function
 - string ranges decode utf-8 and yield byte offsets with rune values
 

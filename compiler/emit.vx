@@ -6755,16 +6755,33 @@ fn em_range_for(e, stmt) {
     var is_map = range_type != null && (range_type.kind == "map"
         || (range_type.kind == "std" && range_type.name == "url.Values"));
     var is_chan = range_type != null && range_type.kind == "chan";
+    var is_int_range = range_type != null && (gt_is_integer(range_type)
+        || (range_type.kind == "untyped"
+            && (range_type.name == "int" || range_type.name == "rune")));
     em_line(e, "{");
     e.depth += 1;
     em_push_scope(e);
     em_line(e, "auto&& " + range_name + " = " + em_unwrap_expr(e, stmt.expr)
         + ";");
-    if (!is_map && !is_chan) {
+    if (!is_map && !is_chan && !is_int_range) {
         em_line(e, "const std::int64_t " + count_name + " = gocpp::len("
             + range_name + ");");
     }
-    if (is_chan) {
+    if (is_int_range) {
+        var key_type = "std::int64_t";
+        if (stmt.key != null && stmt.key.typ != null) {
+            key_type = gt_cpp(stmt.key.typ);
+        }
+        em_line(e, "for (" + key_type + " " + index_name + " = 0; "
+            + index_name + " < " + range_name + "; ++" + index_name + ") {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, key_type, index_name, stmt.define);
+        em_block(e, stmt.body);
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else if (is_chan) {
         # a channel range yields the received value and stops at close. the
         # receive blocks until a value or the close arrives, so no length is
         # computed up front.
@@ -7664,16 +7681,36 @@ fn em_range_for_labeled(e, stmt, brk, cont) {
     var is_map = range_type != null && (range_type.kind == "map"
         || (range_type.kind == "std" && range_type.name == "url.Values"));
     var is_chan = range_type != null && range_type.kind == "chan";
+    var is_int_range = range_type != null && (gt_is_integer(range_type)
+        || (range_type.kind == "untyped"
+            && (range_type.name == "int" || range_type.name == "rune")));
     em_line(e, "{");
     e.depth += 1;
     em_push_scope(e);
     em_line(e, "auto&& " + range_name + " = " + em_unwrap_expr(e, stmt.expr)
         + ";");
-    if (!is_map && !is_chan) {
+    if (!is_map && !is_chan && !is_int_range) {
         em_line(e, "const std::int64_t " + count_name + " = gocpp::len("
             + range_name + ");");
     }
-    if (is_chan) {
+    if (is_int_range) {
+        var key_type = "std::int64_t";
+        if (stmt.key != null && stmt.key.typ != null) {
+            key_type = gt_cpp(stmt.key.typ);
+        }
+        em_line(e, "for (" + key_type + " " + index_name + " = 0; "
+            + index_name + " < " + range_name + "; ) {");
+        e.depth += 1;
+        em_push_scope(e);
+        em_range_bind(e, stmt.key, key_type, index_name, stmt.define);
+        em_block(e, stmt.body);
+        em_line(e, cont + ":;");
+        em_line(e, "if (false) goto " + cont + ";");
+        em_line(e, "++" + index_name + ";");
+        em_pop_scope(e);
+        e.depth -= 1;
+        em_line(e, "}");
+    } else if (is_chan) {
         let val_name = em_tmp(e);
         let elem_type = gt_cpp(range_type.elem);
         em_line(e, "for (;;) {");

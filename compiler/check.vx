@@ -10478,6 +10478,11 @@ fn chk_range_for(c, stmt) {
         key_type = u.elem;
     } else if (chk_is_stringish(t)) {
         value_type = gt_basic("rune");
+    } else if (gt_is_integer(u) || (u.kind == "untyped"
+            && (u.name == "int" || u.name == "rune"))) {
+        # Go 1.22 integer range: for i := range n yields i from 0 to n-1.
+        key_type = gt_default(t);
+        value_type = null;
     } else {
         chk_error(c, stmt.expr.line, stmt.expr.col,
             "cannot range over " + gt_display(t));

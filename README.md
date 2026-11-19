@@ -1775,7 +1775,8 @@ float formatting closely enough for byte for byte tests.
 m1 covers one `package main` file, scalar types, functions with zero or one
 result, `var`/`const`/`:=`, all `if` and `for` forms, conversions, and a slice
 of `fmt`, `strconv`, `math`, and `os`. m2 adds slices, arrays, composite
-literals, `append`/`copy`/`make`, slicing, and `for range`. m3a adds named
+literals, `append`/`copy`/`make`, slicing, and `for range` over slices,
+arrays, strings, and integers (Go 1.22+). m3a adds named
 structs, keyed and positional literals, field access, `&`/`*`, pointer and
 value receivers, and go-style struct printing. m3c adds defined types over
 basic, slice, array, map, and pointer bases, recursive definitions such as
