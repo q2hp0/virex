@@ -2127,14 +2127,29 @@ fn chk_consider(acc, depth, path, value) {
     return null;
 }
 
-fn chk_find_field(t, name, depth, prefix, seen, acc) {
+# resolves a recursive reference that the checker left as a bare name. a struct
+# that mentions itself through a pointer keeps the named node with no element so
+# the emitter can forward declare it, but field selection still has to see the
+# struct body behind the name.
+fn chk_field_base(c, t) {
+    var cur = t;
+    var guard = 0;
+    while (cur != null && cur.kind == "named" && cur.elem == null
+        && has(c.type_values, cur.name) && guard < 64) {
+        cur = get(c.type_values, cur.name);
+        guard += 1;
+    }
+    return gt_under(cur);
+}
+
+fn chk_find_field(c, t, name, depth, prefix, seen, acc) {
     var cur = t;
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
     }
     # go does not allow field selection on a type parameter, even when its
     # constraint has a struct core type. only interface methods are callable.
-    cur = gt_under(cur);
+    cur = chk_field_base(c, cur);
     if (cur == null || cur.kind != "struct") {
         return null;
     }
@@ -2155,7 +2170,7 @@ fn chk_find_field(t, name, depth, prefix, seen, acc) {
     while (i < len(cur.fields)) {
         let f = cur.fields[i];
         if (f.embedded == 1) {
-            chk_find_field(f.typ, name, depth + 1,
+            chk_find_field(c, f.typ, name, depth + 1,
                 chk_path_extend(prefix, f.name), seen, acc);
         }
         i += 1;
@@ -2248,13 +2263,13 @@ fn chk_field_selector(c, node) {
         }
     }
     let acc = [0, -1, [], null];
-    chk_find_field(base, node.name, 0, [], [], acc);
+    chk_find_field(c, base, node.name, 0, [], [], acc);
     if (acc[0] == 0) {
         var cur = base;
         if (cur != null && cur.kind == "pointer") {
             cur = cur.elem;
         }
-        cur = gt_under(cur);
+        cur = chk_field_base(c, cur);
         if (cur == null || cur.kind != "struct") {
             chk_error(c, node.line, node.col, "cannot select field "
                 + node.name + " on " + gt_display(base));
@@ -2285,6 +2300,17 @@ fn chk_any_args(c, args) {
                 "multiple-result expression cannot be used as an argument");
         }
         i += 1;
+    }
+    return null;
+}
+
+# json.Marshal accepts any value; a tuple is not a value, so it is the only
+# shape rejected here. unsupported kinds fail at run time exactly as in go.
+fn chk_json_encodable_arg(c, arg) {
+    let t = chk_expr(c, arg);
+    if (gt_is_tuple(t)) {
+        chk_error(c, arg.line, arg.col,
+            "multiple-result expression cannot be used as an argument");
     }
     return null;
 }
@@ -4828,6 +4854,71 @@ fn chk_package_call(c, sel, args, line, col) {
             + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "encoding/json") {
+        if (name == "Marshal") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "json.Marshal expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                chk_json_encodable_arg(c, args[0]);
+            }
+            return gt_tuple([gt_slice(gt_basic("byte")),
+                gt_basic("error")]);
+        }
+        if (name == "MarshalIndent") {
+            if (len(args) != 3) {
+                chk_error(c, line, col,
+                    "json.MarshalIndent expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                chk_json_encodable_arg(c, args[0]);
+                let p = chk_expr(c, args[1]);
+                if (!chk_is_stringish(p)) {
+                    chk_error(c, args[1].line, args[1].col,
+                        "argument 2 of json.MarshalIndent must be a string");
+                }
+                let i = chk_expr(c, args[2]);
+                if (!chk_is_stringish(i)) {
+                    chk_error(c, args[2].line, args[2].col,
+                        "argument 3 of json.MarshalIndent must be a string");
+                }
+            }
+            return gt_tuple([gt_slice(gt_basic("byte")),
+                gt_basic("error")]);
+        }
+        if (name == "Unmarshal") {
+            if (len(args) != 2) {
+                chk_error(c, line, col,
+                    "json.Unmarshal expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+            } else {
+                let d = chk_expr(c, args[0]);
+                if (!chk_assignable(c, gt_slice(gt_basic("byte")), d)) {
+                    chk_error(c, args[0].line, args[0].col,
+                        "argument 1 of json.Unmarshal is " + gt_display(d)
+                        + ", want []byte");
+                }
+                let v = chk_expr(c, args[1]);
+                let vu = gt_under(v);
+                if (vu == null || vu.kind != "pointer") {
+                    chk_error(c, args[1].line, args[1].col,
+                        "argument 2 of json.Unmarshal must be a pointer");
+                }
+            }
+            return gt_basic("error");
+        }
+        if (name == "Valid") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "json.Valid");
+            return gt_basic("bool");
+        }
+        chk_error(c, line, col, "json." + name
+            + " is not supported yet");
+        return gt_untyped("int");
+    }
     chk_error(c, line, col, "package " + path + " is not supported yet");
     return gt_untyped("int");
 }
@@ -6714,7 +6805,7 @@ fn chk_method_call(c, sel, node) {
         # method, as long as no real method shadows it. resolve the field the
         # same way a plain selector would, so promoted fields keep working.
         let facc = [0, -1, [], null];
-        chk_find_field(recv_type, sel.name, 0, [], [], facc);
+        chk_find_field(c, recv_type, sel.name, 0, [], [], facc);
         if (facc[0] == 1) {
             let ft = gt_under(facc[3]);
             if (ft != null && ft.kind == "func") {

@@ -61,6 +61,9 @@ type Param {
     # 1 for the final parameter of a variadic signature. typ then names the
     # element type and the parameter itself has type []typ inside the body.
     variadic,
+    # the raw struct tag text, without the surrounding backquotes or quotes.
+    # only struct fields carry one; every other parameter leaves it empty.
+    tag,
 }
 
 type VarDecl {
@@ -459,15 +462,15 @@ fn ast_func_lit(params, results, body, line, col) {
 }
 
 fn ast_param(name, typ, line, col) {
-    return Param("param", name, typ, line, col, 0, 0);
+    return Param("param", name, typ, line, col, 0, 0, "");
 }
 
 fn ast_variadic_param(name, typ, line, col) {
-    return Param("param", name, typ, line, col, 0, 1);
+    return Param("param", name, typ, line, col, 0, 1, "");
 }
 
 fn ast_embedded(name, typ, line, col) {
-    return Param("embedded", name, typ, line, col, 1, 0);
+    return Param("embedded", name, typ, line, col, 1, 0, "");
 }
 
 fn ast_var(names, typ, values, line, col) {

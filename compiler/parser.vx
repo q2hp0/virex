@@ -668,9 +668,12 @@ fn p_parse_struct_fields(p) {
         let named = p_try_named_param(p);
         if (named != null) {
             let typ = named[1];
+            let tag = p_parse_struct_tag(p);
             var i = 0;
             while (i < len(named[0])) {
-                push(fields, ast_param(named[0][i], typ, typ.line, typ.col));
+                let field = ast_param(named[0][i], typ, typ.line, typ.col);
+                field.tag = tag;
+                push(fields, field);
                 i += 1;
             }
         } else {
@@ -685,12 +688,24 @@ fn p_parse_struct_fields(p) {
             if (len(parts) > 1) {
                 name = parts[len(parts) - 1];
             }
-            push(fields, ast_embedded(name, typ, typ.line, typ.col));
+            let field = ast_embedded(name, typ, typ.line, typ.col);
+            field.tag = p_parse_struct_tag(p);
+            push(fields, field);
         }
         p_skip_semis(p);
     }
     p_expect_op(p, "}");
     return ast_type_struct(fields, start.line, start.col);
+}
+
+# a struct field may be followed by a string literal tag. the lexer already
+# unquotes it, so the parser stores the tag text itself.
+fn p_parse_struct_tag(p) {
+    if (p_cur(p).kind != "string") {
+        return "";
+    }
+    let tok = p_advance(p);
+    return tok.text;
 }
 
 # an interface body is a list of method specifications and embedded interface

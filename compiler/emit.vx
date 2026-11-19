@@ -79,6 +79,22 @@ type Emitter {
     iface_tags,
 }
 
+# one exported field of a struct after embedded structs have been flattened.
+# path and ptrs run from the outer struct to the member, so a promoted field
+# reached through two embedded pointers keeps the dereference chain the encode
+# and decode thunks need.
+type JsonFlat {
+    name,
+    path,
+    ptrs,
+    ptr_cpp,
+    typ,
+    omitempty,
+    quoted,
+    tagged,
+    depth,
+}
+
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
         0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
@@ -777,13 +793,18 @@ fn em_sem_type(e, node) {
         var i = 0;
         while (i < len(node.fields)) {
             let f = node.fields[i];
+            var field = null;
             if (f.embedded == 1) {
-                push(fields, ast_embedded(f.name, em_sem_type(e, f.typ),
-                    f.line, f.col));
+                field = ast_embedded(f.name, em_sem_type(e, f.typ),
+                    f.line, f.col);
             } else {
-                push(fields, ast_param(f.name, em_sem_type(e, f.typ),
-                    f.line, f.col));
+                field = ast_param(f.name, em_sem_type(e, f.typ),
+                    f.line, f.col);
             }
+            # the struct tag drives encoding/json and survives type resolution
+            # so the descriptor generator can read it later.
+            field.tag = f.tag;
+            push(fields, field);
             i += 1;
         }
         return gt_struct("", fields);
@@ -2573,15 +2594,44 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::base64_new_encoding(" + args + ")";
         }
     }
+    if (path == "encoding/json") {
+        if (name == "Marshal") {
+            return "gocpp::json_marshal(" + args + ")";
+        }
+        if (name == "MarshalIndent") {
+            return "gocpp::json_marshal_indent(" + args + ")";
+        }
+        if (name == "Unmarshal") {
+            return "gocpp::json_unmarshal(" + args + ")";
+        }
+        if (name == "Valid") {
+            return "gocpp::json_valid(" + args + ")";
+        }
+    }
     return "0 /* unsupported call " + path + "." + name + " */";
 }
 
-fn em_direct_field_type(t, name) {
+fn em_resolve_named(e, t) {
+    var cur = t;
+    var guard = 0;
+    while (cur != null && cur.kind == "named" && cur.elem == null
+        && has(e.types, cur.name) && guard < 64) {
+        let nxt = em_type_of_name(e, cur.name);
+        if (nxt == null || (nxt.kind == "named" && nxt.name == cur.name)) {
+            break;
+        }
+        cur = nxt;
+        guard += 1;
+    }
+    return gt_under(cur);
+}
+
+fn em_direct_field_type(e, t, name) {
     var cur = t;
     if (cur != null && cur.kind == "pointer") {
         cur = cur.elem;
     }
-    cur = gt_under(cur);
+    cur = em_resolve_named(e, cur);
     if (cur == null || cur.kind != "struct") {
         return null;
     }
@@ -2595,11 +2645,11 @@ fn em_direct_field_type(t, name) {
     return null;
 }
 
-fn em_path_type(t, path) {
+fn em_path_type(e, t, path) {
     var cur = t;
     var i = 0;
     while (i < len(path)) {
-        cur = em_direct_field_type(cur, path[i]);
+        cur = em_direct_field_type(e, cur, path[i]);
         i += 1;
     }
     return cur;
@@ -2619,7 +2669,7 @@ fn em_apply_path(e, base, t, path) {
         } else {
             text = "(" + text + ")." + em_ident(path[i]);
         }
-        cur = em_direct_field_type(cur, path[i]);
+        cur = em_direct_field_type(e, cur, path[i]);
         i += 1;
     }
     return text;
@@ -3285,7 +3335,7 @@ fn em_method_call(e, node) {
     var recv = em_expr(e, sel.expr);
     if (len(sel.path) > 0) {
         recv = em_apply_path(e, recv, recv_type, sel.path);
-        recv_type = em_path_type(recv_type, sel.path);
+        recv_type = em_path_type(e, recv_type, sel.path);
     }
     let recv_base = gt_under(recv_type);
     if (recv_base != null && recv_base.kind == "basic"
@@ -3691,7 +3741,7 @@ fn em_method_on(e, recv_text, recv_type, decl, path, args) {
     var cur = recv_type;
     if (len(path) > 0) {
         text = em_apply_path(e, text, cur, path);
-        cur = em_path_type(cur, path);
+        cur = em_path_type(e, cur, path);
     }
     let cur_under = gt_under(cur);
     var cur_pointer = cur_under != null && cur_under.kind == "pointer";
@@ -3996,11 +4046,14 @@ fn em_subst_type(t, bindings) {
         while (i < len(t.fields)) {
             let f = t.fields[i];
             let ft = em_subst_type(f.typ, bindings);
+            var field = null;
             if (f.embedded == 1) {
-                push(fields, ast_embedded(f.name, ft, f.line, f.col));
+                field = ast_embedded(f.name, ft, f.line, f.col);
             } else {
-                push(fields, ast_param(f.name, ft, f.line, f.col));
+                field = ast_param(f.name, ft, f.line, f.col);
             }
+            field.tag = f.tag;
+            push(fields, field);
             i += 1;
         }
         return gt_struct(t.name, fields);
@@ -7979,6 +8032,576 @@ fn em_safe_path(path) {
     return out;
 }
 
+# ---------------------------------------------------------------------------
+# encoding/json support
+
+fn em_json_exported(name) {
+    if (len(name) == 0) {
+        return 0;
+    }
+    let c = name[0];
+    if (c >= 65 && c <= 90) {
+        return 1;
+    }
+    return 0;
+}
+
+# the raw struct tag text is a list of key:"value" pairs. only the json key
+# matters here, and the lexer already removed the surrounding quotes.
+fn em_json_tag_value(raw) {
+    if (raw == "") {
+        return "";
+    }
+    let at = index_of(raw, "json:\"");
+    if (at < 0) {
+        return "";
+    }
+    var out = "";
+    var i = at + 6;
+    while (i < len(raw)) {
+        let c = raw[i];
+        if (c == 92 && i + 1 < len(raw)) {
+            out += chr(raw[i + 1]);
+            i += 2;
+        } else if (c == 34) {
+            return out;
+        } else {
+            out += chr(c);
+            i += 1;
+        }
+    }
+    return out;
+}
+
+fn em_json_tag_name(value) {
+    let parts = split(value, ",");
+    if (len(parts) == 0) {
+        return "";
+    }
+    return parts[0];
+}
+
+fn em_json_tag_opt(value, opt) {
+    let parts = split(value, ",");
+    var i = 1;
+    while (i < len(parts)) {
+        if (parts[i] == opt) {
+            return 1;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn em_json_digits(s, from, to) {
+    if (from >= to) {
+        return 0;
+    }
+    var i = from;
+    while (i < to) {
+        let c = s[i];
+        if (c < 48 || c > 57) {
+            return 0;
+        }
+        i += 1;
+    }
+    return 1;
+}
+
+# the linker prefixes every dependency top level name with p<index>_<pkg>_.
+# the json diagnostics need the go spelling back, so this splits the prefix
+# into its package name and the unqualified type name.
+fn em_json_name_parts(name) {
+    if (len(name) >= 4 && name[0] == 112) {
+        let u = index_of(name, "_");
+        if (u > 1 && em_json_digits(name, 1, u) == 1) {
+            let rest = slice(name, u + 1, len(name));
+            let v = index_of(rest, "_");
+            if (v > 0) {
+                return [slice(rest, 0, v), slice(rest, v + 1, len(rest))];
+            }
+        }
+    }
+    return ["main", name];
+}
+
+fn em_json_append_str(items, item) {
+    let out = [];
+    var i = 0;
+    while (i < len(items)) {
+        push(out, items[i]);
+        i += 1;
+    }
+    push(out, item);
+    return out;
+}
+
+fn em_json_append_int(items, item) {
+    let out = [];
+    var i = 0;
+    while (i < len(items)) {
+        push(out, items[i]);
+        i += 1;
+    }
+    push(out, item);
+    return out;
+}
+
+fn em_json_quotable(t) {
+    if (t == null || t.kind != "basic") {
+        return 0;
+    }
+    let n = t.name;
+    if (n == "bool" || n == "string" || n == "int" || n == "int8"
+        || n == "int16" || n == "int32" || n == "int64" || n == "uint"
+        || n == "uint8" || n == "uint16" || n == "uint32" || n == "uint64"
+        || n == "uintptr" || n == "byte" || n == "rune"
+        || n == "float32" || n == "float64") {
+        return 1;
+    }
+    return 0;
+}
+
+# walks a struct's fields in declaration order, flattening embedded structs.
+# the resulting list keeps the depth so duplicate json names can be resolved
+# with go's dominant-field rule. seen stops a recursive embedded type from
+# being explored forever.
+fn em_json_collect(e, sem, key, path, ptrs, ptr_cpp, depth, out, seen) {
+    if (sem == null || sem.kind != "struct") {
+        return null;
+    }
+    if (has(seen, key)) {
+        return null;
+    }
+    set(seen, key, 1);
+    var i = 0;
+    while (i < len(sem.fields)) {
+        let f = sem.fields[i];
+        i += 1;
+        let tag = em_json_tag_value(f.tag);
+        let tag_name = em_json_tag_name(tag);
+        if (tag_name == "-") {
+            continue;
+        }
+        let exported = em_json_exported(f.name);
+        var ft = f.typ;
+        var is_ptr = 0;
+        if (ft != null && ft.kind == "pointer") {
+            is_ptr = 1;
+        }
+        var base = ft;
+        if (is_ptr == 1) {
+            base = ft.elem;
+        }
+        let bu = gt_under(base);
+        var is_struct = 0;
+        if (bu != null && bu.kind == "struct") {
+            is_struct = 1;
+        }
+        if (f.embedded == 1) {
+            if (exported == 0 && is_struct == 0) {
+                continue;
+            }
+        } else if (exported == 0) {
+            continue;
+        }
+        let member = gt_ident(f.name);
+        if (f.embedded == 1 && tag_name == "" && is_struct == 1) {
+            var child_cpp = "";
+            if (is_ptr == 1) {
+                child_cpp = gt_cpp(base);
+            }
+            em_json_collect(e, bu, gt_cpp(base),
+                em_json_append_str(path, member),
+                em_json_append_int(ptrs, is_ptr),
+                em_json_append_str(ptr_cpp, child_cpp),
+                depth + 1, out, seen);
+            continue;
+        }
+        var json_name = tag_name;
+        if (json_name == "") {
+            json_name = f.name;
+        }
+        var tagged = 0;
+        if (tag_name != "") {
+            tagged = 1;
+        }
+        let omitempty = em_json_tag_opt(tag, "omitempty");
+        var quoted = 0;
+        if (em_json_tag_opt(tag, "string") == 1) {
+            var qt = ft;
+            if (f.embedded == 1 && is_ptr == 1) {
+                qt = base;
+            }
+            if (em_json_quotable(gt_typeparam_under(gt_under(qt))) == 1) {
+                quoted = 1;
+            }
+        }
+        var leaf_cpp = "";
+        if (is_ptr == 1) {
+            leaf_cpp = gt_cpp(base);
+        }
+        push(out, JsonFlat(json_name, em_json_append_str(path, member),
+            em_json_append_int(ptrs, is_ptr),
+            em_json_append_str(ptr_cpp, leaf_cpp), ft, omitempty, quoted,
+            tagged, depth));
+    }
+    del(seen, key);
+    return null;
+}
+
+# the surviving field for one json name, or -1 when the name is ambiguous.
+# a shallower field wins, then a single tagged field, otherwise the name is
+# dropped exactly as encoding/json does.
+fn em_json_dominant(fields, name) {
+    var min_depth = -1;
+    var count = 0;
+    var tagged = 0;
+    var first = -1;
+    var tagged_idx = -1;
+    var i = 0;
+    while (i < len(fields)) {
+        let f = fields[i];
+        if (f.name == name) {
+            if (min_depth < 0 || f.depth < min_depth) {
+                min_depth = f.depth;
+                count = 1;
+                first = i;
+                tagged = 0;
+                tagged_idx = -1;
+                if (f.tagged == 1) {
+                    tagged = 1;
+                    tagged_idx = i;
+                }
+            } else if (f.depth == min_depth) {
+                count += 1;
+                if (f.tagged == 1) {
+                    tagged += 1;
+                    tagged_idx = i;
+                }
+            }
+        }
+        i += 1;
+    }
+    if (count == 1) {
+        return first;
+    }
+    if (tagged == 1) {
+        return tagged_idx;
+    }
+    return -1;
+}
+
+fn em_json_resolve(fields) {
+    let keep = map();
+    var i = 0;
+    while (i < len(fields)) {
+        let name = fields[i].name;
+        if (!has(keep, name)) {
+            set(keep, name, em_json_dominant(fields, name));
+        }
+        i += 1;
+    }
+    let out = [];
+    i = 0;
+    while (i < len(fields)) {
+        if (get(keep, fields[i].name) == i) {
+            push(out, fields[i]);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn em_json_tparam_header(decl) {
+    if (decl.tparams == null || len(decl.tparams) == 0) {
+        return "";
+    }
+    var out = "template <";
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += "typename goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    return out + "> ";
+}
+
+fn em_json_tparam_args(decl) {
+    if (decl.tparams == null || len(decl.tparams) == 0) {
+        return "";
+    }
+    var out = "<";
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += ", ";
+        }
+        out += "goc_T_" + gt_ident(decl.tparams[i].name);
+        i += 1;
+    }
+    return out + ">";
+}
+
+fn em_json_typeargs_expr(decl) {
+    var out = "";
+    var i = 0;
+    while (i < len(decl.tparams)) {
+        if (i > 0) {
+            out += " + \", \" + ";
+        }
+        out += "gocpp::json_type_name<goc_T_"
+            + gt_ident(decl.tparams[i].name) + ">()";
+        i += 1;
+    }
+    return out;
+}
+
+fn em_json_encode_thunk(e, suffix, header, cpp, k, f) {
+    em_line(e, header + "static bool virex_json_" + suffix + "_f" + str(k)
+        + "_encode(const void* p, gocpp::JsonOut& out, bool& present,"
+        + " gocpp::Error& err) {");
+    e.depth += 1;
+    em_line(e, "const " + cpp + "* v = static_cast<const " + cpp
+        + "*>(p);");
+    var expr = "v";
+    var cptr = 1;
+    var i = 0;
+    while (i < len(f.path)) {
+        var op = ".";
+        if (cptr == 1) {
+            op = "->";
+        }
+        expr = expr + op + f.path[i];
+        if (i < len(f.path) - 1 && f.ptrs[i] == 1) {
+            em_line(e, "if (" + expr + " == nullptr) { present = false;"
+                + " return true; }");
+        }
+        cptr = f.ptrs[i];
+        i += 1;
+    }
+    if (f.omitempty == 1) {
+        em_line(e, "if (gocpp::json_is_empty_value(" + expr
+            + ")) { present = false; return true; }");
+    }
+    em_line(e, "present = true;");
+    if (f.quoted == 1) {
+        em_line(e, "return gocpp::json_encode_quoted(" + expr
+            + ", out, err);");
+    } else {
+        em_line(e, "return gocpp::json_encode_value(" + expr
+            + ", out, err);");
+    }
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_json_decode_thunk(e, suffix, header, cpp, k, f) {
+    em_line(e, header + "static bool virex_json_" + suffix + "_f" + str(k)
+        + "_decode(void* p, const gocpp::JsonValue& j,"
+        + " const gocpp::JsonDecCtx& ctx, gocpp::Error& err) {");
+    e.depth += 1;
+    em_line(e, cpp + "* v = static_cast<" + cpp + "*>(p);");
+    var expr = "v";
+    var cptr = 1;
+    var i = 0;
+    while (i < len(f.path)) {
+        var op = ".";
+        if (cptr == 1) {
+            op = "->";
+        }
+        expr = expr + op + f.path[i];
+        if (i < len(f.path) - 1 && f.ptrs[i] == 1) {
+            let elem = f.ptr_cpp[i];
+            em_line(e, "if (" + expr + " == nullptr) { " + expr
+                + " = gocpp::heap_new<" + elem + ">(" + elem + "{}); }");
+        }
+        cptr = f.ptrs[i];
+        i += 1;
+    }
+    if (f.quoted == 1) {
+        em_line(e, "return gocpp::json_decode_quoted(&" + expr
+            + ", j, ctx, err);");
+    } else {
+        em_line(e, "return gocpp::json_decode_value(&" + expr
+            + ", j, ctx, err);");
+    }
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+fn em_json_forward(e, decl) {
+    var header = "";
+    var cpp = gt_ident(decl.name);
+    if (decl.tparams != null && len(decl.tparams) > 0) {
+        header = em_json_tparam_header(decl);
+        cpp = em_generic_struct_cpp(decl);
+    }
+    em_line(e, header + "inline const gocpp::JsonOps* virex_json_ops_for("
+        + cpp + "*);");
+    em_line(e, header + "inline const char* virex_json_type_name(" + cpp
+        + "*);");
+    return null;
+}
+
+fn em_json_struct_support(e, decl) {
+    var is_generic = 0;
+    if (decl.tparams != null && len(decl.tparams) > 0) {
+        is_generic = 1;
+    }
+    var header = "";
+    var cpp = gt_ident(decl.name);
+    var sem = null;
+    if (is_generic == 1) {
+        header = em_json_tparam_header(decl);
+        cpp = em_generic_struct_cpp(decl);
+        sem = em_generic_body(e, decl.name);
+    } else {
+        sem = em_type_of_name(e, decl.name);
+    }
+    if (sem == null || sem.kind != "struct") {
+        return null;
+    }
+    let fields = [];
+    let seen = map();
+    em_json_collect(e, sem, cpp, [], [], [], 0, fields, seen);
+    let resolved = em_json_resolve(fields);
+    let suffix = gt_ident(decl.name);
+    let args = em_json_tparam_args(decl);
+    var k = 0;
+    while (k < len(resolved)) {
+        em_json_encode_thunk(e, suffix, header, cpp, k, resolved[k]);
+        em_blank(e);
+        em_json_decode_thunk(e, suffix, header, cpp, k, resolved[k]);
+        em_blank(e);
+        k += 1;
+    }
+    let parts = em_json_name_parts(decl.name);
+    let short = parts[1];
+    let pkg = parts[0];
+    em_line(e, header + "inline const gocpp::JsonStructDesc& virex_json_"
+        + suffix + "_desc() {");
+    e.depth += 1;
+    if (len(resolved) == 0) {
+        em_line(e, "static const gocpp::JsonFieldDesc* fields = nullptr;");
+    } else {
+        em_line(e, "static const gocpp::JsonFieldDesc fields[] = {");
+        e.depth += 1;
+        k = 0;
+        while (k < len(resolved)) {
+            em_line(e, "{ " + text_cpp_quote(resolved[k].name)
+                + ", &virex_json_" + suffix + "_f" + str(k) + "_encode"
+                + args + ", &virex_json_" + suffix + "_f" + str(k)
+                + "_decode" + args + " },");
+            k += 1;
+        }
+        e.depth -= 1;
+        em_line(e, "};");
+    }
+    if (is_generic == 1) {
+        let typeargs = em_json_typeargs_expr(decl);
+        em_line(e, "static const gocpp::JsonStructDesc desc = { fields, "
+            + str(len(resolved)) + ",");
+        e.depth += 1;
+        em_line(e, "std::string(" + text_cpp_quote(short + "[") + ") + "
+            + typeargs + " + \"]\",");
+        em_line(e, "std::string(" + text_cpp_quote(pkg + "." + short + "[")
+            + ") + " + typeargs + " + \"]\" };");
+        e.depth -= 1;
+    } else {
+        em_line(e, "static const gocpp::JsonStructDesc desc = { fields, "
+            + str(len(resolved)) + ", " + text_cpp_quote(short) + ", "
+            + text_cpp_quote(pkg + "." + short) + " };");
+    }
+    em_line(e, "return desc;");
+    e.depth -= 1;
+    em_line(e, "}");
+    em_blank(e);
+    em_line(e, header + "inline const gocpp::JsonOps* virex_json_ops_for("
+        + cpp + "*) {");
+    e.depth += 1;
+    em_line(e, "static const gocpp::JsonOps ops = {");
+    e.depth += 1;
+    em_line(e, "+[](const void* p, gocpp::JsonOut& out, gocpp::Error& err)"
+        + " -> bool {");
+    e.depth += 1;
+    em_line(e, "return gocpp::json_encode_struct(p, virex_json_" + suffix
+        + "_desc" + args + "(), out, err);");
+    e.depth -= 1;
+    em_line(e, "},");
+    em_line(e, "+[](void* p, const gocpp::JsonValue& j,"
+        + " const gocpp::JsonDecCtx& ctx, gocpp::Error& err) -> bool {");
+    e.depth += 1;
+    em_line(e, "return gocpp::json_decode_struct(p, virex_json_" + suffix
+        + "_desc" + args + "(), j, ctx, err);");
+    e.depth -= 1;
+    em_line(e, "},");
+    em_line(e, "+[](const void*) -> bool { return false; }");
+    e.depth -= 1;
+    em_line(e, "};");
+    em_line(e, "return &ops;");
+    e.depth -= 1;
+    em_line(e, "}");
+    em_blank(e);
+    em_line(e, header + "inline const char* virex_json_type_name(" + cpp
+        + "*) {");
+    e.depth += 1;
+    if (is_generic == 1) {
+        let typeargs = em_json_typeargs_expr(decl);
+        em_line(e, "static const std::string name = std::string("
+            + text_cpp_quote(pkg + "." + short + "[") + ") + " + typeargs
+            + " + \"]\";");
+        em_line(e, "return name.c_str();");
+    } else {
+        em_line(e, "return " + text_cpp_quote(pkg + "." + short) + ";");
+    }
+    e.depth -= 1;
+    em_line(e, "}");
+    em_blank(e);
+    return null;
+}
+
+fn em_json_support(e) {
+    let decls = [];
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        let d = e.file.decls[i];
+        if (d.kind == "type") {
+            if (d.tparams != null && len(d.tparams) > 0) {
+                if (em_generic_is_struct(e, d.name)) {
+                    push(decls, d);
+                }
+            } else {
+                let sem = em_type_of_name(e, d.name);
+                if (sem != null && sem.kind == "struct"
+                    && sem.name == d.name) {
+                    push(decls, d);
+                }
+            }
+        }
+        i += 1;
+    }
+    if (len(decls) == 0) {
+        return null;
+    }
+    i = 0;
+    while (i < len(decls)) {
+        em_json_forward(e, decls[i]);
+        i += 1;
+    }
+    em_blank(e);
+    i = 0;
+    while (i < len(decls)) {
+        em_json_struct_support(e, decls[i]);
+        i += 1;
+    }
+    return null;
+}
+
 fn emit_program(file, path) {
     let e = em_make(file, path);
     push(e.lines, "// generated by goc from " + em_safe_path(path));
@@ -7998,6 +8621,7 @@ fn emit_program(file, path) {
     em_stringers(e);
     em_iface_tags(e);
     em_iface_tables(e);
+    em_json_support(e);
     em_globals(e);
     em_functions(e);
     e.depth = 0;
