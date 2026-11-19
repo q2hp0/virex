@@ -1392,6 +1392,41 @@ fn main() {
         + "func main() { rand.Read(\"x\") }\n",
         "argument 1 of rand.Read is string, want []byte");
 
-    println("272 diagnostic case(s) passed");
+    check_case("compress_reader_arity",
+        "package main\nimport (\n\"compress/flate\"\n)\n"
+        + "func main() { flate.NewReader() }\n",
+        "compress/flate.NewReader expects 1 argument, got 0");
+
+    check_case("compress_reader_type",
+        "package main\nimport (\n\"compress/zlib\"\n)\n"
+        + "func main() { zlib.NewReader(1) }\n",
+        "argument 1 of compress/zlib.NewReader is int, want an io.Reader");
+
+    check_case("compress_writer_type",
+        "package main\nimport (\n\"compress/gzip\"\n)\n"
+        + "func main() { var z *gzip.Writer; z.Write(\"x\") }\n",
+        "argument 1 of gzip.Writer.Write is string, want []byte");
+
+    check_case("compress_level_type",
+        "package main\nimport (\n\"bytes\"\n\"compress/flate\"\n)\n"
+        + "func main() { flate.NewWriterLevel(&bytes.Buffer{}, \"x\") }\n",
+        "argument 2 of compress/flate.NewWriterLevel is string, want int");
+
+    check_case("compress_multistream_type",
+        "package main\nimport (\n\"compress/gzip\"\n)\n"
+        + "func main() { var r *gzip.Reader; r.Multistream(1) }\n",
+        "argument 1 of gzip.Reader.Multistream is int, want bool");
+
+    check_case("compress_flate_reset",
+        "package main\nimport (\n\"compress/flate\"\n)\n"
+        + "func main() { var r *flate.Reader; r.Reset(nil) }\n",
+        "undefined method Reset on flate.Reader");
+
+    check_case("compress_zlib_reset_arity",
+        "package main\nimport (\n\"bytes\"\n\"compress/zlib\"\n)\n"
+        + "func main() { var r *zlib.Reader; r.Reset(bytes.NewReader(nil)) }\n",
+        "zlib.Reader.Reset expects 2 arguments, got 1");
+
+    println("279 diagnostic case(s) passed");
     exit(0);
 }
