@@ -1872,6 +1872,56 @@ fn main() {
         + "func main() { var s rand.Source; _ = s }\n",
         "rand.Source is not supported; use *rand.PCG or *rand.ChaCha8");
 
-    println("367 diagnostic case(s) passed");
+    check_case("sync_map_literal_field",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { _ = sync.Map{a: 1} }\n",
+        "unknown field a in struct literal of type sync.Map");
+
+    check_case("sync_pool_literal_field",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { _ = sync.Pool{Bogus: 1} }\n",
+        "unknown field Bogus in struct literal of type sync.Pool");
+
+    check_case("sync_pool_new_type",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { _ = sync.Pool{New: 1} }\n",
+        "cannot use int as func() any value in field New");
+
+    check_case("sync_cond_literal_field",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { _ = sync.Cond{L: nil} }\n",
+        "unknown field L in struct literal of type sync.Cond");
+
+    check_case("sync_newcond_type",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { sync.NewCond(1) }\n",
+        "argument 1 of sync.NewCond is int, want sync.Locker");
+
+    check_case("sync_newcond_arity",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { sync.NewCond() }\n",
+        "sync.NewCond expects 1 arguments, got 0");
+
+    check_case("sync_map_method_unknown",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { var m sync.Map; m.Bogus() }\n",
+        "undefined method Bogus on sync.Map");
+
+    check_case("sync_pool_put_arity",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { var p sync.Pool; p.Put() }\n",
+        "sync.Pool.Put expects 1 arguments, got 0");
+
+    check_case("sync_map_load_arity",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { var m sync.Map; m.Load() }\n",
+        "sync.Map.Load expects 1 arguments, got 0");
+
+    check_case("sync_map_cas_arity",
+        "package main\nimport (\n\"sync\"\n)\n"
+        + "func main() { var m sync.Map; m.CompareAndSwap(\"a\", 1) }\n",
+        "sync.Map.CompareAndSwap expects 3 arguments, got 2");
+
+    println("377 diagnostic case(s) passed");
     exit(0);
 }
