@@ -1990,6 +1990,12 @@ fn chk_package_constant(c, sel) {
             return gt_basic("error");
         }
     }
+    if (path == "encoding/binary") {
+        if (sel.name == "MaxVarintLen16" || sel.name == "MaxVarintLen32"
+            || sel.name == "MaxVarintLen64") {
+            return gt_basic("int");
+        }
+    }
     if (path == "encoding/base64") {
         if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
             || sel.name == "RawStdEncoding" || sel.name == "RawURLEncoding") {
@@ -2600,6 +2606,25 @@ fn chk_slice_elem(t) {
         return u.elem;
     }
     return null;
+}
+
+fn chk_map_type(t) {
+    let u = gt_under(t);
+    if (u != null && u.kind == "map") {
+        return u;
+    }
+    return null;
+}
+
+fn chk_maps_want_map(c, arg, what) {
+    let t = chk_expr(c, arg);
+    let m = chk_map_type(t);
+    if (m == null) {
+        chk_error(c, arg.line, arg.col, what + " is " + gt_display(t)
+            + ", want a map");
+        return null;
+    }
+    return m;
 }
 
 fn chk_slices_want_slice(c, arg, what) {
@@ -3385,6 +3410,122 @@ fn chk_package_call(c, sel, args, line, col) {
             return text;
         }
         chk_error(c, line, col, "strings." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "maps") {
+        let what = "maps." + name;
+        if (name == "Clone") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            if (chk_map_type(t) == null) {
+                chk_error(c, args[0].line, args[0].col, what + " argument 1 is "
+                    + gt_display(t) + ", want a map");
+            }
+            return t;
+        }
+        if (name == "Copy") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            let dm = chk_maps_want_map(c, args[0], what + " argument 1");
+            let sm = chk_maps_want_map(c, args[1], what + " argument 2");
+            if (dm != null && sm != null) {
+                if (!chk_assignable(c, dm.key, sm.key)) {
+                    chk_error(c, args[1].line, args[1].col, what
+                        + " key type " + gt_display(sm.key) + " is not "
+                        + gt_display(dm.key));
+                }
+                if (!chk_assignable(c, dm.elem, sm.elem)) {
+                    chk_error(c, args[1].line, args[1].col, what
+                        + " value type " + gt_display(sm.elem) + " is not "
+                        + gt_display(dm.elem));
+                }
+            }
+            return gt_void();
+        }
+        if (name == "Equal" || name == "EqualFunc") {
+            let least = 2;
+            if (name == "EqualFunc") {
+                least = 3;
+            }
+            if (len(args) != least) {
+                chk_error(c, line, col, what + " expects " + str(least)
+                    + " arguments, got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("bool");
+            }
+            let am = chk_maps_want_map(c, args[0], what + " argument 1");
+            let bm = chk_maps_want_map(c, args[1], what + " argument 2");
+            if (am != null && bm != null) {
+                if (!chk_assignable(c, am.key, bm.key)
+                    || !chk_assignable(c, bm.key, am.key)) {
+                    chk_error(c, args[1].line, args[1].col, what
+                        + " key type " + gt_display(bm.key) + " does not "
+                        + "match " + gt_display(am.key));
+                }
+                if (!chk_assignable(c, am.elem, bm.elem)
+                    || !chk_assignable(c, bm.elem, am.elem)) {
+                    chk_error(c, args[1].line, args[1].col, what
+                        + " value type " + gt_display(bm.elem) + " does not "
+                        + "match " + gt_display(am.elem));
+                }
+            }
+            if (name == "EqualFunc" && am != null) {
+                let ft = chk_expr(c, args[2]);
+                # go's EqualFunc compares values only; keys are still ==.
+                let want = gt_func([am.elem, am.elem], [gt_basic("bool")], 0);
+                if (!chk_assignable(c, want, ft)) {
+                    chk_error(c, args[2].line, args[2].col, "argument 3 of "
+                        + what + " is " + gt_display(ft) + ", want "
+                        + gt_display(want));
+                }
+            }
+            return gt_basic("bool");
+        }
+        if (name == "Keys" || name == "Values") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, what + " expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_untyped("int");
+            }
+            let m = chk_maps_want_map(c, args[0], what + " argument 1");
+            if (m == null) {
+                return gt_untyped("int");
+            }
+            if (name == "Keys") {
+                return gt_slice(m.key);
+            }
+            return gt_slice(m.elem);
+        }
+        if (name == "DeleteFunc") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, what + " expects 2 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_void();
+            }
+            let m = chk_maps_want_map(c, args[0], what + " argument 1");
+            let ft = chk_expr(c, args[1]);
+            if (m != null) {
+                let want = gt_func([m.key, m.elem], [gt_basic("bool")], 0);
+                if (!chk_assignable(c, want, ft)) {
+                    chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                        + what + " is " + gt_display(ft) + ", want "
+                        + gt_display(want));
+                }
+            }
+            return gt_void();
+        }
+        chk_error(c, line, col, "maps." + name + " is not supported yet");
         return gt_untyped("int");
     }
     if (path == "cmp") {
@@ -4206,6 +4347,39 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "unicode." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "encoding/binary") {
+        let bytes_t = gt_slice(gt_basic("byte"));
+        if (name == "PutUvarint") {
+            chk_fixed_call(c, args, [bytes_t, gt_basic("uint64")], line, col,
+                "binary.PutUvarint");
+            return gt_basic("int");
+        }
+        if (name == "PutVarint") {
+            chk_fixed_call(c, args, [bytes_t, gt_basic("int64")], line, col,
+                "binary.PutVarint");
+            return gt_basic("int");
+        }
+        if (name == "Uvarint") {
+            chk_fixed_call(c, args, [bytes_t], line, col, "binary.Uvarint");
+            return gt_tuple([gt_basic("uint64"), gt_basic("int")]);
+        }
+        if (name == "Varint") {
+            chk_fixed_call(c, args, [bytes_t], line, col, "binary.Varint");
+            return gt_tuple([gt_basic("int64"), gt_basic("int")]);
+        }
+        if (name == "AppendUvarint") {
+            chk_fixed_call(c, args, [bytes_t, gt_basic("uint64")], line, col,
+                "binary.AppendUvarint");
+            return bytes_t;
+        }
+        if (name == "AppendVarint") {
+            chk_fixed_call(c, args, [bytes_t, gt_basic("int64")], line, col,
+                "binary.AppendVarint");
+            return bytes_t;
+        }
+        chk_error(c, line, col, "binary." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "encoding/hex") {
         if (name == "EncodeToString") {
             chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
@@ -4226,6 +4400,21 @@ fn chk_package_call(c, sel, args, line, col) {
             chk_fixed_call(c, args, [gt_basic("int")], line, col,
                 "hex.DecodedLen");
             return gt_basic("int");
+        }
+        if (name == "Encode") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_slice(gt_basic("byte"))], line, col, "hex.Encode");
+            return gt_basic("int");
+        }
+        if (name == "Decode") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte")),
+                gt_slice(gt_basic("byte"))], line, col, "hex.Decode");
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (name == "Dump") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "hex.Dump");
+            return gt_basic("string");
         }
         chk_error(c, line, col, "hex." + name + " is not supported yet");
         return gt_untyped("int");
@@ -5688,6 +5877,12 @@ fn chk_std_method(c, stdname, sel, node) {
             chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
                 node.col, what);
             return gt_tuple([gt_slice(gt_basic("string")),
+                gt_basic("error")]);
+        }
+        if (name == "ReadDir") {
+            chk_fixed_call(c, node.args, [gt_basic("int")], node.line,
+                node.col, what);
+            return gt_tuple([gt_slice(gt_std("os.DirEntry")),
                 gt_basic("error")]);
         }
     }

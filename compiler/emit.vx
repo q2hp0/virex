@@ -2141,6 +2141,9 @@ fn em_package_call(e, path, name, node) {
             i += 1;
         }
     }
+    if (path == "maps") {
+        return "gocpp::maps_" + em_snake(name) + "(" + args + ")";
+    }
     if (path == "cmp") {
         if (name == "Compare") {
             return "gocpp::cmp_compare(" + args + ")";
@@ -2338,6 +2341,35 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "DecodedLen") {
             return "((" + args + ") / 2)";
+        }
+        if (name == "Encode") {
+            return "gocpp::hex_encode_into(" + args + ")";
+        }
+        if (name == "Decode") {
+            return "gocpp::hex_decode_into(" + args + ")";
+        }
+        if (name == "Dump") {
+            return "gocpp::hex_dump(" + args + ")";
+        }
+    }
+    if (path == "encoding/binary") {
+        if (name == "PutUvarint") {
+            return "gocpp::binary_put_uvarint(" + args + ")";
+        }
+        if (name == "PutVarint") {
+            return "gocpp::binary_put_varint(" + args + ")";
+        }
+        if (name == "Uvarint") {
+            return "gocpp::binary_uvarint(" + args + ")";
+        }
+        if (name == "Varint") {
+            return "gocpp::binary_varint(" + args + ")";
+        }
+        if (name == "AppendUvarint") {
+            return "gocpp::binary_append_uvarint(" + args + ")";
+        }
+        if (name == "AppendVarint") {
+            return "gocpp::binary_append_varint(" + args + ")";
         }
     }
     if (path == "crypto/sha256") {
@@ -2709,6 +2741,17 @@ fn em_selector(e, node) {
             }
             if (node.name == "ISO") {
                 return "static_cast<std::uint64_t>(0xd800000000000000ull)";
+            }
+        }
+        if (path == "encoding/binary") {
+            if (node.name == "MaxVarintLen16") {
+                return "3";
+            }
+            if (node.name == "MaxVarintLen32") {
+                return "5";
+            }
+            if (node.name == "MaxVarintLen64") {
+                return "10";
             }
         }
         if (path == "encoding/csv") {
