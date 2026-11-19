@@ -2012,7 +2012,11 @@ and reject exactly the same byte sequences, including the shortest-form and
 surrogate rules; it also completes `path` with `Split`, `IsAbs`, `Match`, and
 `ErrBadPattern`, and fixes `filepath.Dir`/`Ext` to match Go for trailing
 separators. the design, scope matrix, and honest gaps are in
-`docs/go-to-cpp.md`.
+`docs/go-to-cpp.md`. m28 replaces the placeholder generator with a direct port
+of `math/rand`: the 607-word lagged Fibonacci source and its cooked table,
+`Int63`/`Uint64`/`Intn`/`Perm`/`Shuffle`/`Read`, the ziggurat
+`NormFloat64`/`ExpFloat64`, and `Zipf`, all bit-identical to Go for a given
+seed.
 
 differential tests compare stdout and exit status against the go toolchain:
 

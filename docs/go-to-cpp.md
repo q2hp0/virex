@@ -1782,6 +1782,44 @@ m27 deviations:
 - `filepath.Match` and `path.Match` accept the same patterns, but the
   filesystem separator is always `/`
 
+#### m28: math/rand
+
+`math/rand` is a direct port of the reference generator rather than a
+replacement. `NewSource` builds Go's 607-word lagged Fibonacci register, seeded
+through the same multiplicative congruential step (`48271*x mod (2^31-1)`) and
+the same 607-entry `rngCooked` table, so `NewSource(seed)` produces the exact
+stream Go produces for every seed, including the zero remap to `89482311` and
+the wrap of negative seeds. `Int63`, `Uint32`, `Uint64`, `Int31`, `Int`,
+`Int63n`, `Int31n`, `Intn`, `Float64`, `Float32`, `Perm`, `Shuffle`, and `Read`
+are implemented over that source with Go's own rejection loops, power-of-two
+masking, inside-out permutation, and carried `readVal`/`readPos` byte
+remainder.
+
+`Shuffle` uses the internal Lemire multiply-shift `int31n` for indices below
+`2^31-1`, so the value stream matches Go even though `Int31n` itself keeps the
+older modulo algorithm. `NormFloat64` and `ExpFloat64` port the ziggurat
+tables `kn`/`wn`/`fn` and `ke`/`we`/`fe` verbatim, and `NewZipf`/`Uint64`
+reproduce Go's rejection sampler over `h`, `hinv`, and the squeeze test.
+
+`rand.Source` and `rand.Source64` are modelled as one source handle, so a nil
+source compares equal to `nil` and panics with the nil dereference text when a
+method is called through it. A zero `rand.Rand` has a nil source and behaves
+the same way, while a nil `*rand.Zipf` panics `rand: nil Zipf`. The argument
+range panics (`invalid argument to Intn`, `Int63n`, `Int31n`, and `Shuffle`)
+and the `makeslice` panic for a negative `Perm` size match Go.
+
+m28 deviations:
+
+- Go 1.24 seeds the package-level generator from the runtime and makes
+  `rand.Seed` a no-op; this port seeds the package-level generator with one
+  and keeps `rand.Seed` meaningful, so top-level programs are deterministic
+  but their values differ from a Go 1.24 build
+- only the built-in source is supported; a user type that implements
+  `rand.Source` cannot be passed to `rand.New`
+- `rand.Source64` is accepted by `rand.New` and offers `Uint64`, but the two
+  interfaces share one handle type, so an assignment between them is not
+  checked separately
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
