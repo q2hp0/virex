@@ -3632,6 +3632,9 @@ struct OsFile {
     std::string name;
     bool closed = false;
     bool standard = false;
+    // a lazily opened directory stream, kept so repeated Readdir calls
+    // continue where the previous one stopped, exactly like go's dirInfo.
+    DIR* dir_stream = nullptr;
 };
 
 inline OsFile* os_file_new(int fd, const std::string& name, bool standard) {
@@ -3777,6 +3780,65 @@ inline std::tuple<std::int64_t, Error> os_file_write_string(
     return os_file_write_raw(f, s.data(), s.size());
 }
 
+// ReadAt reads without moving the file offset, and reports io.EOF when the
+// requested length could not be filled, matching go's os.File.ReadAt.
+inline std::tuple<std::int64_t, Error> os_file_read_at(
+    OsFile* f, const Slice<std::uint8_t>& p, std::int64_t off) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "read"));
+    }
+    if (off < 0) {
+        return std::make_tuple(std::int64_t(0),
+            new_error("readat " + f->name + ": negative offset"));
+    }
+    if (p.len == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    const ssize_t n = ::pread(f->fd, p.buf->data() + p.off, p.len,
+                              static_cast<off_t>(off));
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("read", f->name, errno));
+    }
+    if (static_cast<std::size_t>(n) < p.len) {
+        return std::make_tuple(static_cast<std::int64_t>(n), io_eof());
+    }
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
+// WriteAt writes without moving the file offset.
+inline std::tuple<std::int64_t, Error> os_file_write_at(
+    OsFile* f, const Slice<std::uint8_t>& p, std::int64_t off) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(std::int64_t(0), os_file_closed(f, "write"));
+    }
+    if (off < 0) {
+        return std::make_tuple(std::int64_t(0),
+            new_error("writeat " + f->name + ": negative offset"));
+    }
+    if (p.len == 0) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    if (f->standard) {
+        std::cout.flush();
+        std::cerr.flush();
+    }
+    const ssize_t n = ::pwrite(f->fd, p.buf->data() + p.off, p.len,
+                               static_cast<off_t>(off));
+    if (n < 0) {
+        return std::make_tuple(std::int64_t(0),
+                               os_error("write", f->name, errno));
+    }
+    if (static_cast<std::size_t>(n) < p.len) {
+        return std::make_tuple(static_cast<std::int64_t>(n),
+                               new_error("write " + f->name + ": short "
+                                         "write"));
+    }
+    return std::make_tuple(static_cast<std::int64_t>(n), Error{});
+}
+
 inline Error os_file_close(OsFile* f) {
     os_file_check(f);
     if (f->standard) {
@@ -3784,6 +3846,10 @@ inline Error os_file_close(OsFile* f) {
     }
     if (f->closed) {
         return os_file_closed(f, "close");
+    }
+    if (f->dir_stream != nullptr) {
+        ::closedir(f->dir_stream);
+        f->dir_stream = nullptr;
     }
     const int rc = ::close(f->fd);
     f->closed = true;
@@ -3915,6 +3981,79 @@ inline std::tuple<Slice<OsDirEntry>, Error> os_read_dir(
         Slice<OsDirEntry>(buf, 0, buf->size(), buf->size()), Error{});
 }
 
+// Readdir returns the next n entries in directory order. a positive n stops
+// after n entries and reports io.EOF when the directory ends first; n <= 0
+// returns everything remaining with a nil error, matching go.
+inline std::tuple<Slice<OsFileInfo*>, Error> os_file_readdir(
+    OsFile* f, std::int64_t n) {
+    os_file_check(f);
+    if (f->closed) {
+        return std::make_tuple(Slice<OsFileInfo*>(),
+                               os_file_closed(f, "readdirent"));
+    }
+    if (f->dir_stream == nullptr) {
+        const int fd = ::dup(f->fd);
+        if (fd < 0) {
+            return std::make_tuple(Slice<OsFileInfo*>(),
+                                   os_error("readdirent", f->name, errno));
+        }
+        DIR* d = ::fdopendir(fd);
+        if (d == nullptr) {
+            const int code = errno;
+            ::close(fd);
+            return std::make_tuple(Slice<OsFileInfo*>(),
+                                   os_error("readdirent", f->name, code));
+        }
+        f->dir_stream = d;
+    }
+    DIR* d = f->dir_stream;
+    auto buf = std::make_shared<std::vector<OsFileInfo*>>();
+    Error err;
+    while (true) {
+        errno = 0;
+        struct dirent* ent = ::readdir(d);
+        if (ent == nullptr) {
+            if (errno != 0) {
+                err = os_error("readdirent", f->name, errno);
+            }
+            break;
+        }
+        const std::string entry_name = ent->d_name;
+        if (entry_name == "." || entry_name == "..") {
+            continue;
+        }
+        struct stat st;
+        if (::fstatat(::dirfd(d), ent->d_name, &st,
+                      AT_SYMLINK_NOFOLLOW) != 0) {
+            err = os_error("readdirent", f->name, errno);
+            break;
+        }
+        buf->push_back(os_info_from_stat(st, entry_name));
+        if (n > 0 && static_cast<std::int64_t>(buf->size()) >= n) {
+            break;
+        }
+    }
+    if (n > 0 && err.nil && static_cast<std::int64_t>(buf->size()) < n) {
+        err = io_eof();
+    }
+    return std::make_tuple(
+        Slice<OsFileInfo*>(buf, 0, buf->size(), buf->size()), err);
+}
+
+inline std::tuple<Slice<std::string>, Error> os_file_readdirnames(
+    OsFile* f, std::int64_t n) {
+    auto [infos, err] = os_file_readdir(f, n);
+    auto names = std::make_shared<std::vector<std::string>>();
+    names->reserve(infos.len);
+    std::size_t i = 0;
+    while (i < infos.len) {
+        names->push_back(infos[i]->name);
+        i += 1;
+    }
+    return std::make_tuple(
+        Slice<std::string>(names, 0, names->size(), names->size()), err);
+}
+
 // os.IsNotExist and friends only inspect the error they are given. unlike
 // errors.Is they do not follow a fmt.Errorf %w chain, which matches the go
 // package's documented behaviour.
@@ -4043,6 +4182,9 @@ struct BufReader {
     // buf always holds exactly the buffered bytes; pos is the read index.
     std::string buf;
     std::size_t pos = 0;
+    // size is the buffer capacity chosen by NewReaderSize, never below go's
+    // minReadBufferSize of 16.
+    std::size_t size = bufio_buf_size;
     bool eof = false;
     Error err;
     // width of the rune returned by the last ReadRune, so UnreadRune can step
@@ -4064,6 +4206,19 @@ inline BufReader* bufio_new_reader(OsFile* src) {
     return r;
 }
 
+// NewReaderSize clamps to go's minReadBufferSize, so a tiny request still
+// buffers 16 bytes.
+inline BufReader* bufio_new_reader_size(OsFile* src, std::int64_t size) {
+    os_file_check(src);
+    BufReader* r = new BufReader();
+    r->src = src;
+    if (size < 16) {
+        size = 16;
+    }
+    r->size = static_cast<std::size_t>(size);
+    return r;
+}
+
 // fill compacts the consumed prefix, then tops the buffer up to its capacity.
 // a true result means at least one byte was added; false means the source is
 // exhausted or the buffer already holds a full unread chunk.
@@ -4075,14 +4230,14 @@ inline bool bufio_reader_fill(BufReader* r) {
         r->buf.erase(0, r->pos);
         r->pos = 0;
     }
-    if (r->buf.size() >= bufio_buf_size) {
+    if (r->buf.size() >= r->size) {
         return false;
     }
-    std::uint8_t chunk[bufio_buf_size];
-    const std::size_t want = bufio_buf_size - r->buf.size();
-    auto [n, err] = os_file_read_raw(r->src, chunk, want);
+    const std::size_t want = r->size - r->buf.size();
+    std::vector<std::uint8_t> chunk(want);
+    auto [n, err] = os_file_read_raw(r->src, chunk.data(), want);
     if (n > 0) {
-        r->buf.append(reinterpret_cast<const char*>(chunk),
+        r->buf.append(reinterpret_cast<const char*>(chunk.data()),
                       static_cast<std::size_t>(n));
     }
     if (!err.nil) {
@@ -4207,12 +4362,12 @@ inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_peek(
     // bytes it managed to buffer.
     const std::size_t want = static_cast<std::size_t>(n);
     while (r->buf.size() - r->pos < want
-           && r->buf.size() - r->pos < bufio_buf_size) {
+           && r->buf.size() - r->pos < r->size) {
         if (!bufio_reader_fill(r)) {
             break;
         }
     }
-    if (want > bufio_buf_size) {
+    if (want > r->size) {
         return std::make_tuple(bytes_from_string(r->buf.substr(r->pos)),
                                bufio_err_buffer_full());
     }
@@ -4237,7 +4392,7 @@ inline std::tuple<std::int64_t, Error> bufio_reader_read_raw(
         if (r->eof || !r->err.nil) {
             return std::make_tuple(std::int64_t(0), bufio_reader_err(r));
         }
-        if (len >= bufio_buf_size) {
+        if (len >= r->size) {
             return os_file_read_raw(r->src, data, len);
         }
         if (!bufio_reader_fill(r)) {
@@ -4269,7 +4424,7 @@ inline std::int64_t bufio_reader_buffered(const BufReader* r) {
 
 inline std::int64_t bufio_reader_size(const BufReader* r) {
     bufio_reader_check(r);
-    return static_cast<std::int64_t>(bufio_buf_size);
+    return static_cast<std::int64_t>(r->size);
 }
 
 // ReadSlice returns the bytes up to and including the delimiter without
@@ -4287,7 +4442,7 @@ inline std::tuple<Slice<std::uint8_t>, Error> bufio_reader_read_slice(
             r->pos = idx + 1;
             return std::make_tuple(out, Error{});
         }
-        if (r->buf.size() - r->pos >= bufio_buf_size) {
+        if (r->buf.size() - r->pos >= r->size) {
             auto out = bytes_from_string(r->buf.substr(r->pos));
             r->pos = r->buf.size();
             return std::make_tuple(out, bufio_err_buffer_full());
@@ -4567,6 +4722,8 @@ inline void bufio_scanner_buffer(Scanner* s, const Slice<std::uint8_t>& buf,
 struct BufWriter {
     OsFile* dst = nullptr;
     std::string buf;
+    // size is the flush threshold chosen by NewWriterSize.
+    std::size_t size = bufio_buf_size;
     Error err;
 };
 
@@ -4581,6 +4738,18 @@ inline BufWriter* bufio_new_writer(OsFile* dst) {
     os_file_check(dst);
     BufWriter* w = new BufWriter();
     w->dst = dst;
+    return w;
+}
+
+// NewWriterSize treats a non-positive size as the default, matching go.
+inline BufWriter* bufio_new_writer_size(OsFile* dst, std::int64_t size) {
+    os_file_check(dst);
+    BufWriter* w = new BufWriter();
+    w->dst = dst;
+    if (size <= 0) {
+        size = static_cast<std::int64_t>(bufio_buf_size);
+    }
+    w->size = static_cast<std::size_t>(size);
     return w;
 }
 
@@ -4607,22 +4776,52 @@ inline Error bufio_writer_flush(BufWriter* w) {
     return Error{};
 }
 
+// Write mirrors go's buffered writer: a large write into an empty buffer goes
+// straight to the destination, otherwise the buffer is filled and flushed until
+// the remaining bytes fit. This keeps Buffered() the same as go.
 inline std::tuple<std::int64_t, Error> bufio_writer_write_raw(
     BufWriter* w, const void* data, std::size_t len) {
     bufio_writer_check(w);
     if (!w->err.nil) {
         return std::make_tuple(std::int64_t(0), w->err);
     }
-    if (len > 0) {
-        w->buf.append(static_cast<const char*>(data), len);
-    }
-    if (w->buf.size() >= 4096) {
-        const Error err = bufio_writer_flush(w);
-        if (!err.nil) {
-            return std::make_tuple(std::int64_t(0), err);
+    const char* p = static_cast<const char*>(data);
+    std::size_t remaining = len;
+    std::int64_t nn = 0;
+    while (remaining > 0 && w->err.nil) {
+        const std::size_t held = w->buf.size();
+        const std::size_t avail = held < w->size ? w->size - held : 0;
+        if (remaining <= avail) {
+            break;
         }
+        std::size_t n = 0;
+        if (w->buf.empty()) {
+            auto [wn, err] = os_file_write_raw(w->dst, p, remaining);
+            n = wn > 0 ? static_cast<std::size_t>(wn) : 0;
+            w->err = err;
+            if (n == 0 && w->err.nil) {
+                w->err = new_error("bufio: short write");
+            }
+        } else {
+            w->buf.append(p, avail);
+            n = avail;
+            const Error ferr = bufio_writer_flush(w);
+            if (!ferr.nil) {
+                w->err = ferr;
+            }
+        }
+        nn += static_cast<std::int64_t>(n);
+        p += n;
+        remaining -= n;
     }
-    return std::make_tuple(static_cast<std::int64_t>(len), Error{});
+    if (!w->err.nil) {
+        return std::make_tuple(nn, w->err);
+    }
+    if (remaining > 0) {
+        w->buf.append(p, remaining);
+        nn += static_cast<std::int64_t>(remaining);
+    }
+    return std::make_tuple(nn, Error{});
 }
 
 inline std::tuple<std::int64_t, Error> bufio_writer_write(
@@ -4646,12 +4845,38 @@ inline std::int64_t bufio_writer_buffered(const BufWriter* w) {
 
 inline std::int64_t bufio_writer_available(const BufWriter* w) {
     bufio_writer_check(w);
-    return static_cast<std::int64_t>(4096 - w->buf.size());
+    const std::int64_t cap = static_cast<std::int64_t>(w->size);
+    const std::int64_t held = static_cast<std::int64_t>(w->buf.size());
+    return held < cap ? cap - held : 0;
 }
 
 inline std::int64_t bufio_writer_size(const BufWriter* w) {
     bufio_writer_check(w);
-    return 4096;
+    return static_cast<std::int64_t>(w->size);
+}
+
+// bufio.ReadWriter pairs one reader and one writer, exactly like go's embedded
+// struct. the compiler forwards every method to the matching half, so the
+// runtime only needs the two handles.
+struct BufReadWriter {
+    BufReader* reader = nullptr;
+    BufWriter* writer = nullptr;
+};
+
+inline void bufio_read_writer_check(const BufReadWriter* rw) {
+    if (rw == nullptr) {
+        panic(std::string("runtime error: invalid memory address or nil "
+                          "pointer dereference"));
+    }
+}
+
+inline BufReadWriter* bufio_new_read_writer(BufReader* r, BufWriter* w) {
+    bufio_reader_check(r);
+    bufio_writer_check(w);
+    BufReadWriter* rw = new BufReadWriter();
+    rw->reader = r;
+    rw->writer = w;
+    return rw;
 }
 
 // io.Discard is a writer that accepts and drops every byte. it is modelled as
@@ -6184,3 +6409,6 @@ inline void rand_shuffle(
 
 // encoding/csv streams over the concrete readers and writers above.
 #include "gocpp_csv.hpp"
+
+// the generic slices and cmp helpers are pure templates over Slice<T>.
+#include "gocpp_slices.hpp"
