@@ -2034,7 +2034,9 @@ the `io` composition adapters: `MultiWriter`, `TeeReader`, `LimitReader`,
 `MultiReader`, and `NopCloser`, which compose freely with each other and with
 the existing `io` and `fmt` helpers. m34 adds streaming base64:
 `NewEncoder`/`NewDecoder` handles with padded and raw encodings, chunked
-writes, sticky decode errors, and composition with the `io` helpers.
+writes, sticky decode errors, and composition with the `io` helpers. m35
+extends the same streaming pattern to base32 (standard, hex, and no-padding)
+and ascii85, including the zero shortcut and sticky decode errors.
 
 differential tests compare stdout and exit status against the go toolchain:
 

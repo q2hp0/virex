@@ -1841,15 +1841,14 @@ five base-85 digits with the `z` shortcut for an all-zero block, and `Decode`
 reverses it, ignoring bytes at or below space, discarding the counters when it
 returns a `CorruptInputError`, padding the final partial block with digit 84
 when `flush` is set, and stopping silently when the destination has fewer than
-four bytes of room.
+four bytes of room. From m35 on the streaming handles wrap the same core.
 
 m29 deviations:
 
-- `base32.NewEncoder` and `base32.NewDecoder` are not modelled; the subset has
-  no `io.Writer`/`io.Reader` interface, so only the one-shot methods are
-  available
-- `ascii85.NewEncoder` and `ascii85.NewDecoder` are not modelled for the same
-  reason
+- `base32.NewEncoder` and `base32.NewDecoder` are supported from m35 on over
+  the concrete io handles; the `io.Writer`/`io.Reader` interfaces themselves
+  are still not named types
+- `ascii85.NewEncoder` and `ascii85.NewDecoder` are also supported from m35 on
 - `AppendEncode` and `AppendDecode` always return a freshly allocated buffer,
   so the byte values match but the capacity of the result does not
 - a destination shorter than the encoded output panics with a plain
@@ -2028,6 +2027,37 @@ m34 deviations:
 - `AppendEncode` and `AppendDecode` remain unsupported
 - `io.ReadAll` now returns bytes read before an error; the m33 wrappers and
   the streaming base64 decoder both follow Go's partial-result behaviour
+
+#### m35: streaming base32 and ascii85 encoders and decoders
+
+`base32.NewEncoder`, `base32.NewDecoder`, `ascii85.NewEncoder`, and
+`ascii85.NewDecoder` extend the streaming handle pattern to the remaining
+encoding packages. A base32 encoder buffers five source bytes per quantum and
+flushes the tail with the encoding's padding mode, so `StdEncoding`,
+`HexEncoding`, and `WithPadding(NoPadding)` all stream correctly. Its decoder
+strips `\r` and `\n`, counts only non-newline symbols, and maps a short final
+padded group to `io.ErrUnexpectedEOF` where the one-shot `DecodeString` reports
+a corrupt byte, while a corrupt symbol in a complete group keeps its byte
+position. An ascii85 encoder buffers four bytes and preserves the all-zero `z`
+shortcut across write boundaries; its decoder runs the one-shot `Decode` with
+`flush` set and serves the decoded bytes before its sticky error. All four
+handles compose with `io.ReadAll`, `io.WriteString`, and the `fmt.Fprint`
+family.
+
+m35 deviations:
+
+- both decoders read their entire source once on the first `Read`; a writer
+  that appends after decoding starts is not seen
+- an error is returned on a separate `Read` from the bytes that precede it,
+  where Go may return both from the same call
+- `base32.Encoder`/`Decoder` and `ascii85.Encoder`/`Decoder` are internal handle
+  types, so passing them through a user-defined interface is not supported
+- `base32.AppendEncode`/`AppendDecode` remain unsupported, and the ascii85
+  streaming decoder does not stop at a `~>` end marker (Go's `NewDecoder`
+  rejects it as `illegal ascii85 data at input byte N` too)
+- the base32 decoder's error position for a corrupt symbol after valid data is
+  reported by the one-shot decoder, matching Go's byte count for the cases in
+  the differential suite
 
 ## printing compatibility
 
