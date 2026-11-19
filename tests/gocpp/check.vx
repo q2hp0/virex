@@ -578,9 +578,9 @@ fn main() {
         "undefined method Foo on bufio.Reader");
 
     check_case("bufio_reader_size",
-        "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
-        + "func main() { bufio.NewReaderSize(os.Stdin, 16) }\n",
-        "bufio.NewReaderSize is not supported yet");
+        "package main\nimport (\n\"bufio\"\n)\n"
+        + "func main() { bufio.NewReaderSize(1, 16) }\n",
+        "argument 1 of bufio.NewReaderSize is int, want *os.File");
 
     check_case("bufio_readstring_arg",
         "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
@@ -1046,6 +1046,91 @@ fn main() {
         + "func main() { var b strings.Builder; csv.NewWriter(&b).Write(\"x\") }\n",
         "argument 1 of csv.Writer.Write is string, want []string");
 
-    println("196 diagnostic case(s) passed");
+    check_case("bufio_reader_size_arity",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewReaderSize(nil) }\n",
+        "bufio.NewReaderSize expects 2 arguments, got 1");
+
+    check_case("bufio_reader_size_type",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewReaderSize(nil, \"x\") }\n",
+        "argument 2 of bufio.NewReaderSize is string, want int");
+
+    check_case("bufio_new_read_writer_types",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewReadWriter(nil, nil) }\n",
+        "argument 1 of bufio.NewReadWriter is nil, want *bufio.Reader");
+
+    check_case("bufio_read_writer_ambiguous",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { var rw *bufio.ReadWriter; rw.Buffered() }\n",
+        "ambiguous selector Buffered on bufio.ReadWriter");
+
+    check_case("bufio_read_writer_unknown",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { var rw *bufio.ReadWriter; rw.Seek(0, 0) }\n",
+        "undefined method Seek on bufio.ReadWriter");
+
+    check_case("os_readat_arg",
+        "package main\nimport (\n\"os\"\n)\n"
+        + "func main() { f, _ := os.Open(\"x\"); f.ReadAt(\"s\", 0) }\n",
+        "argument 1 of os.File.ReadAt is string, want []byte");
+
+    check_case("os_writeat_arity",
+        "package main\nimport (\n\"os\"\n)\n"
+        + "func main() { f, _ := os.Create(\"x\"); f.WriteAt(nil) }\n",
+        "os.File.WriteAt expects 2 arguments, got 1");
+
+    check_case("os_readdir_arg",
+        "package main\nimport (\n\"os\"\n)\n"
+        + "func main() { f, _ := os.Open(\"x\"); f.Readdir(\"s\") }\n",
+        "argument 1 of os.File.Readdir is string, want int");
+
+    check_case("slices_sort_arity",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.Sort() }\n",
+        "slices.Sort expects 1 argument, got 0");
+
+    check_case("slices_sort_nonslice",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.Sort(1) }\n",
+        "slices.Sort argument 1 is int, want a slice");
+
+    check_case("slices_sort_unordered",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { var s [][]int; slices.Sort(s) }\n",
+        "slices.Sort has element type []int, want an ordered type");
+
+    check_case("slices_sortfunc_bad",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.SortFunc([]int{1}, func(a string, b string) bool { return true }) }\n",
+        "argument 2 of slices.SortFunc is func(string, string) bool, want func(int, int) int");
+
+    check_case("slices_concat_zero",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.Concat() }\n",
+        "slices.Concat needs at least one slice argument");
+
+    check_case("slices_insert_arity",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.Insert([]int{1}) }\n",
+        "slices.Insert expects at least 2 arguments, got 1");
+
+    check_case("slices_bsearch_type",
+        "package main\nimport (\n\"slices\"\n)\n"
+        + "func main() { slices.BinarySearch([]int{1}, \"x\") }\n",
+        "argument 2 of slices.BinarySearch is string, want int");
+
+    check_case("cmp_mixed_types",
+        "package main\nimport (\n\"cmp\"\n)\n"
+        + "func main() { cmp.Compare(1, \"x\") }\n",
+        "argument 2 of cmp.Compare is string, want int");
+
+    check_case("cmp_unordered",
+        "package main\nimport (\n\"cmp\"\n)\n"
+        + "func main() { cmp.Compare([]int{}, []int{}) }\n",
+        "argument 1 of cmp.Compare is []int, want an ordered type");
+
+    println("213 diagnostic case(s) passed");
     exit(0);
 }
