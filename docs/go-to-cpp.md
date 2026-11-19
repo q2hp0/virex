@@ -1820,6 +1820,40 @@ m28 deviations:
   interfaces share one handle type, so an assignment between them is not
   checked separately
 
+#### m29: encoding/base32 and encoding/ascii85
+
+`encoding/base32` is a full port of the reference encoding. `NewEncoding`
+validates the alphabet with the same three panics (length, newline, duplicate
+symbols), `WithPadding` validates the padding rune and returns a fresh copy so
+the `StdEncoding` and `HexEncoding` singletons never change, and
+`EncodedLen`/`DecodedLen` use the padded and unpadded formulas separately.
+`Encode` reproduces the two-load five-byte quantum and the reverse-order
+partial quantum, `Decode` walks the same eight-symbol quantum with the five
+legal padding lengths, the rejection of the 1, 3, and 6 symbol partials, and
+the exact `illegal base32 data at input byte N` position; `\r` and `\n` are
+stripped before decoding just as `stripNewlines` does. `DecodeString`,
+`AppendEncode`, and `AppendDecode` build on those, so the custom alphabet,
+`NoPadding`, and non-default padding character cases all agree with Go.
+
+`encoding/ascii85` covers the one-shot API: `Encode` packs four bytes into
+five base-85 digits with the `z` shortcut for an all-zero block, and `Decode`
+reverses it, ignoring bytes at or below space, discarding the counters when it
+returns a `CorruptInputError`, padding the final partial block with digit 84
+when `flush` is set, and stopping silently when the destination has fewer than
+four bytes of room.
+
+m29 deviations:
+
+- `base32.NewEncoder` and `base32.NewDecoder` are not modelled; the subset has
+  no `io.Writer`/`io.Reader` interface, so only the one-shot methods are
+  available
+- `ascii85.NewEncoder` and `ascii85.NewDecoder` are not modelled for the same
+  reason
+- `AppendEncode` and `AppendDecode` always return a freshly allocated buffer,
+  so the byte values match but the capacity of the result does not
+- a destination shorter than the encoded output panics with a plain
+  `index out of range` instead of Go's `index out of range [N] with length M`
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

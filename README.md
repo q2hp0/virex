@@ -2016,7 +2016,9 @@ separators. the design, scope matrix, and honest gaps are in
 of `math/rand`: the 607-word lagged Fibonacci source and its cooked table,
 `Int63`/`Uint64`/`Intn`/`Perm`/`Shuffle`/`Read`, the ziggurat
 `NormFloat64`/`ExpFloat64`, and `Zipf`, all bit-identical to Go for a given
-seed.
+seed. m29 adds exact `encoding/base32` (custom alphabets, padding variants,
+`AppendEncode`/`AppendDecode`, corruption positions) and the one-shot
+`encoding/ascii85` encode/decode pair.
 
 differential tests compare stdout and exit status against the go toolchain:
 
