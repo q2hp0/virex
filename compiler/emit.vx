@@ -4273,6 +4273,36 @@ fn em_stdlib_func_value(e, path, name) {
         }
         return null;
     }
+    if (path == "strconv") {
+        if (name == "Itoa") {
+            return "gocpp::itoa";
+        }
+        if (name == "Atoi") {
+            return "gocpp::atoi";
+        }
+        if (name == "Quote") {
+            return "gocpp::quote_bytes";
+        }
+        if (name == "QuoteRune") {
+            return "gocpp::quote_rune";
+        }
+        if (name == "QuoteToASCII") {
+            return "gocpp::quote_to_ascii";
+        }
+        if (name == "QuoteRuneToASCII") {
+            return "gocpp::quote_rune_to_ascii";
+        }
+        let funcs = ["FormatBool", "FormatInt", "FormatUint", "ParseInt",
+            "ParseUint", "ParseBool", "ParseFloat", "FormatFloat", "Unquote",
+            "QuotedPrefix", "CanBackquote", "IsPrint", "IsGraphic"];
+        if (index_of(funcs, name) >= 0) {
+            if (name == "ParseUint") {
+                return "gocpp::strconv_parse_uint_call";
+            }
+            return "gocpp::strconv_" + em_snake(name);
+        }
+        return null;
+    }
     return null;
 }
 

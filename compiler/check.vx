@@ -2634,12 +2634,73 @@ fn chk_strings_func_value_type(name) {
     return null;
 }
 
+fn chk_strconv_func_value_type(name) {
+    let text = gt_basic("string");
+    let i = gt_basic("int");
+    let i64 = gt_basic("int64");
+    let u64 = gt_basic("uint64");
+    let b = gt_basic("bool");
+    let r = gt_basic("rune");
+    let by = gt_basic("byte");
+    let f64 = gt_basic("float64");
+    let err = gt_basic("error");
+    if (name == "Itoa") {
+        return gt_func([i], [text], 0);
+    }
+    if (name == "Atoi") {
+        return gt_func([text], [i, err], 0);
+    }
+    if (name == "Quote" || name == "QuoteToASCII") {
+        return gt_func([text], [text], 0);
+    }
+    if (name == "FormatBool") {
+        return gt_func([b], [text], 0);
+    }
+    if (name == "FormatInt") {
+        return gt_func([i64, i], [text], 0);
+    }
+    if (name == "FormatUint") {
+        return gt_func([u64, i], [text], 0);
+    }
+    if (name == "ParseInt") {
+        return gt_func([text, i, i], [i64, err], 0);
+    }
+    if (name == "ParseUint") {
+        return gt_func([text, i, i], [u64, err], 0);
+    }
+    if (name == "ParseBool") {
+        return gt_func([text], [b, err], 0);
+    }
+    if (name == "ParseFloat") {
+        return gt_func([text, i], [f64, err], 0);
+    }
+    if (name == "QuoteRune" || name == "QuoteRuneToASCII") {
+        return gt_func([r], [text], 0);
+    }
+    if (name == "FormatFloat") {
+        return gt_func([f64, by, i, i], [text], 0);
+    }
+    if (name == "Unquote" || name == "QuotedPrefix") {
+        return gt_func([text], [text, err], 0);
+    }
+    if (name == "CanBackquote") {
+        return gt_func([text], [b], 0);
+    }
+    if (name == "IsPrint" || name == "IsGraphic") {
+        return gt_func([r], [b], 0);
+    }
+    return null;
+}
+
 fn chk_stdlib_func_value_type(path, name) {
     if (path == "math") {
         return chk_math_func_value_type(name);
     }
     if (path == "strings") {
         return chk_strings_func_value_type(name);
+    }
+    if (path == "strconv") {
+        return chk_strconv_func_value_type(name);
     }
     return null;
 }
