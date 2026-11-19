@@ -7730,3 +7730,7 @@ inline std::int64_t sort_search(
 // streaming base64 encoders and decoders build on the one-shot helpers and on
 // the io callable adapters.
 #include "gocpp_base64_stream.hpp"
+
+// base32 and ascii85 streaming handles use the same io adapters.
+#include "gocpp_base32_stream.hpp"
+#include "gocpp_ascii85_stream.hpp"
