@@ -1962,8 +1962,16 @@ divide, rotations, reversals, and population counts. m19 implements
 `heap.Interface` set. defined non-struct types now carry their own dynamic tag,
 so `ByAge` and `ByName` over the same `[]Person` dispatch to different methods,
 and a generic function forwards its concrete argument's tag so a type
-parameter boxes with its Go identity. the design, scope matrix, and honest
-gaps are in `docs/go-to-cpp.md`.
+parameter boxes with its Go identity. m20 implements `encoding/json`:
+`Marshal`, `MarshalIndent`, `Unmarshal`, and `Valid` encode and decode
+structs, maps, slices, arrays, pointers, `any`, and `[]byte`, driven by a
+descriptor the compiler emits for each struct. Struct tags supply names,
+`omitempty`, `-`, and `,string`; embedded structs flatten with Go's depth and
+conflict rules; field matching is case-insensitive; and the parser reproduces
+Go's scanner diagnostics character for character. Decoding saves the first
+type error and keeps populating later fields, so the error text names the
+innermost struct and the full field path exactly as Go reports it. the design,
+scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

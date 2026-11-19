@@ -1433,6 +1433,48 @@ m19 deviations:
 - heap operations call `Push` and `Pop` through the interface, so a receiver
   that stores state behind a pointer sees the same mutations Go performs
 
+#### m20: encoding/json
+
+Go's package is reflection driven. The runtime keeps the same model but the
+compiler supplies the layout: one descriptor per struct type, with a small
+closure for every field it exports.
+
+- `json.Marshal`, `json.MarshalIndent`, `json.Unmarshal`, and `json.Valid` are
+  implemented, with the usual values: objects for structs and maps, arrays for
+  slices and arrays, base64 strings for `[]byte`, `null` for nil pointers,
+  slices, and maps, and the shortest round-tripping text for floats
+- struct tags are parsed by the front end and carried on the field. The
+  descriptor generator reads `json:"name"`, `json:"-"`, `omitempty`, and
+  `,string`, applies Go's embedded field flattening with its depth and
+  conflict rules, and encodes fields in declaration order
+- a JSON name matches a field case-insensitively, with an exact match winning
+  over a folded one
+- decoding saves the first type error and keeps going, so later fields still
+  receive their values. A struct reports `json: cannot unmarshal <kind> into Go
+  struct field <Inner>.<path> of type <type>`; a top-level value reports
+  `json: cannot unmarshal <kind> into Go value of type <type>`
+- `,string` wraps and unwraps scalar text exactly as Go does, including the
+  `invalid use of ,string struct tag` diagnostics
+- the parser reproduces Go's scanner diagnostics character for character,
+  including the `invalid character ' ' in literal true (expecting 'e')` message
+  for a truncated literal
+- generic structs encode through a template descriptor, so `Box[Inner]`
+  reports its instantiated name in diagnostics
+- strings escape `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026`, and
+  unsupported types report `json: unsupported type: <go type>`, including
+  `chan T` and `func(...)`
+
+m20 deviations:
+
+- a named non-struct type reports its underlying type in the diagnostic (for
+  example `int` rather than `main.ID`), because the C++ spelling is shared
+- `time.Time`, `json.RawMessage`, `json.Number`, `json.Decoder`, and
+  `json.Encoder` are not wired, and a custom `MarshalJSON`/`UnmarshalJSON` is
+  not consulted
+- map iteration for encoding is sorted by key so output is deterministic; Go
+  sorts map keys too, so this matches
+- an anonymous struct field is not supported by the emitter at all
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
