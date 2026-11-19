@@ -7720,6 +7720,9 @@ inline void rand_shuffle(
 // encoding/binary reads and writes fixed-size values over those streams.
 #include "gocpp_binary.hpp"
 
+// crypto/aes and the cipher block/stream modes build on the core types only.
+#include "gocpp_aes.hpp"
+
 // container/list builds on the dynamic Any value.
 #include "gocpp_list.hpp"
 
