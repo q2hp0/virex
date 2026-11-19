@@ -7718,3 +7718,7 @@ inline std::int64_t sort_search(
 // math/rand is a direct port of the reference lagged fibonacci generator, so
 // NewSource(seed) reproduces go's stream exactly.
 #include "gocpp_rand.hpp"
+
+// math/rand/v2 is the PCG-DXSM and ChaCha8 generator set. it shares the
+// ziggurat tables with math/rand, so it must be included after it.
+#include "gocpp_rand_v2.hpp"
