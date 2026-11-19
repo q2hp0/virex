@@ -2100,6 +2100,61 @@ fn main() {
         + "func main() { errors.Join(true) }\n",
         "argument 1 of errors.Join is bool, want error");
 
-    println("411 diagnostic case(s) passed");
+    check_case("cipher_stream_unknown_field",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamReader{Bogus: 1, S: nil}; _ = x }\n",
+        "unknown field Bogus in struct literal of type cipher.StreamReader");
+
+    check_case("cipher_stream_bad_stream",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamReader{S: 1, R: nil}; _ = x }\n",
+        "cannot use int as cipher.Stream");
+
+    check_case("cipher_stream_bad_reader",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamReader{S: nil, R: 1}; _ = x }\n",
+        "cannot use int as io.Reader");
+
+    check_case("cipher_stream_bad_writer",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamWriter{S: nil, W: 1}; _ = x }\n",
+        "cannot use int as io.Writer");
+
+    check_case("cipher_stream_bad_err",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamWriter{S: nil, W: nil, Err: 1}; _ = x }\n",
+        "cannot use int as error");
+
+    check_case("cipher_stream_dup_field",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamReader{S: nil, R: nil, S: nil}; _ = x }\n",
+        "field S is set twice");
+
+    check_case("cipher_stream_too_many",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { var x = cipher.StreamReader{nil, nil, 1}; _ = x }\n",
+        "too many values in struct literal");
+
+    check_case("cipher_stream_reader_unknown_method",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { cipher.StreamReader{S: nil}.Write(nil) }\n",
+        "undefined method Write on cipher.StreamReader");
+
+    check_case("cipher_stream_writer_unknown_method",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { cipher.StreamWriter{S: nil}.Read(nil) }\n",
+        "undefined method Read on cipher.StreamWriter");
+
+    check_case("cipher_new_stream_reader_unsupported",
+        "package main\nimport \"crypto/cipher\"\n"
+        + "func main() { cipher.NewStreamReader(nil, nil) }\n",
+        "cipher.NewStreamReader is not supported yet");
+
+    check_case("cipher_stream_wrong_io_helper",
+        "package main\nimport (\n\"crypto/cipher\"\n\"io\"\n)\n"
+        + "func main() { var x = cipher.StreamWriter{S: nil, W: nil}; io.ReadAll(x) }\n",
+        "argument 1 of io.ReadAll is cipher.StreamWriter");
+
+    println("422 diagnostic case(s) passed");
     exit(0);
 }
