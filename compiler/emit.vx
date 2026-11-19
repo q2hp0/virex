@@ -3076,6 +3076,9 @@ fn em_package_call(e, path, name, node) {
         if (name == "Less") {
             return "gocpp::cmp_less(" + args + ")";
         }
+        if (name == "Or") {
+            return "gocpp::cmp_or(" + args + ")";
+        }
     }
     if (path == "slices") {
         return "gocpp::slices_" + em_snake(name) + "(" + args + ")";

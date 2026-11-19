@@ -636,6 +636,20 @@ inline bool cmp_less(const T& a, const T& b) {
     return a < b;
 }
 
+// cmp.Or returns the first non-zero argument.
+template <typename T>
+inline T cmp_or(T v) {
+    return v;
+}
+
+template <typename T, typename... Rest>
+inline T cmp_or(T v, Rest... rest) {
+    if (!(v == T{})) {
+        return v;
+    }
+    return cmp_or<T>(rest...);
+}
+
 } // namespace gocpp
 
 #endif // GOCPP_SLICES_HPP

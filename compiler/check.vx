@@ -5481,6 +5481,34 @@ fn chk_package_call(c, sel, args, line, col) {
             }
             return number;
         }
+        if (name == "Or") {
+            if (len(args) < 1) {
+                chk_error(c, line, col, "cmp.Or needs at least one argument");
+                return gt_untyped("int");
+            }
+            let t = chk_expr(c, args[0]);
+            var i = 1;
+            while (i < len(args)) {
+                let ti = chk_expr(c, args[i]);
+                if (!chk_assignable(c, t, ti)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of cmp.Or is " + gt_display(ti)
+                        + ", want " + gt_display(t));
+                }
+                i += 1;
+            }
+            let dt = gt_default(t);
+            var comp_ok = gt_is_comparable(dt);
+            if (t.kind == "untyped" && t.name != "nil") {
+                comp_ok = 1;
+            }
+            if (comp_ok == 0) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "cmp.Or is " + gt_display(t)
+                    + ", want a comparable type");
+            }
+            return dt;
+        }
         chk_error(c, line, col, "cmp." + name + " is not supported yet");
         return gt_untyped("int");
     }
