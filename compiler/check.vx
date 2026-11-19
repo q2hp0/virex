@@ -1857,8 +1857,23 @@ fn chk_package_name(c, sel) {
 
 fn chk_package_constant(c, sel) {
     let path = chk_package_name(c, sel);
-    if (path == "math" && (sel.name == "Pi" || sel.name == "E")) {
-        return gt_untyped("float");
+    if (path == "math") {
+        let floats = ["Pi", "E", "Phi", "Sqrt2", "SqrtE", "SqrtPi",
+            "SqrtPhi", "Ln2", "Log2E", "Ln10", "Log10E", "MaxFloat32",
+            "SmallestNonzeroFloat32", "MaxFloat64",
+            "SmallestNonzeroFloat64"];
+        if (index_of(floats, sel.name) >= 0) {
+            return gt_untyped("float");
+        }
+        let ints = ["MaxInt", "MinInt", "MaxInt8", "MinInt8", "MaxInt16",
+            "MinInt16", "MaxInt32", "MinInt32", "MaxInt64", "MinInt64",
+            "MaxUint", "MaxUint8", "MaxUint16", "MaxUint32", "MaxUint64"];
+        if (index_of(ints, sel.name) >= 0) {
+            return gt_untyped("int");
+        }
+    }
+    if (path == "math/bits" && sel.name == "UintSize") {
+        return gt_untyped("int");
     }
     if (path == "os" && sel.name == "Args") {
         return gt_slice(gt_basic("string"));
@@ -2638,6 +2653,93 @@ fn chk_slices_want_slice(c, arg, what) {
     return elem;
 }
 
+fn chk_bits_width_type(width, suffixed) {
+    if (suffixed == 0) {
+        return gt_basic("uint");
+    }
+    if (width == 8) {
+        return gt_basic("uint8");
+    }
+    if (width == 16) {
+        return gt_basic("uint16");
+    }
+    if (width == 32) {
+        return gt_basic("uint32");
+    }
+    return gt_basic("uint64");
+}
+
+fn chk_bits_call(c, name, args, line, col) {
+    let number = gt_basic("int");
+    var width = 64;
+    var base = name;
+    var suffixed = 0;
+    if (ends(name, "16")) {
+        width = 16;
+        base = slice(name, 0, len(name) - 2);
+        suffixed = 1;
+    }
+    if (ends(name, "32")) {
+        width = 32;
+        base = slice(name, 0, len(name) - 2);
+        suffixed = 1;
+    }
+    if (ends(name, "64")) {
+        width = 64;
+        base = slice(name, 0, len(name) - 2);
+        suffixed = 1;
+    }
+    if (suffixed == 0 && ends(name, "8")) {
+        width = 8;
+        base = slice(name, 0, len(name) - 1);
+        suffixed = 1;
+    }
+    let t = chk_bits_width_type(width, suffixed);
+    let what = "bits." + name;
+    let counts = ["LeadingZeros", "TrailingZeros", "OnesCount", "Len"];
+    if (index_of(counts, base) >= 0) {
+        chk_fixed_call(c, args, [t], line, col, what);
+        return number;
+    }
+    if (base == "Reverse") {
+        chk_fixed_call(c, args, [t], line, col, what);
+        return t;
+    }
+    if (base == "ReverseBytes") {
+        if (width == 8) {
+            chk_error(c, line, col, what + " is not supported");
+            chk_any_args(c, args);
+            return gt_untyped("int");
+        }
+        chk_fixed_call(c, args, [t], line, col, what);
+        return t;
+    }
+    if (base == "RotateLeft") {
+        chk_fixed_call(c, args, [t, gt_basic("int")], line, col, what);
+        return t;
+    }
+    if (base == "Add" || base == "Sub" || base == "Mul"
+        || base == "Div" || base == "Rem") {
+        if (width != 32 && width != 64) {
+            chk_error(c, line, col, what + " is not supported");
+            chk_any_args(c, args);
+            return gt_untyped("int");
+        }
+        if (base == "Mul") {
+            chk_fixed_call(c, args, [t, t], line, col, what);
+            return gt_tuple([t, t]);
+        }
+        if (base == "Rem") {
+            chk_fixed_call(c, args, [t, t, t], line, col, what);
+            return t;
+        }
+        chk_fixed_call(c, args, [t, t, t], line, col, what);
+        return gt_tuple([t, t]);
+    }
+    chk_error(c, line, col, "bits." + name + " is not supported yet");
+    return gt_untyped("int");
+}
+
 fn chk_package_call(c, sel, args, line, col) {
     let path = chk_package_name(c, sel);
     let name = sel.name;
@@ -2832,30 +2934,76 @@ fn chk_package_call(c, sel, args, line, col) {
         return gt_untyped("int");
     }
     if (path == "math") {
-        if (name == "Sqrt" || name == "Abs" || name == "Floor"
-            || name == "Ceil" || name == "Trunc" || name == "Log"
-            || name == "Exp" || name == "Sin" || name == "Cos"
-            || name == "Round" || name == "Log10" || name == "Log2"
-            || name == "Cbrt") {
-            chk_fixed_call(c, args, [gt_basic("float64")], line, col,
-                "math." + name);
-            return gt_basic("float64");
+        let f64 = gt_basic("float64");
+        let unary = ["Sqrt", "Abs", "Floor", "Ceil", "Trunc", "Log", "Exp",
+            "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Sinh", "Cosh",
+            "Tanh", "Asinh", "Acosh", "Atanh", "Round", "RoundToEven",
+            "Log10", "Log2", "Log1p", "Exp2", "Expm1", "Cbrt", "Gamma",
+            "Erf", "Erfc", "J0", "J1", "Y0", "Y1"];
+        if (index_of(unary, name) >= 0) {
+            chk_fixed_call(c, args, [f64], line, col, "math." + name);
+            return f64;
         }
-        if (name == "Signbit") {
-            chk_fixed_call(c, args, [gt_basic("float64")], line, col,
-                "math.Signbit");
+        let binary = ["Pow", "Mod", "Hypot", "Min", "Max", "Copysign",
+            "Remainder", "Dim", "Atan2"];
+        if (index_of(binary, name) >= 0) {
+            chk_fixed_call(c, args, [f64, f64], line, col, "math." + name);
+            return f64;
+        }
+        if (name == "Signbit" || name == "IsNaN") {
+            chk_fixed_call(c, args, [f64], line, col, "math." + name);
             return gt_basic("bool");
         }
-        if (name == "Pow" || name == "Mod" || name == "Hypot"
-            || name == "Min" || name == "Max" || name == "Copysign"
-            || name == "Remainder" || name == "Dim") {
-            chk_fixed_call(c, args, [gt_basic("float64"), gt_basic("float64")],
-                line, col, "math." + name);
-            return gt_basic("float64");
+        if (name == "IsInf") {
+            chk_fixed_call(c, args, [f64, gt_basic("int")], line, col,
+                "math.IsInf");
+            return gt_basic("bool");
         }
-        if (name == "Inf" || name == "NaN") {
-            chk_error(c, line, col, "math." + name + " is not supported yet");
-            return gt_basic("float64");
+        if (name == "Inf") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col,
+                "math.Inf");
+            return f64;
+        }
+        if (name == "NaN") {
+            chk_fixed_call(c, args, [], line, col, "math.NaN");
+            return f64;
+        }
+        if (name == "Pow10") {
+            chk_fixed_call(c, args, [gt_basic("int")], line, col,
+                "math.Pow10");
+            return f64;
+        }
+        if (name == "Ldexp") {
+            chk_fixed_call(c, args, [f64, gt_basic("int")], line, col,
+                "math.Ldexp");
+            return f64;
+        }
+        if (name == "Modf") {
+            chk_fixed_call(c, args, [f64], line, col, "math.Modf");
+            return gt_tuple([f64, f64]);
+        }
+        if (name == "Frexp") {
+            chk_fixed_call(c, args, [f64], line, col, "math.Frexp");
+            return gt_tuple([f64, gt_basic("int")]);
+        }
+        if (name == "Float32bits") {
+            chk_fixed_call(c, args, [gt_basic("float32")], line, col,
+                "math.Float32bits");
+            return gt_basic("uint32");
+        }
+        if (name == "Float32frombits") {
+            chk_fixed_call(c, args, [gt_basic("uint32")], line, col,
+                "math.Float32frombits");
+            return gt_basic("float32");
+        }
+        if (name == "Float64bits") {
+            chk_fixed_call(c, args, [f64], line, col, "math.Float64bits");
+            return gt_basic("uint64");
+        }
+        if (name == "Float64frombits") {
+            chk_fixed_call(c, args, [gt_basic("uint64")], line, col,
+                "math.Float64frombits");
+            return f64;
         }
         chk_error(c, line, col, "math." + name + " is not supported yet");
         return gt_untyped("int");
@@ -4292,14 +4440,7 @@ fn chk_package_call(c, sel, args, line, col) {
         return gt_untyped("int");
     }
     if (path == "math/bits") {
-        if (name == "OnesCount64" || name == "Len64"
-            || name == "TrailingZeros64" || name == "LeadingZeros64") {
-            chk_fixed_call(c, args, [gt_basic("uint64")], line, col,
-                "bits." + name);
-            return number;
-        }
-        chk_error(c, line, col, "bits." + name + " is not supported yet");
-        return gt_untyped("int");
+        return chk_bits_call(c, name, args, line, col);
     }
     if (path == "math/rand") {
         if (name == "Seed") {

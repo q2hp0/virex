@@ -1855,72 +1855,15 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "math") {
-        if (name == "Sqrt") {
-            return "gocpp::math_sqrt(" + args + ")";
+        # every wrapper is math_<snake case name>; the two spellings with
+        # irregular snake case are handled explicitly.
+        if (name == "IsNaN") {
+            return "gocpp::math_is_nan(" + args + ")";
         }
-        if (name == "Abs") {
-            return "gocpp::math_abs(" + args + ")";
+        if (name == "NaN") {
+            return "gocpp::math_nan()";
         }
-        if (name == "Floor") {
-            return "gocpp::math_floor(" + args + ")";
-        }
-        if (name == "Ceil") {
-            return "gocpp::math_ceil(" + args + ")";
-        }
-        if (name == "Trunc") {
-            return "gocpp::math_trunc(" + args + ")";
-        }
-        if (name == "Log") {
-            return "gocpp::math_log(" + args + ")";
-        }
-        if (name == "Exp") {
-            return "gocpp::math_exp(" + args + ")";
-        }
-        if (name == "Sin") {
-            return "gocpp::math_sin(" + args + ")";
-        }
-        if (name == "Cos") {
-            return "gocpp::math_cos(" + args + ")";
-        }
-        if (name == "Pow") {
-            return "gocpp::math_pow(" + args + ")";
-        }
-        if (name == "Mod") {
-            return "gocpp::math_mod(" + args + ")";
-        }
-        if (name == "Hypot") {
-            return "gocpp::math_hypot(" + args + ")";
-        }
-        if (name == "Min") {
-            return "gocpp::math_min(" + args + ")";
-        }
-        if (name == "Max") {
-            return "gocpp::math_max(" + args + ")";
-        }
-        if (name == "Round") {
-            return "gocpp::math_round(" + args + ")";
-        }
-        if (name == "Log10") {
-            return "gocpp::math_log10(" + args + ")";
-        }
-        if (name == "Log2") {
-            return "gocpp::math_log2(" + args + ")";
-        }
-        if (name == "Cbrt") {
-            return "gocpp::math_cbrt(" + args + ")";
-        }
-        if (name == "Signbit") {
-            return "gocpp::math_signbit(" + args + ")";
-        }
-        if (name == "Copysign") {
-            return "gocpp::math_copysign(" + args + ")";
-        }
-        if (name == "Remainder") {
-            return "gocpp::math_remainder(" + args + ")";
-        }
-        if (name == "Dim") {
-            return "gocpp::math_dim(" + args + ")";
-        }
+        return "gocpp::math_" + em_snake(name) + "(" + args + ")";
     }
     if (path == "os") {
         if (name == "FileMode") {
@@ -2286,18 +2229,19 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "math/bits") {
-        if (name == "OnesCount64") {
-            return "gocpp::bits_ones_count64(" + args + ")";
+        # the unsuffixed functions operate on uint, which is 64 bits wide in
+        # this model, so they share the 64 bit runtime helpers.
+        let bases = ["LeadingZeros", "TrailingZeros", "OnesCount", "Len",
+            "Reverse", "ReverseBytes", "RotateLeft",
+            "Add", "Sub", "Mul", "Div", "Rem"];
+        var i = 0;
+        while (i < len(bases)) {
+            if (name == bases[i]) {
+                return "gocpp::bits_" + em_snake(name) + "64(" + args + ")";
+            }
+            i += 1;
         }
-        if (name == "Len64") {
-            return "gocpp::bits_len64(" + args + ")";
-        }
-        if (name == "TrailingZeros64") {
-            return "gocpp::bits_trailing_zeros64(" + args + ")";
-        }
-        if (name == "LeadingZeros64") {
-            return "gocpp::bits_leading_zeros64(" + args + ")";
-        }
+        return "gocpp::bits_" + em_snake(name) + "(" + args + ")";
     }
     if (path == "math/rand") {
         if (name == "Seed") {
@@ -2565,6 +2509,84 @@ fn em_selector(e, node) {
             if (node.name == "E") {
                 return "gocpp::math_e";
             }
+            if (node.name == "Phi") {
+                return "gocpp::math_phi";
+            }
+            if (node.name == "Sqrt2") {
+                return "gocpp::math_sqrt2";
+            }
+            if (node.name == "SqrtE") {
+                return "gocpp::math_sqrt_e";
+            }
+            if (node.name == "SqrtPi") {
+                return "gocpp::math_sqrt_pi";
+            }
+            if (node.name == "SqrtPhi") {
+                return "gocpp::math_sqrt_phi";
+            }
+            if (node.name == "Ln2") {
+                return "gocpp::math_ln2";
+            }
+            if (node.name == "Log2E") {
+                return "gocpp::math_log2_e";
+            }
+            if (node.name == "Ln10") {
+                return "gocpp::math_ln10";
+            }
+            if (node.name == "Log10E") {
+                return "gocpp::math_log10_e";
+            }
+            if (node.name == "MaxFloat32") {
+                return "gocpp::math_max_float32";
+            }
+            if (node.name == "SmallestNonzeroFloat32") {
+                return "gocpp::math_smallest_nonzero_float32";
+            }
+            if (node.name == "MaxFloat64") {
+                return "gocpp::math_max_float64";
+            }
+            if (node.name == "SmallestNonzeroFloat64") {
+                return "gocpp::math_smallest_nonzero_float64";
+            }
+            if (node.name == "MaxInt" || node.name == "MaxInt64") {
+                return "9223372036854775807";
+            }
+            if (node.name == "MinInt" || node.name == "MinInt64") {
+                return "(-9223372036854775807LL - 1)";
+            }
+            if (node.name == "MaxInt8") {
+                return "127";
+            }
+            if (node.name == "MinInt8") {
+                return "(-128)";
+            }
+            if (node.name == "MaxInt16") {
+                return "32767";
+            }
+            if (node.name == "MinInt16") {
+                return "(-32768)";
+            }
+            if (node.name == "MaxInt32") {
+                return "2147483647";
+            }
+            if (node.name == "MinInt32") {
+                return "(-2147483647 - 1)";
+            }
+            if (node.name == "MaxUint" || node.name == "MaxUint64") {
+                return "18446744073709551615ULL";
+            }
+            if (node.name == "MaxUint8") {
+                return "255";
+            }
+            if (node.name == "MaxUint16") {
+                return "65535";
+            }
+            if (node.name == "MaxUint32") {
+                return "4294967295u";
+            }
+        }
+        if (path == "math/bits" && node.name == "UintSize") {
+            return "64";
         }
         if (path == "os" && node.name == "Args") {
             return "gocpp::os_args()";
