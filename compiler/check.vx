@@ -313,6 +313,9 @@ fn chk_stdlib_type(name) {
     if (name == "base64.Encoding") {
         return gt_std(name);
     }
+    if (name == "binary.ByteOrder") {
+        return gt_std(name);
+    }
     if (name == "csv.Reader" || name == "csv.Writer") {
         return gt_std(name);
     }
@@ -2037,6 +2040,10 @@ fn chk_package_constant(c, sel) {
             || sel.name == "MaxVarintLen64") {
             return gt_basic("int");
         }
+        if (sel.name == "BigEndian" || sel.name == "LittleEndian"
+            || sel.name == "NativeEndian") {
+            return gt_std("binary.ByteOrder");
+        }
     }
     if (path == "encoding/base64") {
         if (sel.name == "StdEncoding" || sel.name == "URLEncoding"
@@ -2427,6 +2434,27 @@ fn chk_io_writable(t) {
         || chk_std_ptr(t, "bytes.Buffer")
         || chk_std_ptr(t, "flate.Writer") || chk_std_ptr(t, "zlib.Writer")
         || chk_std_ptr(t, "gzip.Writer");
+}
+
+# encoding/binary resolves the encoded shape from the static type, so a
+# dynamic interface or a type parameter cannot be handled. concrete values of
+# any other type are accepted; go reports an error at run time for the ones
+# that have no fixed-size representation, and the emitter mirrors that.
+fn chk_bin_data_type(c, t, node, what) {
+    let u = gt_under(t);
+    if (u == null) {
+        return null;
+    }
+    if (u.kind == "interface" || u.kind == "typeparam") {
+        chk_error(c, node.line, node.col, what + " on a value of interface"
+            + " type is not supported yet");
+        return null;
+    }
+    if (u.kind == "basic" && (u.name == "any" || u.name == "error")) {
+        chk_error(c, node.line, node.col, what + " on a value of interface"
+            + " type is not supported yet");
+    }
+    return null;
 }
 
 # the walk callback is func(path string, d os.DirEntry, err error) error.
@@ -4780,6 +4808,46 @@ fn chk_package_call(c, sel, args, line, col) {
                 "binary.AppendVarint");
             return bytes_t;
         }
+        if (name == "Size") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "binary.Size expects 1 argument, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("int");
+            }
+            let t = chk_expr(c, args[0]);
+            chk_bin_data_type(c, t, args[0], "binary.Size");
+            return gt_basic("int");
+        }
+        if (name == "Read" || name == "Write") {
+            let what = "binary." + name;
+            if (len(args) != 3) {
+                chk_error(c, line, col, what + " expects 3 arguments, got "
+                    + str(len(args)));
+                chk_any_args(c, args);
+                return gt_basic("error");
+            }
+            let rt = chk_expr(c, args[0]);
+            if (name == "Read") {
+                if (!chk_io_readable(rt)) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + what + " is " + gt_display(rt) + ", want io.Reader");
+                }
+            } else {
+                if (!chk_io_writable(rt)) {
+                    chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                        + what + " is " + gt_display(rt) + ", want io.Writer");
+                }
+            }
+            let ot = chk_expr(c, args[1]);
+            if (!chk_assignable(c, gt_std("binary.ByteOrder"), ot)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of " + what
+                    + " is " + gt_display(ot) + ", want binary.ByteOrder");
+            }
+            let dt = chk_expr(c, args[2]);
+            chk_bin_data_type(c, dt, args[2], what);
+            return gt_basic("error");
+        }
         chk_error(c, line, col, "binary." + name + " is not supported yet");
         return gt_untyped("int");
     }
@@ -6342,6 +6410,52 @@ fn chk_base64_method(c, sel, node) {
     return gt_untyped("int");
 }
 
+fn chk_byte_order_method(c, sel, node) {
+    let name = sel.name;
+    let what = "binary.ByteOrder." + name;
+    let bytes = gt_slice(gt_basic("byte"));
+    if (name == "Uint16" || name == "Uint32" || name == "Uint64") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        if (name == "Uint16") {
+            return gt_basic("uint16");
+        }
+        if (name == "Uint32") {
+            return gt_basic("uint32");
+        }
+        return gt_basic("uint64");
+    }
+    let widths = [["PutUint16", "uint16"], ["PutUint32", "uint32"],
+        ["PutUint64", "uint64"]];
+    var i = 0;
+    while (i < len(widths)) {
+        if (name == widths[i][0]) {
+            chk_fixed_call(c, node.args, [bytes, gt_basic(widths[i][1])],
+                node.line, node.col, what);
+            return gt_void();
+        }
+        i += 1;
+    }
+    let appends = [["AppendUint16", "uint16"], ["AppendUint32", "uint32"],
+        ["AppendUint64", "uint64"]];
+    i = 0;
+    while (i < len(appends)) {
+        if (name == appends[i][0]) {
+            chk_fixed_call(c, node.args, [bytes, gt_basic(appends[i][1])],
+                node.line, node.col, what);
+            return bytes;
+        }
+        i += 1;
+    }
+    if (name == "String") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("string");
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name
+        + " on binary.ByteOrder");
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_csv_reader_method(c, sel, node) {
     let name = sel.name;
     let what = "csv.Reader." + name;
@@ -6426,6 +6540,9 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "base64.Encoding") {
         return chk_base64_method(c, sel, node);
+    }
+    if (stdname == "binary.ByteOrder") {
+        return chk_byte_order_method(c, sel, node);
     }
     if (stdname == "csv.Reader") {
         return chk_csv_reader_method(c, sel, node);
@@ -7411,50 +7528,6 @@ fn chk_call(c, node) {
                     node.col);
             }
             return chk_package_call(c, fun, node.args, node.line, node.col);
-        }
-        if (fun.expr.kind == "selector") {
-            let enc = fun.expr;
-            if (chk_package_name(c, enc) == "encoding/binary"
-                && (enc.name == "LittleEndian" || enc.name == "BigEndian")) {
-                let raw_bytes = gt_slice(gt_basic("byte"));
-                if (fun.name == "Uint16") {
-                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
-                        node.col, "binary." + enc.name + ".Uint16");
-                    return gt_basic("uint16");
-                }
-                if (fun.name == "Uint32") {
-                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
-                        node.col, "binary." + enc.name + ".Uint32");
-                    return gt_basic("uint32");
-                }
-                if (fun.name == "Uint64") {
-                    chk_fixed_call(c, node.args, [raw_bytes], node.line,
-                        node.col, "binary." + enc.name + ".Uint64");
-                    return gt_basic("uint64");
-                }
-                if (fun.name == "PutUint16") {
-                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint16")],
-                        node.line, node.col,
-                        "binary." + enc.name + ".PutUint16");
-                    return gt_void();
-                }
-                if (fun.name == "PutUint32") {
-                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint32")],
-                        node.line, node.col,
-                        "binary." + enc.name + ".PutUint32");
-                    return gt_void();
-                }
-                if (fun.name == "PutUint64") {
-                    chk_fixed_call(c, node.args, [raw_bytes, gt_basic("uint64")],
-                        node.line, node.col,
-                        "binary." + enc.name + ".PutUint64");
-                    return gt_void();
-                }
-                chk_error(c, node.line, node.col, "binary." + enc.name + "."
-                    + fun.name + " is not supported yet");
-                chk_any_args(c, node.args);
-                return gt_untyped("int");
-            }
         }
         return chk_method_call(c, fun, node);
     }

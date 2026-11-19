@@ -663,6 +663,7 @@ fn em_sem_type(e, node) {
                 || name == "hash.Hash32" || name == "hash.Hash64"
                 || name == "crc32.Table"
                 || name == "crc64.Table" || name == "base64.Encoding"
+                || name == "binary.ByteOrder"
                 || name == "csv.Reader" || name == "csv.Writer"
                 || name == "exec.Cmd" || name == "exec.ExitError"
                 || name == "flate.Reader" || name == "zlib.Reader"
@@ -1747,7 +1748,430 @@ fn em_hmac_kind(node) {
     return "sha256";
 }
 
+# ---------------------------------------------------------------- encoding/binary
+
+# the fixed byte size go assigns to a value type, or -1 when the type has no
+# packed representation. pointers, slices, maps, strings, channels, functions,
+# and interfaces all return -1; arrays and structs recurse into their members.
+fn em_bin_value_size(t) {
+    if (t == null) {
+        return -1;
+    }
+    # untyped constants take their go default type before they are boxed into
+    # the interface parameter of binary.Size/Read/Write.
+    let d = gt_default(t);
+    let u = gt_under(d);
+    if (u == null) {
+        return -1;
+    }
+    if (u.kind == "basic") {
+        let n = u.name;
+        if (n == "bool" || n == "int8" || n == "uint8" || n == "byte") {
+            return 1;
+        }
+        if (n == "int16" || n == "uint16") {
+            return 2;
+        }
+        if (n == "int32" || n == "uint32" || n == "rune" || n == "float32") {
+            return 4;
+        }
+        if (n == "int64" || n == "uint64" || n == "float64") {
+            return 8;
+        }
+        # go deliberately has no packed form for int, uint, and uintptr, whose
+        # width depends on the target machine.
+        return -1;
+    }
+    if (u.kind == "array") {
+        let s = em_bin_value_size(u.elem);
+        if (s < 0) {
+            return -1;
+        }
+        return s * u.length;
+    }
+    if (u.kind == "struct" && d.kind != "defined") {
+        var sum = 0;
+        var i = 0;
+        while (i < len(u.fields)) {
+            let s = em_bin_value_size(u.fields[i].typ);
+            if (s < 0) {
+                return -1;
+            }
+            sum += s;
+            i += 1;
+        }
+        return sum;
+    }
+    return -1;
+}
+
+# the runtime kind tag for a scalar basic type, or "" when the type is not a
+# fixed-size scalar.
+fn em_bin_kind_name(t) {
+    let d = gt_default(t);
+    let u = gt_under(d);
+    if (u == null || u.kind != "basic") {
+        return "";
+    }
+    let n = u.name;
+    if (n == "bool") {
+        return "BIN_BOOL";
+    }
+    if (n == "int8") {
+        return "BIN_I8";
+    }
+    if (n == "uint8" || n == "byte") {
+        return "BIN_U8";
+    }
+    if (n == "int16") {
+        return "BIN_I16";
+    }
+    if (n == "uint16") {
+        return "BIN_U16";
+    }
+    if (n == "int32" || n == "rune") {
+        return "BIN_I32";
+    }
+    if (n == "uint32") {
+        return "BIN_U32";
+    }
+    if (n == "int64") {
+        return "BIN_I64";
+    }
+    if (n == "uint64") {
+        return "BIN_U64";
+    }
+    if (n == "float32") {
+        return "BIN_F32";
+    }
+    if (n == "float64") {
+        return "BIN_F64";
+    }
+    return "";
+}
+
+# a c++ expression building the runtime descriptor for a value type. structs
+# use offsetof so the decode loop writes each field at its real c++ address
+# even when c++ inserts alignment padding between go's packed fields.
+fn em_bin_type_expr(e, t) {
+    let d = gt_default(t);
+    let kind = em_bin_kind_name(d);
+    if (kind != "") {
+        return "gocpp::bin_type_basic(gocpp::" + kind + ", "
+            + str(em_bin_value_size(d)) + ")";
+    }
+    let u = gt_under(d);
+    if (u == null) {
+        return "nullptr";
+    }
+    if (u.kind == "array") {
+        return "gocpp::bin_type_array(" + em_bin_type_expr(e, u.elem) + ", "
+            + str(u.length) + ")";
+    }
+    if (u.kind == "struct" && d.kind != "defined") {
+        let cpp = gt_cpp(d);
+        var fields = [];
+        var i = 0;
+        while (i < len(u.fields)) {
+            let f = u.fields[i];
+            push(fields, "{ offsetof(" + cpp + ", " + gt_ident(f.name) + "), "
+                + em_bin_type_expr(e, f.typ) + " }");
+            i += 1;
+        }
+        return "gocpp::bin_type_struct(std::vector<gocpp::BinField>{"
+            + join(fields, ", ") + "}, static_cast<std::int64_t>(sizeof("
+            + cpp + ")))";
+    }
+    return "nullptr";
+}
+
+# build the descriptor once per call site. arrays and structs allocate, so a
+# static local keeps the loop from leaking a descriptor on every evaluation.
+fn em_bin_cached(builder) {
+    return "([&]() -> const gocpp::BinType* { static const gocpp::BinType*"
+        + " const t = " + builder + "; return t; })()";
+}
+
+fn em_bin_error(msg) {
+    return "gocpp::new_error(" + text_cpp_quote(msg) + ")";
+}
+
+fn em_bin_nil_panic() {
+    return "gocpp::panic(\"runtime error: invalid memory address or nil"
+        + " pointer dereference\")";
+}
+
+# the go spelling of a type for encoding/binary's error messages. basic aliases
+# are normalised the way reflect does, and declared names keep their package
+# qualifier.
+fn em_go_type_name(t) {
+    if (t == null) {
+        return "<nil>";
+    }
+    if (t.kind == "untyped") {
+        if (t.name == "nil") {
+            return "<nil>";
+        }
+        return t.name;
+    }
+    if (t.kind == "basic") {
+        if (t.name == "byte") {
+            return "uint8";
+        }
+        if (t.name == "rune") {
+            return "int32";
+        }
+        if (t.name == "any") {
+            return "interface {}";
+        }
+        return t.name;
+    }
+    if (t.kind == "named" || t.kind == "defined") {
+        let parts = em_json_name_parts(t.name);
+        return parts[0] + "." + parts[1];
+    }
+    if (t.kind == "inst") {
+        var args = [];
+        var i = 0;
+        while (i < len(t.params)) {
+            push(args, em_go_type_name(t.params[i]));
+            i += 1;
+        }
+        let parts = em_json_name_parts(t.name);
+        return parts[0] + "." + parts[1] + "[" + join(args, ", ") + "]";
+    }
+    if (t.kind == "pointer") {
+        return "*" + em_go_type_name(t.elem);
+    }
+    if (t.kind == "slice") {
+        return "[]" + em_go_type_name(t.elem);
+    }
+    if (t.kind == "array") {
+        return "[" + str(t.length) + "]" + em_go_type_name(t.elem);
+    }
+    if (t.kind == "map") {
+        return "map[" + em_go_type_name(t.key) + "]" + em_go_type_name(t.elem);
+    }
+    if (t.kind == "chan") {
+        if (t.variadic == 1) {
+            return "chan<- " + em_go_type_name(t.elem);
+        }
+        if (t.variadic == 2) {
+            return "<-chan " + em_go_type_name(t.elem);
+        }
+        return "chan " + em_go_type_name(t.elem);
+    }
+    if (t.kind == "func") {
+        return "func()";
+    }
+    if (t.kind == "interface") {
+        if (t.name != "") {
+            let parts = em_json_name_parts(t.name);
+            return parts[0] + "." + parts[1];
+        }
+        return "interface {}";
+    }
+    if (t.kind == "struct" && t.name != "") {
+        let parts = em_json_name_parts(t.name);
+        return parts[0] + "." + parts[1];
+    }
+    if (t.kind == "typeparam") {
+        return t.name;
+    }
+    if (t.kind == "std") {
+        return t.name;
+    }
+    return gt_display(t);
+}
+
+# binary.Size(v). go evaluates the argument and then reports the packed size.
+# slices use their current length; pointers report -1 when nil.
+fn em_bin_size_call(e, node) {
+    let arg = node.args[0];
+    let t = arg.typ;
+    if (t != null && t.kind == "untyped" && t.name == "nil") {
+        return "static_cast<std::int64_t>(-1)";
+    }
+    let u = gt_under(t);
+    if (u != null && u.kind == "pointer") {
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = " + em_expr(e, arg) + ";");
+        let inner = u.elem;
+        let iu = gt_under(inner);
+        if (iu != null && iu.kind == "slice") {
+            let es = em_bin_value_size(iu.elem);
+            if (es < 0) {
+                return "((void)" + tmp + ", static_cast<std::int64_t>(-1))";
+            }
+            return "(" + tmp + " == nullptr ? static_cast<std::int64_t>(-1)"
+                + " : static_cast<std::int64_t>(" + str(es) + " * "
+                + tmp + "->len))";
+        }
+        let vs = em_bin_value_size(inner);
+        if (vs < 0) {
+            return "((void)" + tmp + ", static_cast<std::int64_t>(-1))";
+        }
+        return "(" + tmp + " == nullptr ? static_cast<std::int64_t>(-1)"
+            + " : static_cast<std::int64_t>(" + str(vs) + "))";
+    }
+    if (u != null && u.kind == "slice") {
+        let es = em_bin_value_size(u.elem);
+        if (es < 0) {
+            let tmp = em_tmp(e);
+            em_line(e, "auto " + tmp + " = " + em_expr(e, arg) + ";");
+            em_line(e, "(void)" + tmp + ";");
+            return "static_cast<std::int64_t>(-1)";
+        }
+        let tmp = em_tmp(e);
+        em_line(e, "auto " + tmp + " = " + em_expr(e, arg) + ";");
+        return "static_cast<std::int64_t>(" + str(es) + " * " + tmp + ".len)";
+    }
+    let vs = em_bin_value_size(t);
+    em_line(e, "(void)(" + em_expr(e, arg) + ");");
+    if (vs < 0) {
+        return "static_cast<std::int64_t>(-1)";
+    }
+    return "static_cast<std::int64_t>(" + str(vs) + ")";
+}
+
+fn em_bin_read_call(e, node) {
+    let rtmp = em_tmp(e);
+    em_line(e, "auto " + rtmp + " = " + em_expr(e, node.args[0]) + ";");
+    let otmp = em_tmp(e);
+    em_line(e, "auto " + otmp + " = " + em_expr(e, node.args[1]) + ";");
+    let data = node.args[2];
+    let t = data.typ;
+    if (t != null && t.kind == "untyped" && t.name == "nil") {
+        return "((void)" + rtmp + ", (void)" + otmp
+            + ", ([&]() -> gocpp::Error { " + em_bin_nil_panic()
+            + "; return gocpp::Error{}; })())";
+    }
+    let dtmp = em_tmp(e);
+    em_line(e, "auto " + dtmp + " = " + em_expr(e, data) + ";");
+    let tname = em_go_type_name(t);
+    let bad = "binary.Read: invalid type " + tname;
+    let u = gt_under(t);
+    if (u != null && u.kind == "pointer") {
+        let inner = u.elem;
+        let iu = gt_under(inner);
+        if (iu != null && iu.kind == "slice") {
+            let es = em_bin_value_size(iu.elem);
+            if (es < 0) {
+                return "((void)" + rtmp + ", (void)" + otmp + ", (void)"
+                    + dtmp + ", " + em_bin_error(bad) + ")";
+            }
+            let bin = em_bin_cached(em_bin_type_expr(e, iu.elem));
+            return "gocpp::binary_read_slice_ptr(" + rtmp + ", " + otmp + ", "
+                + dtmp + ", " + bin + ", " + text_cpp_quote(tname) + ")";
+        }
+        let vs = em_bin_value_size(inner);
+        if (vs >= 0) {
+            let bin = em_bin_cached(em_bin_type_expr(e, inner));
+            if (em_bin_kind_name(inner) != "") {
+                # go's fast path reads the bytes first and dereferences the
+                # destination only when the read succeeded.
+                return "gocpp::binary_read_scalar_ptr(" + rtmp + ", " + otmp
+                    + ", static_cast<void*>(" + dtmp + "), " + bin + ")";
+            }
+            return "(" + dtmp + " == nullptr ? " + em_bin_error(bad)
+                + " : gocpp::binary_read_ptr(" + rtmp + ", " + otmp
+                + ", static_cast<void*>(" + dtmp + "), 1, " + bin + "))";
+        }
+        return "((void)" + rtmp + ", (void)" + otmp + ", (void)" + dtmp
+            + ", " + em_bin_error(bad) + ")";
+    }
+    if (u != null && u.kind == "slice") {
+        let es = em_bin_value_size(u.elem);
+        if (es < 0) {
+            return "((void)" + rtmp + ", (void)" + otmp + ", (void)" + dtmp
+                + ", " + em_bin_error(bad) + ")";
+        }
+        let bin = em_bin_cached(em_bin_type_expr(e, u.elem));
+        return "gocpp::binary_read_slice(" + rtmp + ", " + otmp + ", " + dtmp
+            + ", " + bin + ")";
+    }
+    return "((void)" + rtmp + ", (void)" + otmp + ", (void)" + dtmp + ", "
+        + em_bin_error(bad) + ")";
+}
+
+fn em_bin_write_call(e, node) {
+    let wtmp = em_tmp(e);
+    em_line(e, "auto " + wtmp + " = " + em_expr(e, node.args[0]) + ";");
+    let otmp = em_tmp(e);
+    em_line(e, "auto " + otmp + " = " + em_expr(e, node.args[1]) + ";");
+    let data = node.args[2];
+    let t = data.typ;
+    if (t != null && t.kind == "untyped" && t.name == "nil") {
+        return "((void)" + wtmp + ", (void)" + otmp
+            + ", ([&]() -> gocpp::Error { " + em_bin_nil_panic()
+            + "; return gocpp::Error{}; })())";
+    }
+    let dtmp = em_tmp(e);
+    em_line(e, "auto " + dtmp + " = " + em_expr(e, data) + ";");
+    let tname = em_go_type_name(t);
+    let bad = "binary.Write: some values are not fixed-sized in type " + tname;
+    let u = gt_under(t);
+    if (u != null && u.kind == "pointer") {
+        let inner = u.elem;
+        let iu = gt_under(inner);
+        if (iu != null && iu.kind == "slice") {
+            let es = em_bin_value_size(iu.elem);
+            if (es < 0) {
+                return "((void)" + wtmp + ", (void)" + otmp + ", (void)"
+                    + dtmp + ", " + em_bin_error(bad) + ")";
+            }
+            let bin = em_bin_cached(em_bin_type_expr(e, iu.elem));
+            return "gocpp::binary_write_slice_ptr(" + wtmp + ", " + otmp + ", "
+                + dtmp + ", " + bin + ", " + text_cpp_quote(tname) + ")";
+        }
+        let vs = em_bin_value_size(inner);
+        if (vs >= 0) {
+            let bin = em_bin_cached(em_bin_type_expr(e, inner));
+            if (em_bin_kind_name(inner) != "") {
+                return "([&]() -> gocpp::Error { if (" + dtmp
+                    + " == nullptr) { " + em_bin_nil_panic()
+                    + "; } return gocpp::binary_write_ptr(" + wtmp + ", "
+                    + otmp + ", " + dtmp + ", " + bin + ", "
+                    + text_cpp_quote(tname) + "); })()";
+            }
+            return "gocpp::binary_write_ptr(" + wtmp + ", " + otmp + ", "
+                + dtmp + ", " + bin + ", " + text_cpp_quote(tname) + ")";
+        }
+        return "((void)" + wtmp + ", (void)" + otmp + ", (void)" + dtmp
+            + ", " + em_bin_error(bad) + ")";
+    }
+    if (u != null && u.kind == "slice") {
+        let es = em_bin_value_size(u.elem);
+        if (es < 0) {
+            return "((void)" + wtmp + ", (void)" + otmp + ", (void)" + dtmp
+                + ", " + em_bin_error(bad) + ")";
+        }
+        let bin = em_bin_cached(em_bin_type_expr(e, u.elem));
+        return "gocpp::binary_write_slice(" + wtmp + ", " + otmp + ", " + dtmp
+            + ", " + bin + ")";
+    }
+    let vs = em_bin_value_size(t);
+    if (vs >= 0) {
+        let bin = em_bin_cached(em_bin_type_expr(e, t));
+        return "gocpp::binary_write_scalar(" + wtmp + ", " + otmp + ", " + dtmp
+            + ", " + bin + ")";
+    }
+    return "((void)" + wtmp + ", (void)" + otmp + ", (void)" + dtmp + ", "
+        + em_bin_error(bad) + ")";
+}
+
 fn em_package_call(e, path, name, node) {
+    if (path == "encoding/binary") {
+        if (name == "Size") {
+            return em_bin_size_call(e, node);
+        }
+        if (name == "Read") {
+            return em_bin_read_call(e, node);
+        }
+        if (name == "Write") {
+            return em_bin_write_call(e, node);
+        }
+    }
     if (path == "fmt") {
         if (name == "Print") {
             return "std::make_tuple(gocpp::print(" + em_fmt_args(e, node.args, 0)
@@ -3126,6 +3550,15 @@ fn em_selector(e, node) {
             if (node.name == "MaxVarintLen64") {
                 return "10";
             }
+            if (node.name == "BigEndian") {
+                return "gocpp::binary_big_endian()";
+            }
+            if (node.name == "LittleEndian") {
+                return "gocpp::binary_little_endian()";
+            }
+            if (node.name == "NativeEndian") {
+                return "gocpp::binary_native_endian()";
+            }
         }
         if (path == "encoding/csv") {
             if (node.name == "ErrBareQuote") {
@@ -3485,6 +3918,9 @@ fn em_std_prefix(name) {
     }
     if (name == "base64.Encoding") {
         return "base64_";
+    }
+    if (name == "binary.ByteOrder") {
+        return "binary_order_";
     }
     if (name == "csv.Reader") {
         return "csv_reader_";
@@ -4483,23 +4919,6 @@ fn em_call(e, node) {
             let path = em_import_path(e, fun.expr.name);
             if (path != "") {
                 return em_package_call(e, path, fun.name, node);
-            }
-        }
-        if (fun.expr.kind == "selector" && fun.expr.expr.kind == "ident"
-            && em_import_path(e, fun.expr.expr.name) == "encoding/binary"
-            && (fun.expr.name == "LittleEndian"
-                || fun.expr.name == "BigEndian")) {
-            let big = fun.expr.name == "BigEndian" ? "true" : "false";
-            let args = em_call_args(e, node.args);
-            if (fun.name == "Uint16" || fun.name == "Uint32"
-                || fun.name == "Uint64") {
-                return "gocpp::binary_" + em_snake(fun.name) + "(" + args + ", "
-                    + big + ")";
-            }
-            if (fun.name == "PutUint16" || fun.name == "PutUint32"
-                || fun.name == "PutUint64") {
-                return "gocpp::binary_" + em_snake(fun.name) + "(" + args
-                    + ", " + big + ")";
             }
         }
         return em_method_call(e, node);
