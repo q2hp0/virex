@@ -1498,6 +1498,63 @@ fn main() {
         + "func main() { binary.BigEndian.Uint8([]byte{1}) }\n",
         "undefined method Uint8 on binary.ByteOrder");
 
-    println("293 diagnostic case(s) passed");
+    check_case("aes_newcipher_arity",
+        "package main\nimport (\n\"crypto/aes\"\n)\n"
+        + "func main() { aes.NewCipher() }\n",
+        "aes.NewCipher expects 1 arguments, got 0");
+
+    check_case("aes_newcipher_type",
+        "package main\nimport (\n\"crypto/aes\"\n)\n"
+        + "func main() { aes.NewCipher(\"x\") }\n",
+        "argument 1 of aes.NewCipher is string, want []byte");
+
+    check_case("cipher_cbc_arity",
+        "package main\nimport (\n\"crypto/aes\"\n\"crypto/cipher\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " cipher.NewCBCEncrypter(b) }\n",
+        "cipher.NewCBCEncrypter expects 2 arguments, got 1");
+
+    check_case("cipher_cbc_iv_type",
+        "package main\nimport (\n\"crypto/aes\"\n\"crypto/cipher\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " cipher.NewCBCEncrypter(b, \"iv\") }\n",
+        "argument 2 of cipher.NewCBCEncrypter is string, want []byte");
+
+    check_case("cipher_gcm_arity",
+        "package main\nimport (\n\"crypto/aes\"\n\"crypto/cipher\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " cipher.NewGCM(b, 1) }\n",
+        "cipher.NewGCM expects 1 arguments, got 2");
+
+    check_case("cipher_block_encrypt_arity",
+        "package main\nimport (\n\"crypto/aes\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " b.Encrypt([]byte{1}) }\n",
+        "cipher.Block.Encrypt expects 2 arguments, got 1");
+
+    check_case("cipher_aead_seal_arity",
+        "package main\nimport (\n\"crypto/aes\"\n\"crypto/cipher\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " g, _ := cipher.NewGCM(b); g.Seal(nil, nil, nil) }\n",
+        "cipher.AEAD.Seal expects 4 arguments, got 3");
+
+    check_case("cipher_stream_type",
+        "package main\nimport (\n\"crypto/aes\"\n\"crypto/cipher\"\n)\n"
+        + "func main() { b, _ := aes.NewCipher([]byte(\"0123456789abcdef\"));"
+        + " s := cipher.NewCTR(b, make([]byte, 16));"
+        + " s.XORKeyStream(\"x\", nil) }\n",
+        "argument 1 of cipher.Stream.XORKeyStream is string, want []byte");
+
+    check_case("aes_unknown_constant",
+        "package main\nimport (\n\"crypto/aes\"\n)\n"
+        + "func main() { _ = aes.BlockSizeX }\n",
+        "unsupported package value BlockSizeX");
+
+    check_case("cipher_unknown_constant",
+        "package main\nimport (\n\"crypto/cipher\"\n)\n"
+        + "func main() { _ = cipher.GCM }\n",
+        "unsupported package value GCM");
+
+    println("303 diagnostic case(s) passed");
     exit(0);
 }
