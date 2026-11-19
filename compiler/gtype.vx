@@ -1228,6 +1228,12 @@ fn gt_cpp(t) {
         if (t.name == "ascii85.Decoder") {
             return "gocpp::Ascii85Reader";
         }
+        if (t.name == "cipher.StreamReader") {
+            return "gocpp::CipherStreamReader";
+        }
+        if (t.name == "cipher.StreamWriter") {
+            return "gocpp::CipherStreamWriter";
+        }
         if (t.name == "binary.ByteOrder") {
             return "gocpp::ByteOrder";
         }

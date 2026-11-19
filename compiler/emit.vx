@@ -689,6 +689,7 @@ fn em_sem_type(e, node) {
                 || name == "binary.ByteOrder"
                 || name == "cipher.Block" || name == "cipher.BlockMode"
                 || name == "cipher.Stream" || name == "cipher.AEAD"
+                || name == "cipher.StreamReader" || name == "cipher.StreamWriter"
                 || name == "csv.Reader" || name == "csv.Writer"
                 || name == "exec.Cmd" || name == "exec.ExitError"
                 || name == "flate.Reader" || name == "zlib.Reader"
@@ -4111,6 +4112,23 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "." + field;
         }
     }
+    if (bu != null && bu.kind == "std"
+        && (bu.name == "cipher.StreamReader"
+            || bu.name == "cipher.StreamWriter")) {
+        var field = "";
+        if (node.name == "S") {
+            field = "stream";
+        } else if (node.name == "Err" && bu.name == "cipher.StreamWriter") {
+            field = "err";
+        }
+        if (field != "") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + field;
+            }
+            return em_expr(e, node.expr) + "." + field;
+        }
+    }
     if (bu != null && bu.kind == "std" && bu.name == "exec.ExitError"
         && node.name == "Stderr") {
         let pt = gt_under(node.expr.typ);
@@ -4249,6 +4267,12 @@ fn em_std_prefix(name) {
     }
     if (name == "cipher.Stream") {
         return "cipher_stream_";
+    }
+    if (name == "cipher.StreamReader") {
+        return "cipher_stream_reader_";
+    }
+    if (name == "cipher.StreamWriter") {
+        return "cipher_stream_writer_";
     }
     if (name == "cipher.AEAD") {
         return "cipher_aead_";
@@ -5656,6 +5680,60 @@ fn em_url_literal(e, node) {
     return "gocpp::url_make_url(" + join(values, ", ") + ")";
 }
 
+# the cipher stream handles are exported value structs with an io stream field
+# and a cipher.Stream field. fill them in declaration order and call the value
+# factory; &T{...} is turned into heap_new by em_unary as in go.
+fn em_cipher_stream_literal(e, node, is_reader) {
+    var names = [];
+    push(names, "S");
+    var values = [];
+    push(values, "gocpp::CipherStream{}");
+    if (is_reader) {
+        push(names, "R");
+        push(values, "nullptr");
+    } else {
+        push(names, "W");
+        push(names, "Err");
+        push(values, "nullptr");
+        push(values, "gocpp::Error{}");
+    }
+    var positional = 0;
+    var i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        var index = -1;
+        var expr = null;
+        if (elem.kind == "keyvalue") {
+            if (elem.key.kind == "ident") {
+                var f = 0;
+                while (f < len(names)) {
+                    if (names[f] == elem.key.name) {
+                        index = f;
+                        break;
+                    }
+                    f += 1;
+                }
+            }
+            expr = elem.value;
+        } else {
+            index = positional;
+            positional += 1;
+            expr = elem;
+        }
+        if (index >= 0 && index < len(values) && expr != null) {
+            values[index] = em_expr(e, expr);
+        }
+        i += 1;
+    }
+    var factory = "gocpp::cipher_make_stream_reader(";
+    var args = values[1] + ", " + values[0];
+    if (!is_reader) {
+        factory = "gocpp::cipher_make_stream_writer(";
+        args = args + ", " + values[2];
+    }
+    return factory + args + ")";
+}
+
 fn em_struct_literal(e, node, t) {
     return em_struct_literal_as(e, node, t, gt_cpp(t));
 }
@@ -5749,7 +5827,11 @@ fn em_expr(e, node) {
             t = gt_under(t);
         }
         var built = "";
-        if (t.kind == "std" && t.name == "url.URL") {
+        if (t.kind == "std" && (t.name == "cipher.StreamReader"
+            || t.name == "cipher.StreamWriter")) {
+            built = em_cipher_stream_literal(e, node,
+                t.name == "cipher.StreamReader");
+        } else if (t.kind == "std" && t.name == "url.URL") {
             built = em_url_literal(e, node);
         } else if (t.kind == "std" && t.name == "url.Values") {
             var pairs = [];

@@ -334,7 +334,8 @@ fn chk_stdlib_type(name) {
         return gt_std(name);
     }
     if (name == "cipher.Block" || name == "cipher.BlockMode"
-        || name == "cipher.Stream" || name == "cipher.AEAD") {
+        || name == "cipher.Stream" || name == "cipher.AEAD"
+        || name == "cipher.StreamReader" || name == "cipher.StreamWriter") {
         return gt_std(name);
     }
     if (name == "csv.Reader" || name == "csv.Writer") {
@@ -2422,6 +2423,18 @@ fn chk_field_selector(c, node) {
         }
     }
     if (inner != null && inner.kind == "std"
+        && (inner.name == "cipher.StreamReader"
+            || inner.name == "cipher.StreamWriter")) {
+        if (node.name == "S") {
+            node.typ = gt_std("cipher.Stream");
+            return node.typ;
+        }
+        if (node.name == "Err" && inner.name == "cipher.StreamWriter") {
+            node.typ = gt_basic("error");
+            return node.typ;
+        }
+    }
+    if (inner != null && inner.kind == "std"
         && inner.name == "exec.ExitError" && node.name == "Stderr") {
         node.typ = gt_slice(gt_basic("byte"));
         return node.typ;
@@ -2534,6 +2547,17 @@ fn chk_std_ptr(t, name) {
     return inner != null && inner.kind == "std" && inner.name == name;
 }
 
+# cipher.StreamReader and cipher.StreamWriter are value structs in go, so a
+# literal produces a value while &T{...} produces a pointer. both forms must be
+# accepted as a reader or writer by the io helpers.
+fn chk_cipher_stream_type(t, name) {
+    let u = gt_under(t);
+    if (u != null && u.kind == "std" && u.name == name) {
+        return true;
+    }
+    return chk_std_ptr(t, name);
+}
+
 fn chk_io_readable(t) {
     return chk_std_ptr(t, "os.File") || chk_std_ptr(t, "bufio.Reader")
         || chk_std_ptr(t, "strings.Reader") || chk_std_ptr(t, "bytes.Reader")
@@ -2545,7 +2569,8 @@ fn chk_io_readable(t) {
         || chk_std_ptr(t, "io.MultiReader")
         || chk_std_ptr(t, "io.NopCloser")
         || chk_std_ptr(t, "base64.Decoder") || chk_std_ptr(t, "base32.Decoder")
-        || chk_std_ptr(t, "ascii85.Decoder");
+        || chk_std_ptr(t, "ascii85.Decoder")
+        || chk_cipher_stream_type(t, "cipher.StreamReader");
 }
 
 fn chk_io_writable(t) {
@@ -2556,7 +2581,8 @@ fn chk_io_writable(t) {
         || chk_std_ptr(t, "gzip.Writer")
         || chk_std_ptr(t, "io.MultiWriter")
         || chk_std_ptr(t, "base64.Encoder") || chk_std_ptr(t, "base32.Encoder")
-        || chk_std_ptr(t, "ascii85.Encoder");
+        || chk_std_ptr(t, "ascii85.Encoder")
+        || chk_cipher_stream_type(t, "cipher.StreamWriter");
 }
 
 # encoding/binary resolves the encoded shape from the static type, so a
@@ -7746,6 +7772,21 @@ fn chk_std_method(c, stdname, sel, node) {
         chk_any_args(c, node.args);
         return gt_untyped("int");
     }
+    if (stdname == "cipher.StreamReader" || stdname == "cipher.StreamWriter") {
+        if ((stdname == "cipher.StreamReader" && name == "Read")
+            || (stdname == "cipher.StreamWriter" && name == "Write")) {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+        if (stdname == "cipher.StreamWriter" && name == "Close") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("error");
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
+            + stdname);
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
     if (stdname == "cipher.AEAD") {
         if (name == "NonceSize" || name == "Overhead") {
             chk_fixed_call(c, node.args, [], node.line, node.col, what);
@@ -9147,6 +9188,117 @@ fn chk_struct_literal(c, node, t) {
     return t;
 }
 
+# crypto/cipher's StreamReader and StreamWriter are exported value structs with
+# value receiver methods, so users build them with literals. their fields are
+# an io stream and a cipher.Stream, which are not named types in this subset,
+# so the ordinary struct literal checker cannot express them.
+fn chk_cipher_stream_literal(c, node, is_reader) {
+    var names = [];
+    var kinds = [];
+    push(names, "S");
+    push(kinds, "stream");
+    var tname = "cipher.StreamWriter";
+    if (is_reader) {
+        tname = "cipher.StreamReader";
+        push(names, "R");
+        push(kinds, "source");
+    } else {
+        push(names, "W");
+        push(kinds, "sink");
+        push(names, "Err");
+        push(kinds, "err");
+    }
+    let seen = map();
+    var positional = 0;
+    var keyed = -1;
+    var i = 0;
+    while (i < len(node.elems)) {
+        let elem = node.elems[i];
+        var index = -1;
+        var value = null;
+        if (elem.kind == "keyvalue") {
+            if (keyed == 0) {
+                chk_error(c, elem.line, elem.col,
+                    "cannot mix keyed and unkeyed struct elements");
+            }
+            keyed = 1;
+            if (elem.key.kind != "ident") {
+                chk_error(c, elem.key.line, elem.key.col,
+                    "struct literal key must be a field name");
+            } else {
+                var f = 0;
+                while (f < len(names)) {
+                    if (names[f] == elem.key.name) {
+                        index = f;
+                        break;
+                    }
+                    f += 1;
+                }
+                if (index < 0) {
+                    chk_error(c, elem.key.line, elem.key.col, "unknown field "
+                        + elem.key.name + " in struct literal of type "
+                        + tname);
+                }
+            }
+            value = elem.value;
+        } else {
+            if (keyed == 1) {
+                chk_error(c, elem.line, elem.col,
+                    "cannot mix keyed and unkeyed struct elements");
+            }
+            keyed = 0;
+            index = positional;
+            positional += 1;
+            if (index >= len(names)) {
+                chk_error(c, elem.line, elem.col,
+                    "too many values in struct literal");
+            }
+            value = elem;
+        }
+        if (index >= 0 && index < len(names)) {
+            let key = str(index);
+            if (has(seen, key)) {
+                chk_error(c, elem.line, elem.col, "field " + names[index]
+                    + " is set twice");
+            }
+            set(seen, key, 1);
+            let vt = chk_expr(c, value);
+            let kind = kinds[index];
+            let isnil = vt.kind == "untyped" && vt.name == "nil";
+            if (kind == "stream") {
+                let ut = gt_under(vt);
+                if (!isnil && (ut == null || ut.kind != "std"
+                    || ut.name != "cipher.Stream")) {
+                    chk_error(c, value.line, value.col, "cannot use "
+                        + gt_display(vt) + " as cipher.Stream");
+                }
+            } else if (kind == "source") {
+                if (!isnil && !chk_io_readable(vt)) {
+                    chk_error(c, value.line, value.col, "cannot use "
+                        + gt_display(vt) + " as io.Reader");
+                }
+            } else if (kind == "sink") {
+                if (!isnil && !chk_io_writable(vt)) {
+                    chk_error(c, value.line, value.col, "cannot use "
+                        + gt_display(vt) + " as io.Writer");
+                }
+            } else {
+                if (!chk_assignable(c, gt_basic("error"), vt)) {
+                    chk_error(c, value.line, value.col, "cannot use "
+                        + gt_display(vt) + " as error");
+                }
+            }
+        } else if (value != null) {
+            chk_expr(c, value);
+        }
+        i += 1;
+    }
+    if (keyed == 0 && len(node.elems) > 0 && positional < len(names)) {
+        chk_error(c, node.line, node.col, "too few values in struct literal");
+    }
+    return gt_std(tname);
+}
+
 fn chk_expr(c, node) {
     if (node == null) {
         return gt_untyped("int");
@@ -9309,6 +9461,12 @@ fn chk_expr(c, node) {
             node.typ = t;
             chk_map_literal(c, node, u);
             return t;
+        }
+        if (u.kind == "std" && (u.name == "cipher.StreamReader"
+            || u.name == "cipher.StreamWriter")) {
+            node.typ = t;
+            return chk_cipher_stream_literal(c, node,
+                u.name == "cipher.StreamReader");
         }
         if (u.kind == "std" && u.name == "url.URL") {
             node.typ = t;
