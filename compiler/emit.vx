@@ -2245,6 +2245,16 @@ fn em_package_call(e, path, name, node) {
         if (name == "New") {
             return "gocpp::new_error(" + em_call_args(e, node.args) + ")";
         }
+        if (name == "Join") {
+            var items = [];
+            var i = 0;
+            while (i < len(node.args)) {
+                push(items, em_expr(e, node.args[i]));
+                i += 1;
+            }
+            return "gocpp::errors_join(std::vector<gocpp::Error>{"
+                + join(items, ", ") + "})";
+        }
         if (name == "Is") {
             return "gocpp::errors_is(" + em_call_args(e, node.args) + ")";
         }

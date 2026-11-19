@@ -3075,6 +3075,12 @@ fn chk_package_call(c, sel, args, line, col) {
                 "errors.New");
             return gt_basic("error");
         }
+        if (name == "Join") {
+            chk_fixed_call(c, args,
+                chk_repeat_type(gt_basic("error"), len(args)), line, col,
+                "errors.Join");
+            return gt_basic("error");
+        }
         if (name == "Is") {
             chk_fixed_call(c, args, [gt_basic("error"), gt_basic("error")],
                 line, col, "errors.Is");
