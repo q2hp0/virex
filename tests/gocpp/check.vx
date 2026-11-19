@@ -1266,6 +1266,36 @@ fn main() {
         + "func main() { heap.Fix(1) }\n",
         "heap.Fix expects 2 arguments, got 1");
 
-    println("245 diagnostic case(s) passed");
+    check_case("json_marshal_arity",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { json.Marshal() }\n",
+        "json.Marshal expects 1 argument, got 0");
+
+    check_case("json_marshal_indent_arity",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { json.MarshalIndent(1) }\n",
+        "json.MarshalIndent expects 3 arguments, got 1");
+
+    check_case("json_unmarshal_non_pointer",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { var x int; json.Unmarshal([]byte(\"1\"), x) }\n",
+        "argument 2 of json.Unmarshal must be a pointer");
+
+    check_case("json_unmarshal_first_type",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { var x int; json.Unmarshal(\"x\", &x) }\n",
+        "argument 1 of json.Unmarshal is string, want []byte");
+
+    check_case("json_valid_type",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { json.Valid(\"x\") }\n",
+        "argument 1 of json.Valid is string, want []byte");
+
+    check_case("json_unsupported",
+        "package main\nimport (\n\"encoding/json\"\n)\n"
+        + "func main() { json.NewEncoder(nil) }\n",
+        "json.NewEncoder is not supported yet");
+
+    println("252 diagnostic case(s) passed");
     exit(0);
 }
