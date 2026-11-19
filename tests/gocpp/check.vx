@@ -1457,6 +1457,47 @@ fn main() {
         + "func main() { strconv.AppendQuoteRuneToASCII([]byte(\"x\"), \"y\") }\n",
         "argument 2 of strconv.AppendQuoteRuneToASCII is string, want rune");
 
-    println("285 diagnostic case(s) passed");
+    check_case("binary_size_arity",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { binary.Size() }\n",
+        "binary.Size expects 1 argument, got 0");
+
+    check_case("binary_read_arity",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { binary.Read(nil) }\n",
+        "binary.Read expects 3 arguments, got 1");
+
+    check_case("binary_read_reader",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { binary.Read(1, binary.BigEndian, nil) }\n",
+        "argument 1 of binary.Read is int, want io.Reader");
+
+    check_case("binary_write_writer",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { binary.Write(1, binary.BigEndian, 0) }\n",
+        "argument 1 of binary.Write is int, want io.Writer");
+
+    check_case("binary_order_arg",
+        "package main\nimport (\n\"bytes\"\n\"encoding/binary\"\n)\n"
+        + "func main() { var b bytes.Buffer; binary.Read(&b, 1, nil) }\n",
+        "argument 2 of binary.Read is int, want binary.ByteOrder");
+
+    check_case("binary_size_interface",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { var v any = 5; binary.Size(v) }\n",
+        "binary.Size on a value of interface type is not supported yet");
+
+    check_case("binary_write_interface",
+        "package main\nimport (\n\"bytes\"\n\"encoding/binary\"\n)\n"
+        + "func main() { var b bytes.Buffer; var v any = 5;"
+        + " binary.Write(&b, binary.BigEndian, v) }\n",
+        "binary.Write on a value of interface type is not supported yet");
+
+    check_case("binary_order_method",
+        "package main\nimport (\n\"encoding/binary\"\n)\n"
+        + "func main() { binary.BigEndian.Uint8([]byte{1}) }\n",
+        "undefined method Uint8 on binary.ByteOrder");
+
+    println("293 diagnostic case(s) passed");
     exit(0);
 }
