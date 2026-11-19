@@ -1555,6 +1555,51 @@ fn main() {
         + "func main() { _ = cipher.GCM }\n",
         "unsupported package value GCM");
 
-    println("303 diagnostic case(s) passed");
+    check_case("utf8_runelen_type",
+        "package main\nimport (\n\"unicode/utf8\"\n)\n"
+        + "func main() { utf8.RuneLen(\"x\") }\n",
+        "argument 1 of utf8.RuneLen is string, want rune");
+
+    check_case("utf8_encoderune_arity",
+        "package main\nimport (\n\"unicode/utf8\"\n)\n"
+        + "func main() { utf8.EncodeRune([]byte{}) }\n",
+        "utf8.EncodeRune expects 2 arguments, got 1");
+
+    check_case("utf16_encode_type",
+        "package main\nimport (\n\"unicode/utf16\"\n)\n"
+        + "func main() { utf16.Encode(\"x\") }\n",
+        "argument 1 of utf16.Encode is string, want []rune");
+
+    check_case("utf16_decode_type",
+        "package main\nimport (\n\"unicode/utf16\"\n)\n"
+        + "func main() { utf16.Decode([]byte{}) }\n",
+        "argument 1 of utf16.Decode is []byte, want []uint16");
+
+    check_case("path_split_arity",
+        "package main\nimport (\n\"path\"\n)\n"
+        + "func main() { path.Split() }\n",
+        "path.Split expects 1 arguments, got 0");
+
+    check_case("path_isabs_type",
+        "package main\nimport (\n\"path\"\n)\n"
+        + "func main() { path.IsAbs(1) }\n",
+        "argument 1 of path.IsAbs is int, want string");
+
+    check_case("path_match_arity",
+        "package main\nimport (\n\"path\"\n)\n"
+        + "func main() { path.Match(\"*\") }\n",
+        "path.Match expects 2 arguments, got 1");
+
+    check_case("utf8_unknown",
+        "package main\nimport (\n\"unicode/utf8\"\n)\n"
+        + "func main() { utf8.Bogus(\"x\") }\n",
+        "utf8.Bogus is not supported yet");
+
+    check_case("utf16_unknown",
+        "package main\nimport (\n\"unicode/utf16\"\n)\n"
+        + "func main() { utf16.Bogus(1) }\n",
+        "utf16.Bogus is not supported yet");
+
+    println("312 diagnostic case(s) passed");
     exit(0);
 }
