@@ -2779,6 +2779,39 @@ fn em_package_call(e, path, name, node) {
         }
     }
     if (path == "io") {
+        if (name == "MultiWriter") {
+            var fns = [];
+            if (args != "") {
+                let parts = split(args, ", ");
+                var i = 0;
+                while (i < len(parts)) {
+                    push(fns, "gocpp::io_writer_fn(" + parts[i] + ")");
+                    i += 1;
+                }
+            }
+            return "gocpp::io_multi_writer({" + join(fns, ", ") + "})";
+        }
+        if (name == "MultiReader") {
+            var fns = [];
+            if (args != "") {
+                let parts = split(args, ", ");
+                var i = 0;
+                while (i < len(parts)) {
+                    push(fns, "gocpp::io_reader_fn(" + parts[i] + ")");
+                    i += 1;
+                }
+            }
+            return "gocpp::io_multi_reader({" + join(fns, ", ") + "})";
+        }
+        if (name == "TeeReader") {
+            return "gocpp::io_tee_reader(" + args + ")";
+        }
+        if (name == "LimitReader") {
+            return "gocpp::io_limit_reader(" + args + ")";
+        }
+        if (name == "NopCloser") {
+            return "gocpp::io_nop_closer(" + args + ")";
+        }
         if (name == "ReadAll") {
             return "gocpp::io_read_all(" + args + ")";
         }
@@ -4223,6 +4256,21 @@ fn em_std_prefix(name) {
     }
     if (name == "url.Userinfo") {
         return "url_userinfo_";
+    }
+    if (name == "io.MultiWriter") {
+        return "io_multi_writer_";
+    }
+    if (name == "io.TeeReader") {
+        return "io_tee_reader_";
+    }
+    if (name == "io.LimitReader") {
+        return "io_limit_reader_";
+    }
+    if (name == "io.MultiReader") {
+        return "io_multi_reader_";
+    }
+    if (name == "io.NopCloser") {
+        return "io_nop_closer_";
     }
     if (name == "time.Time") {
         return "time_";

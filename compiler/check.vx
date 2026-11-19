@@ -2536,7 +2536,11 @@ fn chk_io_readable(t) {
         || chk_std_ptr(t, "strings.Reader") || chk_std_ptr(t, "bytes.Reader")
         || chk_std_ptr(t, "bytes.Buffer")
         || chk_std_ptr(t, "flate.Reader") || chk_std_ptr(t, "zlib.Reader")
-        || chk_std_ptr(t, "gzip.Reader");
+        || chk_std_ptr(t, "gzip.Reader")
+        || chk_std_ptr(t, "io.TeeReader")
+        || chk_std_ptr(t, "io.LimitReader")
+        || chk_std_ptr(t, "io.MultiReader")
+        || chk_std_ptr(t, "io.NopCloser");
 }
 
 fn chk_io_writable(t) {
@@ -2544,7 +2548,8 @@ fn chk_io_writable(t) {
         || chk_std_ptr(t, "strings.Builder")
         || chk_std_ptr(t, "bytes.Buffer")
         || chk_std_ptr(t, "flate.Writer") || chk_std_ptr(t, "zlib.Writer")
-        || chk_std_ptr(t, "gzip.Writer");
+        || chk_std_ptr(t, "gzip.Writer")
+        || chk_std_ptr(t, "io.MultiWriter");
 }
 
 # encoding/binary resolves the encoded shape from the static type, so a
@@ -3527,6 +3532,86 @@ fn chk_package_call(c, sel, args, line, col) {
         return gt_untyped("int");
     }
     if (path == "io") {
+        if (name == "MultiWriter") {
+            var i = 0;
+            while (i < len(args)) {
+                let wt = chk_expr(c, args[i]);
+                if (!chk_io_writable(wt)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of io.MultiWriter is "
+                        + gt_display(wt) + ", want io.Writer");
+                }
+                i += 1;
+            }
+            return gt_pointer(gt_std("io.MultiWriter"));
+        }
+        if (name == "TeeReader") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "io.TeeReader expects 2 arguments, "
+                    + "got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("io.TeeReader"));
+            }
+            let rt = chk_expr(c, args[0]);
+            if (!chk_io_readable(rt)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.TeeReader is " + gt_display(rt) + ", want io.Reader");
+            }
+            let wt = chk_expr(c, args[1]);
+            if (!chk_io_writable(wt)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "io.TeeReader is " + gt_display(wt) + ", want io.Writer");
+            }
+            return gt_pointer(gt_std("io.TeeReader"));
+        }
+        if (name == "LimitReader") {
+            if (len(args) != 2) {
+                chk_error(c, line, col, "io.LimitReader expects 2 arguments, "
+                    + "got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("io.LimitReader"));
+            }
+            let rt = chk_expr(c, args[0]);
+            if (!chk_io_readable(rt)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.LimitReader is " + gt_display(rt)
+                    + ", want io.Reader");
+            }
+            let nt = chk_expr(c, args[1]);
+            if (!chk_assignable(c, gt_basic("int64"), nt)) {
+                chk_error(c, args[1].line, args[1].col, "argument 2 of "
+                    + "io.LimitReader is " + gt_display(nt) + ", want int64");
+            }
+            return gt_pointer(gt_std("io.LimitReader"));
+        }
+        if (name == "MultiReader") {
+            var i = 0;
+            while (i < len(args)) {
+                let rt = chk_expr(c, args[i]);
+                if (!chk_io_readable(rt)) {
+                    chk_error(c, args[i].line, args[i].col, "argument "
+                        + str(i + 1) + " of io.MultiReader is "
+                        + gt_display(rt) + ", want io.Reader");
+                }
+                i += 1;
+            }
+            return gt_pointer(gt_std("io.MultiReader"));
+        }
+        if (name == "NopCloser") {
+            if (len(args) != 1) {
+                chk_error(c, line, col, "io.NopCloser expects 1 argument, "
+                    + "got " + str(len(args)));
+                chk_any_args(c, args);
+                return gt_pointer(gt_std("io.NopCloser"));
+            }
+            let rt = chk_expr(c, args[0]);
+            if (!chk_io_readable(rt)) {
+                chk_error(c, args[0].line, args[0].col, "argument 1 of "
+                    + "io.NopCloser is " + gt_display(rt)
+                    + ", want io.Reader");
+            }
+            return gt_pointer(gt_std("io.NopCloser"));
+        }
         if (name == "ReadAll") {
             if (len(args) != 1) {
                 chk_error(c, line, col, "io.ReadAll expects 1 argument, got "
@@ -7410,6 +7495,31 @@ fn chk_randv2_method(c, stdname, sel, node) {
     return gt_untyped("int");
 }
 
+# the io composition wrappers expose only the methods their go interfaces
+# provide: writers can Write and WriteString, readers can Read, and NopCloser
+# adds Close.
+fn chk_io_wrapper_method(c, stdname, sel, node) {
+    let name = sel.name;
+    let what = stdname + "." + name;
+    let bytes = gt_slice(gt_basic("byte"));
+    if (stdname == "io.MultiWriter") {
+        if (name == "Write") {
+            chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+            return gt_tuple([gt_basic("int"), gt_basic("error")]);
+        }
+    } else if (name == "Read") {
+        chk_fixed_call(c, node.args, [bytes], node.line, node.col, what);
+        return gt_tuple([gt_basic("int"), gt_basic("error")]);
+    } else if (stdname == "io.NopCloser" && name == "Close") {
+        chk_fixed_call(c, node.args, [], node.line, node.col, what);
+        return gt_basic("error");
+    }
+    chk_error(c, sel.line, sel.col, "undefined method " + name + " on "
+        + stdname);
+    chk_any_args(c, node.args);
+    return gt_untyped("int");
+}
+
 fn chk_std_method(c, stdname, sel, node) {
     let name = sel.name;
     let what = stdname + "." + name;
@@ -7418,6 +7528,11 @@ fn chk_std_method(c, stdname, sel, node) {
     let filemode = gt_named_under("os.FileMode", gt_basic("uint32"));
     let info = gt_std("os.FileInfo");
     let gtime = gt_std("time.Time");
+    if (stdname == "io.MultiWriter" || stdname == "io.TeeReader"
+        || stdname == "io.LimitReader" || stdname == "io.MultiReader"
+        || stdname == "io.NopCloser") {
+        return chk_io_wrapper_method(c, stdname, sel, node);
+    }
     if (stdname == "atomic.Int32" || stdname == "atomic.Int64"
         || stdname == "atomic.Uint32" || stdname == "atomic.Uint64"
         || stdname == "atomic.Uintptr" || stdname == "atomic.Bool"

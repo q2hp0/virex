@@ -1286,6 +1286,24 @@ fn gt_cpp(t) {
         if (t.name == "url.Values") {
             return "gocpp::GoValues";
         }
+        # io composition handles. the parsed name is never written by a go
+        # program (these are constructors, not types), so it is an internal
+        # spelling chosen by the checker.
+        if (t.name == "io.MultiWriter") {
+            return "gocpp::IoMultiWriter";
+        }
+        if (t.name == "io.TeeReader") {
+            return "gocpp::IoTeeReader";
+        }
+        if (t.name == "io.LimitReader") {
+            return "gocpp::IoLimitReader";
+        }
+        if (t.name == "io.MultiReader") {
+            return "gocpp::IoMultiReader";
+        }
+        if (t.name == "io.NopCloser") {
+            return "gocpp::IoNopCloser";
+        }
         return "gocpp::" + gt_ident(t.name);
     }
     if (t.kind == "func") {
