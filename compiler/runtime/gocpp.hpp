@@ -3327,6 +3327,8 @@ template <typename T>
 }
 
 // math wrappers keep generated code free of overload resolution surprises.
+// Go's Min, Max, and Dim have NaN and signed-zero rules that std::fmin and
+// std::fmax do not share, so they are spelled out explicitly.
 inline double math_abs(double v) { return std::fabs(v); }
 inline double math_floor(double v) { return std::floor(v); }
 inline double math_ceil(double v) { return std::ceil(v); }
@@ -3336,22 +3338,166 @@ inline double math_log(double v) { return std::log(v); }
 inline double math_exp(double v) { return std::exp(v); }
 inline double math_sin(double v) { return std::sin(v); }
 inline double math_cos(double v) { return std::cos(v); }
+inline double math_tan(double v) { return std::tan(v); }
+inline double math_asin(double v) { return std::asin(v); }
+inline double math_acos(double v) { return std::acos(v); }
+inline double math_atan(double v) { return std::atan(v); }
+inline double math_atan2(double a, double b) { return std::atan2(a, b); }
+inline double math_sinh(double v) { return std::sinh(v); }
+inline double math_cosh(double v) { return std::cosh(v); }
+inline double math_tanh(double v) { return std::tanh(v); }
+inline double math_asinh(double v) { return std::asinh(v); }
+inline double math_acosh(double v) { return std::acosh(v); }
+inline double math_atanh(double v) { return std::atanh(v); }
 inline double math_pow(double a, double b) { return std::pow(a, b); }
 inline double math_mod(double a, double b) { return std::fmod(a, b); }
 inline double math_hypot(double a, double b) { return std::hypot(a, b); }
-inline double math_min(double a, double b) { return std::fmin(a, b); }
-inline double math_max(double a, double b) { return std::fmax(a, b); }
 inline double math_round(double v) { return std::round(v); }
+inline double math_round_to_even(double v) { return std::nearbyint(v); }
 inline double math_log10(double v) { return std::log10(v); }
 inline double math_log2(double v) { return std::log2(v); }
+inline double math_log1p(double v) { return std::log1p(v); }
+inline double math_exp2(double v) { return std::exp2(v); }
+inline double math_expm1(double v) { return std::expm1(v); }
 inline double math_cbrt(double v) { return std::cbrt(v); }
 inline bool math_signbit(double v) { return std::signbit(v); }
 inline double math_copysign(double a, double b) { return std::copysign(a, b); }
 inline double math_remainder(double a, double b) {
     return std::remainder(a, b);
 }
+inline double math_inf(int sign) {
+    return sign >= 0 ? std::numeric_limits<double>::infinity()
+                     : -std::numeric_limits<double>::infinity();
+}
+inline double math_nan() {
+    return std::numeric_limits<double>::quiet_NaN();
+}
+inline bool math_is_nan(double v) { return std::isnan(v); }
+inline bool math_is_inf(double v, int sign) {
+    if (!std::isinf(v)) {
+        return false;
+    }
+    if (sign > 0) {
+        return v > 0;
+    }
+    if (sign < 0) {
+        return v < 0;
+    }
+    return true;
+}
+inline double math_max(double a, double b) {
+    if (std::isinf(a) || std::isinf(b)) {
+        if (std::isinf(a) && a > 0) {
+            return a;
+        }
+        if (std::isinf(b) && b > 0) {
+            return b;
+        }
+    }
+    if (std::isnan(a) || std::isnan(b)) {
+        return math_nan();
+    }
+    if (a == 0 && a == b) {
+        return std::signbit(a) ? b : a;
+    }
+    return a < b ? b : a;
+}
+inline double math_min(double a, double b) {
+    if (std::isinf(a) || std::isinf(b)) {
+        if (std::isinf(a) && a < 0) {
+            return a;
+        }
+        if (std::isinf(b) && b < 0) {
+            return b;
+        }
+    }
+    if (std::isnan(a) || std::isnan(b)) {
+        return math_nan();
+    }
+    if (a == 0 && a == b) {
+        return std::signbit(a) ? a : b;
+    }
+    return a < b ? a : b;
+}
 inline double math_dim(double a, double b) {
-    return a > b ? a - b : 0.0;
+    if (a < b) {
+        return 0.0;
+    }
+    if (std::isnan(a) || std::isnan(b)) {
+        return math_nan();
+    }
+    return a - b;
+}
+inline std::tuple<double, double> math_modf(double v) {
+    if (std::isinf(v)) {
+        return std::make_tuple(v, math_nan());
+    }
+    if (std::isnan(v)) {
+        return std::make_tuple(math_nan(), math_nan());
+    }
+    double ip = 0.0;
+    const double fp = std::modf(v, &ip);
+    return std::make_tuple(ip, fp);
+}
+inline std::tuple<double, std::int64_t> math_frexp(double v) {
+    if (!std::isfinite(v)) {
+        return std::make_tuple(v, std::int64_t(0));
+    }
+    int e = 0;
+    const double frac = std::frexp(v, &e);
+    return std::make_tuple(frac, static_cast<std::int64_t>(e));
+}
+inline double math_ldexp(double frac, std::int64_t exp) {
+    // std::ldexp takes an int; clamp so a huge exponent still saturates the
+    // way go reports it instead of truncating to a bogus 32 bit value.
+    if (exp > 100000) {
+        exp = 100000;
+    }
+    if (exp < -100000) {
+        exp = -100000;
+    }
+    return std::ldexp(frac, static_cast<int>(exp));
+}
+inline double math_pow10(std::int64_t n) {
+    if (n > 308) {
+        return std::numeric_limits<double>::infinity();
+    }
+    if (n < -323) {
+        return 0.0;
+    }
+    // glibc's strtod is correctly rounded, so this matches go's exact table
+    // for the whole documented range.
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "1e%lld", static_cast<long long>(n));
+    return std::strtod(buf, nullptr);
+}
+inline double math_gamma(double v) { return std::tgamma(v); }
+inline double math_erf(double v) { return std::erf(v); }
+inline double math_erfc(double v) { return std::erfc(v); }
+inline double math_j0(double v) { return std::cyl_bessel_j(0.0, v); }
+inline double math_j1(double v) { return std::cyl_bessel_j(1.0, v); }
+inline double math_y0(double v) { return std::cyl_neumann(0.0, v); }
+inline double math_y1(double v) { return std::cyl_neumann(1.0, v); }
+inline std::uint32_t math_float32bits(double v) {
+    const float f = static_cast<float>(v);
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &f, sizeof(bits));
+    return bits;
+}
+inline double math_float32frombits(std::uint32_t bits) {
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return static_cast<double>(f);
+}
+inline std::uint64_t math_float64bits(double v) {
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+inline double math_float64frombits(std::uint64_t bits) {
+    double v = 0.0;
+    std::memcpy(&v, &bits, sizeof(v));
+    return v;
 }
 
 // the min and max builtins take homogeneous arguments in the checked subset,
@@ -3367,8 +3513,24 @@ inline T go_max(const T& a, const T& b) {
     return a < b ? b : a;
 }
 
-constexpr double math_pi = 3.14159265358979323846;
-constexpr double math_e = 2.71828182845904523536;
+constexpr double math_pi = 3.14159265358979323846264338327950288419716939937510582097494459;
+constexpr double math_e = 2.71828182845904523536028747135266249775724709369995957496696763;
+constexpr double math_phi = 1.61803398874989484820458683436563811772030917980576286213544862;
+constexpr double math_sqrt2 = 1.41421356237309504880168872420969807856967187537694807317667974;
+constexpr double math_sqrt_e = 1.64872127070012814684865078781416357165377610071014801157507931;
+constexpr double math_sqrt_pi = 1.77245385090551602729816748334114518279754945612238712821380779;
+constexpr double math_sqrt_phi = 1.27201964951406896425242246173749149171560804184009624861664038;
+constexpr double math_ln2 = 0.693147180559945309417232121458176568075500134360255254120680009;
+// go evaluates 1/Ln2 and 1/Ln10 with arbitrary precision constant
+// arithmetic, so the literals below are the correctly rounded results rather
+// than a runtime double division of the rounded Ln values.
+constexpr double math_log2_e = 1.4426950408889634073599246810018921374266459541529859341354494069;
+constexpr double math_ln10 = 2.30258509299404568401799145468436420760110148862877297603332790;
+constexpr double math_log10_e = 0.4342944819032518276511289189166050822943970058036665661144537831;
+constexpr double math_max_float32 = 3.40282346638528859811704183484516925440e+38;
+constexpr double math_smallest_nonzero_float32 = 1.401298464324817070923729583289916131280e-45;
+constexpr double math_max_float64 = 1.79769313486231570814527423731704356798070e+308;
+constexpr double math_smallest_nonzero_float64 = 4.9406564584124654417656879286822137236505980e-324;
 
 } // namespace gocpp
 

@@ -6100,42 +6100,6 @@ inline std::int64_t utf8_rune_len(std::int64_t r) {
     return 4;
 }
 
-// math/bits package. the operations stay explicit so they do not depend on
-// compiler intrinsics that differ between c++17 toolchains.
-inline int bits_ones_count64(std::uint64_t x) {
-    int total = 0;
-    while (x != 0) {
-        x &= x - 1;
-        total += 1;
-    }
-    return total;
-}
-
-inline int bits_len64(std::uint64_t x) {
-    int total = 0;
-    while (x != 0) {
-        x >>= 1;
-        total += 1;
-    }
-    return total;
-}
-
-inline int bits_trailing_zeros64(std::uint64_t x) {
-    if (x == 0) {
-        return 64;
-    }
-    int total = 0;
-    while ((x & 1) == 0) {
-        x >>= 1;
-        total += 1;
-    }
-    return total;
-}
-
-inline int bits_leading_zeros64(std::uint64_t x) {
-    return 64 - bits_len64(x);
-}
-
 // strconv formatters used by generated code. go prints digits in lower case
 // for bases above ten, which matches the table below.
 inline std::string strconv_format_bool(bool value) {
@@ -6662,3 +6626,6 @@ inline void rand_shuffle(
 
 // maps clones, compares, and extracts keys and values from Map<K, V>.
 #include "gocpp_maps.hpp"
+
+// math/bits wraps the compiler builtins and __int128 arithmetic.
+#include "gocpp_math.hpp"
