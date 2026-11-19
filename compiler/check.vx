@@ -316,6 +316,10 @@ fn chk_stdlib_type(name) {
     if (name == "binary.ByteOrder") {
         return gt_std(name);
     }
+    if (name == "cipher.Block" || name == "cipher.BlockMode"
+        || name == "cipher.Stream" || name == "cipher.AEAD") {
+        return gt_std(name);
+    }
     if (name == "csv.Reader" || name == "csv.Writer") {
         return gt_std(name);
     }
@@ -1982,6 +1986,11 @@ fn chk_package_constant(c, sel) {
     }
     if (path == "crypto/md5") {
         if (sel.name == "Size" || sel.name == "BlockSize") {
+            return gt_basic("int");
+        }
+    }
+    if (path == "crypto/aes") {
+        if (sel.name == "BlockSize") {
             return gt_basic("int");
         }
     }
@@ -4950,6 +4959,41 @@ fn chk_package_call(c, sel, args, line, col) {
         chk_error(c, line, col, "sha512." + name + " is not supported yet");
         return gt_untyped("int");
     }
+    if (path == "crypto/aes") {
+        if (name == "NewCipher") {
+            chk_fixed_call(c, args, [gt_slice(gt_basic("byte"))], line, col,
+                "aes.NewCipher");
+            return gt_tuple([gt_std("cipher.Block"), gt_basic("error")]);
+        }
+        chk_error(c, line, col, "aes." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
+    if (path == "crypto/cipher") {
+        let block = gt_std("cipher.Block");
+        let bytes = gt_slice(gt_basic("byte"));
+        if (name == "NewCBCEncrypter" || name == "NewCBCDecrypter") {
+            chk_fixed_call(c, args, [block, bytes], line, col,
+                "cipher." + name);
+            return gt_std("cipher.BlockMode");
+        }
+        if (name == "NewCTR" || name == "NewOFB"
+            || name == "NewCFBEncrypter" || name == "NewCFBDecrypter") {
+            chk_fixed_call(c, args, [block, bytes], line, col,
+                "cipher." + name);
+            return gt_std("cipher.Stream");
+        }
+        if (name == "NewGCM") {
+            chk_fixed_call(c, args, [block], line, col, "cipher.NewGCM");
+            return gt_tuple([gt_std("cipher.AEAD"), gt_basic("error")]);
+        }
+        if (name == "NewGCMWithNonceSize" || name == "NewGCMWithTagSize") {
+            chk_fixed_call(c, args, [block, gt_basic("int")], line, col,
+                "cipher." + name);
+            return gt_tuple([gt_std("cipher.AEAD"), gt_basic("error")]);
+        }
+        chk_error(c, line, col, "cipher." + name + " is not supported yet");
+        return gt_untyped("int");
+    }
     if (path == "crypto/hmac") {
         let bytes = gt_slice(gt_basic("byte"));
         if (name == "New") {
@@ -6543,6 +6587,67 @@ fn chk_std_method(c, stdname, sel, node) {
     }
     if (stdname == "binary.ByteOrder") {
         return chk_byte_order_method(c, sel, node);
+    }
+    if (stdname == "cipher.Block") {
+        if (name == "BlockSize") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Encrypt" || name == "Decrypt") {
+            chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on cipher.Block");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "cipher.BlockMode") {
+        if (name == "BlockSize") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "CryptBlocks") {
+            chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on cipher.BlockMode");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "cipher.Stream") {
+        if (name == "XORKeyStream") {
+            chk_fixed_call(c, node.args, [bytes, bytes], node.line, node.col,
+                what);
+            return gt_void();
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on cipher.Stream");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
+    }
+    if (stdname == "cipher.AEAD") {
+        if (name == "NonceSize" || name == "Overhead") {
+            chk_fixed_call(c, node.args, [], node.line, node.col, what);
+            return gt_basic("int");
+        }
+        if (name == "Seal") {
+            chk_fixed_call(c, node.args, [bytes, bytes, bytes, bytes],
+                node.line, node.col, what);
+            return bytes;
+        }
+        if (name == "Open") {
+            chk_fixed_call(c, node.args, [bytes, bytes, bytes, bytes],
+                node.line, node.col, what);
+            return gt_tuple([bytes, gt_basic("error")]);
+        }
+        chk_error(c, sel.line, sel.col, "undefined method " + name
+            + " on cipher.AEAD");
+        chk_any_args(c, node.args);
+        return gt_untyped("int");
     }
     if (stdname == "csv.Reader") {
         return chk_csv_reader_method(c, sel, node);

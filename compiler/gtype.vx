@@ -715,6 +715,13 @@ fn gt_is_nilable(t) {
     if (u.kind == "std" && u.name == "os.FileInfo") {
         return true;
     }
+    # the cipher interfaces are concrete handles whose zero value stands for
+    # the nil interface, so they compare against nil too.
+    if (u.kind == "std" && (u.name == "cipher.Block"
+        || u.name == "cipher.BlockMode" || u.name == "cipher.Stream"
+        || u.name == "cipher.AEAD")) {
+        return true;
+    }
     return false;
 }
 
@@ -1163,6 +1170,20 @@ fn gt_cpp(t) {
         }
         if (t.name == "binary.ByteOrder") {
             return "gocpp::ByteOrder";
+        }
+        # crypto/cipher interfaces are concrete values because aes is the only
+        # block cipher in the supported subset.
+        if (t.name == "cipher.Block") {
+            return "gocpp::AesBlock";
+        }
+        if (t.name == "cipher.BlockMode") {
+            return "gocpp::CbcMode";
+        }
+        if (t.name == "cipher.Stream") {
+            return "gocpp::CipherStream";
+        }
+        if (t.name == "cipher.AEAD") {
+            return "gocpp::GcmAead";
         }
         if (t.name == "bufio.ReadWriter") {
             return "gocpp::BufReadWriter";

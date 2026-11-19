@@ -664,6 +664,8 @@ fn em_sem_type(e, node) {
                 || name == "crc32.Table"
                 || name == "crc64.Table" || name == "base64.Encoding"
                 || name == "binary.ByteOrder"
+                || name == "cipher.Block" || name == "cipher.BlockMode"
+                || name == "cipher.Stream" || name == "cipher.AEAD"
                 || name == "csv.Reader" || name == "csv.Writer"
                 || name == "exec.Cmd" || name == "exec.ExitError"
                 || name == "flate.Reader" || name == "zlib.Reader"
@@ -2452,6 +2454,36 @@ fn em_package_call(e, path, name, node) {
             return call;
         }
     }
+    if (path == "crypto/aes" && name == "NewCipher") {
+        return "gocpp::aes_new_cipher(" + em_call_args(e, node.args) + ")";
+    }
+    if (path == "crypto/cipher") {
+        let ctors = [["NewCBCEncrypter", "new_cbc_encrypter"],
+            ["NewCBCDecrypter", "new_cbc_decrypter"],
+            ["NewCTR", "new_ctr"], ["NewOFB", "new_ofb"],
+            ["NewCFBEncrypter", "new_cfb_encrypter"],
+            ["NewCFBDecrypter", "new_cfb_decrypter"]];
+        var ci = 0;
+        while (ci < len(ctors)) {
+            if (name == ctors[ci][0]) {
+                return "gocpp::cipher_" + ctors[ci][1] + "("
+                    + em_call_args(e, node.args) + ")";
+            }
+            ci += 1;
+        }
+        if (name == "NewGCM") {
+            return "gocpp::cipher_new_gcm(" + em_call_args(e, node.args)
+                + ")";
+        }
+        if (name == "NewGCMWithNonceSize") {
+            return "gocpp::cipher_new_gcm_nonce("
+                + em_call_args(e, node.args) + ")";
+        }
+        if (name == "NewGCMWithTagSize") {
+            return "gocpp::cipher_new_gcm_tag("
+                + em_call_args(e, node.args) + ")";
+        }
+    }
     let args = em_call_args(e, node.args);
     if (path == "crypto/hmac" && name == "Equal") {
         return "gocpp::hmac_equal(" + args + ")";
@@ -3471,6 +3503,9 @@ fn em_selector(e, node) {
                 return "64";
             }
         }
+        if (path == "crypto/aes" && node.name == "BlockSize") {
+            return "16";
+        }
         if (path == "crypto/sha256") {
             if (node.name == "Size") {
                 return "32";
@@ -3922,6 +3957,18 @@ fn em_std_prefix(name) {
     if (name == "binary.ByteOrder") {
         return "binary_order_";
     }
+    if (name == "cipher.Block") {
+        return "cipher_block_";
+    }
+    if (name == "cipher.BlockMode") {
+        return "cipher_mode_";
+    }
+    if (name == "cipher.Stream") {
+        return "cipher_stream_";
+    }
+    if (name == "cipher.AEAD") {
+        return "cipher_aead_";
+    }
     if (name == "csv.Reader") {
         return "csv_reader_";
     }
@@ -3977,6 +4024,10 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     # the camel case splitter would spell the UTC acronym u_t_c.
     if (method == "UTC") {
         snake = "utc";
+    }
+    # XORKeyStream is an acronym too; the splitter would spell x_o_r_key_stream.
+    if (method == "XORKeyStream") {
+        snake = "xor_key_stream";
     }
     # WriteTo dispatches on the concrete sink, so the helper name says which
     # writer overload the runtime should pick.
@@ -4975,6 +5026,25 @@ fn em_binary(e, node) {
                     return "(!(" + value + ".is_nil()))";
                 }
                 return "(" + value + ".is_nil())";
+            }
+            # the cipher handles use their zero value as the nil interface.
+            if (other_type.kind == "std" && (other_type.name == "cipher.Block"
+                || other_type.name == "cipher.AEAD")) {
+                var live = value + ".rounds != 0";
+                if (other_type.name == "cipher.AEAD") {
+                    live = value + ".block.rounds != 0";
+                }
+                if (op == "!=") {
+                    return "(" + live + ")";
+                }
+                return "(!" + live + ")";
+            }
+            if (other_type.kind == "std" && (other_type.name == "cipher.BlockMode"
+                || other_type.name == "cipher.Stream")) {
+                if (op == "!=") {
+                    return "(" + value + ".st != nullptr)";
+                }
+                return "(" + value + ".st == nullptr)";
             }
         }
     }
