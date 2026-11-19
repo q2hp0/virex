@@ -13,10 +13,14 @@
 #pragma once
 
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <memory>
+#include <mutex>
 #include <tuple>
+#include <unistd.h>
 #include <vector>
 
 namespace gocpp {
@@ -139,6 +143,9 @@ enum HashKind {
     hash_kind_sha512_224 = 14,
     hash_kind_sha512_256 = 15,
     hash_kind_adler32 = 16,
+    // hmac wraps another hash. the inner and outer states are separate cores
+    // so hmac can share the streaming HashState interface.
+    hash_kind_hmac = 17,
 };
 
 struct HashCore {
@@ -173,6 +180,13 @@ struct HashCore {
     // sha512 works on 128 byte blocks, so the shared buffer is that wide.
     std::uint8_t buf[128] = {};
     std::size_t buf_len = 0;
+    // hmac keeps the running inner hash, the outer hash primed with the opad,
+    // and both pads for Reset.
+    std::shared_ptr<HashCore> hmac_inner;
+    std::shared_ptr<HashCore> hmac_outer;
+    std::shared_ptr<std::vector<std::uint8_t>> hmac_ipad;
+    std::shared_ptr<std::vector<std::uint8_t>> hmac_opad;
+    std::size_t hmac_block = 64;
 };
 
 struct HashState {
@@ -655,8 +669,23 @@ inline void hash_compress_block(HashCore& c) {
     }
 }
 
+inline void hash_update(HashCore& c, const std::uint8_t* p, std::size_t n);
+
 inline void hash_reset(HashState h) {
     hash_check(h);
+    if (h.core->kind == hash_kind_hmac) {
+        hash_reset_core(*h.core->hmac_inner);
+        hash_reset_core(*h.core->hmac_outer);
+        if (h.core->hmac_ipad != nullptr) {
+            hash_update(*h.core->hmac_inner, h.core->hmac_ipad->data(),
+                        h.core->hmac_ipad->size());
+        }
+        if (h.core->hmac_opad != nullptr) {
+            hash_update(*h.core->hmac_outer, h.core->hmac_opad->data(),
+                        h.core->hmac_opad->size());
+        }
+        return;
+    }
     hash_reset_core(*h.core);
 }
 
@@ -698,6 +727,10 @@ inline std::uint64_t crc64_checksum(const Slice<std::uint8_t>& data,
 }
 
 inline void hash_update(HashCore& c, const std::uint8_t* p, std::size_t n) {
+    if (c.kind == hash_kind_hmac) {
+        hash_update(*c.hmac_inner, p, n);
+        return;
+    }
     if (c.kind == hash_kind_crc32) {
         Crc32Table* tab = c.crc_table;
         crc32_table_check(tab);
@@ -967,19 +1000,7 @@ inline void hash_push_be64(std::vector<std::uint8_t>& out,
     }
 }
 
-inline Slice<std::uint8_t> hash_sum(HashState h,
-                                    const Slice<std::uint8_t>& prefix) {
-    hash_check(h);
-    std::vector<std::uint8_t> out;
-    out.reserve(prefix.len + 32);
-    if (prefix.buf != nullptr) {
-        std::size_t i = 0;
-        while (i < prefix.len) {
-            out.push_back(prefix[i]);
-            i += 1;
-        }
-    }
-    HashCore c = *h.core;
+inline void hash_digest_into(HashCore c, std::vector<std::uint8_t>& out) {
     if (c.kind == hash_kind_md5) {
         const std::array<std::uint8_t, 16> d = md5_final(c);
         out.insert(out.end(), d.begin(), d.end());
@@ -1024,6 +1045,16 @@ inline Slice<std::uint8_t> hash_sum(HashState h,
     } else if (c.kind == hash_kind_adler32) {
         const std::uint32_t v = (c.adler_b << 16) | c.adler_a;
         hash_push_be32(out, v);
+    } else if (c.kind == hash_kind_hmac) {
+        // inner digest over ipad + message, then outer over opad + digest.
+        HashCore inner = *c.hmac_inner;
+        std::vector<std::uint8_t> idigest;
+        hash_digest_into(inner, idigest);
+        HashCore outer = *c.hmac_outer;
+        if (!idigest.empty()) {
+            hash_update(outer, idigest.data(), idigest.size());
+        }
+        hash_digest_into(outer, out);
     } else if (c.kind == hash_kind_crc64) {
         const std::uint64_t v = ~c.crc64;
         int shift = 56;
@@ -1065,12 +1096,96 @@ inline Slice<std::uint8_t> hash_sum(HashState h,
         out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xffu));
         out.push_back(static_cast<std::uint8_t>(v & 0xffu));
     }
+}
+
+inline Slice<std::uint8_t> hash_sum(HashState h,
+                                    const Slice<std::uint8_t>& prefix) {
+    hash_check(h);
+    std::vector<std::uint8_t> out;
+    out.reserve(prefix.len + 32);
+    if (prefix.buf != nullptr) {
+        std::size_t i = 0;
+        while (i < prefix.len) {
+            out.push_back(prefix[i]);
+            i += 1;
+        }
+    }
+    HashCore c = *h.core;
+    hash_digest_into(c, out);
     auto buf = std::make_shared<std::vector<std::uint8_t>>(std::move(out));
     return Slice<std::uint8_t>(buf, 0, buf->size(), buf->size());
 }
 
+// hmac.New wraps one of the hash constructors. the key is hashed first when it
+// is longer than the block size, then folded into the two pads.
+inline std::int64_t hash_block_size(HashState h);
+
+inline HashState hmac_new(int kind, const Slice<std::uint8_t>& key) {
+    HashState base = hash_new(kind);
+    const std::int64_t block = hash_block_size(base);
+    std::vector<std::uint8_t> k;
+    if (static_cast<std::int64_t>(key.len) > block) {
+        HashState h = hash_new(kind);
+        hash_write(h, key);
+        Slice<std::uint8_t> d = hash_sum(h, Slice<std::uint8_t>());
+        std::size_t i = 0;
+        while (i < d.len) {
+            k.push_back(d[i]);
+            i += 1;
+        }
+    } else {
+        std::size_t i = 0;
+        while (i < key.len) {
+            k.push_back(key[i]);
+            i += 1;
+        }
+    }
+    k.resize(static_cast<std::size_t>(block), 0);
+    auto ipad = std::make_shared<std::vector<std::uint8_t>>(
+        static_cast<std::size_t>(block));
+    auto opad = std::make_shared<std::vector<std::uint8_t>>(
+        static_cast<std::size_t>(block));
+    std::size_t i = 0;
+    while (i < static_cast<std::size_t>(block)) {
+        (*ipad)[i] = static_cast<std::uint8_t>(k[i] ^ 0x36u);
+        (*opad)[i] = static_cast<std::uint8_t>(k[i] ^ 0x5cu);
+        i += 1;
+    }
+    auto core = std::make_shared<HashCore>();
+    core->kind = hash_kind_hmac;
+    core->hmac_inner = std::make_shared<HashCore>(*base.core);
+    core->hmac_outer = std::make_shared<HashCore>(*base.core);
+    core->hmac_ipad = ipad;
+    core->hmac_opad = opad;
+    core->hmac_block = static_cast<std::size_t>(block);
+    hash_update(*core->hmac_inner, ipad->data(), ipad->size());
+    hash_update(*core->hmac_outer, opad->data(), opad->size());
+    HashState out;
+    out.core = core;
+    return out;
+}
+
+inline bool hmac_equal(const Slice<std::uint8_t>& a,
+                       const Slice<std::uint8_t>& b) {
+    if (a.len != b.len) {
+        return false;
+    }
+    std::uint8_t diff = 0;
+    std::size_t i = 0;
+    while (i < a.len) {
+        diff = static_cast<std::uint8_t>(diff | (a[i] ^ b[i]));
+        i += 1;
+    }
+    return diff == 0;
+}
+
 inline std::int64_t hash_size(HashState h) {
     hash_check(h);
+    if (h.core->kind == hash_kind_hmac) {
+        HashState inner;
+        inner.core = h.core->hmac_inner;
+        return hash_size(inner);
+    }
     if (h.core->kind == hash_kind_md5) {
         return 16;
     }
@@ -1134,6 +1249,9 @@ inline std::uint64_t hash_sum64(HashState h) {
 
 inline std::int64_t hash_block_size(HashState h) {
     hash_check(h);
+    if (h.core->kind == hash_kind_hmac) {
+        return static_cast<std::int64_t>(h.core->hmac_block);
+    }
     if (h.core->kind == hash_kind_adler32) {
         return 4;
     }
@@ -1291,6 +1409,37 @@ inline void write_value(std::ostream& out, const Crc32Table&) {
 
 inline void write_value(std::ostream& out, const Crc64Table&) {
     out << "{}";
+}
+
+// crypto/rand.Read fills the buffer from the kernel's entropy source. a
+// successful call always fills the whole slice, matching Go's contract.
+inline std::tuple<std::int64_t, Error> crypto_rand_read(
+    const Slice<std::uint8_t>& b) {
+    if (b.len == 0 || b.buf == nullptr) {
+        return std::make_tuple(std::int64_t(0), Error{});
+    }
+    static int fd = -1;
+    static std::once_flag open_once;
+    std::call_once(open_once, []() {
+        fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    });
+    if (fd < 0) {
+        return std::make_tuple(std::int64_t(0),
+            new_sys_error("crypto/rand: " + os_reason(errno), errno));
+    }
+    std::size_t off = 0;
+    while (off < b.len) {
+        ssize_t n = ::read(fd, b.buf->data() + b.off + off, b.len - off);
+        if (n > 0) {
+            off += static_cast<std::size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return std::make_tuple(static_cast<std::int64_t>(off),
+                new_sys_error("crypto/rand: " + os_reason(errno), errno));
+        }
+    }
+    return std::make_tuple(static_cast<std::int64_t>(b.len), Error{});
 }
 
 } // namespace gocpp

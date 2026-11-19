@@ -6051,6 +6051,538 @@ inline std::tuple<std::string, Error> filepath_abs(const std::string& path) {
                            Error{});
 }
 
+inline bool filepath_is_abs(const std::string& p) {
+    return !p.empty() && p[0] == '/';
+}
+
+// the host platform is unix, so there is no volume prefix and the slash
+// conversion helpers are the identity.
+inline std::string filepath_volume_name(const std::string&) { return ""; }
+inline std::string filepath_to_slash(const std::string& p) { return p; }
+inline std::string filepath_from_slash(const std::string& p) { return p; }
+
+inline bool filepath_has_prefix(const std::string& p,
+                                const std::string& prefix) {
+    return p.size() >= prefix.size()
+        && p.compare(0, prefix.size(), prefix) == 0;
+}
+
+inline Error filepath_bad_pattern() {
+    return new_error("syntax error in pattern");
+}
+
+// scan_chunk splits a glob pattern into a run of leading stars and the next
+// literal/class chunk, exactly as go's scanChunk does.
+inline void filepath_scan_chunk(const std::string& pattern, std::size_t& pos,
+                                bool& star, std::string& chunk) {
+    star = false;
+    while (pos < pattern.size() && pattern[pos] == '*') {
+        pos += 1;
+        star = true;
+    }
+    bool inrange = false;
+    std::size_t i = pos;
+    while (i < pattern.size()) {
+        const char c = pattern[i];
+        if (c == '\\') {
+            if (i + 1 < pattern.size()) {
+                i += 1;
+            }
+        } else if (c == '[') {
+            inrange = true;
+        } else if (c == ']') {
+            inrange = false;
+        } else if (c == '*') {
+            if (!inrange) {
+                break;
+            }
+        }
+        i += 1;
+    }
+    chunk = pattern.substr(pos, i - pos);
+    pos = i;
+}
+
+// get_esc reads one (optionally escaped) rune from a character class.
+inline bool filepath_get_esc(const std::string& chunk, std::size_t& pos,
+                             std::int64_t& r, Error& err) {
+    err = Error{};
+    if (pos >= chunk.size() || chunk[pos] == '-' || chunk[pos] == ']') {
+        err = filepath_bad_pattern();
+        return false;
+    }
+    if (chunk[pos] == '\\') {
+        pos += 1;
+        if (pos >= chunk.size()) {
+            err = filepath_bad_pattern();
+            return false;
+        }
+    }
+    std::int64_t cp = 0;
+    std::size_t n = decode_rune(chunk, pos, cp);
+    if (n == 0) {
+        n = 1;
+    }
+    if (cp == 0xFFFD && n == 1) {
+        err = filepath_bad_pattern();
+    }
+    pos += n;
+    if (pos >= chunk.size()) {
+        err = filepath_bad_pattern();
+    }
+    r = cp;
+    return err.is_nil();
+}
+
+// match_chunk matches one pattern chunk against the front of s. rest receives
+// the unconsumed suffix. the chunk is still validated when the match has
+// already failed, so a malformed pattern always reports its error.
+inline bool filepath_match_chunk(const std::string& chunk,
+                                 const std::string& s_in, std::string& rest,
+                                 bool& ok, Error& err) {
+    err = Error{};
+    ok = false;
+    std::size_t cpos = 0;
+    std::size_t spos = 0;
+    bool failed = false;
+    while (cpos < chunk.size()) {
+        if (!failed && spos >= s_in.size()) {
+            failed = true;
+        }
+        const char c = chunk[cpos];
+        if (c == '[') {
+            std::int64_t r = 0;
+            if (!failed) {
+                std::size_t n = decode_rune(s_in, spos, r);
+                if (n == 0) {
+                    n = 1;
+                }
+                spos += n;
+            }
+            cpos += 1;
+            bool negated = false;
+            if (cpos < chunk.size() && chunk[cpos] == '^') {
+                negated = true;
+                cpos += 1;
+            }
+            bool match = false;
+            int nrange = 0;
+            while (true) {
+                if (cpos < chunk.size() && chunk[cpos] == ']' && nrange > 0) {
+                    cpos += 1;
+                    break;
+                }
+                std::int64_t lo = 0;
+                Error e1{};
+                if (!filepath_get_esc(chunk, cpos, lo, e1)) {
+                    err = e1;
+                    return false;
+                }
+                std::int64_t hi = lo;
+                if (cpos < chunk.size() && chunk[cpos] == '-') {
+                    cpos += 1;
+                    Error e2{};
+                    if (!filepath_get_esc(chunk, cpos, hi, e2)) {
+                        err = e2;
+                        return false;
+                    }
+                }
+                if (lo <= r && r <= hi) {
+                    match = true;
+                }
+                nrange += 1;
+            }
+            if (match == negated) {
+                failed = true;
+            }
+        } else if (c == '?') {
+            if (!failed) {
+                if (s_in[spos] == '/') {
+                    failed = true;
+                }
+                std::int64_t cp = 0;
+                std::size_t n = decode_rune(s_in, spos, cp);
+                if (n == 0) {
+                    n = 1;
+                }
+                spos += n;
+            }
+            cpos += 1;
+        } else if (c == '\\') {
+            cpos += 1;
+            if (cpos >= chunk.size()) {
+                err = filepath_bad_pattern();
+                return false;
+            }
+            if (!failed) {
+                if (chunk[cpos] != s_in[spos]) {
+                    failed = true;
+                }
+                spos += 1;
+            }
+            cpos += 1;
+        } else {
+            if (!failed) {
+                if (chunk[cpos] != s_in[spos]) {
+                    failed = true;
+                }
+                spos += 1;
+            }
+            cpos += 1;
+        }
+    }
+    if (failed) {
+        return false;
+    }
+    rest = s_in.substr(spos);
+    ok = true;
+    return true;
+}
+
+// Match reports whether name matches the shell pattern. a star never crosses a
+// separator, a class may be negated with ^, and a backslash escapes the next
+// byte. malformed patterns return "syntax error in pattern".
+inline std::tuple<bool, Error> filepath_match(const std::string& pattern,
+                                              const std::string& name_in) {
+    std::string name = name_in;
+    std::size_t ppos = 0;
+    while (ppos < pattern.size()) {
+        bool star = false;
+        std::string chunk;
+        filepath_scan_chunk(pattern, ppos, star, chunk);
+        if (star && chunk.empty()) {
+            return std::make_tuple(name.find('/') == std::string::npos,
+                                   Error{});
+        }
+        std::string rest;
+        bool ok = false;
+        Error err{};
+        filepath_match_chunk(chunk, name, rest, ok, err);
+        if (ok && (rest.empty() || ppos < pattern.size())) {
+            name = rest;
+            continue;
+        }
+        if (!err.is_nil()) {
+            return std::make_tuple(false, err);
+        }
+        if (star) {
+            bool advanced = false;
+            std::size_t i = 0;
+            while (i < name.size() && name[i] != '/') {
+                std::string sub;
+                bool ok2 = false;
+                Error err2{};
+                filepath_match_chunk(chunk, name.substr(i + 1), sub, ok2,
+                                     err2);
+                if (ok2) {
+                    if (ppos >= pattern.size() && !sub.empty()) {
+                        i += 1;
+                        continue;
+                    }
+                    name = sub;
+                    advanced = true;
+                    break;
+                }
+                if (!err2.is_nil()) {
+                    return std::make_tuple(false, err2);
+                }
+                i += 1;
+            }
+            if (advanced) {
+                continue;
+            }
+        }
+        // the match failed; still validate the rest of the pattern.
+        while (ppos < pattern.size()) {
+            bool s2 = false;
+            std::string c2;
+            filepath_scan_chunk(pattern, ppos, s2, c2);
+            std::string r2;
+            bool o2 = false;
+            Error e2{};
+            filepath_match_chunk(c2, "", r2, o2, e2);
+            if (!e2.is_nil()) {
+                return std::make_tuple(false, e2);
+            }
+        }
+        return std::make_tuple(false, Error{});
+    }
+    return std::make_tuple(name.empty(), Error{});
+}
+
+inline bool filepath_has_meta(const std::string& path) {
+    return path.find_first_of("*?[\\") != std::string::npos;
+}
+
+inline std::string filepath_clean_glob_path(const std::string& path) {
+    if (path.empty()) {
+        return ".";
+    }
+    if (path == "/") {
+        return path;
+    }
+    return path.substr(0, path.size() - 1);
+}
+
+// glob_dir lists dir and appends every entry matching pattern. I/O errors are
+// ignored, exactly like go's glob helper.
+inline Error filepath_glob_dir(const std::string& dir,
+                               const std::string& pattern,
+                               std::vector<std::string>& out) {
+    struct stat st;
+    if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return Error{};
+    }
+    auto [entries, read_err] = os_read_dir(dir);
+    if (!read_err.is_nil()) {
+        return Error{};
+    }
+    std::size_t i = 0;
+    while (i < entries.len) {
+        bool matched = false;
+        Error me{};
+        std::tie(matched, me) = filepath_match(pattern, entries[i].name);
+        if (!me.is_nil()) {
+            return me;
+        }
+        if (matched) {
+            out.push_back(filepath_clean(dir + "/" + entries[i].name));
+        }
+        i += 1;
+    }
+    return Error{};
+}
+
+inline std::tuple<Slice<std::string>, Error> filepath_glob_with(
+    const std::string& pattern, int depth) {
+    // guard against a deeply nested pattern exhausting the stack.
+    if (depth == 10000) {
+        return std::make_tuple(Slice<std::string>(), filepath_bad_pattern());
+    }
+    bool valid = false;
+    Error verr{};
+    std::tie(valid, verr) = filepath_match(pattern, "");
+    if (!verr.is_nil()) {
+        return std::make_tuple(Slice<std::string>(), verr);
+    }
+    if (!filepath_has_meta(pattern)) {
+        struct stat st;
+        if (::lstat(pattern.c_str(), &st) != 0) {
+            return std::make_tuple(Slice<std::string>(), Error{});
+        }
+        auto buf = std::make_shared<std::vector<std::string>>();
+        buf->push_back(pattern);
+        return std::make_tuple(Slice<std::string>(buf, 0, 1, 1), Error{});
+    }
+    auto [dir, file] = filepath_split(pattern);
+    dir = filepath_clean_glob_path(dir);
+    std::vector<std::string> out;
+    if (!filepath_has_meta(dir)) {
+        Error err = filepath_glob_dir(dir, file, out);
+        if (!err.is_nil()) {
+            return std::make_tuple(Slice<std::string>(), err);
+        }
+    } else {
+        if (dir == pattern) {
+            return std::make_tuple(Slice<std::string>(),
+                                   filepath_bad_pattern());
+        }
+        auto [sub, serr] = filepath_glob_with(dir, depth + 1);
+        if (!serr.is_nil()) {
+            return std::make_tuple(Slice<std::string>(), serr);
+        }
+        std::size_t i = 0;
+        while (i < sub.len) {
+            Error err = filepath_glob_dir(sub[i], file, out);
+            if (!err.is_nil()) {
+                return std::make_tuple(Slice<std::string>(), err);
+            }
+            i += 1;
+        }
+    }
+    auto buf = std::make_shared<std::vector<std::string>>(std::move(out));
+    return std::make_tuple(
+        Slice<std::string>(buf, 0, buf->size(), buf->size()), Error{});
+}
+
+inline std::tuple<Slice<std::string>, Error> filepath_glob(
+    const std::string& pattern) {
+    return filepath_glob_with(pattern, 0);
+}
+
+// Rel returns a relative path from basepath to targpath, or the same error go
+// reports when one is absolute and the other is not.
+inline std::tuple<std::string, Error> filepath_rel(
+    const std::string& basepath, const std::string& targpath) {
+    std::string base = filepath_clean(basepath);
+    std::string targ = filepath_clean(targpath);
+    if (targ == base) {
+        return std::make_tuple(std::string("."), Error{});
+    }
+    if (base == ".") {
+        base = "";
+    }
+    const bool base_slashed = !base.empty() && base[0] == '/';
+    const bool targ_slashed = !targ.empty() && targ[0] == '/';
+    if (base_slashed != targ_slashed) {
+        return std::make_tuple(std::string(), new_error("Rel: can't make "
+            + targpath + " relative to " + basepath));
+    }
+    const std::size_t bl = base.size();
+    const std::size_t tl = targ.size();
+    std::size_t b0 = 0;
+    std::size_t bi = 0;
+    std::size_t t0 = 0;
+    std::size_t ti = 0;
+    while (true) {
+        while (bi < bl && base[bi] != '/') {
+            bi += 1;
+        }
+        while (ti < tl && targ[ti] != '/') {
+            ti += 1;
+        }
+        if (targ.substr(t0, ti - t0) != base.substr(b0, bi - b0)) {
+            break;
+        }
+        if (bi < bl) {
+            bi += 1;
+        }
+        if (ti < tl) {
+            ti += 1;
+        }
+        b0 = bi;
+        t0 = ti;
+    }
+    if (base.substr(b0, bi - b0) == "..") {
+        return std::make_tuple(std::string(), new_error("Rel: can't make "
+            + targpath + " relative to " + basepath));
+    }
+    if (b0 != bl) {
+        int seps = 0;
+        std::size_t i = b0;
+        while (i < bl) {
+            if (base[i] == '/') {
+                seps += 1;
+            }
+            i += 1;
+        }
+        std::string out = "..";
+        int k = 0;
+        while (k < seps) {
+            out += "/..";
+            k += 1;
+        }
+        if (t0 != tl) {
+            out += "/";
+            out += targ.substr(t0);
+        }
+        return std::make_tuple(out, Error{});
+    }
+    return std::make_tuple(targ.substr(t0), Error{});
+}
+
+// EvalSymlinks resolves every symbolic link in path, walking one component at
+// a time so a link in the middle of the path is honoured. it is a direct port
+// of go's walkSymlinks for unix.
+inline std::tuple<std::string, Error> filepath_eval_symlinks(
+    const std::string& path_in) {
+    std::string path = path_in;
+    std::size_t vol_len = (!path.empty() && path[0] == '/') ? 1 : 0;
+    std::string vol = path.substr(0, vol_len);
+    std::string dest = vol;
+    int links_walked = 0;
+    std::size_t start = vol_len;
+    std::size_t end = vol_len;
+    while (start < path.size()) {
+        while (start < path.size() && path[start] == '/') {
+            start += 1;
+        }
+        end = start;
+        while (end < path.size() && path[end] != '/') {
+            end += 1;
+        }
+        if (end == start) {
+            break;
+        }
+        const std::string comp = path.substr(start, end - start);
+        if (comp == ".") {
+            start = end;
+            continue;
+        }
+        if (comp == "..") {
+            std::ptrdiff_t r = static_cast<std::ptrdiff_t>(dest.size()) - 1;
+            for (; r >= static_cast<std::ptrdiff_t>(vol_len); r -= 1) {
+                if (dest[static_cast<std::size_t>(r)] == '/') {
+                    break;
+                }
+            }
+            if (r < static_cast<std::ptrdiff_t>(vol_len)
+                || dest.substr(static_cast<std::size_t>(r) + 1) == "..") {
+                if (dest.size() > vol_len) {
+                    dest += "/";
+                }
+                dest += "..";
+            } else {
+                dest = dest.substr(0, static_cast<std::size_t>(r));
+            }
+            start = end;
+            continue;
+        }
+        if (dest.size() > vol_len && dest.back() != '/') {
+            dest += "/";
+        }
+        dest += comp;
+        struct stat st;
+        if (::lstat(dest.c_str(), &st) != 0) {
+            return std::make_tuple(std::string(),
+                                   os_error("lstat", dest, errno));
+        }
+        if (!S_ISLNK(st.st_mode)) {
+            if (!S_ISDIR(st.st_mode) && end < path.size()) {
+                return std::make_tuple(std::string(),
+                                       new_error("not a directory"));
+            }
+            start = end;
+            continue;
+        }
+        links_walked += 1;
+        if (links_walked > 255) {
+            return std::make_tuple(std::string(),
+                                   new_error("EvalSymlinks: too many links"));
+        }
+        std::vector<char> link_buf(4096);
+        const ssize_t n = ::readlink(dest.c_str(), link_buf.data(),
+                                     link_buf.size());
+        if (n < 0) {
+            return std::make_tuple(std::string(),
+                                   os_error("readlink", dest, errno));
+        }
+        const std::string link(link_buf.data(), static_cast<std::size_t>(n));
+        path = link + path.substr(end);
+        if (!link.empty() && link[0] == '/') {
+            dest = "/";
+            end = 1;
+            vol = "/";
+            vol_len = 1;
+        } else {
+            std::ptrdiff_t r = static_cast<std::ptrdiff_t>(dest.size()) - 1;
+            for (; r >= static_cast<std::ptrdiff_t>(vol_len); r -= 1) {
+                if (dest[static_cast<std::size_t>(r)] == '/') {
+                    break;
+                }
+            }
+            if (r < static_cast<std::ptrdiff_t>(vol_len)) {
+                dest = vol;
+            } else {
+                dest = dest.substr(0, static_cast<std::size_t>(r));
+            }
+            end = 0;
+        }
+        start = end;
+    }
+    return std::make_tuple(filepath_clean(dest), Error{});
+}
+
 // path package uses the same slash-only lexer as filepath on the host platform.
 inline std::string path_clean(const std::string& p) { return filepath_clean(p); }
 inline std::string path_base(const std::string& p) { return filepath_base(p); }
