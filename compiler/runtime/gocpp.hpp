@@ -1215,6 +1215,16 @@ inline std::int64_t cap(const Slice<T>& s) {
     return static_cast<std::int64_t>(s.cap);
 }
 
+template <typename T>
+inline void clear(Slice<T>& s) {
+    if (s.buf == nullptr) {
+        return;
+    }
+    for (std::size_t i = 0; i < s.len; ++i) {
+        (*s.buf)[s.off + i] = T{};
+    }
+}
+
 template <typename T, std::size_t N>
 inline std::int64_t len(const std::array<T, N>&) {
     return static_cast<std::int64_t>(N);

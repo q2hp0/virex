@@ -169,6 +169,11 @@ inline Map<K, V> make_map() {
 }
 
 template <typename K, typename V>
+inline void clear(Map<K, V>& m) {
+    map_clear(m);
+}
+
+template <typename K, typename V>
 inline std::int64_t map_len(const Map<K, V>& m) {
     return m.size();
 }
@@ -273,6 +278,13 @@ inline void map_set(Map<K, V>& m,
         panic("assignment to entry in nil map");
     }
     (*m.data)[key] = value;
+}
+
+template <typename K, typename V>
+inline void map_clear(Map<K, V>& m) {
+    if (m.data) {
+        m.data->clear();
+    }
 }
 
 template <typename K, typename V>

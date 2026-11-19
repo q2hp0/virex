@@ -7373,6 +7373,20 @@ fn chk_builtin_call(c, name, args, ellipsis, line, col) {
         }
         return gt_void();
     }
+    if (name == "clear") {
+        if (len(args) != 1) {
+            chk_error(c, line, col, "clear expects one argument");
+            chk_any_args(c, args);
+            return gt_void();
+        }
+        let t = chk_expr(c, args[0]);
+        let u = gt_typeparam_under(t);
+        if (u.kind != "map" && u.kind != "slice") {
+            chk_error(c, args[0].line, args[0].col,
+                "clear needs a map or slice, not " + gt_display(t));
+        }
+        return gt_void();
+    }
     if (name == "panic") {
         if (len(args) != 1) {
             chk_error(c, line, col, "panic expects one argument");

@@ -1767,6 +1767,12 @@ fn em_builtin(e, name, node) {
         }
         return "gocpp::map_delete(" + em_call_args(e, args) + ")";
     }
+    if (name == "clear") {
+        if (len(args) == 1) {
+            return "gocpp::clear(" + em_unwrap_expr(e, args[0]) + ")";
+        }
+        return "gocpp::clear(" + em_call_args(e, args) + ")";
+    }
     if (name == "panic") {
         return "gocpp::panic(" + em_call_args(e, args) + ")";
     }

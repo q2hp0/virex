@@ -2307,6 +2307,18 @@ fn main() {
         + "func main() { _ = T.Missing }\n",
         "undefined method Missing on T");
 
-    println("452 diagnostic case(s) passed");
+    check_case("clear_wrong_arity",
+        "package main\nfunc main() { clear() }\n",
+        "clear expects one argument");
+
+    check_case("clear_wrong_type",
+        "package main\nfunc main() { clear(1) }\n",
+        "clear needs a map or slice");
+
+    check_case("clear_wrong_type_string",
+        "package main\nfunc main() { clear(\"x\") }\n",
+        "clear needs a map or slice");
+
+    println("455 diagnostic case(s) passed");
     exit(0);
 }
