@@ -1733,8 +1733,9 @@ m26 deviations:
 - `aes.KeySizeError` is not exposed, so `errors.As` cannot recover it from an
   invalid-key error
 - buffer overlap panics (`invalid buffer overlap`) are not detected
-- `cipher.StreamReader`, `cipher.StreamWriter`, and
-  `cipher.NewGCMWithRandomNonce` are not implemented
+- `cipher.StreamReader` and `cipher.StreamWriter` are implemented from m37 on
+  as value structs built with literals; `cipher.NewGCMWithRandomNonce` is still
+  not implemented
 - printing a cipher handle formats as `{}` rather than the concrete pointer
   that Go prints, and JSON marshaling a struct with a cipher field reports an
   unsupported type instead of `{}`
@@ -2086,6 +2087,39 @@ m36 deviations:
 - `errors.Join` validates each argument statically against `error`, so a value
   whose `Error` method is only visible through a non-empty interface may be
   rejected where Go accepts it
+
+#### m37: cipher.StreamReader and cipher.StreamWriter
+
+Go's stream adapters are exported value structs with value receiver methods,
+not constructors, so this milestone models the literal API directly:
+
+```go
+r := cipher.StreamReader{R: src, S: cipher.NewCTR(block, iv)}
+w := &cipher.StreamWriter{S: cipher.NewCTR(block, iv), W: &buf}
+```
+
+Both keyed and unkeyed literals are checked field by field. `S` must be a
+`cipher.Stream` (the shared state behind the CTR, OFB, CFB encrypter and CFB
+decrypter modes), `R` must be a readable stream and `W` a writable one, and
+`Err` must be assignable to `error`. `nil` is accepted for any field as it is
+in Go. A value literal emits a value factory call, while `&T{...}` heap
+allocates it just like any other Go composite, so a pointer to a value also
+has the methods. The adapters work with `io.ReadAll`, `io.Copy`,
+`io.WriteString`, the `fmt.Fprint` family, direct `Read`/`Write` calls and
+`StreamWriter.Close`. A reader XORs only the bytes the source actually
+returned, preserving EOF with data; a writer XORs into a scratch buffer and
+returns `io: short write` when the sink accepts fewer bytes without an error.
+
+m37 deviations:
+
+- the `S` field must be one of the built-in cipher streams; a user-defined
+  implementation of `cipher.Stream` cannot be plugged in
+- `R` and `W` are stored as erased callables, so their fields cannot be read
+  back or reassigned after construction; `S` and the writer's `Err` can
+- `StreamWriter.Close` is a no-op because the concrete sinks used here do not
+  implement `io.Closer`; Go closes the sink when it does
+- a nil `R`, `W`, or `S` panics with the runtime nil dereference message rather
+  than Go's interface-nil panic text
 
 ## printing compatibility
 

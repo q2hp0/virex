@@ -2038,7 +2038,9 @@ writes, sticky decode errors, and composition with the `io` helpers. m35
 extends the same streaming pattern to base32 (standard, hex, and no-padding)
 and ascii85, including the zero shortcut and sticky decode errors. m36 adds
 `errors.Join` and multiple `%w` operands with `errors.Is`/`As` traversal and
-Go's `Unwrap() []error` behaviour.
+Go's `Unwrap() []error` behaviour. m37 adds the genuine `cipher.StreamReader`
+and `cipher.StreamWriter` literal API, composing CTR, OFB and CFB streams with
+the io and fmt helpers.
 
 differential tests compare stdout and exit status against the go toolchain:
 
