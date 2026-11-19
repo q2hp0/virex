@@ -48,6 +48,10 @@ template <typename K, typename V>
 struct Map {
     std::shared_ptr<std::unordered_map<K, V>> data;
 
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = V;
+
     Map() = default;
 
     // a returned nil map is assigned to the named result, and a nil literal
@@ -6617,6 +6621,10 @@ inline void rand_shuffle(
 
 // encoding/base64 keeps its alphabet and decode map in a value record.
 #include "gocpp_base64.hpp"
+
+// encoding/json turns values into a tree and back, driven by descriptors the
+// compiler emits for each struct.
+#include "gocpp_json.hpp"
 
 // encoding/csv streams over the concrete readers and writers above.
 #include "gocpp_csv.hpp"

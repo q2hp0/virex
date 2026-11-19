@@ -206,6 +206,8 @@ struct Slice {
     std::size_t len = 0;
     std::size_t cap = 0;
 
+    using value_type = T;
+
     Slice() = default;
 
     // nil is the zero slice: no buffer, length zero. comparisons and append
@@ -445,10 +447,28 @@ inline const IfaceTable* virex_iface_table_for(T*) {
     return nullptr;
 }
 
+// the json counterpart: the emitter defines an overload for every struct type
+// it knows how to encode. the fallback leaves a type without json support.
+struct JsonOps;
+
+template <typename T>
+inline const JsonOps* virex_json_ops_for(T*) {
+    return nullptr;
+}
+
 inline bool register_iface_table(const void* tag, const IfaceTable* vt);
 
 template <typename T>
 inline void register_iface_type();
+
+// encoding/json support. the json runtime lives in a later header, but boxing
+// a value is the natural moment to remember how to encode its dynamic type.
+// the definitions are templates, so the declaration is enough here.
+template <typename T>
+inline void register_json_type();
+
+template <typename T>
+inline void register_json_tagged(const void* tag);
 
 template <typename T>
 inline const char* any_type_name() {
@@ -515,6 +535,7 @@ struct Any {
         data = std::make_shared<U>(value);
         tag = any_tag<U>();
         register_iface_type<U>();
+        register_json_type<U>();
         name = any_type_name<U>();
         format_fn = +[](const format_spec& spec, const void* p) {
             return any_format<U>(spec, *static_cast<const U*>(p));
@@ -752,6 +773,7 @@ template <typename T>
 inline Any any_of_tagged(const T& value, const void* tag) {
     Any a(value);
     a.tag = tag;
+    register_json_tagged<T>(tag);
     return a;
 }
 
@@ -1230,6 +1252,8 @@ struct ChanState {
 template <typename T>
 struct Chan {
     std::shared_ptr<ChanState<T>> st;
+
+    using value_type = T;
 
     Chan() = default;
 
