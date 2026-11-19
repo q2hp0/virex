@@ -1475,6 +1475,47 @@ m20 deviations:
   sorts map keys too, so this matches
 - an anonymous struct field is not supported by the emitter at all
 
+#### m21: os/exec
+
+`os/exec` starts child processes without a shell. `exec.Command` resolves a
+bare name against `PATH`, records the full path in `Cmd.Path`, and keeps the
+requested argv in `Cmd.Args`, so `String` reports the resolved path while a
+failed lookup keeps the original text.
+
+- `Run`, `Start`, `Wait`, `Output`, and `CombinedOutput` follow Go's state
+  machine: `Wait` before `Start` reports `exec: not started`, a second `Start`
+  reports `exec: already started`, and a second `Wait` reports
+  `exec: Wait was already called`. `Output` and `CombinedOutput` reject a
+  destination that is already set
+- `Output` captures standard error and attaches it to the `*exec.ExitError`
+  it returns, so `errors.As` plus `ExitError.ExitCode` and `ExitError.Stderr`
+  recover the same values Go produces. A process killed by a signal reports
+  `signal: <name>` and exit code `-1`
+- `Cmd.Dir`, `Cmd.Env`, `Cmd.Path`, and `Cmd.Args` are writable fields.
+  Setting `Env` replaces the environment; leaving it nil inherits the process
+  environment
+- the three streams are `any`, because Go declares them as `io.Reader` and
+  `io.Writer`. The runtime dispatches on the concrete value: `*os.File` is
+  handed to the child as a descriptor, while `*bufio.Reader`,
+  `*strings.Reader`, `*bytes.Buffer`, `*bufio.Writer`, `*strings.Builder`, and
+  `*bytes.Buffer` are read or written in the parent. Standard input from an
+  in-memory reader is buffered before the child starts and then written through
+  a pipe on a thread, so a child that interleaves reading and writing cannot
+  deadlock the parent
+- `exec.LookPath` returns the resolved path and wraps a missing executable in
+  an error that `errors.Is(err, exec.ErrNotFound)` recognises
+
+m21 deviations:
+
+- `exec.CommandContext`, `Cmd.StdoutPipe`, `Cmd.StdinPipe`, `Cmd.Process`,
+  `Cmd.Cancel`, and `Cmd.WaitDelay` are not implemented
+- `LookPath` does not report `exec.ErrDot` for a relative path element; the
+  resolved path is returned as if the caller accepted it
+- `ExitError.ProcessState` is not exposed; `ExitCode` and `Stderr` are
+- a captured stream is delivered after the child exits, so a program that
+  expects streaming interleaving between the child's stdout and its own writes
+  sees the child's output in one batch
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes

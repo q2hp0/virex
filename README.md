@@ -1970,8 +1970,16 @@ descriptor the compiler emits for each struct. Struct tags supply names,
 conflict rules; field matching is case-insensitive; and the parser reproduces
 Go's scanner diagnostics character for character. Decoding saves the first
 type error and keeps populating later fields, so the error text names the
-innermost struct and the full field path exactly as Go reports it. the design,
-scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+innermost struct and the full field path exactly as Go reports it. m21 adds
+`os/exec`: `Command`, `LookPath`, `Run`, `Start`, `Wait`, `Output`, and
+`CombinedOutput` fork and exec a child without a shell, with Go's state machine
+(`exec: not started`, `exec: already started`, `exec: Wait was already called`),
+`Cmd.Dir`/`Cmd.Env`/`Cmd.Args`/`Cmd.Path` as writable fields, and streams
+dispatched by concrete type over files, bufio, strings, and bytes values.
+`Output` attaches captured standard error to the `*exec.ExitError` that
+`errors.As` recovers, so `ExitCode` and `Stderr` match Go, including
+`signal: terminated` and code `-1` for a killed child. the design, scope
+matrix, and honest gaps are in `docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 
