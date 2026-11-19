@@ -1999,7 +1999,14 @@ size from the C++ object size, so structs with alignment padding round-trip
 correctly; the `BigEndian`, `LittleEndian`, and `NativeEndian` byte orders with
 their `Uint*`, `PutUint*`, `AppendUint*`, and `String` methods; and the varint
 helpers. `int`, `uint`, and `uintptr` are rejected exactly as Go rejects them.
-the design, scope matrix, and honest gaps are in `docs/go-to-cpp.md`.
+m26 adds `crypto/aes` and `crypto/cipher`: a FIPS-197 key schedule for
+128/192/256-bit keys, single-block `Encrypt`/`Decrypt`, CBC block mode,
+CTR/OFB/CFB streams that keep their position across calls, and GCM with
+standard or custom nonce and tag sizes, including `Seal`, `Open`, and Go's
+authentication-failure text. The four cipher interfaces are concrete handles,
+so a zero value compares equal to `nil` and panics on use just like the nil
+interface. the design, scope matrix, and honest gaps are in
+`docs/go-to-cpp.md`.
 
 differential tests compare stdout and exit status against the go toolchain:
 

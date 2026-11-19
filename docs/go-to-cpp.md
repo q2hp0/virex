@@ -1689,6 +1689,56 @@ m25 deviations:
 - type names in error messages for linked packages use the linker prefix
   heuristic rather than the original import path
 
+#### m26: crypto/aes and crypto/cipher
+
+`aes.NewCipher` accepts 16, 24, or 32-byte keys and builds a FIPS-197 key
+schedule. `cipher.Block.Encrypt` and `Decrypt` operate on one 16-byte block,
+and `BlockSize` reports 16. A wrong key length returns Go's
+`crypto/aes: invalid key size N`, and a short input or output block panics with
+`crypto/aes: input not full block` and `crypto/aes: output not full block`.
+`aes.BlockSize` is available as a constant.
+
+The four `crypto/cipher` interfaces are modelled as concrete handles because
+AES is the only block cipher in the subset. `cipher.NewCBCEncrypter` and
+`NewCBCDecrypter` produce a `BlockMode` whose `CryptBlocks` streams across
+calls; `cipher.NewCTR`, `NewOFB`, `NewCFBEncrypter`, and `NewCFBDecrypter`
+produce a `Stream` whose `XORKeyStream` also keeps its position between calls.
+All of them match the Go panic texts, including `cipher.NewCBCEncrypter: IV
+length must equal block size`, `cipher.NewOFB: ...`, `cipher.newCFB: ...`, the
+AES-specific `bad IV length` from `NewCTR`, and the two distinct short-output
+messages (`crypto/aes: len(dst) < len(src)` for CTR and
+`crypto/cipher: output smaller than input` for CBC, OFB, and CFB).
+
+`cipher.NewGCM`, `NewGCMWithNonceSize`, and `NewGCMWithTagSize` build
+Galois/Counter Mode over the same block. `Seal` appends ciphertext and a tag to
+its destination, `Open` authenticates before decrypting and returns Go's
+`cipher: message authentication failed`, and `NonceSize` and `Overhead`
+report the configured sizes. Non-standard nonces go through the GHASH-derived
+J0 path, and the payload counter wraps at 32 bits like the reference
+implementation. Construction rejects tag sizes outside 12–16 and non-positive
+nonce sizes with Go's messages.
+
+Because the Go types are interfaces, a zero value compares equal to `nil` and
+panics with the nil dereference message when a method is called. Assigning
+`nil` to a `cipher.Block`, `BlockMode`, `Stream`, or `AEAD` variable is
+supported, and `== nil` / `!= nil` lower to a check of the handle's zero
+state.
+
+m26 deviations:
+
+- only AES is supported; a user-defined `cipher.Block` implementation cannot be
+  passed to the mode constructors
+- `aes.KeySizeError` is not exposed, so `errors.As` cannot recover it from an
+  invalid-key error
+- buffer overlap panics (`invalid buffer overlap`) are not detected
+- `cipher.StreamReader`, `cipher.StreamWriter`, and
+  `cipher.NewGCMWithRandomNonce` are not implemented
+- printing a cipher handle formats as `{}` rather than the concrete pointer
+  that Go prints, and JSON marshaling a struct with a cipher field reports an
+  unsupported type instead of `{}`
+- on a GCM tag mismatch the destination tail is not cleared, though the
+  returned slice is still nil
+
 ## printing compatibility
 
 the differential harness compares standard output byte for byte. that makes
