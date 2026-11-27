@@ -1,0 +1,9 @@
+import "geo.vx";
+
+fn main() {
+    println(geo_distance_km(0, 0, 0, 1));
+    let hash = geo_hash(37.7749, -122.4194, 6);
+    println(hash);
+    println(geo_unhash(hash));
+    println(geo_compass(90));
+}

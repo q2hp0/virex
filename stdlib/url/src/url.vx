@@ -1,0 +1,150 @@
+// pure-virex url values. this is a small string parser for ordinary absolute
+// urls, not a full rfc parser. it keeps percent escapes exactly as written so
+// callers can decode them with the native url_decode when they want to.
+
+type Url {
+    scheme,
+    host,
+    port,
+    path,
+    query,
+    fragment,
+}
+
+fn url_parse(raw) {
+    let rest = raw;
+    let fragment = "";
+    let query = "";
+    let scheme = "";
+
+    let hash_at = find(rest, "#");
+    if (hash_at >= 0) {
+        fragment = slice(rest, hash_at + 1, len(rest));
+        rest = slice(rest, 0, hash_at);
+    }
+    let query_at = find(rest, "?");
+    if (query_at >= 0) {
+        query = slice(rest, query_at + 1, len(rest));
+        rest = slice(rest, 0, query_at);
+    }
+    let scheme_at = find(rest, "://");
+    if (scheme_at >= 0) {
+        scheme = slice(rest, 0, scheme_at);
+        rest = slice(rest, scheme_at + 3, len(rest));
+    }
+
+    let path = "";
+    let authority = rest;
+    let slash_at = find(rest, "/");
+    if (slash_at >= 0) {
+        authority = slice(rest, 0, slash_at);
+        path = slice(rest, slash_at, len(rest));
+    }
+
+    // bracketed ipv6 hosts keep the brackets and may carry a port after them.
+    let host = authority;
+    var port = null;
+    if (starts(authority, "[")) {
+        let close = find(authority, "]");
+        if (close >= 0) {
+            host = slice(authority, 0, close + 1);
+            if (close + 1 < len(authority) &&
+                slice(authority, close + 1, close + 2) == ":") {
+                port = int(slice(authority, close + 2, len(authority)));
+            }
+        }
+    } else {
+        let colon = find(authority, ":");
+        if (colon >= 0) {
+            host = slice(authority, 0, colon);
+            port = int(slice(authority, colon + 1, len(authority)));
+        }
+    }
+    return Url(scheme, host, port, path, query, fragment);
+}
+
+fn url_scheme(u) {
+    return u.scheme;
+}
+
+fn url_host(u) {
+    return u.host;
+}
+
+fn url_port(u) {
+    return u.port;
+}
+
+fn url_path(u) {
+    return u.path;
+}
+
+fn url_query(u) {
+    return u.query;
+}
+
+fn url_fragment(u) {
+    return u.fragment;
+}
+
+// query_get returns the first matching key, or null. values stay percent
+// encoded because decoding is a separate native operation.
+fn url_query_get(u, key) {
+    if (u.query == "") {
+        return null;
+    }
+    for (part in split(u.query, "&")) {
+        if (part == "") {
+            continue;
+        }
+        let at = find(part, "=");
+        var name = part;
+        var value = "";
+        if (at >= 0) {
+            name = slice(part, 0, at);
+            value = slice(part, at + 1, len(part));
+        }
+        if (name == key) {
+            return value;
+        }
+    }
+    return null;
+}
+
+fn url_query_keys(u) {
+    let out = [];
+    if (u.query == "") {
+        return out;
+    }
+    for (part in split(u.query, "&")) {
+        if (part == "") {
+            continue;
+        }
+        let at = find(part, "=");
+        if (at >= 0) {
+            push(out, slice(part, 0, at));
+        } else {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+fn url_to_string(u) {
+    let out = "";
+    if (u.scheme != "") {
+        out = u.scheme + "://";
+    }
+    out = out + u.host;
+    if (u.port != null) {
+        out = out + ":" + str(u.port);
+    }
+    out = out + u.path;
+    if (u.query != "") {
+        out = out + "?" + u.query;
+    }
+    if (u.fragment != "") {
+        out = out + "#" + u.fragment;
+    }
+    return out;
+}

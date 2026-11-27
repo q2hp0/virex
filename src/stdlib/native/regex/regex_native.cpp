@@ -21,8 +21,8 @@ using native::want_text;
 
 constexpr std::size_t group_limit = 10;
 constexpr std::size_t match_limit = 10000;
-constexpr std::size_t max_pattern_len = 64 * 1024;
-constexpr std::size_t max_subject_len = 4 * 1024 * 1024;
+constexpr std::size_t max_pattern_len = 16 * 1024;
+constexpr std::size_t max_subject_len = 1024 * 1024;
 
 // POSIX regex (regcomp/regexec) provides no portable execution budget or
 // cancellation. Pattern and subject length caps bound the most obvious inputs,
@@ -63,6 +63,9 @@ void check_pattern(native_context& ctx, const std::string& pattern,
                    const char* what) {
     if (pattern.size() > max_pattern_len) {
         throw vm_error(std::string(what) + ": pattern too long", ctx.pc);
+    }
+    if (pattern.find('\0') != std::string::npos) {
+        throw vm_error(std::string(what) + ": pattern contains a null byte", ctx.pc);
     }
 }
 

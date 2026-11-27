@@ -5,6 +5,7 @@
 #include "lang/lang.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
+#include "stdlib/native/native.h"
 
 #include <sstream>
 #include <string>
@@ -494,4 +495,29 @@ void test_lang_functions() {
     require(compile_fails(
                 "fn main() { { fn inner() { return 1; } } return inner(); }"),
             "a local function is scoped to its block");
+
+    // extern fn: compile-time declaration, runtime native binding
+    {
+        virex::register_native_entries({
+            {"__test_extern_add", 2, [](virex::native_context&, const virex::value* args, std::size_t) -> virex::value {
+                return virex::make_int(virex::int_of(args[0]) + virex::int_of(args[1]));
+            }, 2, 2},
+        });
+        require_eq(eval_int(
+            "extern fn __test_extern_add(a: int, b: int): int;\n"
+            "fn main() { return __test_extern_add(20, 22); }\n"),
+            42, "extern fn calls registered native");
+        require_eq(eval_int(
+            "extern fn __test_extern_add(a: int, b: int): int;\n"
+            "fn main() { let f = __test_extern_add; return f(1, 2); }\n"),
+            3, "extern fn can be used as value");
+        require(compile_fails(
+            "extern fn __test_extern_add(a: int, b: int): int;\n"
+            "fn main() { return __test_extern_add(1); }\n"),
+            "extern fn arity checked at compile time");
+        require(run_fails(
+            "extern fn __test_extern_missing(x: int): int;\n"
+            "fn main() { return __test_extern_missing(1); }\n"),
+            "unbound extern fn gives runtime error");
+    }
 }

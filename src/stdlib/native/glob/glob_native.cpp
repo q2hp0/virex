@@ -144,6 +144,9 @@ value n_filter(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_files(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("glob_files is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::string pattern = want_text(ctx, args[0], "glob_files");
     glob_t found{};
     const int rc = ::glob(pattern.c_str(), 0, nullptr, &found);

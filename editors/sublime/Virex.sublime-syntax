@@ -1,0 +1,79 @@
+%YAML 1.2
+---
+name: Virex
+file_extensions: [vx]
+scope: source.virex
+
+contexts:
+  main:
+    - include: comments
+    - include: strings
+    - include: numbers
+    - include: keywords
+    - include: constants
+    - include: declarations
+    - include: function-calls
+    - include: operators
+
+  comments:
+    - match: '//.*$'
+      scope: comment.line.double-slash.virex
+    - match: '#.*$'
+      scope: comment.line.number-sign.virex
+
+  strings:
+    - match: '"'
+      scope: punctuation.definition.string.begin.virex
+      push:
+        - meta_scope: string.quoted.double.virex
+        - match: '\\(?:[nrt0\\"''"]|x[0-9A-Fa-f]{2})'
+          scope: constant.character.escape.virex
+        - match: '\\.'
+          scope: invalid.illegal.escape.virex
+        - match: '"'
+          scope: punctuation.definition.string.end.virex
+          pop: true
+
+  numbers:
+    - match: '\b0[xX][0-9A-Fa-f]+\b'
+      scope: constant.numeric.hex.virex
+    - match: '\b[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?\b|\b[0-9]+[eE][+-]?[0-9]+\b'
+      scope: constant.numeric.float.virex
+    - match: '\b[0-9]+\b'
+      scope: constant.numeric.integer.virex
+
+  keywords:
+    - match: '\b(if|else|for|while|do|match|case|default|return|break|continue|try|catch|throw|defer|in)\b'
+      scope: keyword.control.virex
+    - match: '\b(fn|type|interface|let|var|import|implements|extern)\b'
+      scope: keyword.declaration.virex
+    - match: '\b(assert|print)\b'
+      scope: keyword.other.virex
+
+  constants:
+    - match: '\b(true|false)\b'
+      scope: constant.language.boolean.virex
+    - match: '\bnull\b'
+      scope: constant.language.null.virex
+
+  declarations:
+    - match: '\b(fn)\s+([A-Za-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.declaration.function.virex
+        2: entity.name.function.virex
+    - match: '\b(type|interface)\s+([A-Za-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.declaration.type.virex
+        2: entity.name.type.virex
+    - match: '\b(let|var)\s+([A-Za-z_][A-Za-z0-9_]*)'
+      captures:
+        1: keyword.declaration.variable.virex
+        2: variable.other.declaration.virex
+
+  function-calls:
+    - match: '\b([A-Za-z_][A-Za-z0-9_]*)\s*(?=\()'
+      scope: entity.name.function.call.virex
+
+  operators:
+    - match: '<<=|>>=|==|!=|<=|>=|&&=|\|\|=|&&|\|\||\+\+|--|<<|>>|\+=|-=|\*=|/=|%=|&=|\|=|\^=|[+\-*/%<>=!&|^~?:]'
+      scope: keyword.operator.virex

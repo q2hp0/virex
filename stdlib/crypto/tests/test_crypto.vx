@@ -1,0 +1,15 @@
+import "crypto.vx";
+
+fn main() {
+    println(crypto_sha256_hex("virex"));
+    println(crypto_sha1_hex("virex"));
+    println(crypto_hmac_hex("key", "virex"));
+    println(crypto_crc32_value("virex"));
+    println(crypto_equal("abc", "abc"));
+    println(crypto_equal("abc", "abd"));
+    println(uuid_valid(crypto_new_uuid()));
+    println(crypto_token(["virex", "vm", "1"]));
+    println(crypto_digest_map("vx"));
+    println(crypto_checksum("virex", "sha256"));
+    println(crypto_checksum("virex", "md5"));
+}

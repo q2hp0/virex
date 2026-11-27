@@ -1,0 +1,173 @@
+// pure-virex path recipes. the small native helpers (basename, dirname,
+// extension, stem, normalize_path and path_join) do the os-flavoured work;
+// these functions only combine them and keep results deterministic.
+
+// is_abs reports a posix style absolute path. windows drive letters are not
+// handled, because virex only targets posix.
+fn path_is_abs(p) {
+    if (p == "") {
+        return 0;
+    }
+    return slice(p, 0, 1) == "/";
+}
+
+// parts drops empty and dot components after normalization. leading ".."
+// components are kept, so callers can see an escaping path.
+fn path_parts(p) {
+    let norm = normalize_path(p);
+    var out = [];
+    for (part in split(norm, "/")) {
+        if (part != "" && part != ".") {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+// join_all folds a list of components through the native two argument join.
+fn path_join_all(parts) {
+    if (len(parts) == 0) {
+        return "";
+    }
+    var out = parts[0];
+    var i = 1;
+    while (i < len(parts)) {
+        out = path_join(out, parts[i]);
+        i += 1;
+    }
+    return out;
+}
+
+// with_name replaces the last component of p. a bare name stays bare.
+fn path_with_name(p, name) {
+    let dir = dirname(p);
+    if (dir == "." || dir == "") {
+        return name;
+    }
+    return path_join(dir, name);
+}
+
+// with_ext replaces the extension. an empty ext removes it, and a leading dot
+// is optional.
+fn path_change_ext(p, ext) {
+    let old = extension(p);
+    let base = p;
+    if (old != "") {
+        base = slice(p, 0, len(p) - len(old));
+    }
+    if (ext == "") {
+        return base;
+    }
+    if (slice(ext, 0, 1) == ".") {
+        return base + ext;
+    }
+    return base + "." + ext;
+}
+
+// depth counts meaningful components; "/" has depth zero.
+fn path_depth(p) {
+    return len(path_parts(p));
+}
+
+// list_has is a tiny local helper; keep it private by prefixing the name.
+fn _path_list_has(xs, value) {
+    for (x in xs) {
+        if (x == value) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// common_prefix returns the shared leading directories. absolute paths keep
+// the leading slash. if only the root is shared, the result is "/" or "".
+fn path_common_prefix(a, b) {
+    let abs = path_is_abs(a);
+    if (abs != path_is_abs(b)) {
+        return "";
+    }
+    let ap = path_parts(a);
+    let bp = path_parts(b);
+    var shared = [];
+    var i = 0;
+    while (i < len(ap) && i < len(bp)) {
+        if (ap[i] != bp[i]) {
+            break;
+        }
+        if (ap[i] == "..") {
+            break;
+        }
+        push(shared, ap[i]);
+        i += 1;
+    }
+    if (abs) {
+        if (len(shared) == 0) {
+            return "/";
+        }
+        return "/" + join(shared, "/");
+    }
+    return join(shared, "/");
+}
+
+// is_within checks that child is parent or sits below it. leading ".."
+// components are rejected in both paths, so the check cannot be tricked by
+// an escaping prefix.
+fn path_is_within(child, parent) {
+    let abs = path_is_abs(child);
+    if (abs != path_is_abs(parent)) {
+        return 0;
+    }
+    let cp = path_parts(child);
+    let pp = path_parts(parent);
+    if (_path_list_has(cp, "..") || _path_list_has(pp, "..")) {
+        return 0;
+    }
+    if (len(pp) > len(cp)) {
+        return 0;
+    }
+    var i = 0;
+    while (i < len(pp)) {
+        if (pp[i] != cp[i]) {
+            return 0;
+        }
+        i += 1;
+    }
+    return 1;
+}
+
+// relative builds a path from one directory to another. inputs must be
+// absolute together or relative together, and must not contain leading "..".
+// an empty result means the inputs cannot be related; "." means same dir.
+fn path_relative(from, to) {
+    let abs = path_is_abs(from);
+    if (abs != path_is_abs(to)) {
+        return "";
+    }
+    let fp = path_parts(from);
+    let tp = path_parts(to);
+    if (_path_list_has(fp, "..") || _path_list_has(tp, "..")) {
+        return "";
+    }
+    var shared = 0;
+    while (shared < len(fp) && shared < len(tp)) {
+        if (fp[shared] != tp[shared]) {
+            break;
+        }
+        shared += 1;
+    }
+    var out = [];
+    var i = shared;
+    while (i < len(fp)) {
+        push(out, "..");
+        i += 1;
+    }
+    i = shared;
+    while (i < len(tp)) {
+        push(out, tp[i]);
+        i += 1;
+    }
+    if (len(out) == 0) {
+        return ".";
+    }
+    return join(out, "/");
+}

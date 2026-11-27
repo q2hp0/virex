@@ -139,14 +139,21 @@ value builtin_len(value v, const heap& h, std::size_t pc) {
 }
 
 value builtin_load_index(value container, value index, const heap& h, std::size_t pc) {
-    if (!is_int(index)) {
-        throw vm_error("index must be an int", pc);
-    }
-    std::int64_t i = int_of(index);
     object_header* o = h.object_of(container);
     if (o == nullptr) {
         throw vm_error("index on a non object", pc);
     }
+    if (o->kind == obj_kind::map) {
+        value out = null_value;
+        if (!h.map_get(o, index, out)) {
+            return null_value;
+        }
+        return out;
+    }
+    if (!is_int(index)) {
+        throw vm_error("index must be an int", pc);
+    }
+    std::int64_t i = int_of(index);
     if (i < 0 || static_cast<std::uint64_t>(i) >= o->length) {
         throw vm_error("index out of range", pc);
     }
@@ -162,13 +169,20 @@ value builtin_load_index(value container, value index, const heap& h, std::size_
 
 void builtin_store_index(value container, value index, value item,
                          heap& h, std::size_t pc) {
+    object_header* o = h.object_of(container);
+    if (o == nullptr) {
+        throw vm_error("store_index expects a list or map", pc);
+    }
+    if (o->kind == obj_kind::map) {
+        h.map_set(o, index, item);
+        return;
+    }
     if (!is_int(index)) {
         throw vm_error("index must be an int", pc);
     }
     std::int64_t i = int_of(index);
-    object_header* o = h.object_of(container);
-    if (o == nullptr || o->kind != obj_kind::list) {
-        throw vm_error("store_index expects a list", pc);
+    if (o->kind != obj_kind::list) {
+        throw vm_error("store_index expects a list or map", pc);
     }
     if (i < 0 || static_cast<std::uint64_t>(i) >= o->length) {
         throw vm_error("index out of range", pc);

@@ -1,0 +1,10 @@
+Pair{first: "a", second: 1}
+a
+1
+Pair{first: 1, second: "a"}
+Pair{first: "a", second: 2}
+["a", 1]
+Pair{first: 7, second: 8}
+[Pair{first: "a", second: 1}, Pair{first: "b", second: 2}]
+{"a": 1, "b": 2}
+[Pair{first: 1, second: "a"}, Pair{first: 2, second: 0}]

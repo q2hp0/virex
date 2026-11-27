@@ -1,0 +1,8 @@
+import "matrix.vx";
+
+fn main() {
+    let a = mx_from([[1, 2], [3, 4]]);
+    let b = mx_identity(2);
+    println(mx_values(mx_add(a, b)));
+    println(mx_values(mx_mul(a, b)));
+}

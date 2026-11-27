@@ -1,0 +1,17 @@
+import "text.vx";
+
+fn main() {
+    println(txt_lower("Hello Virex 42"));
+    println(txt_upper("Hello virex 42"));
+    println(txt_words("  a\tb\nc  "));
+    println(txt_starts_with("virex", "vi"));
+    println(txt_ends_with("virex", "ex"));
+    println(txt_repeat("ab", 3));
+    println(txt_truncate("hello world", 8, "..."));
+    println(txt_truncate("hi", 8, "..."));
+    println(txt_wrap("one two three four", 9));
+    println(txt_capitalize("hELLO"));
+    println(txt_snake("  Hello--Virex World  "));
+    println(txt_kebab("Hello Virex"));
+    println(txt_camel("hello virex world"));
+}

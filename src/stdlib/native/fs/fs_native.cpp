@@ -30,6 +30,20 @@ constexpr std::size_t read_limit = 256 * 1024 * 1024;
                    "runtime", ec ? ec.value() : 0);
 }
 
+void require_fs_read(native_context& ctx, const char* what) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error(std::string(what) + " is disabled by sandbox policy",
+                       ctx.pc, "security");
+    }
+}
+
+void require_fs_write(native_context& ctx, const char* what) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error(std::string(what) + " is disabled by sandbox policy",
+                       ctx.pc, "security");
+    }
+}
+
 value info_map(native_context& ctx, const fsx::file_info& info) {
     object_header* out = ctx.h.alloc_map();
     native::set_text(ctx, out, "size", make_int(static_cast<std::int64_t>(info.size)));
@@ -47,6 +61,7 @@ value info_map(native_context& ctx, const fsx::file_info& info) {
 }
 
 value n_stat(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_stat");
     const std::string path = want_text(ctx, args[0], "fs_stat");
     fsx::file_info info;
     std::error_code ec;
@@ -57,6 +72,7 @@ value n_stat(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_lstat(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_lstat");
     const std::string path = want_text(ctx, args[0], "fs_lstat");
     fsx::file_info info;
     std::error_code ec;
@@ -67,6 +83,7 @@ value n_lstat(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_list(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_list");
     const std::string path = want_text(ctx, args[0], "fs_list");
     std::error_code ec;
     const std::vector<std::string> names = fsx::list_dir(path, ec);
@@ -77,6 +94,7 @@ value n_list(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_walk(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_walk");
     const std::string path = want_text(ctx, args[0], "fs_walk");
     std::error_code ec;
     const std::vector<std::string> names = fsx::walk_tree(path, ec);
@@ -87,6 +105,7 @@ value n_walk(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_mkdir(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_mkdir");
     const std::string path = want_text(ctx, args[0], "fs_mkdir");
     std::error_code ec;
     if (::mkdir(path.c_str(), 0755) != 0) {
@@ -97,6 +116,7 @@ value n_mkdir(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_mkdir_all(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_mkdir_all");
     const std::string path = want_text(ctx, args[0], "fs_mkdir_all");
     std::error_code ec;
     if (!fsx::make_dirs(path, ec)) {
@@ -106,6 +126,7 @@ value n_mkdir_all(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_remove(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_remove");
     const std::string path = want_text(ctx, args[0], "fs_remove");
     std::error_code ec;
     if (!fsx::remove_one(path, ec)) {
@@ -115,6 +136,7 @@ value n_remove(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_remove_all(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_remove_all");
     const std::string path = want_text(ctx, args[0], "fs_remove_all");
     std::error_code ec;
     if (!fsx::remove_tree(path, ec)) {
@@ -124,6 +146,7 @@ value n_remove_all(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_rename(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_rename");
     const std::string from = want_text(ctx, args[0], "fs_rename");
     const std::string to = want_text(ctx, args[1], "fs_rename");
     if (::rename(from.c_str(), to.c_str()) != 0) {
@@ -134,6 +157,7 @@ value n_rename(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_copy(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_copy");
     const std::string from = want_text(ctx, args[0], "fs_copy");
     const std::string to = want_text(ctx, args[1], "fs_copy");
     std::error_code ec;
@@ -144,6 +168,7 @@ value n_copy(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_copy_all(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_copy_all");
     const std::string from = want_text(ctx, args[0], "fs_copy_all");
     const std::string to = want_text(ctx, args[1], "fs_copy_all");
     std::error_code ec;
@@ -154,6 +179,7 @@ value n_copy_all(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_read_bytes(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_read_bytes");
     const std::string path = want_text(ctx, args[0], "fs_read_bytes");
     std::string bytes;
     std::error_code ec;
@@ -164,6 +190,7 @@ value n_read_bytes(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_write_bytes(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_write_bytes");
     const std::string path = want_text(ctx, args[0], "fs_write_bytes");
     const std::string bytes = want_text(ctx, args[1], "fs_write_bytes");
     std::error_code ec;
@@ -174,6 +201,7 @@ value n_write_bytes(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_append_bytes(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_append_bytes");
     const std::string path = want_text(ctx, args[0], "fs_append_bytes");
     const std::string bytes = want_text(ctx, args[1], "fs_append_bytes");
     std::error_code ec;
@@ -184,6 +212,7 @@ value n_append_bytes(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_realpath(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_realpath");
     const std::string path = want_text(ctx, args[0], "fs_realpath");
     char* resolved = ::realpath(path.c_str(), nullptr);
     if (resolved == nullptr) {
@@ -196,6 +225,7 @@ value n_realpath(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_symlink(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_symlink");
     const std::string target = want_text(ctx, args[0], "fs_symlink");
     const std::string link = want_text(ctx, args[1], "fs_symlink");
     if (::symlink(target.c_str(), link.c_str()) != 0) {
@@ -206,10 +236,13 @@ value n_symlink(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_readlink(native_context& ctx, const value* args, std::size_t) {
+    require_fs_read(ctx, "fs_readlink");
     const std::string path = want_text(ctx, args[0], "fs_readlink");
     std::vector<char> buffer(4096);
+    constexpr std::size_t max_link = 1u * 1024u * 1024u;
     while (true) {
-        const ssize_t got = ::readlink(path.c_str(), buffer.data(), buffer.size());
+        const ssize_t got =
+            ::readlink(path.c_str(), buffer.data(), buffer.size());
         if (got < 0) {
             fail(ctx, "fs_readlink",
                  std::error_code(errno, std::generic_category()));
@@ -218,11 +251,18 @@ value n_readlink(native_context& ctx, const value* args, std::size_t) {
             return text(ctx, std::string(buffer.data(),
                                          static_cast<std::size_t>(got)));
         }
-        buffer.resize(buffer.size() * 2);
+        if (buffer.size() >= max_link) {
+            throw vm_error("fs_readlink: link target is too large", ctx.pc);
+        }
+        const std::size_t next = buffer.size() < max_link / 2
+                                     ? buffer.size() * 2
+                                     : max_link;
+        buffer.resize(next);
     }
 }
 
 value n_chmod(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_chmod");
     const std::string path = want_text(ctx, args[0], "fs_chmod");
     const std::int64_t mode = want_int(ctx, args[1], "fs_chmod");
     if (mode < 0 || mode > 07777) {
@@ -236,8 +276,9 @@ value n_chmod(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_temp_dir(native_context& ctx, const value*, std::size_t) {
+    require_fs_write(ctx, "fs_temp_dir");
     std::error_code ec;
-    const std::string path = fsx::temp_dir(ec);
+    const std::string path = fsx::temp_dir(ec, ctx.allow_env);
     if (ec) {
         fail(ctx, "fs_temp_dir", ec);
     }
@@ -245,8 +286,9 @@ value n_temp_dir(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_temp_file(native_context& ctx, const value*, std::size_t) {
+    require_fs_write(ctx, "fs_temp_file");
     std::error_code ec;
-    const std::string path = fsx::temp_file(ec);
+    const std::string path = fsx::temp_file(ec, ctx.allow_env);
     if (ec) {
         fail(ctx, "fs_temp_file", ec);
     }
@@ -254,6 +296,7 @@ value n_temp_file(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_touch(native_context& ctx, const value* args, std::size_t) {
+    require_fs_write(ctx, "fs_touch");
     const std::string path = want_text(ctx, args[0], "fs_touch");
     std::error_code ec;
     if (!fsx::touch(path, ec)) {

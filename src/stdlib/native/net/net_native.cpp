@@ -349,6 +349,10 @@ value address_of(native_context& ctx, const net_socket& socket, bool peer,
 // tcp
 
 value n_listen(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_listen is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string host = want_text(ctx, args[0], "net_listen");
     int port = want_port(ctx, args[1], "net_listen");
     return make_int(bind_socket(ctx, host, port, SOCK_STREAM,
@@ -356,6 +360,10 @@ value n_listen(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_accept(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_accept is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     net_socket listener =
         want_socket(ctx, args[0], net_kind::listener, "net_accept");
     sockaddr_storage peer{};
@@ -381,6 +389,10 @@ value n_accept(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_connect(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_connect is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string host = want_text(ctx, args[0], "net_connect");
     int port = want_port(ctx, args[1], "net_connect");
     resolved_addresses list =
@@ -411,6 +423,10 @@ value n_connect(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_read(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_read is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     int handle = static_cast<int>(want_int(ctx, args[0], "net_read"));
     net_socket socket = want_socket(ctx, args[0], net_kind::stream, "net_read");
     std::int64_t count = want_int(ctx, args[1], "net_read");
@@ -452,6 +468,10 @@ value n_read(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_read_line(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_read_line is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     int handle = static_cast<int>(want_int(ctx, args[0], "net_read_line"));
     net_socket socket =
         want_socket(ctx, args[0], net_kind::stream, "net_read_line");
@@ -507,6 +527,10 @@ value n_read_line(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_write(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_write is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     net_socket socket =
         want_socket(ctx, args[0], net_kind::stream, "net_write");
     std::string text = want_text(ctx, args[1], "net_write");
@@ -540,6 +564,9 @@ value n_write(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_close(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_close is disabled by sandbox policy", ctx.pc, "security");
+    }
     int fd = take_socket(ctx, args[0], "net_close");
     // close after a send timeout can report an error that no caller can act on,
     // and the descriptor is gone either way
@@ -548,6 +575,9 @@ value n_close(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_set_timeout(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_set_timeout is disabled by sandbox policy", ctx.pc, "security");
+    }
     net_socket socket = want_any_socket(ctx, args[0], "net_set_timeout");
     std::int64_t ms = want_int(ctx, args[1], "net_set_timeout");
     if (ms < 0) {
@@ -565,6 +595,9 @@ value n_set_timeout(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_port(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_port is disabled by sandbox policy", ctx.pc, "security");
+    }
     net_socket socket = want_any_socket(ctx, args[0], "net_port");
     sockaddr_storage storage{};
     socklen_t length = sizeof(storage);
@@ -576,11 +609,17 @@ value n_port(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_local(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_local is disabled by sandbox policy", ctx.pc, "security");
+    }
     net_socket socket = want_any_socket(ctx, args[0], "net_local");
     return address_of(ctx, socket, false, "net_local");
 }
 
 value n_peer(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_peer is disabled by sandbox policy", ctx.pc, "security");
+    }
     net_socket socket = want_socket(ctx, args[0], net_kind::stream, "net_peer");
     return address_of(ctx, socket, true, "net_peer");
 }
@@ -588,6 +627,10 @@ value n_peer(native_context& ctx, const value* args, std::size_t) {
 // udp
 
 value n_udp(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_udp is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string host = want_text(ctx, args[0], "net_udp");
     int port = want_port(ctx, args[1], "net_udp");
     return make_int(bind_socket(ctx, host, port, SOCK_DGRAM,
@@ -595,6 +638,10 @@ value n_udp(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_send_to(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_send_to is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     net_socket socket =
         want_socket(ctx, args[0], net_kind::datagram, "net_send_to");
     std::string host = want_text(ctx, args[1], "net_send_to");
@@ -631,6 +678,10 @@ value n_send_to(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_recv_from(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_recv_from is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     net_socket socket =
         want_socket(ctx, args[0], net_kind::datagram, "net_recv_from");
     std::int64_t count = want_int(ctx, args[1], "net_recv_from");
@@ -673,6 +724,10 @@ value n_recv_from(native_context& ctx, const value* args, std::size_t) {
 // dns
 
 value n_resolve(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_resolve is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string host = want_text(ctx, args[0], "net_resolve");
     if (host.empty()) {
         throw vm_error("net_resolve expects a host name", ctx.pc);
@@ -702,6 +757,9 @@ value n_resolve(native_context& ctx, const value* args, std::size_t) {
 // blocking, polling, and readiness
 
 value n_set_blocking(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_set_blocking is disabled by sandbox policy", ctx.pc, "security");
+    }
     net_socket socket = want_any_socket(ctx, args[0], "net_set_blocking");
     std::int64_t on = want_int(ctx, args[1], "net_set_blocking");
     int flags = fcntl(socket.fd, F_GETFL, 0);
@@ -720,6 +778,9 @@ value n_set_blocking(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_available(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_available is disabled by sandbox policy", ctx.pc, "security");
+    }
     int handle = static_cast<int>(want_int(ctx, args[0], "net_available"));
     net_socket socket = want_any_socket(ctx, args[0], "net_available");
     int bytes = 0;
@@ -734,6 +795,9 @@ value n_available(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_select(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_select is disabled by sandbox policy", ctx.pc, "security");
+    }
     object_header* readers = want_list(ctx, args[0], "net_select");
     object_header* writers = want_list(ctx, args[1], "net_select");
     std::int64_t timeout = want_int(ctx, args[2], "net_select");

@@ -609,6 +609,66 @@ fn gt_url_struct() {
     ]);
 }
 
+fn gt_pem_block_struct() {
+    return gt_struct("pem.Block", [
+        ast_param("Type", gt_basic("string"), 0, 0),
+        ast_param("Headers", gt_map(gt_basic("string"), gt_basic("string")), 0, 0),
+        ast_param("Bytes", gt_slice(gt_basic("byte")), 0, 0)
+    ]);
+}
+
+fn gt_tar_header_struct() {
+    return gt_struct("tar.Header", [
+        ast_param("Name", gt_basic("string"), 0, 0),
+        ast_param("Linkname", gt_basic("string"), 0, 0),
+        ast_param("Size", gt_basic("int64"), 0, 0),
+        ast_param("Mode", gt_basic("int64"), 0, 0),
+        ast_param("ModTime", gt_std("time.Time"), 0, 0),
+        ast_param("Typeflag", gt_basic("byte"), 0, 0),
+        ast_param("Uname", gt_basic("string"), 0, 0),
+        ast_param("Gname", gt_basic("string"), 0, 0)
+    ]);
+}
+
+fn gt_user_user_struct() {
+    return gt_struct("user.User", [
+        ast_param("Uid", gt_basic("string"), 0, 0),
+        ast_param("Gid", gt_basic("string"), 0, 0),
+        ast_param("Username", gt_basic("string"), 0, 0),
+        ast_param("Name", gt_basic("string"), 0, 0),
+        ast_param("HomeDir", gt_basic("string"), 0, 0)
+    ]);
+}
+
+fn gt_user_group_struct() {
+    return gt_struct("user.Group", [
+        ast_param("Gid", gt_basic("string"), 0, 0),
+        ast_param("Name", gt_basic("string"), 0, 0)
+    ]);
+}
+
+fn gt_scanner_position_struct() {
+    return gt_struct("scanner.Position", [
+        ast_param("Filename", gt_basic("string"), 0, 0),
+        ast_param("Offset", gt_basic("int"), 0, 0),
+        ast_param("Line", gt_basic("int"), 0, 0),
+        ast_param("Column", gt_basic("int"), 0, 0)
+    ]);
+}
+
+fn gt_scanner_scanner_struct() {
+    return gt_struct("scanner.Scanner", [
+        ast_param("Position", gt_std("scanner.Position"), 0, 0),
+        ast_param("Filename", gt_basic("string"), 0, 0),
+        ast_param("Offset", gt_basic("int"), 0, 0),
+        ast_param("Line", gt_basic("int"), 0, 0),
+        ast_param("Column", gt_basic("int"), 0, 0),
+        ast_param("ErrorCount", gt_basic("int"), 0, 0),
+        ast_param("Mode", gt_basic("uint"), 0, 0),
+        ast_param("Whitespace", gt_basic("uint64"), 0, 0)
+    ]);
+}
+
 fn gt_cpp_join(types) {
     var out = "";
     var i = 0;
@@ -747,6 +807,10 @@ fn gt_is_nilable(t) {
         || u.name == "rand.Source64")) {
         return true;
     }
+    # expvar.Var is modelled as an interface-like handle.
+    if (u.kind == "std" && u.name == "expvar.Var") {
+        return true;
+    }
     return false;
 }
 
@@ -779,7 +843,9 @@ fn gt_is_comparable(t) {
     if (u.kind == "std") {
         return u.name == "time.Time" || u.name == "time.Month"
             || u.name == "time.Weekday" || u.name == "time.Location"
-            || u.name == "os.FileInfo";
+            || u.name == "os.FileInfo" || u.name == "maphash.Seed"
+            || u.name == "netip.Addr" || u.name == "netip.AddrPort"
+            || u.name == "netip.Prefix";
     }
     return false;
 }
@@ -990,6 +1056,19 @@ fn gt_display(t) {
     return t.kind;
 }
 
+# an anonymous struct has structural identity in go. a small stable hash gives
+# every field shape one c++ name, so two matching literals assign cleanly.
+fn gt_anon_struct_name(t) {
+    let key = gt_key(t);
+    var h = 5381;
+    var i = 0;
+    while (i < len(key)) {
+        h = (h * 33 + key[i]) % 1000003;
+        i += 1;
+    }
+    return "goc_anon_" + str(h) + "_" + str(len(key));
+}
+
 fn gt_cpp(t) {
     if (t.kind == "typeparam") {
         return "goc_T_" + gt_ident(t.name);
@@ -1128,6 +1207,27 @@ fn gt_cpp(t) {
         if (t.name == "bufio.Reader") {
             return "gocpp::BufReader";
         }
+        if (t.name == "textproto.Reader") {
+            return "gocpp::TextprotoReader";
+        }
+        if (t.name == "textproto.Writer") {
+            return "gocpp::TextprotoWriter";
+        }
+        if (t.name == "rc4.Cipher") {
+            return "gocpp::GoRc4Cipher";
+        }
+        if (t.name == "sha3.SHAKE") {
+            return "gocpp::GoShake";
+        }
+        if (t.name == "netip.Addr") {
+            return "gocpp::NetipAddr";
+        }
+        if (t.name == "netip.AddrPort") {
+            return "gocpp::NetipAddrPort";
+        }
+        if (t.name == "netip.Prefix") {
+            return "gocpp::NetipPrefix";
+        }
         if (t.name == "bufio.Scanner") {
             return "gocpp::Scanner";
         }
@@ -1148,6 +1248,21 @@ fn gt_cpp(t) {
         }
         if (t.name == "bytes.Reader") {
             return "gocpp::ByteReader";
+        }
+        if (t.name == "tabwriter.Writer") {
+            return "gocpp::TabWriter";
+        }
+        if (t.name == "quotedprintable.Reader") {
+            return "gocpp::QPReader";
+        }
+        if (t.name == "quotedprintable.Writer") {
+            return "gocpp::QPWriter";
+        }
+        if (t.name == "maphash.Hash") {
+            return "gocpp::MapHash";
+        }
+        if (t.name == "maphash.Seed") {
+            return "gocpp::MapHashSeed";
         }
         if (t.name == "time.Time") {
             return "gocpp::GoTime";
@@ -1204,6 +1319,9 @@ fn gt_cpp(t) {
         }
         if (t.name == "list.Element") {
             return "gocpp::ListElement";
+        }
+        if (t.name == "ring.Ring") {
+            return "gocpp::GoRing";
         }
         # the streaming hashes share one copyable record with a shared core.
         if (t.name == "hash.Hash" || t.name == "hash.Hash32"
@@ -1286,6 +1404,12 @@ fn gt_cpp(t) {
             || t.name == "gzip.Writer") {
             return "gocpp::CompressWriter";
         }
+        if (t.name == "lzw.Reader") {
+            return "gocpp::LzwReader";
+        }
+        if (t.name == "lzw.Writer") {
+            return "gocpp::LzwWriter";
+        }
         # math/rand values: the source is an interface in go, so it is spelled
         # as the handle pointer; Rand and Zipf are ordinary records.
         if (t.name == "rand.Rand") {
@@ -1321,6 +1445,57 @@ fn gt_cpp(t) {
         }
         if (t.name == "url.Values") {
             return "gocpp::GoValues";
+        }
+        if (t.name == "textproto.MIMEHeader") {
+            return "gocpp::TextprotoMIMEHeader";
+        }
+        # encoding/pem block record.
+        if (t.name == "pem.Block") {
+            return "gocpp::GoPemBlock";
+        }
+        # archive/tar records.
+        if (t.name == "tar.Header") {
+            return "gocpp::GoTarHeader";
+        }
+        if (t.name == "tar.Reader") {
+            return "gocpp::GoTarReader";
+        }
+        if (t.name == "tar.Writer") {
+            return "gocpp::GoTarWriter";
+        }
+        # os/user records.
+        if (t.name == "user.User") {
+            return "gocpp::GoUser";
+        }
+        if (t.name == "user.Group") {
+            return "gocpp::GoGroup";
+        }
+        # index/suffixarray index record.
+        if (t.name == "suffixarray.Index") {
+            return "gocpp::GoSuffixArray";
+        }
+        # text/scanner records.
+        if (t.name == "scanner.Position") {
+            return "gocpp::GoScannerPosition";
+        }
+        if (t.name == "scanner.Scanner") {
+            return "gocpp::GoScanner";
+        }
+        # expvar records.
+        if (t.name == "expvar.Var") {
+            return "gocpp::GoExpvarVar";
+        }
+        if (t.name == "expvar.Int") {
+            return "gocpp::GoExpvarInt";
+        }
+        if (t.name == "expvar.Float") {
+            return "gocpp::GoExpvarFloat";
+        }
+        if (t.name == "expvar.String") {
+            return "gocpp::GoExpvarString";
+        }
+        if (t.name == "expvar.Map") {
+            return "gocpp::GoExpvarMap";
         }
         # io composition handles. the parsed name is never written by a go
         # program (these are constructors, not types), so it is an internal
@@ -1358,6 +1533,10 @@ fn gt_cpp(t) {
     }
     if (t.kind == "struct" && t.name != "") {
         return gt_ident(t.name);
+    }
+    if (t.kind == "struct" && t.name == "" && t.fields != null
+        && len(t.fields) > 0) {
+        return gt_anon_struct_name(t);
     }
     if (t.kind == "interface") {
         return "gocpp::Iface";

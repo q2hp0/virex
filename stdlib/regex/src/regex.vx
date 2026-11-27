@@ -1,0 +1,97 @@
+// pure-virex regex recipes over the posix regex natives. flags use the native
+// bit set: 1 is case insensitive and 2 makes dot and classes respect newlines.
+
+fn rx_valid(pattern, flags = 0) {
+    return regex_valid(pattern, flags);
+}
+
+fn rx_match(pattern, subject, flags = 0) {
+    return regex_match(pattern, subject, flags);
+}
+
+fn rx_find(pattern, subject, flags = 0) {
+    return regex_find(pattern, subject, flags);
+}
+
+fn rx_find_all(pattern, subject, flags = 0) {
+    return regex_find_all(pattern, subject, flags);
+}
+
+fn rx_replace(pattern, subject, replacement, flags = 0) {
+    return regex_replace(pattern, subject, replacement, flags);
+}
+
+fn rx_split(pattern, subject, flags = 0) {
+    return regex_split(pattern, subject, flags);
+}
+
+fn rx_escape(text) {
+    return regex_escape(text);
+}
+
+fn rx_text(found) {
+    if (found == null) {
+        return "";
+    }
+    return get(found, "match");
+}
+
+fn rx_start(found) {
+    if (found == null) {
+        return -1;
+    }
+    return get(found, "start");
+}
+
+fn rx_end(found) {
+    if (found == null) {
+        return -1;
+    }
+    return get(found, "end");
+}
+
+fn rx_groups(found) {
+    if (found == null) {
+        return [];
+    }
+    return get(found, "groups");
+}
+
+fn rx_group(found, index) {
+    let groups = rx_groups(found);
+    if (index < 0) {
+        return "";
+    }
+    if (index >= len(groups)) {
+        return "";
+    }
+    if (groups[index] == null) {
+        return "";
+    }
+    return groups[index];
+}
+
+fn rx_has_group(found, index) {
+    let groups = rx_groups(found);
+    if (index < 0) {
+        return 0;
+    }
+    if (index >= len(groups)) {
+        return 0;
+    }
+    if (groups[index] == null) {
+        return 0;
+    }
+    return 1;
+}
+
+fn rx_count(found) {
+    return len(found);
+}
+
+fn rx_first_text(found) {
+    if (len(found) == 0) {
+        return "";
+    }
+    return rx_text(found[0]);
+}

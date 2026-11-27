@@ -1,0 +1,16 @@
+import "units.vx";
+
+fn main() {
+    println(unit_convert(1, "km", "m"));
+    println(get(unit_all(1, "km"), "m"));
+    println(unit_categories());
+    println(unit_names("time"));
+    println(unit_category("km"));
+    println(unit_compatible("km", "m"));
+    println(unit_compatible("km", "kg"));
+    println(unit_describe("km"));
+    println(unit_in_category("km", "length"));
+    println(unit_format(12, "km"));
+    println(unit_total([1, 2], "km", "m"));
+    println(unit_fit(1500, "m", ["m", "km"]));
+}

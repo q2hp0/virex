@@ -1,0 +1,82 @@
+// pure-virex result values. a result is a record that holds either a value or
+// an error, so callers can pass failures around without throwing.
+//
+// ok(v) builds a success and err(e) builds a failure. e can be a string, an
+// error object from a native call, or any other value.
+
+type Result {
+    ok,
+    value,
+    error,
+}
+
+fn ok(value) {
+    return Result(1, value, null);
+}
+
+fn err(error) {
+    return Result(0, null, error);
+}
+
+fn is_ok(r) {
+    return r.ok;
+}
+
+fn is_err(r) {
+    if (r.ok) {
+        return 0;
+    }
+    return 1;
+}
+
+fn value_or(r, fallback) {
+    if (r.ok) {
+        return r.value;
+    }
+    return fallback;
+}
+
+fn error_or(r, fallback) {
+    if (r.ok) {
+        return fallback;
+    }
+    return r.error;
+}
+
+// unwrap returns the value or rethrows the stored error.
+fn unwrap(r) {
+    if (!r.ok) {
+        throw r.error;
+    }
+    return r.value;
+}
+
+fn map_ok(r, f) {
+    if (r.ok) {
+        return ok(f(r.value));
+    }
+    return r;
+}
+
+fn map_err(r, f) {
+    if (r.ok) {
+        return r;
+    }
+    return err(f(r.error));
+}
+
+fn and_then(r, f) {
+    if (r.ok) {
+        return f(r.value);
+    }
+    return r;
+}
+
+// from_try turns a throwing callback into a result.
+fn from_try(f) {
+    try {
+        return ok(f());
+    } catch (e) {
+        return err(e);
+    }
+}

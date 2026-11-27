@@ -1,0 +1,8 @@
+import "crypto.vx";
+
+fn main() {
+    let key = "api";
+    let user = "42";
+    println(crypto_token([key, user]));
+    println(crypto_equal(crypto_sha256_hex("vx"), crypto_checksum("vx", "sha256")));
+}

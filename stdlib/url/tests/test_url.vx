@@ -1,0 +1,28 @@
+import "url.vx";
+
+fn main() {
+    let a = url_parse("https://example.com:8443/a/b?q=hello%20world&tag=vx#frag");
+    println(url_scheme(a));
+    println(url_host(a));
+    println(url_port(a));
+    println(url_path(a));
+    println(url_query(a));
+    println(url_fragment(a));
+    println(url_query_get(a, "q"));
+    println(url_query_get(a, "missing"));
+    println(url_query_keys(a));
+    println(url_to_string(a));
+
+    let b = url_parse("/just/a/path");
+    println(url_scheme(b));
+    println(url_host(b));
+    println(url_port(b));
+    println(url_path(b));
+    println(url_query_get(b, "q"));
+    println(url_to_string(b));
+
+    let c = url_parse("http://[::1]:8080/x");
+    println(url_host(c));
+    println(url_port(c));
+    println(url_to_string(c));
+}

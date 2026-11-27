@@ -1,0 +1,28 @@
+import "uuid.vx";
+
+fn main() {
+    let id = "  {550E8400-E29B-41D4-A716-446655440000}  ";
+    println(uuid_field(id, "text"));
+    println(get(uuid_info(id), "version"));
+    println(uuid_info("bad"));
+    println(uuid_is_valid(id));
+    println(uuid_is_valid("550e8400e29b41d4a716446655440000"));
+    println(uuid_is_valid("bad"));
+    println(uuid_ver(id));
+    println(uuid_variant_of(id));
+    println(uuid_canonical("550e8400e29b41d4a716446655440000"));
+    println(uuid_zero());
+    println(uuid_field(id, "version"));
+    println(uuid_field(id, "missing", "none"));
+    println(uuid_field("bad", "version", -1));
+    println(uuid_is_nil(uuid_zero()));
+    println(uuid_is_nil(id));
+    println(uuid_is_nil("bad"));
+    println(uuid_equal(id, "550e8400-e29b-41d4-a716-446655440000"));
+    println(uuid_equal(id, "bad"));
+    println(uuid_urn(id));
+    println(uuid_urn("bad"));
+    let raw = uuid_raw(id);
+    println(len(raw));
+    println(uuid_from_raw(raw));
+}

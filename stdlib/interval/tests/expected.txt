@@ -1,0 +1,15 @@
+3
+7
+5
+1
+0
+1
+Interval{lo: 3, hi: 4}
+null
+3
+7
+Interval{lo: 5, hi: 9}
+[2, 3, 4]
+Interval{lo: 1, hi: 7}
+null
+Interval{lo: 3, hi: 7}

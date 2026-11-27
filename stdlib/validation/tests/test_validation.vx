@@ -1,0 +1,23 @@
+import "validation.vx";
+
+fn main() {
+    println(valid_email("user@example.com"));
+    println(valid_email("bad"));
+    println(valid_domain("example.com"));
+    println(valid_ipv4("127.0.0.1"));
+    println(valid_ipv4("999.1.1.1"));
+    println(valid_ipv6("::1"));
+    println(valid_mac("01:23:45:67:89:ab"));
+    println(valid_url("https://example.com/a"));
+    println(valid_luhn("4111111111111111"));
+    println(valid_iban("GB82WEST12345698765432"));
+    println(valid_isbn10("0306406152"));
+    println(valid_isbn13("9780306406157"));
+    println(valid_utf8("hello"));
+    let report = valid_report("user@example.com", "example.com", "127.0.0.1", "4111111111111111");
+    println(report);
+    println(valid_all(report));
+    println(valid_any({"a": 0, "b": 1}));
+    println(valid_all({"a": 0, "b": 1}));
+    println(valid_require(1, "never"));
+}

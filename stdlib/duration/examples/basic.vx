@@ -1,0 +1,9 @@
+import "duration.vx";
+
+fn main() {
+    let ms = dur_parse("1h 30m 500ms");
+    println(ms);
+    println(dur_format(ms));
+    println(dur_iso(ms));
+    println(dur_hms(ms));
+}

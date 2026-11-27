@@ -1,0 +1,106 @@
+// pure-virex json recipes. the host decodes and encodes, this module adds
+// path helpers for nested maps and lists. a path is a list of keys: strings
+// select map fields and integers select list positions.
+
+fn json_parse(text) {
+    return json_decode(text);
+}
+
+fn json_string(value) {
+    return json_encode(value);
+}
+
+// json_has walks a path without throwing when a step is missing. map steps use
+// has explicitly because a missing map index reads as null, while list steps
+// still rely on the range check in index.
+fn json_has(value, path) {
+    var cur = value;
+    var i = 0;
+    while (i < len(path)) {
+        let key = path[i];
+        if (typeof_map(cur)) {
+            if (!has(cur, key)) {
+                return 0;
+            }
+            cur = get(cur, key);
+        } else {
+            try {
+                cur = cur[key];
+            } catch (e) {
+                return 0;
+            }
+        }
+        i += 1;
+    }
+    return 1;
+}
+
+fn json_get(value, path) {
+    var cur = value;
+    var i = 0;
+    while (i < len(path)) {
+        let key = path[i];
+        if (typeof_map(cur)) {
+            cur = get(cur, key);
+        } else {
+            cur = cur[key];
+        }
+        i += 1;
+    }
+    return cur;
+}
+
+fn json_get_or(value, path, fallback) {
+    if (!json_has(value, path)) {
+        return fallback;
+    }
+    return json_get(value, path);
+}
+
+// json_set writes one field or list slot and returns the root. intermediate
+// steps must already exist.
+fn json_set(value, path, item) {
+    if (len(path) == 0) {
+        return value;
+    }
+    var cur = value;
+    var i = 0;
+    while (i < len(path) - 1) {
+        cur = json_get(cur, [path[i]]);
+        i += 1;
+    }
+    let last = path[len(path) - 1];
+    let is_map = typeof_map(cur);
+    if (is_map) {
+        set(cur, last, item);
+    } else {
+        cur[last] = item;
+    }
+    return value;
+}
+
+// typeof_map distinguishes map steps from list steps. maplen accepts maps and
+// throws for lists, which is enough to choose the read or write operation.
+fn typeof_map(value) {
+    try {
+        maplen(value);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+}
+
+// json_keys returns sorted top level keys, which keeps printed maps stable.
+fn json_keys(value) {
+    let ks = keys(value);
+    sort(ks);
+    return ks;
+}
+
+fn json_values(value) {
+    var out = [];
+    for (k in json_keys(value)) {
+        push(out, get(value, k));
+    }
+    return out;
+}

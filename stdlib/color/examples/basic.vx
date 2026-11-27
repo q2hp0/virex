@@ -1,0 +1,8 @@
+import "color.vx";
+
+fn main() {
+    let accent = color_make_hsl(210, 80, 50);
+    println(color_to_hex(accent));
+    println(color_readable_text(accent));
+    println(color_to_hex(color_mix(accent, "#ffffff", 0.3)));
+}

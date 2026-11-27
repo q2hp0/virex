@@ -1,0 +1,19 @@
+import "pairs.vx";
+
+fn inc(x) {
+    return x + 1;
+}
+
+fn main() {
+    let p = pair("a", 1);
+    println(p);
+    println(pair_first(p));
+    println(pair_second(p));
+    println(pair_swap(p));
+    println(pair_map_second(p, inc));
+    println(pair_to_list(p));
+    println(pair_from_list([7, 8]));
+    println(pairs_from_map({"b": 2, "a": 1}));
+    println(pairs_to_map([pair("a", 1), pair("b", 2)]));
+    println(zip_longest([1, 2], ["a"], 0));
+}

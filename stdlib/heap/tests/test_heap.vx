@@ -1,0 +1,33 @@
+import "heap.vx";
+
+fn main() {
+    let h = heap_from([5, 3, 8, 1, 9, 2]);
+    println(heap_size(h));
+    println(heap_empty(h));
+    println(heap_peek(h));
+    println(heap_sorted(h));
+
+    heap_push(h, 0);
+    heap_push(h, 4);
+    println(heap_pop(h));
+    println(heap_pop(h));
+
+    while (!heap_empty(h)) {
+        println(heap_pop(h));
+    }
+    println(heap_pop(h));
+    println(heap_peek(h));
+
+    let s = heap_from(["pear", "apple", "orange"]);
+    println(heap_sorted(s));
+    println(heap_pop(s));
+
+    let a = heap_from([1, 4]);
+    let b = heap_from([2, 3]);
+    heap_merge(a, b);
+    println(heap_sorted(a));
+
+    heap_clear(a);
+    println(heap_size(a));
+    println(heap_empty(a));
+}

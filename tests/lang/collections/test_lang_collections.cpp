@@ -127,6 +127,47 @@ void test_lang_collections() {
 
     require_str(eval_output(
         "fn main() {\n"
+        "  let xs = [10, 20, 30, 40];\n"
+        "  print(xs[1:3]);\n"
+        "  print(xs[:2]);\n"
+        "  print(xs[2:]);\n"
+        "  print(xs[:]);\n"
+        "}\n"),
+        "[20, 30]\n[10, 20]\n[30, 40]\n[10, 20, 30, 40]\n",
+        "slice syntax defaults missing bounds to zero and length");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let s = \"abcdef\";\n"
+        "  let a = 1;\n"
+        "  let b = 4;\n"
+        "  print(s[a:b]);\n"
+        "  print(s[a > 0 ? 1 : 2 : 3]);\n"
+        "  print(s[1:][1:]);\n"
+        "}\n"),
+        "bcd\nbc\ncdef\n", "slice syntax accepts expressions and chains");
+
+    require_str(eval_output(
+        "fn make() { print(\"make\"); return [1, 2, 3, 4]; }\n"
+        "fn main() {\n"
+        "  let middle = make()[1:3];\n"
+        "  print(middle);\n"
+        "  middle[0] = 99;\n"
+        "  print(middle);\n"
+        "}\n"),
+        "make\n[2, 3]\n[99, 3]\n",
+        "slice syntax evaluates the container once and returns a copy");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let xs = [10, 20, 30];\n"
+        "  let a = 1;\n"
+        "  print(xs[a > 0 ? 1 : 2]);\n"
+        "}\n"),
+        "20\n", "a ternary colon does not turn a plain index into a slice");
+
+    require_str(eval_output(
+        "fn main() {\n"
         "  let a = [1, 2];\n"
         "  let b = [3, 4];\n"
         "  let c = concat(a, b);\n"

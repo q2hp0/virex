@@ -1,0 +1,78 @@
+// pure-virex encoding recipes over the existing codec natives. every function
+// takes and returns virex strings; byte values outside latin-1 are not
+// produced by this module.
+
+fn enc_base64(s) {
+    return base64_encode(s);
+}
+
+fn dec_base64(s) {
+    return base64_decode(s);
+}
+
+fn enc_base64url(s) {
+    return base64url_encode(s);
+}
+
+fn dec_base64url(s) {
+    return base64url_decode(s);
+}
+
+fn enc_hex(s) {
+    return hex_encode(s);
+}
+
+fn dec_hex(s) {
+    return hex_decode(s);
+}
+
+fn enc_url(s) {
+    return url_encode(s);
+}
+
+fn dec_url(s) {
+    return url_decode(s);
+}
+
+fn enc_base85(s) {
+    return base85_encode(s);
+}
+
+fn dec_base85(s) {
+    return base85_decode(s);
+}
+
+fn enc_z85(s) {
+    return z85_encode(s);
+}
+
+fn dec_z85(s) {
+    return z85_decode(s);
+}
+
+fn enc_hexdump(s) {
+    return encoding_hexdump(s);
+}
+
+// base64_nopad removes trailing padding, which is optional in many urls.
+fn enc_base64_nopad(s) {
+    var out = enc_base64(s);
+    while (len(out) > 0 && slice(out, len(out) - 1, len(out)) == "=") {
+        out = slice(out, 0, len(out) - 1);
+    }
+    return out;
+}
+
+// is_hex is a cheap syntax check; dec_hex remains the source of truth.
+fn enc_is_hex(s) {
+    let digits = "0123456789abcdefABCDEF";
+    var i = 0;
+    while (i < len(s)) {
+        let ch = slice(s, i, i + 1);
+        if (find(digits, ch) < 0) {
+            return 0;
+        }
+        i += 1;
+    }
+    return 1;
+}

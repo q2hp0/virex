@@ -1,0 +1,8 @@
+import "semver.vx";
+
+fn main() {
+    let current = "1.4.2";
+    println(ver_next_minor(current));
+    println(ver_gt("2.0.0", current));
+    println(ver_sort(["1.10.0", "1.2.0", "2.0.0"]));
+}

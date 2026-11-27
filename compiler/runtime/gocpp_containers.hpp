@@ -1310,6 +1310,18 @@ inline std::int64_t bytes_index_func(
     return strings_index_func(string_from_bytes(s), f);
 }
 
+inline bool bytes_contains_func(
+    const Slice<std::uint8_t>& s,
+    const std::function<bool(std::int32_t)>& f) {
+    return strings_contains_func(string_from_bytes(s), f);
+}
+
+inline std::int64_t bytes_last_index_func(
+    const Slice<std::uint8_t>& s,
+    const std::function<bool(std::int32_t)>& f) {
+    return strings_last_index_func(string_from_bytes(s), f);
+}
+
 inline std::tuple<Slice<std::uint8_t>, Slice<std::uint8_t>, bool> bytes_cut(
     const Slice<std::uint8_t>& s, const Slice<std::uint8_t>& sep) {
     auto [before, after, found] =

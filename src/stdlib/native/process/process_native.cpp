@@ -113,16 +113,19 @@ std::vector<std::string> want_argv(native_context& ctx, value v,
     return argv;
 }
 
-bool resolve_exec_path(const std::string& file, std::string& out) {
+bool resolve_exec_path(const std::string& file, std::string& out, bool allow_env) {
     if (file.find('/') != std::string::npos) {
         out = file;
         return true;
     }
     std::string path;
-    {
+    if (allow_env) {
         std::lock_guard<std::recursive_mutex> lock(process_env_mutex());
         const char* path_env = std::getenv("PATH");
         path = path_env != nullptr ? path_env : "";
+    }
+    if (path.empty()) {
+        path = "/usr/local/bin:/usr/bin:/bin";
     }
     std::size_t start = 0;
     while (true) {
@@ -190,13 +193,13 @@ value run_child(native_context& ctx, std::vector<std::string> argv,
     });
 
     std::string exec_path;
-    if (!resolve_exec_path(argv[0], exec_path)) {
+    if (!resolve_exec_path(argv[0], exec_path, ctx.allow_env)) {
         exec_path = argv[0];
     }
 
     std::vector<std::string> env_store;
     std::vector<char*> envp;
-    {
+    if (ctx.allow_env) {
         std::lock_guard<std::recursive_mutex> lock(process_env_mutex());
         char** p = ::environ;
         while (p != nullptr && *p != nullptr) {
@@ -392,6 +395,10 @@ value run_child(native_context& ctx, std::vector<std::string> argv,
 }
 
 value n_process_run(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_process) {
+        throw vm_error("process_run is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::vector<std::string> argv = want_argv(ctx, args[0], "process_run");
     std::string input;
     bool has_input = !is_null(args[1]);
@@ -403,6 +410,10 @@ value n_process_run(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_process_shell(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_process) {
+        throw vm_error("process_shell is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string command = want_text(ctx, args[0], "process_shell");
     if (command.empty()) {
         throw vm_error("process_shell expects a command", ctx.pc);

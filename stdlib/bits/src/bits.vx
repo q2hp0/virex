@@ -1,0 +1,107 @@
+// pure-virex bit helpers over the existing bit natives. values are signed
+// 64 bit integers, so shifts and masks follow the vm's word size.
+
+fn bit_count(x) {
+    return bits_popcount(x);
+}
+
+fn bit_leading_zeros(x) {
+    return bits_clz(x);
+}
+
+fn bit_trailing_zeros(x) {
+    return bits_ctz(x);
+}
+
+fn bit_rotl(x, n) {
+    return bits_rotl(x, n);
+}
+
+fn bit_rotr(x, n) {
+    return bits_rotr(x, n);
+}
+
+fn bit_get(x, at) {
+    return bits_get(x, at);
+}
+
+fn bit_set(x, at) {
+    return bits_set(x, at);
+}
+
+fn bit_clear(x, at) {
+    return bits_clear(x, at);
+}
+
+fn bit_toggle(x, at) {
+    return bits_toggle(x, at);
+}
+
+fn bit_swap16(x) {
+    return bits_bswap16(x);
+}
+
+fn bit_swap32(x) {
+    return bits_bswap32(x);
+}
+
+fn bit_swap64(x) {
+    return bits_bswap64(x);
+}
+
+// mask builds a run of low ones without relying on shifting by 64.
+fn bit_mask(width) {
+    if (width <= 0) {
+        return 0;
+    }
+    var out = 0;
+    var i = 0;
+    while (i < width && i < 63) {
+        out = (out << 1) | 1;
+        i += 1;
+    }
+    return out;
+}
+
+fn bit_has_flag(flags, mask) {
+    return (flags & mask) == mask;
+}
+
+fn bit_add_flag(flags, mask) {
+    return flags | mask;
+}
+
+fn bit_remove_flag(flags, mask) {
+    return flags & ~mask;
+}
+
+fn bit_flip_flag(flags, mask) {
+    return flags ^ mask;
+}
+
+fn bit_is_power_of_two(x) {
+    return x > 0 && (x & (x - 1)) == 0;
+}
+
+fn bit_next_power_of_two(x) {
+    if (x <= 1) {
+        return 1;
+    }
+    var out = 1;
+    while (out < x) {
+        out = out << 1;
+    }
+    return out;
+}
+
+// reverse8 flips the order of the low eight bits.
+fn bit_reverse8(x) {
+    var out = 0;
+    var i = 0;
+    while (i < 8) {
+        out = (out << 1) | (x & 1);
+        x = x >> 1;
+        i += 1;
+    }
+    return out;
+}

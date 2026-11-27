@@ -1,0 +1,75 @@
+// a tiny test framework written in virex. it has no host bindings, so the same
+// suite can run under the interpreter or the jit.
+//
+// checks accumulate into a report record. finish prints a summary and returns
+// the number of failures, which is a convenient exit status for a test main.
+
+type Report {
+    total,
+    passed,
+    failed,
+}
+
+type Case {
+    name,
+    run,
+}
+
+fn report_new() {
+    return Report(0, 0, 0);
+}
+
+fn check(r, name, condition) {
+    r.total += 1;
+    if (condition) {
+        r.passed += 1;
+        return 1;
+    }
+    r.failed += 1;
+    println("FAIL " + name);
+    return 0;
+}
+
+fn expect_true(r, name, value) {
+    return check(r, name, value);
+}
+
+fn expect_false(r, name, value) {
+    if (value) {
+        return check(r, name, 0);
+    }
+    return check(r, name, 1);
+}
+
+fn expect_eq(r, name, got, want) {
+    if (got == want) {
+        return check(r, name, 1);
+    }
+    println("  got:  " + str(got));
+    println("  want: " + str(want));
+    return check(r, name, 0);
+}
+
+// expect_throws passes when the callback raises anything at all.
+fn expect_throws(r, name, f) {
+    try {
+        f();
+    } catch (e) {
+        return check(r, name, 1);
+    }
+    return check(r, name, 0);
+}
+
+// run_suite executes a list of Case records and returns the finished report.
+fn run_suite(cases) {
+    let r = report_new();
+    for (c in cases) {
+        check(r, c.name, c.run());
+    }
+    return r;
+}
+
+fn finish(r) {
+    println(str(r.passed) + "/" + str(r.total) + " checks passed");
+    return r.failed;
+}

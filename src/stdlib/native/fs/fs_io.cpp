@@ -18,10 +18,12 @@ std::error_code errno_code() {
     return std::error_code(errno, std::generic_category());
 }
 
-std::string temp_root() {
-    const char* tmp = std::getenv("TMPDIR");
-    if (tmp != nullptr && tmp[0] != '\0') {
-        return std::string(tmp);
+std::string temp_root(bool allow_env) {
+    if (allow_env) {
+        const char* tmp = std::getenv("TMPDIR");
+        if (tmp != nullptr && tmp[0] != '\0') {
+            return std::string(tmp);
+        }
     }
     return "/tmp";
 }
@@ -159,9 +161,9 @@ bool touch(const std::string& path, std::error_code& ec) {
     return true;
 }
 
-std::string temp_dir(std::error_code& ec) {
+std::string temp_dir(std::error_code& ec, bool allow_env) {
     std::string pattern;
-    if (!join_path(pattern, temp_root(), "virex-XXXXXX")) {
+    if (!join_path(pattern, temp_root(allow_env), "virex-XXXXXX")) {
         ec = std::make_error_code(std::errc::invalid_argument);
         return std::string();
     }
@@ -175,9 +177,9 @@ std::string temp_dir(std::error_code& ec) {
     return std::string(buffer.data());
 }
 
-std::string temp_file(std::error_code& ec) {
+std::string temp_file(std::error_code& ec, bool allow_env) {
     std::string pattern;
-    if (!join_path(pattern, temp_root(), "virex-XXXXXX")) {
+    if (!join_path(pattern, temp_root(allow_env), "virex-XXXXXX")) {
         ec = std::make_error_code(std::errc::invalid_argument);
         return std::string();
     }

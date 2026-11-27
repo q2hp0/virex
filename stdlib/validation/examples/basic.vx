@@ -1,0 +1,8 @@
+import "validation.vx";
+
+fn main() {
+    let report = valid_report("user@example.com", "example.com", "10.0.0.1", "4111111111111111");
+    println(report);
+    println(valid_all(report));
+    println(valid_isbn13("9780306406157"));
+}

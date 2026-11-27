@@ -39,6 +39,9 @@ int want_flag(native_context& ctx, value v, const char* what) {
 
 void set_flag(native_context& ctx, const value* args, const char* what,
               int level, int option) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string(what) + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     const int fd = want_fd(ctx, args[0], what);
     const int flag = want_flag(ctx, args[1], what);
     if (::setsockopt(fd, level, option, &flag, sizeof(flag)) != 0) {
@@ -47,6 +50,10 @@ void set_flag(native_context& ctx, const value* args, const char* what,
 }
 
 value n_shutdown(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_shutdown is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const int fd = want_fd(ctx, args[0], "net_shutdown");
     const std::string how = want_text(ctx, args[1], "net_shutdown");
     int mode = 0;
@@ -67,10 +74,16 @@ value n_shutdown(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_fd(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_fd is disabled by sandbox policy", ctx.pc, "security");
+    }
     return make_int(want_fd(ctx, args[0], "net_fd"));
 }
 
 value n_socket_type(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_socket_type is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::int64_t handle = want_int(ctx, args[0], "net_socket_type");
     int kind = 0;
     if (!net_detail::kind_of(static_cast<int>(handle), kind)) {
@@ -86,6 +99,9 @@ value n_socket_type(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_is_open(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_is_open is disabled by sandbox policy", ctx.pc, "security");
+    }
     int fd = -1;
     return make_int(
         net_detail::fd_of(static_cast<int>(want_int(ctx, args[0],
@@ -127,6 +143,9 @@ std::int64_t want_ms(native_context& ctx, value v, const char* what) {
 
 void set_timeout(native_context& ctx, const value* args, const char* what,
                  int option) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string(what) + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     const int fd = want_fd(ctx, args[0], what);
     const timeval tv = timeval_of(want_ms(ctx, args[1], what));
     if (::setsockopt(fd, SOL_SOCKET, option, &tv, sizeof(tv)) != 0) {
@@ -146,6 +165,9 @@ value n_send_timeout(native_context& ctx, const value* args, std::size_t) {
 
 value buffer_option(native_context& ctx, const value* args, std::size_t argc,
                     const char* what, int option) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string(what) + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     const int fd = want_fd(ctx, args[0], what);
     if (argc < 2) {
         int current = 0;
@@ -176,6 +198,9 @@ value n_send_buffer(native_context& ctx, const value* args, std::size_t argc) {
 }
 
 value n_error(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_error is disabled by sandbox policy", ctx.pc, "security");
+    }
     const int fd = want_fd(ctx, args[0], "net_error");
     int pending = 0;
     socklen_t length = sizeof(pending);

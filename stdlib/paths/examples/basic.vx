@@ -1,0 +1,8 @@
+import "paths.vx";
+
+fn main() {
+    println(path_parts("src/./lang/../lang.cpp"));
+    println(path_change_ext("docs/readme.md", "txt"));
+    println(path_with_name("docs/readme.md", "api.md"));
+    println(path_relative("docs/api", "src/lang"));
+}

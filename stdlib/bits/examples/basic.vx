@@ -1,0 +1,9 @@
+import "bits.vx";
+
+fn main() {
+    let flags = bit_add_flag(bit_add_flag(0, 1), 4);
+    println(flags);
+    println(bit_has_flag(flags, 4));
+    println(bit_remove_flag(flags, 1));
+    println(bit_next_power_of_two(100));
+}

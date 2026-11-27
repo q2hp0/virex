@@ -1,4 +1,4 @@
-// exceptions: throw, try/catch, unwinding across calls, and loop cleanup
+// exceptions: throw, try/catch, unwinding across calls, defer, and loop cleanup
 
 fn parse_positive(n) {
     if (n < 0) {
@@ -16,7 +16,25 @@ fn safe_parse(n) {
     return parse_positive(n);
 }
 
+fn guarded(label) {
+    // defer runs when this function exits, even if the body throws
+    defer println(label + " released");
+    println(label + " acquired");
+}
+
+fn fragile() {
+    defer println("fragile cleaned");
+    throw "fragile failed";
+}
+
 fn main() {
+    guarded("resource");
+    try {
+        fragile();
+    } catch (e) {
+        print("caught " + str(e));
+    }
+
     let total = 0;
     let i = -2;
     while (i < 3) {

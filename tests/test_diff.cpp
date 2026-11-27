@@ -62,6 +62,31 @@ void test_diff() {
     require(!contains(changed.text, "  - jz"), "a moved jump is not a change");
     require(!contains(changed.text, "  + jz"), "a moved jump is not a change");
 
+    // a change in the minimum arity is metadata too, so a diff must not call
+    // two programs with different defaults identical
+    const std::string defaulted =
+        ".name \"d\"\n"
+        ".globals 0\n"
+        ".function main 0 0\n"
+        "  call greet 0\n"
+        "  ret\n"
+        ".function greet 1 0 0\n"
+        "  push_null\n"
+        "  ret\n";
+    program with_default = assemble_text(defaulted);
+    program without_default = assemble_text(
+        ".name \"d\"\n"
+        ".globals 0\n"
+        ".function main 0 0\n"
+        "  call greet 0\n"
+        "  ret\n"
+        ".function greet 1 0 1\n"
+        "  push_null\n"
+        "  ret\n");
+    diff_result arity = diff_programs(with_default, without_default, "a", "b");
+    require(!arity.identical, "minimum arity change is a change");
+    require(contains(arity.text, "min_arity"), "minimum arity shows in the diff");
+
     program retargeted = assemble_text(
         ".name \"d\"\n"
         ".globals 0\n"

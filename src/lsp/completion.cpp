@@ -126,8 +126,8 @@ std::vector<completion_item> build_completions(const document& doc,
     // keywords come after declarations so a local named "match" keeps its own
     // completion kind instead of looking like a keyword
     static const char* keywords[] = {
-        "break", "case", "catch", "continue", "default", "do", "else",
-        "false", "fn", "for", "if", "implements", "import", "in",
+        "break", "case", "catch", "continue", "default", "defer", "do", "else",
+        "extern", "false", "fn", "for", "if", "implements", "import", "in",
         "interface", "let", "match", "null", "return", "throw", "true",
         "try", "type", "var", "while",
     };

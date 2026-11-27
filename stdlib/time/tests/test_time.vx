@@ -1,0 +1,36 @@
+import "time.vx";
+
+fn main() {
+    let t = time_epoch(2024, 2, 29, 13, 45, 30);
+    println(t);
+    println(time_date_epoch(2024, 2, 29));
+    println(time_shift_seconds(t, 90));
+    println(time_shift_minutes(t, 2));
+    println(time_shift_hours(t, 2));
+    println(time_shift_days(t, 3));
+    println(get(time_parts_utc(t), "yearday"));
+    println(time_field(t, "year"));
+    println(time_day_number(t));
+    println(time_day_number(time_date_epoch(1969, 12, 31)));
+    println(time_start_of_day(t));
+    println(time_start_of_month(t));
+    println(time_start_of_year(t));
+    println(time_days_between(time_date_epoch(2024, 2, 27), time_date_epoch(2024, 3, 1)));
+    println(time_same_day(t, time_shift_hours(t, 5)));
+    println(time_weekday_name(t));
+    println(time_month_name(t));
+    println(time_date(t));
+    println(time_clock(t));
+    println(time_iso_utc(t));
+    println(time_is_leap(2024));
+    println(time_is_leap(1900));
+    println(time_is_weekend(t));
+    println(time_next_weekday(time_epoch(2024, 3, 2, 9, 30, 0)));
+    println(time_add_business_days(time_date_epoch(2024, 3, 1), 3));
+    println(time_add_business_days(time_date_epoch(2024, 3, 4), -3));
+    println(time_hms(90061000));
+    println(time_hms(-3661000));
+    println(time_elapsed_ms(1000, 4500));
+    println(time_until_ms(4500, 1000));
+    println(time_until_ms(1000, 4500));
+}

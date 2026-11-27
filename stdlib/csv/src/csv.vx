@@ -1,0 +1,126 @@
+// pure-virex csv recipes over the existing native reader and writer. rows are
+// lists of strings, records are maps keyed by the first row.
+
+fn csv_read(text, delimiter = ",") {
+    return csv_parse(text, delimiter);
+}
+
+fn csv_write(rows, delimiter = ",") {
+    return csv_build(rows, delimiter);
+}
+
+fn csv_records_of(rows) {
+    return csv_records(rows);
+}
+
+fn csv_text_of(records, columns) {
+    return csv_from_records(records, columns);
+}
+
+fn csv_header(rows) {
+    if (len(rows) == 0) {
+        return [];
+    }
+    return rows[0];
+}
+
+fn csv_row_count(rows) {
+    if (len(rows) == 0) {
+        return 0;
+    }
+    return len(rows) - 1;
+}
+
+fn csv_column_count(rows) {
+    return len(csv_header(rows));
+}
+
+fn csv_cell(rows, row, col) {
+    if (row < 0 || col < 0) {
+        return "";
+    }
+    if (row >= len(rows)) {
+        return "";
+    }
+    if (col >= len(rows[row])) {
+        return "";
+    }
+    return rows[row][col];
+}
+
+fn csv_column(rows, col) {
+    var out = [];
+    var i = 1;
+    while (i < len(rows)) {
+        push(out, csv_cell(rows, i, col));
+        i += 1;
+    }
+    return out;
+}
+
+fn csv_column_index(rows, name) {
+    let h = csv_header(rows);
+    var i = 0;
+    while (i < len(h)) {
+        if (h[i] == name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn csv_has_column(rows, name) {
+    if (csv_column_index(rows, name) < 0) {
+        return 0;
+    }
+    return 1;
+}
+
+fn csv_named_cell(rows, row, name) {
+    let at = csv_column_index(rows, name);
+    if (at < 0) {
+        return "";
+    }
+    return csv_cell(rows, row + 1, at);
+}
+
+fn csv_record_at(rows, row) {
+    if (row < 0) {
+        return map();
+    }
+    if (row + 1 >= len(rows)) {
+        return map();
+    }
+    let h = csv_header(rows);
+    let out = map();
+    var i = 0;
+    while (i < len(h)) {
+        set(out, h[i], csv_cell(rows, row + 1, i));
+        i += 1;
+    }
+    return out;
+}
+
+fn csv_text_with(records, columns, delimiter) {
+    var rows = [];
+    push(rows, columns);
+    var r = 0;
+    while (r < len(records)) {
+        let record = records[r];
+        var row = [];
+        var c = 0;
+        while (c < len(columns)) {
+            let key = columns[c];
+            if (has(record, key)) {
+                push(row, str(get(record, key)));
+            } else {
+                push(row, "");
+            }
+            c += 1;
+        }
+        push(rows, row);
+        r += 1;
+    }
+    return csv_write(rows, delimiter);
+}

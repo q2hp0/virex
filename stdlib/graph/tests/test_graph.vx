@@ -1,0 +1,24 @@
+import "graph.vx";
+
+fn main() {
+    let g = graph_undirected();
+    graph_add_edge(g, "a", "b");
+    graph_add_edge(g, "b", "c");
+    graph_add_edge(g, "a", "c");
+    graph_add_vertex(g, "isolated");
+    println(graph_has_vertex(g, "a"));
+    println(graph_has_vertex(g, "d"));
+    println(graph_neighbors(g, "a"));
+    println(graph_neighbors(g, "missing"));
+    println(graph_bfs(g, "a"));
+    println(graph_dfs(g, "a"));
+    println(graph_bfs(g, "missing"));
+
+    let t = graph_directed();
+    graph_add_edge(t, 1, 2);
+    graph_add_edge(t, 2, 3);
+    println(graph_neighbors(t, 1));
+    println(graph_neighbors(t, 3));
+    println(graph_bfs(t, 1));
+    println(graph_vertices(t));
+}

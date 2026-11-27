@@ -1,0 +1,21 @@
+import "matrix.vx";
+
+fn main() {
+    let a = mx_from([[1, 2], [3, 4]]);
+    let b = mx_identity(2);
+    println(mx_rows(a));
+    println(mx_cols(a));
+    println(mx_values(a));
+    println(mx_row(a, 0));
+    println(mx_col(a, 1));
+    println(mx_get(a, 1, 0));
+    mx_set(a, 1, 0, 9);
+    println(mx_values(a));
+    println(mx_values(mx_add(a, b)));
+    println(mx_values(mx_scale(a, 2)));
+    println(mx_values(mx_transpose(a)));
+    println(mx_values(mx_mul(a, b)));
+    let z = mx_new(0, 0, 0);
+    println(mx_rows(z));
+    println(mx_values(z));
+}

@@ -47,6 +47,10 @@ sockaddr_un address_of(const std::string& path, native_context& ctx,
 }
 
 value n_unix_listen(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_unix_listen is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string path = want_text(ctx, args[0], "net_unix_listen");
     const sockaddr_un address = address_of(path, ctx, "net_unix_listen");
 
@@ -66,6 +70,10 @@ value n_unix_listen(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_unix_connect(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_unix_connect is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string path = want_text(ctx, args[0], "net_unix_connect");
     const sockaddr_un address = address_of(path, ctx, "net_unix_connect");
 
@@ -88,6 +96,10 @@ value n_unix_connect(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_unix_pair(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_unix_pair is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     int fds[2] = {-1, -1};
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
         fail_errno(ctx, "net_unix_pair", errno);
@@ -102,6 +114,9 @@ value n_unix_pair(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_unix_address(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_unix_address is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::int64_t handle = native::want_int(ctx, args[0],
                                                  "net_unix_address");
     int fd = -1;

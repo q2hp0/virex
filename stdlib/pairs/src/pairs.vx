@@ -1,0 +1,75 @@
+// pure-virex pair helpers. a Pair is a two field record, which gives strong
+// field names and a readable printed form without a host binding.
+
+type Pair {
+    first,
+    second,
+}
+
+fn pair(a, b) {
+    return Pair(a, b);
+}
+
+fn pair_first(p) {
+    return p.first;
+}
+
+fn pair_second(p) {
+    return p.second;
+}
+
+fn pair_swap(p) {
+    return Pair(p.second, p.first);
+}
+
+fn pair_map_first(p, f) {
+    return Pair(f(p.first), p.second);
+}
+
+fn pair_map_second(p, f) {
+    return Pair(p.first, f(p.second));
+}
+
+fn pair_to_list(p) {
+    return [p.first, p.second];
+}
+
+fn pair_from_list(xs) {
+    if (len(xs) != 2) {
+        throw "pair_from_list expects exactly two items";
+    }
+    return Pair(xs[0], xs[1]);
+}
+
+// pairs_from_map sorts keys first so printed output is stable.
+fn pairs_from_map(m) {
+    let ks = keys(m);
+    sort(ks);
+    var out = [];
+    for (k in ks) {
+        push(out, Pair(k, get(m, k)));
+    }
+    return out;
+}
+
+fn pairs_to_map(ps) {
+    let out = map();
+    for (p in ps) {
+        set(out, p.first, p.second);
+    }
+    return out;
+}
+
+// zip_longest pads with fill when the shorter list runs out.
+fn zip_longest(a, b, fill) {
+    let n = max(len(a), len(b));
+    var out = [];
+    var i = 0;
+    while (i < n) {
+        let left = i < len(a) ? a[i] : fill;
+        let right = i < len(b) ? b[i] : fill;
+        push(out, Pair(left, right));
+        i += 1;
+    }
+    return out;
+}

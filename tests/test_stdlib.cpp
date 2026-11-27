@@ -136,6 +136,18 @@ void test_stdlib() {
             }),
             "store into a string rejected");
 
+    value amap = make_obj(h.alloc_map());
+    builtin_store_index(amap, make_string(h, "name"), make_int(7), h, 0);
+    builtin_store_index(amap, make_int(4), make_int(9), h, 0);
+    require_eq(int_of(builtin_load_index(amap, make_string(h, "name"), h, 0)), 7,
+               "store map index with a string key");
+    require_eq(int_of(builtin_load_index(amap, make_int(4), h, 0)), 9,
+               "store map index with an int key");
+    require(is_null(builtin_load_index(amap, make_string(h, "missing"), h, 0)),
+            "missing map index reads null");
+    require_eq(int_of(builtin_map_len(amap, h, 0)), 2,
+               "map index writes count as map entries");
+
     value list2 = make_obj(h.alloc_list(0));
     builtin_list_push(list2, make_int(1), h, 0);
     builtin_list_push(list2, make_int(2), h, 0);

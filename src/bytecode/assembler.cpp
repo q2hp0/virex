@@ -842,8 +842,9 @@ program assemble_impl(const std::string& source, const std::string& source_name,
                     pending_method{type_it->second, name, w[3]});
                 add_member(name, line);
             } else if (w[0] == ".function") {
-                if (w.size() != 4) {
-                    throw asm_error(".function name arity locals", line);
+                if (w.size() != 4 && w.size() != 5) {
+                    throw asm_error(".function name arity locals [min_arity]",
+                                    line);
                 }
                 if (current >= 0) {
                     functions[static_cast<std::size_t>(current)].end = code_size;
@@ -855,6 +856,11 @@ program assemble_impl(const std::string& source, const std::string& source_name,
                 defined_here[name] = true;
                 std::uint16_t arity = parse_u16(w[2], line);
                 std::uint16_t locals = parse_u16(w[3], line);
+                std::uint16_t min_arity =
+                    w.size() == 5 ? parse_u16(w[4], line) : arity;
+                if (min_arity > arity) {
+                    throw asm_error("min_arity cannot exceed arity", line);
+                }
                 std::uint32_t slots = static_cast<std::uint32_t>(arity) + locals;
                 if (slots > std::numeric_limits<std::uint16_t>::max()) {
                     throw asm_error("too many locals", line);
@@ -862,6 +868,7 @@ program assemble_impl(const std::string& source, const std::string& source_name,
                 function_info f;
                 f.name = name;
                 f.arity = arity;
+                f.min_arity = min_arity;
                 f.locals = locals;
                 f.slots = static_cast<std::uint16_t>(slots);
                 f.entry = code_size;
@@ -920,7 +927,8 @@ program assemble_impl(const std::string& source, const std::string& source_name,
         }
         instruction_text in = parse_instruction(text, line);
         std::uint32_t n = encoded_size(in, line);
-        if (code_size > std::numeric_limits<std::uint32_t>::max() - n) {
+        constexpr std::uint32_t max_code_size = 32u * 1024u * 1024u;
+        if (n > max_code_size || code_size > max_code_size - n) {
             throw asm_error("program is too large", line);
         }
         items.push_back(item{code_size, line, source_line, source_file, text});
@@ -973,6 +981,8 @@ program assemble_impl(const std::string& source, const std::string& source_name,
     p.structs = std::move(structs);
     p.members = std::move(members);
     p.files = std::move(files);
+    p.native_names = seed != nullptr ? seed->native_names
+                                     : std::vector<std::string>{};
     p.code.resize(code_size);
     if (seed != nullptr) {
         // the old body becomes unreachable but stays in place; offsets in the
@@ -1000,6 +1010,16 @@ program assemble_impl(const std::string& source, const std::string& source_name,
     for (const auto& it : items) {
         // offsets and labels are already settled; this pass just writes the bytes
         instruction_text in = parse_instruction(it.text, it.line);
+        if (in.code == op::call_native) {
+            const int id = native_id(in.str);
+            if (id >= 0) {
+                const std::size_t slot = static_cast<std::size_t>(id);
+                if (p.native_names.size() <= slot) {
+                    p.native_names.resize(slot + 1);
+                }
+                p.native_names[slot] = in.str;
+            }
+        }
         encode_instruction(p.code, it.offset, in, labels, funcs, struct_ids,
                            p.structs, member_ids, it.line);
     }

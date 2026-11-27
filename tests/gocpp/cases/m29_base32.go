@@ -90,4 +90,11 @@ func main() {
 	short := make([]byte, 3)
 	n, k, err := ascii85.Decode(short, []byte("!!!!!z"), true)
 	fmt.Printf("short -> %q %d %d %v\n", string(short[:n]), n, k, err)
+
+	// base32 AppendEncode/AppendDecode
+	b32dst := []byte("pre:")
+	b32dst = base32.StdEncoding.AppendEncode(b32dst, []byte("hello"))
+	fmt.Println(string(b32dst))
+	b32out, b32err := base32.StdEncoding.AppendDecode([]byte("got:"), []byte("NBSWY3DP"))
+	fmt.Println(string(b32out), b32err)
 }

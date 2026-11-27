@@ -1,0 +1,14 @@
+import "heap.vx";
+
+fn main() {
+    let jobs = heap_from([4, 1, 7, 2]);
+    println(heap_peek(jobs));
+
+    heap_push(jobs, 0);
+    while (!heap_empty(jobs)) {
+        println(heap_pop(jobs));
+    }
+
+    let names = heap_from(["zoe", "ana", "mia"]);
+    println(heap_sorted(names));
+}

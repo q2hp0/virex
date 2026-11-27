@@ -1,0 +1,8 @@
+import "testing.vx";
+
+fn main() {
+    let r = report_new();
+    expect_eq(r, "one plus one", 1 + 1, 2);
+    expect_true(r, "nonempty", len("virex") > 0);
+    return finish(r);
+}

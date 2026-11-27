@@ -1,0 +1,25 @@
+import "stats.vx";
+
+fn main() {
+    let xs = [1, 2, 3, 4];
+    println(stat_count(xs));
+    println(stat_mean(xs));
+    println(stat_median(xs));
+    println(stat_variance(xs));
+    println(stat_stddev([1, 3]));
+    println(stat_min(xs));
+    println(stat_max(xs));
+    println(stat_range(xs));
+    println(stat_percentile(xs, 0.5));
+    println(stat_quartiles([1, 2, 3, 4, 5]));
+    println(stat_iqr([1, 2, 3, 4, 5]));
+    println(stat_outliers([1, 2, 3, 4, 100]));
+    println(stat_mode([1, 2, 2, 3]));
+    println(stat_rank([1, 2, 2, 3]));
+    println(stat_standardize([1, 2, 3]));
+    println(stat_zscore(4, 2.5, 1.0));
+    println(stat_correlation([1, 2, 3], [2, 4, 6]));
+    println(stat_linear_fit([1, 2, 3], [2, 4, 6]));
+    println(stat_moving_average([1, 2, 3, 4], 2));
+    println(stat_describe(xs));
+}

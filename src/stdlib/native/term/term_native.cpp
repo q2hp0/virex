@@ -47,11 +47,17 @@ bool window_size(int& width, int& height) {
     return width > 0 || height > 0;
 }
 
-value n_is_tty(native_context&, const value*, std::size_t) {
+value n_is_tty(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        return make_int(0);
+    }
     return make_int(::isatty(STDOUT_FILENO) != 0 ? 1 : 0);
 }
 
-value n_width(native_context&, const value*, std::size_t) {
+value n_width(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        return make_int(80);
+    }
     int width = 0;
     int height = 0;
     if (!window_size(width, height) || width <= 0) {
@@ -60,7 +66,10 @@ value n_width(native_context&, const value*, std::size_t) {
     return make_int(width);
 }
 
-value n_height(native_context&, const value*, std::size_t) {
+value n_height(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        return make_int(24);
+    }
     int width = 0;
     int height = 0;
     if (!window_size(width, height) || height <= 0) {
@@ -69,7 +78,10 @@ value n_height(native_context&, const value*, std::size_t) {
     return make_int(height);
 }
 
-value n_supports_color(native_context&, const value*, std::size_t) {
+value n_supports_color(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        return make_int(0);
+    }
     if (::isatty(STDOUT_FILENO) == 0) {
         return make_int(0);
     }

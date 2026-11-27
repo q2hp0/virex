@@ -26,5 +26,13 @@ fn main() {
     println(middle);
 
     println(slice("virex", 1, 4));
+
+    // bracket slices are the short form of slice; missing bounds mean 0 and len
+    let tail = xs[2:];
+    println(xs[1:4]);
+    println(xs[:3]);
+    println(tail);
+    println(xs[:]);
+    println("virex"[1:4]);
     return sum(middle);
 }

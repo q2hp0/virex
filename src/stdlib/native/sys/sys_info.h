@@ -18,7 +18,7 @@ struct system_info {
 bool hostname(std::string& out);
 bool uname(system_info& out);
 bool cwd(std::string& out);
-bool which(const std::string& program, std::string& out);
+bool which(const std::string& program, std::string& out, bool allow_env = true);
 bool loadavg(double& one, double& five, double& fifteen);
 std::int64_t processor_count();
 std::int64_t uptime_seconds();

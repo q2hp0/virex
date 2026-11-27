@@ -48,4 +48,34 @@ if(BUILD_TESTING)
     target_compile_definitions(virex_tests PRIVATE
         VIREX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME virex_tests COMMAND virex_tests)
+    if(UNIX)
+        find_program(BASH_EXECUTABLE bash REQUIRED)
+        add_test(NAME virex_bind_smoke
+            COMMAND ${BASH_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/smoke.sh
+                $<TARGET_FILE:virex>
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+                ${CMAKE_CXX_COMPILER})
+        set_tests_properties(virex_bind_smoke PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME virex_fmt_smoke
+            COMMAND ${BASH_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/fmt/smoke.sh
+                $<TARGET_FILE:virex>)
+        set_tests_properties(virex_fmt_smoke PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME virex_pkg_check
+            COMMAND $<TARGET_FILE:virex> pkg check --root ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(virex_pkg_check PROPERTIES
+            PASS_REGULAR_EXPRESSION "39 module\\(s\\) checked, 0 bad")
+        foreach(module strings lists maps sorting numbers sets result queues heap deque graph cache matrix option interval url tree testing ranges paths time text pairs stats validation encoding bits json semver crypto units geo color csv toml uuid duration regex glob)
+            add_test(NAME virex_stdlib_${module}
+                COMMAND ${BASH_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/${module}/tests/run.sh
+                    $<TARGET_FILE:virex>
+                    ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(virex_stdlib_${module} PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        endforeach()
+    endif()
 endif()

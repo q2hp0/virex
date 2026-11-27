@@ -62,6 +62,9 @@ value n_normalize_path(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_cwd(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("cwd is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::error_code ec;
     fs::path here = fs::current_path(ec);
     if (ec) {
@@ -71,6 +74,10 @@ value n_cwd(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_mkdir(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("mkdir is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string path = want_text(ctx, args[0], "mkdir");
     std::error_code ec;
     fs::create_directories(path, ec);
@@ -78,6 +85,10 @@ value n_mkdir(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_remove_dir(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("remove_dir is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string path = want_text(ctx, args[0], "remove_dir");
     std::error_code ec;
     bool removed = fs::remove(path, ec);
@@ -85,6 +96,10 @@ value n_remove_dir(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_rename_file(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("rename_file is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string from = want_text(ctx, args[0], "rename_file");
     std::string to = want_text(ctx, args[1], "rename_file");
     std::error_code ec;

@@ -1,0 +1,16 @@
+aGVsbG8=
+hello
+aGVsbG8
+hello
+68656c6c6f
+hello
+a%20b%26c
+a b&c
+BOu!rDZ
+hello
+vpA.S
+abcd
+00000000  68656c6c6f                        |hello|
+aGVsbG8
+1
+0

@@ -1,0 +1,14 @@
+import "strings.vx";
+
+fn main() {
+    println(str_words("  hello\tworld\nfrom virex  "));
+    println(str_lines("a\nb\n"));
+    println(str_join_lines(["c", "d"]));
+    println(str_count("banana", "na"));
+    println(str_reverse("virex"));
+    println(str_pad_left("7", 3, "0"));
+    println(str_pad_right("7", 3, "0"));
+    println(str_capitalize("virex lang"));
+    println(str_is_blank(" \t\n"));
+    println(str_is_blank("x"));
+}

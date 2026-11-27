@@ -57,10 +57,21 @@ private:
     void handle_completion(const json_value* id, const json_value* params);
     void handle_document_symbol(const json_value* id,
                                 const json_value* params);
+    void handle_document_link(const json_value* id, const json_value* params);
+    void handle_selection_range(const json_value* id, const json_value* params);
+    void handle_inlay_hint(const json_value* id, const json_value* params);
+    void handle_code_action(const json_value* id, const json_value* params);
     void handle_references(const json_value* id, const json_value* params);
     void handle_highlights(const json_value* id, const json_value* params);
     void handle_workspace_symbol(const json_value* id,
                                  const json_value* params);
+    void handle_prepare_rename(const json_value* id, const json_value* params);
+    void handle_rename(const json_value* id, const json_value* params);
+    void handle_signature_help(const json_value* id, const json_value* params);
+    void handle_formatting(const json_value* id, const json_value* params);
+    void handle_folding_range(const json_value* id, const json_value* params);
+    void handle_semantic_tokens_full(const json_value* id, const json_value* params);
+    void handle_semantic_tokens_range(const json_value* id, const json_value* params);
 
     std::map<std::string, open_document> documents_;
     std::vector<std::string> outbox_;

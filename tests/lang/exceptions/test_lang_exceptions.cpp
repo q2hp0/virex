@@ -179,4 +179,70 @@ void test_lang_exceptions() {
             "break still needs a loop");
     require(uncaught_raises("fn main() { throw 1; }"),
             "uncaught language throw becomes a vm error");
+
+    require_str(eval_output(
+        "fn mark(s) { println(s); }\n"
+        "fn f() {\n"
+        "  defer mark(\"second\");\n"
+        "  defer mark(\"first\");\n"
+        "  println(\"body\");\n"
+        "  return 7;\n"
+        "}\n"
+        "fn main() { println(f()); }\n"),
+        "body\nfirst\nsecond\n7\n", "defers run in reverse order on return");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  if (false) { defer println(\"skipped\"); }\n"
+        "  println(\"body\");\n"
+        "}\n"),
+        "body\n", "a defer that was never reached does not run");
+
+    require_str(eval_output(
+        "fn main() {\n"
+        "  let x = 1;\n"
+        "  defer println(x);\n"
+        "  x = 2;\n"
+        "}\n"),
+        "1\n", "deferred arguments are captured at the defer statement");
+
+    require_str(eval_output(
+        "fn inner() { defer println(\"inner\"); throw \"boom\"; }\n"
+        "fn outer() { defer println(\"outer\"); inner(); }\n"
+        "fn main() {\n"
+        "  try { outer(); } catch (e) { println(e); }\n"
+        "}\n"),
+        "inner\nouter\nboom\n", "defers run while an exception unwinds frames");
+
+    require_str(eval_output(
+        "fn f() {\n"
+        "  defer println(\"clean\");\n"
+        "  let xs = [1];\n"
+        "  println(xs[5]);\n"
+        "}\n"
+        "fn main() {\n"
+        "  try { f(); } catch (e) { println(\"caught\"); }\n"
+        "}\n"),
+        "clean\ncaught\n", "defers run for runtime errors that become catchable");
+
+    require_str(eval_output(
+        "type R { name }\n"
+        "fn R.close(self) { println(self.name); }\n"
+        "fn main() {\n"
+        "  let r = R(\"closed\");\n"
+        "  defer r.close();\n"
+        "  println(\"body\");\n"
+        "}\n"),
+        "body\nclosed\n", "defer supports method calls");
+
+    require_eq(eval(
+        "fn mark() { }\n"
+        "fn f() { defer mark(); return 42; }\n"
+        "fn main() { return f(); }", true), 42, "defers still work under the jit");
+
+    require(compile_fails("fn main() { defer 1; }"),
+            "defer requires a call");
+    require(compile_fails(
+        "fn main() { for (i in range(2)) { defer println(i); } }"),
+        "defer in a loop is rejected");
 }

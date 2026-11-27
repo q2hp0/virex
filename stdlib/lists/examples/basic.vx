@@ -1,0 +1,8 @@
+import "lists.vx";
+
+fn main() {
+    let scores = [12, 7, 25, 9];
+    println(list_filter(scores, fn (x) { return x >= 10; }));
+    println(list_reduce(scores, 0, fn (a, b) { return a + b; }));
+    println(list_map(list_range(4), fn (x) { return x * 10; }));
+}

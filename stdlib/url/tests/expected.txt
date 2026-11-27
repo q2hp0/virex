@@ -1,0 +1,19 @@
+https
+example.com
+8443
+/a/b
+q=hello%20world&tag=vx
+frag
+hello%20world
+null
+["q", "tag"]
+https://example.com:8443/a/b?q=hello%20world&tag=vx#frag
+
+
+null
+/just/a/path
+null
+/just/a/path
+[::1]
+8080
+http://[::1]:8080/x

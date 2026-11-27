@@ -1,0 +1,8 @@
+import "glob.vx";
+
+fn main() {
+    let names = ["main.vx", "main_test.vx", "notes.md"];
+    println(glob_select("*.vx", names));
+    println(glob_first("*.md", names));
+    println(glob_quote("a[1].vx"));
+}

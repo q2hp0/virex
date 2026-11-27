@@ -1,0 +1,13 @@
+{"name": "vx", "tags": [1, 2], "ok": 1, "nested": {"x": 7}}
+{"name":"vx","tags":[1,2],"ok":1,"nested":{"x":7}}
+vx
+2
+7
+0
+0
+fallback
+{"name": "virex", "tags": [1, 2], "ok": 1, "nested": {"x": 7}}
+{"name": "virex", "tags": [9, 2], "ok": 1, "nested": {"x": 7}}
+{"name": "virex", "tags": [9, 2], "ok": 1, "nested": {"x": 7, "y": 8}}
+["name", "nested", "ok", "tags"]
+["virex", {"x": 7, "y": 8}, 1, [9, 2]]

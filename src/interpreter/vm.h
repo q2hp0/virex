@@ -43,6 +43,13 @@ public:
     // deeply recursive natives behave as they did on the process stack.
     std::size_t task_stack_bytes = 256 * 1024;
     std::size_t root_stack_bytes = 2 * 1024 * 1024;
+    // disable process_run/process_shell natives for sandboxed execution.
+    bool allow_process = true;
+    // capability gates for sandboxed runs. defaults keep existing behavior.
+    bool allow_fs_read = true;
+    bool allow_fs_write = true;
+    bool allow_net = true;
+    bool allow_env = true;
 };
 
 struct frame_info {

@@ -1,0 +1,8 @@
+import "json.vx";
+
+fn main() {
+    let doc = json_parse("{\"user\":{\"name\":\"vx\"},\"hits\":[3,5]}");
+    println(json_get(doc, ["user", "name"]));
+    println(json_get(doc, ["hits", 1]));
+    println(json_string(json_set(doc, ["hits", 0], 8)));
+}

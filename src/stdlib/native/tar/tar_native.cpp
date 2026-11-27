@@ -262,6 +262,9 @@ value entry_map(native_context& ctx, const tar_entry& entry) {
 }
 
 value n_list(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("tar_list is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::string source = want_text(ctx, args[0], "tar_list");
     const std::vector<tar_entry> entries =
         parse_archive(ctx, source, "tar_list");
@@ -274,6 +277,9 @@ value n_list(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_read(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("tar_read is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::string source = want_text(ctx, args[0], "tar_read");
     const std::string wanted = want_text(ctx, args[1], "tar_read");
     const std::vector<tar_entry> entries =
@@ -465,6 +471,14 @@ struct extract_target {
 };
 
 value n_extract(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("tar_extract is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
+    if (!ctx.allow_fs_write) {
+        throw vm_error("tar_extract is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string source = want_text(ctx, args[0], "tar_extract");
     const std::string destination = want_text(ctx, args[1], "tar_extract");
     if (destination.empty()) {
@@ -715,6 +729,12 @@ std::string make_header(native_context& ctx, const build_entry& entry) {
 }
 
 value n_create(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("tar_create is disabled by sandbox policy", ctx.pc, "security");
+    }
+    if (!ctx.allow_fs_write) {
+        throw vm_error("tar_create is disabled by sandbox policy", ctx.pc, "security");
+    }
     object_header* rows = want_list(ctx, args[0], "tar_create");
     std::vector<build_entry> entries;
     entries.reserve(rows->length);

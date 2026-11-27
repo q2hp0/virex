@@ -1,0 +1,27 @@
+import "semver.vx";
+
+fn main() {
+    let v = "1.2.3-beta.1+build.5";
+    println(ver_parse(v));
+    println(ver_string(ver_parse(v)));
+    println(ver_valid(v));
+    println(ver_valid("1.2"));
+    println(ver_compare("1.2.3", "1.2.4"));
+    println(ver_eq("1.2.3", "1.2.3"));
+    println(ver_lt("1.2.3", "1.2.4"));
+    println(ver_le("1.2.3", "1.2.3"));
+    println(ver_gt("1.2.4", "1.2.3"));
+    println(ver_ge("1.2.3", "1.2.3"));
+    println(ver_major(v));
+    println(ver_minor(v));
+    println(ver_patch(v));
+    println(ver_prerelease(v));
+    println(ver_build(v));
+    println(ver_bump(v, "minor"));
+    println(ver_next_major(v));
+    println(ver_next_minor(v));
+    println(ver_next_patch(v));
+    println(ver_sort(["2.0.0", "1.0.0", "1.5.0"]));
+    println(ver_max(["2.0.0", "1.0.0", "1.5.0"]));
+    println(ver_min(["2.0.0", "1.0.0", "1.5.0"]));
+}

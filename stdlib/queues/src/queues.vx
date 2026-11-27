@@ -1,0 +1,113 @@
+// pure-virex queue and stack values. both are records, so the state is easy to
+// pass around and mutate through the helpers.
+//
+// the queue keeps a head index instead of removing from the front of a list,
+// which makes enqueue and dequeue constant time apart from occasional cleanup.
+
+type Queue {
+    items,
+    head,
+}
+
+type Stack {
+    items,
+}
+
+fn queue_new() {
+    return Queue([], 0);
+}
+
+fn queue_from(xs) {
+    let q = queue_new();
+    for (x in xs) {
+        queue_push(q, x);
+    }
+    return q;
+}
+
+fn queue_push(q, value) {
+    push(q.items, value);
+    return q;
+}
+
+fn queue_size(q) {
+    return len(q.items) - q.head;
+}
+
+fn queue_empty(q) {
+    if (queue_size(q) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn queue_peek(q) {
+    if (queue_empty(q)) {
+        return null;
+    }
+    return q.items[q.head];
+}
+
+fn queue_pop(q) {
+    if (queue_empty(q)) {
+        return null;
+    }
+    let value = q.items[q.head];
+    q.head += 1;
+
+    // drop consumed prefixes once they outgrow half the list, so old items do
+    // not stay alive forever.
+    if (q.head > 32 && q.head * 2 > len(q.items)) {
+        let rest = [];
+        var i = q.head;
+        while (i < len(q.items)) {
+            push(rest, q.items[i]);
+            i += 1;
+        }
+        q.items = rest;
+        q.head = 0;
+    }
+    return value;
+}
+
+fn stack_new() {
+    return Stack([]);
+}
+
+fn stack_from(xs) {
+    let s = stack_new();
+    for (x in xs) {
+        stack_push(s, x);
+    }
+    return s;
+}
+
+fn stack_push(s, value) {
+    push(s.items, value);
+    return s;
+}
+
+fn stack_size(s) {
+    return len(s.items);
+}
+
+fn stack_empty(s) {
+    if (stack_size(s) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn stack_peek(s) {
+    if (stack_empty(s)) {
+        return null;
+    }
+    return s.items[len(s.items) - 1];
+}
+
+fn stack_pop(s) {
+    if (stack_empty(s)) {
+        return null;
+    }
+    return pop(s.items);
+}

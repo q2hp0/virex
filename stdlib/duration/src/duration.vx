@@ -1,0 +1,84 @@
+// pure-virex duration recipes. the unit is integer milliseconds, the same
+// representation used by the host duration natives.
+
+fn dur_parse(text) {
+    return duration_parse(text);
+}
+
+fn dur_parse_iso(text) {
+    return duration_parse_iso(text);
+}
+
+fn dur_format(ms) {
+    return duration_format(ms);
+}
+
+fn dur_iso(ms) {
+    return duration_iso(ms);
+}
+
+fn dur_parts(ms) {
+    return duration_parts(ms);
+}
+
+fn dur_field(ms, key) {
+    return get(duration_parts(ms), key);
+}
+
+fn dur_of(text) {
+    return dur_format(dur_parse(text));
+}
+
+fn dur_add(a, b) {
+    return a + b;
+}
+
+fn dur_sub(a, b) {
+    return a - b;
+}
+
+fn dur_neg(ms) {
+    return -ms;
+}
+
+fn dur_scale(ms, factor) {
+    return ms * factor;
+}
+
+fn dur_clamp(ms, low, high) {
+    if (ms < low) {
+        return low;
+    }
+    if (ms > high) {
+        return high;
+    }
+    return ms;
+}
+
+fn dur_is_zero(ms) {
+    if (ms == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn dur_seconds(ms) {
+    return ms / 1000;
+}
+
+fn _dur_pad(n) {
+    if (n < 10) {
+        return "0" + str(n);
+    }
+    return str(n);
+}
+
+fn dur_hms(ms) {
+    let p = dur_parts(ms);
+    var sign = "";
+    if (get(p, "negative") != 0) {
+        sign = "-";
+    }
+    return sign + _dur_pad(get(p, "hours")) + ":" +
+        _dur_pad(get(p, "minutes")) + ":" + _dur_pad(get(p, "seconds"));
+}

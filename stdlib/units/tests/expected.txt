@@ -1,0 +1,12 @@
+1000.0
+1000.0
+["length", "mass", "temperature", "area", "volume", "speed", "time", "data", "pressure", "energy", "power", "angle", "frequency"]
+["ms", "s", "min", "h", "d", "week"]
+length
+1
+0
+{"name": "km", "category": "length", "factor": 1000.0, "offset": 0.0}
+1
+12 km
+3000.0
+[1500.0, "m"]

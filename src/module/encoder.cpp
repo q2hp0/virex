@@ -12,6 +12,7 @@ vxc_module program_to_vxc(const program& p) {
         vxc_function out;
         out.name = f.name;
         out.arity = f.arity;
+        out.min_arity = f.min_arity;
         out.locals = f.locals;
         out.slots = f.slots;
         out.entry = f.entry;
@@ -23,6 +24,7 @@ vxc_module program_to_vxc(const program& p) {
     m.files = p.files;
     m.members = p.members;
     m.structs = p.structs;
+    m.native_names = p.native_names;
     return m;
 }
 
@@ -36,6 +38,7 @@ program vxc_to_program(const vxc_module& m) {
         function_info out;
         out.name = f.name;
         out.arity = f.arity;
+        out.min_arity = m.version >= 8 ? f.min_arity : f.arity;
         out.locals = f.locals;
         out.slots = f.slots;
         out.entry = f.entry;
@@ -47,6 +50,7 @@ program vxc_to_program(const vxc_module& m) {
     p.files = m.files;
     p.members = m.members;
     p.structs = m.structs;
+    p.native_names = m.native_names;
     return p;
 }
 

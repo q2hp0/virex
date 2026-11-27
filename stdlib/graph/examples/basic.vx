@@ -1,0 +1,9 @@
+import "graph.vx";
+
+fn main() {
+    let g = graph_directed();
+    graph_add_edge(g, "a", "b");
+    graph_add_edge(g, "b", "c");
+    println(graph_bfs(g, "a"));
+    println(graph_neighbors(g, "b"));
+}

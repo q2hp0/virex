@@ -1,0 +1,8 @@
+import "ranges.vx";
+
+fn main() {
+    println(rng_step(0, 10, 2));
+    println(rng_inclusive(1, 3));
+    println(rng_chunk(0..5, 2));
+    println(rng_enumerate(["vm", "jit"]));
+}

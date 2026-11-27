@@ -1,0 +1,52 @@
+// pure-virex crypto recipes over the existing hash natives. this module is
+// hashing and comparison only; it does not implement encryption or key
+// management.
+
+fn crypto_sha256_hex(text) {
+    return crypto_sha256(text);
+}
+
+fn crypto_sha1_hex(text) {
+    return crypto_sha1(text);
+}
+
+fn crypto_hmac_hex(key, text) {
+    return crypto_hmac_sha256(key, text);
+}
+
+fn crypto_crc32_value(text) {
+    return crypto_crc32(text);
+}
+
+fn crypto_equal(a, b) {
+    return crypto_constant_time_equal(a, b);
+}
+
+fn crypto_new_uuid() {
+    return crypto_uuid4();
+}
+
+// token hashes a list of parts with a separator, which is handy for stable
+// cache keys built from several fields.
+fn crypto_token(parts) {
+    return crypto_sha256(join(parts, ":"));
+}
+
+fn crypto_digest_map(text) {
+    return {"sha256": crypto_sha256(text), "sha1": crypto_sha1(text),
+        "crc32": crypto_crc32_value(text)};
+}
+
+// checksum dispatches by name and returns "" for an unknown algorithm.
+fn crypto_checksum(text, algorithm) {
+    if (algorithm == "sha256") {
+        return crypto_sha256(text);
+    }
+    if (algorithm == "sha1") {
+        return crypto_sha1(text);
+    }
+    if (algorithm == "crc32") {
+        return str(crypto_crc32_value(text));
+    }
+    return "";
+}

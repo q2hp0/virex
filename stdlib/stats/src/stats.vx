@@ -1,0 +1,101 @@
+// pure-virex statistics recipes over the existing stats natives. the wrappers
+// give short names and add a few derived helpers without new syntax.
+
+fn stat_summary(xs) {
+    return stats_summary(xs);
+}
+
+fn stat_count(xs) {
+    return get(stats_summary(xs), "count");
+}
+
+fn stat_mean(xs) {
+    return get(stats_summary(xs), "mean");
+}
+
+fn stat_median(xs) {
+    return get(stats_summary(xs), "median");
+}
+
+fn stat_variance(xs) {
+    return get(stats_summary(xs), "variance");
+}
+
+fn stat_stddev(xs) {
+    return get(stats_summary(xs), "stddev");
+}
+
+fn stat_min(xs) {
+    return get(stats_summary(xs), "min");
+}
+
+fn stat_max(xs) {
+    return get(stats_summary(xs), "max");
+}
+
+fn stat_range(xs) {
+    return get(stats_summary(xs), "range");
+}
+
+fn stat_percentile(xs, p) {
+    return stats_percentile(xs, p);
+}
+
+fn stat_quartiles(xs) {
+    return stats_quartiles(xs);
+}
+
+fn stat_iqr(xs) {
+    let q = stats_quartiles(xs);
+    return get(q, "q3") - get(q, "q1");
+}
+
+// outliers uses the usual 1.5 times iqr fences.
+fn stat_outliers(xs) {
+    let q = stats_quartiles(xs);
+    let spread = get(q, "iqr") * 1.5;
+    let low = get(q, "q1") - spread;
+    let high = get(q, "q3") + spread;
+    var out = [];
+    for (x in xs) {
+        if (x < low || x > high) {
+            push(out, x);
+        }
+    }
+    return out;
+}
+
+fn stat_mode(xs) {
+    return stats_mode(xs);
+}
+
+fn stat_rank(xs) {
+    return stats_rank(xs);
+}
+
+fn stat_standardize(xs) {
+    return stats_normalize(xs);
+}
+
+fn stat_zscore(value, mean, stddev) {
+    return stats_zscore(value, mean, stddev);
+}
+
+fn stat_correlation(a, b) {
+    return stats_correlation(a, b);
+}
+
+fn stat_linear_fit(a, b) {
+    return stats_linear_fit(a, b);
+}
+
+fn stat_moving_average(xs, width) {
+    return stats_moving_average(xs, width);
+}
+
+// stat_describe keeps the most used fields in one small map.
+fn stat_describe(xs) {
+    let s = stats_summary(xs);
+    return {"count": get(s, "count"), "mean": get(s, "mean"),
+        "median": get(s, "median"), "stddev": get(s, "stddev")};
+}

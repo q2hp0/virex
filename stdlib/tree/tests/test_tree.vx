@@ -1,0 +1,29 @@
+import "tree.vx";
+
+fn main() {
+    let t = tree_new();
+    println(tree_empty(t));
+    println(tree_size(t));
+    tree_insert(t, 5, "five");
+    tree_insert(t, 2, "two");
+    tree_insert(t, 8, "eight");
+    tree_insert(t, 1, "one");
+    tree_insert(t, 5, "FIVE");
+    println(tree_size(t));
+    println(tree_has(t, 5));
+    println(tree_has(t, 9));
+    println(tree_get(t, 2));
+    println(tree_get(t, 9));
+    println(tree_min(t));
+    println(tree_max(t));
+    println(tree_keys(t));
+    println(tree_values(t));
+
+    let words = tree_new();
+    tree_set(words, "pear", 2);
+    tree_set(words, "apple", 1);
+    tree_set(words, "orange", 3);
+    println(tree_keys(words));
+    println(tree_values(words));
+    println(tree_empty(tree_new()));
+}

@@ -1,0 +1,19 @@
+import "deque.vx";
+
+fn main() {
+    let d = deque_from([1, 2, 3]);
+    println(deque_size(d));
+    println(deque_empty(d));
+    println(deque_peek_front(d));
+    println(deque_peek_back(d));
+    deque_push_front(d, 0);
+    deque_push_back(d, 4);
+    println(deque_values(d));
+    println(deque_pop_front(d));
+    println(deque_pop_back(d));
+    println(deque_values(d));
+    deque_clear(d);
+    println(deque_size(d));
+    println(deque_pop_front(d));
+    println(deque_values(d));
+}

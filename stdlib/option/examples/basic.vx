@@ -1,0 +1,7 @@
+import "option.vx";
+
+fn main() {
+    let found = from_index([10, 20, 30], 1);
+    println(value_or(found, -1));
+    println(to_list(from_index([10, 20, 30], 9)));
+}

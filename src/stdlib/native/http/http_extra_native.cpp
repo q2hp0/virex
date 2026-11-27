@@ -275,6 +275,10 @@ int want_fd(native_context& ctx, value v, const char* what) {
 }
 
 value n_accept(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("http_accept is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const int listener = want_fd(ctx, args[0], "http_accept");
     int fd = -1;
     do {
@@ -354,11 +358,12 @@ value n_accept(native_context& ctx, const value* args, std::size_t) {
                 net_detail::close_handle(handle);
                 throw vm_error("http_accept: bad content length", ctx.pc);
             }
-            length = length * 10 + static_cast<std::size_t>(c - '0');
-            if (length > body_limit) {
+            const std::size_t digit = static_cast<std::size_t>(c - '0');
+            if (length > (body_limit - digit) / 10) {
                 net_detail::close_handle(handle);
                 throw vm_error("http_accept: body is too large", ctx.pc);
             }
+            length = length * 10 + digit;
         }
     }
     while (raw.size() - header_at < length) {
@@ -418,6 +423,10 @@ void send_all(native_context& ctx, int fd, const std::string& data,
 }
 
 value n_respond(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("http_respond is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::int64_t handle = want_int(ctx, args[0], "http_respond");
     const int fd = want_fd(ctx, args[0], "http_respond");
     const std::int64_t status = want_int(ctx, args[1], "http_respond");

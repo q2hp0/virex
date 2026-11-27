@@ -1,0 +1,8 @@
+import "pairs.vx";
+
+fn main() {
+    let entries = pairs_from_map({"b": 2, "a": 1});
+    println(entries);
+    println(pair_map_first(entries[0], fn(x) { return str(x); }));
+    println(zip_longest([1, 2, 3], ["a"], 0));
+}

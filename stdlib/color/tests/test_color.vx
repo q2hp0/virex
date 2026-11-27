@@ -1,0 +1,24 @@
+import "color.vx";
+
+fn main() {
+    let c = color_parse_hex("#ff8800");
+    println(c);
+    println(color_to_hex(c));
+    println(color_to_hex_alpha(c));
+    println(color_make_rgb(255, 136, 0));
+    println(color_to_hsl(c));
+    println(color_make_hsl(30, 100, 50));
+    println(color_mix("#ff0000", "#0000ff", 0.5));
+    println(color_lighten_by(c, 0.2));
+    println(color_darken_by(c, 0.2));
+    println(color_inverted(c));
+    println(color_brightness(c));
+    println(color_contrast_ratio("#ffffff", "#000000"));
+    println(color_red(c));
+    println(color_green(c));
+    println(color_blue(c));
+    println(color_alpha(c));
+    println(color_is_dark(c));
+    println(color_readable_text(c));
+    println(color_readable_text("#000000"));
+}

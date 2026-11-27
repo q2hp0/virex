@@ -192,6 +192,11 @@ int parse_hex_size(native_context& ctx, const std::string& line,
         } else {
             throw vm_error(std::string(what) + ": invalid chunk size", ctx.pc);
         }
+        if (value > (static_cast<std::uint64_t>(body_limit) -
+                      static_cast<std::uint64_t>(digit)) /
+                         16ULL) {
+            throw vm_error(std::string(what) + ": chunk is too large", ctx.pc);
+        }
         value = value * 16 + static_cast<std::uint64_t>(digit);
         if (value > body_limit) {
             throw vm_error(std::string(what) + ": chunk is too large", ctx.pc);
@@ -391,11 +396,12 @@ response perform(native_context& ctx, const std::string& method,
                 throw vm_error(std::string(what) + ": bad content length",
                                ctx.pc);
             }
-            length = length * 10 + static_cast<std::size_t>(c - '0');
-            if (length > body_limit) {
+            const std::size_t digit = static_cast<std::size_t>(c - '0');
+            if (length > (body_limit - digit) / 10) {
                 throw vm_error(std::string(what) + ": body is too large",
                                ctx.pc);
             }
+            length = length * 10 + digit;
         }
         while (raw.size() - body_at < length) {
             if (!recv_more(ctx, fd, raw, what)) {
@@ -494,17 +500,26 @@ value request(native_context& ctx, const char* what, std::string method,
 }
 
 value n_http_get(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string("http_get") + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string url = want_text(ctx, args[0], "http_get");
     return request(ctx, "http_get", "GET", std::move(url), {}, nullptr);
 }
 
 value n_http_post(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string("http_post") + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string url = want_text(ctx, args[0], "http_post");
     std::string body = want_text(ctx, args[1], "http_post");
     return request(ctx, "http_post", "POST", std::move(url), {}, &body);
 }
 
 value n_http_request(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error(std::string("http_request") + " is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string method = want_text(ctx, args[0], "http_request");
     std::string url = want_text(ctx, args[1], "http_request");
     std::vector<std::pair<std::string, std::string>> headers =

@@ -1,0 +1,26 @@
+import "regex.vx";
+
+fn main() {
+    println(rx_valid("([a-z]+"));
+    println(rx_valid("([a-z]+)-([0-9]+)"));
+    println(rx_match("^v[0-9]+$", "v42"));
+    println(rx_match("^V[0-9]+$", "v42"));
+    println(rx_match("^V[0-9]+$", "v42", 1));
+    let found = rx_find("([a-z]+)-([0-9]+)", "ab-12 cd-34");
+    println(rx_text(found));
+    println(rx_start(found));
+    println(rx_end(found));
+    println(rx_group(found, 1));
+    println(rx_group(found, 2));
+    println(rx_has_group(found, 3));
+    println(rx_group(found, 3));
+    println(rx_text(rx_find("z+", "abc")));
+    println(rx_start(rx_find("z+", "abc")));
+    let all = rx_find_all("([a-z]+)-([0-9]+)", "ab-12 cd-34");
+    println(rx_count(all));
+    println(rx_first_text(all));
+    println(rx_text(all[1]));
+    println(rx_replace("([a-z]+)-([0-9]+)", "ab-12 cd-34", "$1:$2"));
+    println(rx_split("[ ,]+", "a, b c"));
+    println(rx_escape("a.b*c"));
+}

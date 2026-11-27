@@ -1,0 +1,109 @@
+// pure-virex semantic version helpers over the existing semver natives.
+// compare returns -1, 0 or 1, which maps cleanly onto virex 1/0 predicates.
+
+fn ver_parse(text) {
+    return semver_parse(text);
+}
+
+fn ver_string(value) {
+    return semver_format(value);
+}
+
+fn ver_valid(text) {
+    return semver_is_valid(text);
+}
+
+fn ver_compare(a, b) {
+    return semver_compare(a, b);
+}
+
+fn ver_eq(a, b) {
+    return semver_compare(a, b) == 0;
+}
+
+fn ver_lt(a, b) {
+    return semver_compare(a, b) < 0;
+}
+
+fn ver_le(a, b) {
+    return semver_compare(a, b) <= 0;
+}
+
+fn ver_gt(a, b) {
+    return semver_compare(a, b) > 0;
+}
+
+fn ver_ge(a, b) {
+    return semver_compare(a, b) >= 0;
+}
+
+fn ver_major(value) {
+    return get(semver_parse(value), "major");
+}
+
+fn ver_minor(value) {
+    return get(semver_parse(value), "minor");
+}
+
+fn ver_patch(value) {
+    return get(semver_parse(value), "patch");
+}
+
+fn ver_prerelease(value) {
+    return get(semver_parse(value), "prerelease");
+}
+
+fn ver_build(value) {
+    return get(semver_parse(value), "build");
+}
+
+fn ver_bump(value, part) {
+    return semver_bump(value, part);
+}
+
+fn ver_next_major(value) {
+    return ver_bump(value, "major");
+}
+
+fn ver_next_minor(value) {
+    return ver_bump(value, "minor");
+}
+
+fn ver_next_patch(value) {
+    return ver_bump(value, "patch");
+}
+
+fn ver_sort(values) {
+    return semver_sort(values);
+}
+
+// ver_max and ver_min walk a list with the native comparator.
+fn ver_max(values) {
+    if (len(values) == 0) {
+        return "";
+    }
+    var best = values[0];
+    var i = 1;
+    while (i < len(values)) {
+        if (ver_gt(values[i], best)) {
+            best = values[i];
+        }
+        i += 1;
+    }
+    return best;
+}
+
+fn ver_min(values) {
+    if (len(values) == 0) {
+        return "";
+    }
+    var best = values[0];
+    var i = 1;
+    while (i < len(values)) {
+        if (ver_lt(values[i], best)) {
+            best = values[i];
+        }
+        i += 1;
+    }
+    return best;
+}

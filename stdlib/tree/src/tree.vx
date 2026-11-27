@@ -1,0 +1,143 @@
+// pure-virex binary search tree. nodes are ordinary records, so helpers mutate
+// the tree through its reference. keys are compared with `<` and `==`, which
+// works for numbers and strings.
+
+type Node {
+    key,
+    value,
+    left,
+    right,
+}
+
+type Tree {
+    root,
+    size,
+}
+
+fn tree_new() {
+    return Tree(null, 0);
+}
+
+fn node_find(node, key) {
+    if (node == null) {
+        return null;
+    }
+    if (key < node.key) {
+        return node_find(node.left, key);
+    }
+    if (key > node.key) {
+        return node_find(node.right, key);
+    }
+    return node;
+}
+
+fn tree_has(t, key) {
+    if (node_find(t.root, key) == null) {
+        return 0;
+    }
+    return 1;
+}
+
+fn tree_get(t, key) {
+    let node = node_find(t.root, key);
+    if (node == null) {
+        return null;
+    }
+    return node.value;
+}
+
+fn node_insert(node, key, value) {
+    if (node == null) {
+        return Node(key, value, null, null);
+    }
+    if (key < node.key) {
+        node.left = node_insert(node.left, key, value);
+        return node;
+    }
+    if (key > node.key) {
+        node.right = node_insert(node.right, key, value);
+        return node;
+    }
+    node.value = value;
+    return node;
+}
+
+fn tree_insert(t, key, value) {
+    let existed = tree_has(t, key);
+    t.root = node_insert(t.root, key, value);
+    if (!existed) {
+        t.size++;
+    }
+    return t;
+}
+
+fn tree_set(t, key, value) {
+    return tree_insert(t, key, value);
+}
+
+fn tree_size(t) {
+    return t.size;
+}
+
+fn tree_empty(t) {
+    if (t.size == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn node_min(node) {
+    if (node.left == null) {
+        return node;
+    }
+    return node_min(node.left);
+}
+
+fn node_max(node) {
+    if (node.right == null) {
+        return node;
+    }
+    return node_max(node.right);
+}
+
+fn tree_min(t) {
+    if (tree_empty(t)) {
+        return null;
+    }
+    return node_min(t.root).key;
+}
+
+fn tree_max(t) {
+    if (tree_empty(t)) {
+        return null;
+    }
+    return node_max(t.root).key;
+}
+
+fn node_keys(node, out) {
+    if (node == null) {
+        return out;
+    }
+    node_keys(node.left, out);
+    push(out, node.key);
+    node_keys(node.right, out);
+    return out;
+}
+
+fn node_values(node, out) {
+    if (node == null) {
+        return out;
+    }
+    node_values(node.left, out);
+    push(out, node.value);
+    node_values(node.right, out);
+    return out;
+}
+
+fn tree_keys(t) {
+    return node_keys(t.root, []);
+}
+
+fn tree_values(t) {
+    return node_values(t.root, []);
+}

@@ -1,0 +1,8 @@
+import "toml.vx";
+
+fn main() {
+    let doc = toml_load("name = \"vx\"\n[server]\nport = 8080\n");
+    println(toml_text(doc, "name"));
+    println(toml_int(doc, "server.port"));
+    println(toml_dump(toml_section(doc, "server")));
+}

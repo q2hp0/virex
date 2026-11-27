@@ -55,7 +55,7 @@ bool cwd(std::string& out) {
     return true;
 }
 
-bool which(const std::string& program, std::string& out) {
+bool which(const std::string& program, std::string& out, bool allow_env) {
     if (program.empty()) {
         return false;
     }
@@ -67,8 +67,8 @@ bool which(const std::string& program, std::string& out) {
         return false;
     }
 
-    const char* path = std::getenv("PATH");
-    const std::string search = path != nullptr ? path : "/usr/bin:/bin";
+    const char* path = allow_env ? std::getenv("PATH") : nullptr;
+    const std::string search = path != nullptr ? path : "/usr/local/bin:/usr/bin:/bin";
     std::size_t at = 0;
     while (at <= search.size()) {
         const std::size_t colon = search.find(':', at);

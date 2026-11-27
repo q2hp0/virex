@@ -1,0 +1,21 @@
+import "duration.vx";
+
+fn main() {
+    let a = dur_parse("1d 2h 3m 4s 5ms");
+    println(a);
+    println(dur_format(a));
+    println(dur_iso(a));
+    println(dur_parts(a));
+    println(dur_field(a, "total_ms"));
+    println(dur_parse_iso("PT1H30M"));
+    println(dur_of("PT1H30M"));
+    println(dur_add(a, 1000));
+    println(dur_sub(a, 1000));
+    println(dur_neg(a));
+    println(dur_scale(a, 2));
+    println(dur_clamp(a, 0, 1000));
+    println(dur_is_zero(0));
+    println(dur_seconds(dur_parse("2m 30s")));
+    println(dur_hms(dur_parse("1d 2h 3m 4s")));
+    println(dur_hms(-3661000));
+}

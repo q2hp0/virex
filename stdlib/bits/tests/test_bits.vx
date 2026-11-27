@@ -1,0 +1,25 @@
+import "bits.vx";
+
+fn main() {
+    println(bit_count(0xF0));
+    println(bit_leading_zeros(1));
+    println(bit_trailing_zeros(8));
+    println(bit_rotl(0x12, 4));
+    println(bit_rotr(16, 4));
+    println(bit_get(10, 1));
+    println(bit_set(8, 1));
+    println(bit_clear(10, 1));
+    println(bit_toggle(10, 0));
+    println(bit_swap16(0x1234));
+    println(bit_mask(4));
+    println(bit_mask(0));
+    println(bit_has_flag(10, 8));
+    println(bit_has_flag(10, 5));
+    println(bit_add_flag(8, 2));
+    println(bit_remove_flag(10, 2));
+    println(bit_flip_flag(10, 2));
+    println(bit_is_power_of_two(16));
+    println(bit_is_power_of_two(18));
+    println(bit_next_power_of_two(17));
+    println(bit_reverse8(0x12));
+}

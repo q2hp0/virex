@@ -1,0 +1,12 @@
+import "maps.vx";
+
+fn main() {
+    let counts = map();
+    set(counts, "virex", 3);
+    set(counts, "vm", 2);
+    set(counts, "jit", 1);
+
+    println(map_keys_sorted(counts));
+    println(map_values_sorted(counts));
+    println(map_get_or(counts, "gc", 0));
+}

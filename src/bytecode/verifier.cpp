@@ -5,6 +5,7 @@
 #include "stdlib/native/native.h"
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace virex {
@@ -198,6 +199,9 @@ void verify(program& p, std::size_t stack_limit) {
     if (p.code.empty()) {
         fail("empty program", 0);
     }
+    if (p.code.size() > (32u * 1024u * 1024u)) {
+        fail("program is too large", 0);
+    }
     if (p.functions.empty()) {
         fail("no functions", 0);
     }
@@ -262,7 +266,8 @@ void verify(program& p, std::size_t stack_limit) {
                 if (!starts[target]) {
                     fail("branch into the middle of an instruction", pc);
                 }
-                if (nh < 0 || static_cast<std::size_t>(nh) > stack_limit) {
+                if (nh < 0 ||
+                    static_cast<std::size_t>(nh) > stack_limit - f.slots) {
                     fail("stack limit exceeded", pc);
                 }
                 if (static_cast<std::uint32_t>(nh) > f.max_stack) {
@@ -305,7 +310,8 @@ void verify(program& p, std::size_t stack_limit) {
                 if (in.fn >= p.functions.size()) {
                     fail("call to missing function", pc);
                 }
-                if (p.functions[in.fn].arity != in.argc) {
+                if (in.argc < p.functions[in.fn].min_arity ||
+                    in.argc > p.functions[in.fn].arity) {
                     fail("argument count mismatch", pc);
                 }
                 need(in.argc);
@@ -320,6 +326,9 @@ void verify(program& p, std::size_t stack_limit) {
                 if (in.slot >= p.members.size()) {
                     fail("call to missing method name", pc);
                 }
+                if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+                    fail("argument count overflow", pc);
+                }
                 need(static_cast<std::size_t>(in.argc) + 1);
                 int nh = h - static_cast<int>(in.argc);
                 if (pc + in.size >= f.end) {
@@ -331,6 +340,9 @@ void verify(program& p, std::size_t stack_limit) {
             case op::call_member: {
                 if (in.slot >= p.members.size()) {
                     fail("call to missing member name", pc);
+                }
+                if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+                    fail("argument count overflow", pc);
                 }
                 need(static_cast<std::size_t>(in.argc) + 1);
                 int nh = h - static_cast<int>(in.argc);
@@ -379,6 +391,9 @@ void verify(program& p, std::size_t stack_limit) {
                 continue;
             }
             case op::call_value: {
+                if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+                    fail("argument count overflow", pc);
+                }
                 need(static_cast<std::size_t>(in.argc) + 1);
                 int nh = h - static_cast<int>(in.argc);
                 if (pc + in.size >= f.end) {
@@ -450,7 +465,8 @@ void verify(program& p, std::size_t stack_limit) {
             }
 
             // underflow and overflow are not runtime features; reject the mess here
-            if (nh < 0 || static_cast<std::size_t>(nh) > stack_limit) {
+            if (nh < 0 ||
+                static_cast<std::size_t>(nh) > stack_limit - f.slots) {
                 fail("stack limit exceeded", pc);
             }
             if (static_cast<std::uint32_t>(nh) > f.max_stack) {

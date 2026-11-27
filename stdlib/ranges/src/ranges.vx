@@ -1,0 +1,81 @@
+// pure-virex helpers around the `a..b` range literal. the literal itself is
+// half open, so these cover stepped, inclusive and descending walks.
+
+fn rng_step(a, b, step) {
+    if (step == 0) {
+        return [];
+    }
+    var out = [];
+    if (step > 0) {
+        var i = a;
+        while (i < b) {
+            push(out, i);
+            i += step;
+        }
+        return out;
+    }
+    var i = a;
+    while (i > b) {
+        push(out, i);
+        i += step;
+    }
+    return out;
+}
+
+fn rng_inclusive(a, b) {
+    if (b < a) {
+        return [];
+    }
+    return a..(b + 1);
+}
+
+fn rng_desc(a, b) {
+    if (b > a) {
+        return [];
+    }
+    return rng_step(a, b - 1, -1);
+}
+
+fn rng_take(xs, n) {
+    let end = min(n, len(xs));
+    var out = [];
+    for (i in 0..end) {
+        push(out, xs[i]);
+    }
+    return out;
+}
+
+fn rng_drop(xs, n) {
+    let start = min(n, len(xs));
+    var out = [];
+    for (i in start..len(xs)) {
+        push(out, xs[i]);
+    }
+    return out;
+}
+
+fn rng_chunk(xs, size) {
+    if (size <= 0) {
+        return [];
+    }
+    var out = [];
+    var at = 0;
+    while (at < len(xs)) {
+        let end = min(len(xs), at + size);
+        var row = [];
+        for (i in at..end) {
+            push(row, xs[i]);
+        }
+        push(out, row);
+        at = end;
+    }
+    return out;
+}
+
+fn rng_enumerate(xs) {
+    var out = [];
+    for (i in 0..len(xs)) {
+        push(out, [i, xs[i]]);
+    }
+    return out;
+}

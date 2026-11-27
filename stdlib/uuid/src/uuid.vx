@@ -1,0 +1,75 @@
+// pure-virex uuid helpers. parsing, normalization and byte conversion are
+// delegated to the stable native primitives; the recipes add safe lookups.
+
+fn uuid_info(text) {
+    return uuid_parse(text);
+}
+
+fn uuid_is_valid(text) {
+    return uuid_valid(text);
+}
+
+fn uuid_ver(text) {
+    return uuid_version(text);
+}
+
+fn uuid_variant_of(text) {
+    return uuid_variant(text);
+}
+
+fn uuid_canonical(text) {
+    return uuid_normalize(text);
+}
+
+fn uuid_zero() {
+    return uuid_nil();
+}
+
+fn uuid_raw(text) {
+    return uuid_to_bytes(text);
+}
+
+fn uuid_from_raw(bytes) {
+    return uuid_from_bytes(bytes);
+}
+
+fn uuid_field(text, key, fallback = null) {
+    let info = uuid_parse(text);
+    if (info == null) {
+        return fallback;
+    }
+    if (has(info, key)) {
+        return get(info, key);
+    }
+    return fallback;
+}
+
+fn uuid_is_nil(text) {
+    let info = uuid_parse(text);
+    if (info == null) {
+        return 0;
+    }
+    return get(info, "nil");
+}
+
+fn uuid_equal(a, b) {
+    let x = uuid_parse(a);
+    if (x == null) {
+        return 0;
+    }
+    let y = uuid_parse(b);
+    if (y == null) {
+        return 0;
+    }
+    if (get(x, "text") == get(y, "text")) {
+        return 1;
+    }
+    return 0;
+}
+
+fn uuid_urn(text) {
+    if (!uuid_is_valid(text)) {
+        return "";
+    }
+    return "urn:uuid:" + uuid_normalize(text);
+}

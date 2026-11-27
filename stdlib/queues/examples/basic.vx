@@ -1,0 +1,14 @@
+import "queues.vx";
+
+fn main() {
+    let jobs = queue_from(["compile", "link", "run"]);
+    while (!queue_empty(jobs)) {
+        println(queue_pop(jobs));
+    }
+
+    let undo = stack_new();
+    stack_push(undo, "edit");
+    stack_push(undo, "format");
+    println(stack_pop(undo));
+    println(stack_pop(undo));
+}

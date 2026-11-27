@@ -1,0 +1,12 @@
+import "deque.vx";
+
+fn main() {
+    let d = deque_from([2, 3, 4]);
+    deque_push_front(d, 1);
+    deque_push_back(d, 5);
+    println(deque_values(d));
+
+    while (!deque_empty(d)) {
+        println(deque_pop_front(d));
+    }
+}

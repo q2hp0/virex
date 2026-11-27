@@ -1,0 +1,94 @@
+// pure-virex geo recipes over the existing geodesic and geohash natives.
+// distances use meters, bearings use degrees, and coordinates are lat/lon.
+
+fn geo_distance_m(lat1, lon1, lat2, lon2) {
+    return geo_distance(lat1, lon1, lat2, lon2);
+}
+
+fn geo_distance_km(lat1, lon1, lat2, lon2) {
+    return geo_distance(lat1, lon1, lat2, lon2) / 1000;
+}
+
+fn geo_bearing_deg(lat1, lon1, lat2, lon2) {
+    return geo_bearing(lat1, lon1, lat2, lon2);
+}
+
+fn geo_destination_point(lat, lon, bearing, meters) {
+    return geo_destination(lat, lon, bearing, meters);
+}
+
+fn geo_midpoint_point(lat1, lon1, lat2, lon2) {
+    return geo_midpoint(lat1, lon1, lat2, lon2);
+}
+
+fn geo_bbox(lat, lon, radius_m) {
+    return geo_bounding_box(lat, lon, radius_m);
+}
+
+fn geo_valid_point(lat, lon) {
+    return geo_valid(lat, lon);
+}
+
+fn geo_hash(lat, lon, precision) {
+    return geo_geohash_encode(lat, lon, precision);
+}
+
+fn geo_unhash(text) {
+    return geo_geohash_decode(text);
+}
+
+fn geo_hash_bbox(text) {
+    return geo_geohash_bbox(text);
+}
+
+fn geo_hash_neighbors(text) {
+    return geo_geohash_neighbors(text);
+}
+
+// inside_bbox checks a decoded point against a bounding box map.
+fn geo_inside_bbox(lat, lon, box) {
+    if (lat < get(box, "min_lat") || lat > get(box, "max_lat")) {
+        return 0;
+    }
+    if (lon < get(box, "min_lon") || lon > get(box, "max_lon")) {
+        return 0;
+    }
+    return 1;
+}
+
+fn geo_bbox_width_deg(box) {
+    return get(box, "max_lon") - get(box, "min_lon");
+}
+
+// compass maps a bearing to eight cardinal names.
+fn geo_compass(bearing) {
+    var b = bearing;
+    while (b < 0) {
+        b += 360;
+    }
+    while (b >= 360) {
+        b -= 360;
+    }
+    if (b < 22.5 || b >= 337.5) {
+        return "N";
+    }
+    if (b < 67.5) {
+        return "NE";
+    }
+    if (b < 112.5) {
+        return "E";
+    }
+    if (b < 157.5) {
+        return "SE";
+    }
+    if (b < 202.5) {
+        return "S";
+    }
+    if (b < 247.5) {
+        return "SW";
+    }
+    if (b < 292.5) {
+        return "W";
+    }
+    return "NW";
+}

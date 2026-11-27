@@ -108,6 +108,10 @@ value interface_map(native_context& ctx, const interface_entry& entry) {
 }
 
 value n_interfaces(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_interfaces is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     struct ifaddrs* head = nullptr;
     if (::getifaddrs(&head) != 0) {
         native::fail_errno(ctx, "net_interfaces", errno);
@@ -186,6 +190,10 @@ std::string proto_of(native_context& ctx, const value* args, std::size_t argc,
 }
 
 value n_service_port(native_context& ctx, const value* args, std::size_t argc) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_service_port is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string name = want_text(ctx, args[0], "net_service_port");
     const std::string proto = proto_of(ctx, args, argc, "net_service_port");
     const struct servent* entry =
@@ -197,6 +205,10 @@ value n_service_port(native_context& ctx, const value* args, std::size_t argc) {
 }
 
 value n_service_name(native_context& ctx, const value* args, std::size_t argc) {
+    if (!ctx.allow_net) {
+        throw vm_error("net_service_name is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::int64_t port = want_int(ctx, args[0], "net_service_name");
     if (port < 0 || port > 65535) {
         throw vm_error("net_service_name expects a port between 0 and 65535",

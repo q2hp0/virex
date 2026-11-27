@@ -1,5 +1,7 @@
 #include "stdlib/native/native.h"
 
+#include "bytecode/opcode.h"
+#include "bytecode/program.h"
 #include "common/error.h"
 #include "gc/heap/heap.h"
 #include "stdlib/builtins.h"
@@ -53,6 +55,8 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <deque>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -103,6 +107,9 @@ std::string text_of(value v, const heap& h, std::size_t pc) {
 // io
 
 value n_read_file(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("read_file is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "read_file");
     std::string text;
     std::error_code ec;
@@ -117,6 +124,9 @@ value n_read_file(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_write_file(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("write_file is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "write_file");
     std::string text = want_string(ctx, args[1], "write_file");
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -131,6 +141,9 @@ value n_write_file(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_append_file(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("append_file is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "append_file");
     std::string text = want_string(ctx, args[1], "append_file");
     std::ofstream out(path, std::ios::binary | std::ios::app);
@@ -145,6 +158,9 @@ value n_append_file(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_file_exists(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("file_exists is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "file_exists");
     std::error_code ec;
     bool ok = fs::is_regular_file(path, ec) && !ec;
@@ -152,6 +168,9 @@ value n_file_exists(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_dir_exists(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("dir_exists is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "dir_exists");
     std::error_code ec;
     bool ok = fs::is_directory(path, ec) && !ec;
@@ -159,6 +178,9 @@ value n_dir_exists(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_file_size(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("file_size is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "file_size");
     std::error_code ec;
     auto n = fs::file_size(path, ec);
@@ -172,6 +194,9 @@ value n_file_size(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_remove_file(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("remove_file is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "remove_file");
     std::error_code ec;
     bool ok = fs::remove(path, ec);
@@ -179,6 +204,9 @@ value n_remove_file(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_list_dir(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("list_dir is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path = want_string(ctx, args[0], "list_dir");
     std::error_code ec;
     constexpr std::size_t max_dir_entries = 65536;
@@ -216,6 +244,10 @@ value n_args(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_env(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("env is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string name = want_string(ctx, args[0], "env");
     const char* v = std::getenv(name.c_str());
     if (v == nullptr) {
@@ -755,121 +787,85 @@ constexpr std::size_t core_table_size =
 
 // core natives keep their original ids for older .vxc files. module tables are
 // appended after them, so a new native never renumbers an existing one.
-const std::vector<native_entry>& all_natives() {
-    static const std::vector<native_entry> all = [] {
-        std::vector<native_entry> out(core_table, core_table + core_table_size);
-        out.insert(out.end(), path_native_table,
-                   path_native_table + path_native_count);
-        out.insert(out.end(), json_native_table,
-                   json_native_table + json_native_count);
-        out.insert(out.end(), net_native_table,
-                   net_native_table + net_native_count);
-        out.insert(out.end(), http_native_table,
-                   http_native_table + http_native_count);
-        out.insert(out.end(), process_native_table,
-                   process_native_table + process_native_count);
-        out.insert(out.end(), encoding_native_table,
-                   encoding_native_table + encoding_native_count);
-        out.insert(out.end(), encoding_extra_native_table,
-                   encoding_extra_native_table + encoding_extra_native_count);
-        out.insert(out.end(), crypto_native_table,
-                   crypto_native_table + crypto_native_count);
-        out.insert(out.end(), bits_native_table,
-                   bits_native_table + bits_native_count);
-        out.insert(out.end(), math_native_table,
-                   math_native_table + math_native_count);
-        out.insert(out.end(), fs_native_table,
-                   fs_native_table + fs_native_count);
-        out.insert(out.end(), sys_native_table,
-                   sys_native_table + sys_native_count);
-        out.insert(out.end(), text_native_table,
-                   text_native_table + text_native_count);
-        out.insert(out.end(), data_native_table,
-                   data_native_table + data_native_count);
-        out.insert(out.end(), net_options_native_table,
-                   net_options_native_table + net_options_native_count);
-        out.insert(out.end(), net_unix_native_table,
-                   net_unix_native_table + net_unix_native_count);
-        out.insert(out.end(), net_iface_native_table,
-                   net_iface_native_table + net_iface_native_count);
-        out.insert(out.end(), http_extra_native_table,
-                   http_extra_native_table + http_extra_native_count);
-        out.insert(out.end(), time_native_table,
-                   time_native_table + time_native_count);
-        out.insert(out.end(), glob_native_table,
-                   glob_native_table + glob_native_count);
-        out.insert(out.end(), term_native_table,
-                   term_native_table + term_native_count);
-        out.insert(out.end(), base85_native_table,
-                   base85_native_table + base85_native_count);
-        out.insert(out.end(), regex_native_table,
-                   regex_native_table + regex_native_count);
-        out.insert(out.end(), random_native_table,
-                   random_native_table + random_native_count);
-        out.insert(out.end(), color_native_table,
-                   color_native_table + color_native_count);
-        out.insert(out.end(), semver_native_table,
-                   semver_native_table + semver_native_count);
-        out.insert(out.end(), duration_native_table,
-                   duration_native_table + duration_native_count);
-        out.insert(out.end(), binary_native_table,
-                   binary_native_table + binary_native_count);
-        out.insert(out.end(), uuid_native_table,
-                   uuid_native_table + uuid_native_count);
-        out.insert(out.end(), toml_native_table,
-                   toml_native_table + toml_native_count);
-        out.insert(out.end(), geo_native_table,
-                   geo_native_table + geo_native_count);
-        out.insert(out.end(), units_native_table,
-                   units_native_table + units_native_count);
-        out.insert(out.end(), validate_native_table,
-                   validate_native_table + validate_native_count);
-        out.insert(out.end(), matrix_native_table,
-                   matrix_native_table + matrix_native_count);
-        out.insert(out.end(), stats_native_table,
-                   stats_native_table + stats_native_count);
-        out.insert(out.end(), toml_writer_native_table,
-                   toml_writer_native_table + toml_writer_native_count);
-        out.insert(out.end(), xml_native_table,
-                   xml_native_table + xml_native_count);
-        out.insert(out.end(), tar_native_table,
-                   tar_native_table + tar_native_count);
-        out.insert(out.end(), compress_native_table,
-                   compress_native_table + compress_native_count);
-        out.insert(out.end(), error_native_table,
-                   error_native_table + error_native_count);
-        out.insert(out.end(), task_native_table,
-                   task_native_table + task_native_count);
-        out.insert(out.end(), channel_native_table,
-                   channel_native_table + channel_native_count);
-        // host output helpers. appended last so existing native ids stay put.
-        out.push_back({"write", 1, n_write});
-        out.push_back({"eprint", 1, n_eprint});
-        out.push_back({"eprintln", 1, n_eprintln});
-        return out;
-    }();
-    return all;
+static std::vector<native_entry> build_base_natives() {
+    std::vector<native_entry> out(core_table, core_table + core_table_size);
+    out.insert(out.end(), path_native_table, path_native_table + path_native_count);
+    out.insert(out.end(), json_native_table, json_native_table + json_native_count);
+    out.insert(out.end(), net_native_table, net_native_table + net_native_count);
+    out.insert(out.end(), http_native_table, http_native_table + http_native_count);
+    out.insert(out.end(), process_native_table, process_native_table + process_native_count);
+    out.insert(out.end(), encoding_native_table, encoding_native_table + encoding_native_count);
+    out.insert(out.end(), encoding_extra_native_table, encoding_extra_native_table + encoding_extra_native_count);
+    out.insert(out.end(), crypto_native_table, crypto_native_table + crypto_native_count);
+    out.insert(out.end(), bits_native_table, bits_native_table + bits_native_count);
+    out.insert(out.end(), math_native_table, math_native_table + math_native_count);
+    out.insert(out.end(), fs_native_table, fs_native_table + fs_native_count);
+    out.insert(out.end(), sys_native_table, sys_native_table + sys_native_count);
+    out.insert(out.end(), text_native_table, text_native_table + text_native_count);
+    out.insert(out.end(), data_native_table, data_native_table + data_native_count);
+    out.insert(out.end(), net_options_native_table, net_options_native_table + net_options_native_count);
+    out.insert(out.end(), net_unix_native_table, net_unix_native_table + net_unix_native_count);
+    out.insert(out.end(), net_iface_native_table, net_iface_native_table + net_iface_native_count);
+    out.insert(out.end(), http_extra_native_table, http_extra_native_table + http_extra_native_count);
+    out.insert(out.end(), time_native_table, time_native_table + time_native_count);
+    out.insert(out.end(), glob_native_table, glob_native_table + glob_native_count);
+    out.insert(out.end(), term_native_table, term_native_table + term_native_count);
+    out.insert(out.end(), base85_native_table, base85_native_table + base85_native_count);
+    out.insert(out.end(), regex_native_table, regex_native_table + regex_native_count);
+    out.insert(out.end(), random_native_table, random_native_table + random_native_count);
+    out.insert(out.end(), color_native_table, color_native_table + color_native_count);
+    out.insert(out.end(), semver_native_table, semver_native_table + semver_native_count);
+    out.insert(out.end(), duration_native_table, duration_native_table + duration_native_count);
+    out.insert(out.end(), binary_native_table, binary_native_table + binary_native_count);
+    out.insert(out.end(), uuid_native_table, uuid_native_table + uuid_native_count);
+    out.insert(out.end(), toml_native_table, toml_native_table + toml_native_count);
+    out.insert(out.end(), geo_native_table, geo_native_table + geo_native_count);
+    out.insert(out.end(), units_native_table, units_native_table + units_native_count);
+    out.insert(out.end(), validate_native_table, validate_native_table + validate_native_count);
+    out.insert(out.end(), matrix_native_table, matrix_native_table + matrix_native_count);
+    out.insert(out.end(), stats_native_table, stats_native_table + stats_native_count);
+    out.insert(out.end(), toml_writer_native_table, toml_writer_native_table + toml_writer_native_count);
+    out.insert(out.end(), xml_native_table, xml_native_table + xml_native_count);
+    out.insert(out.end(), tar_native_table, tar_native_table + tar_native_count);
+    out.insert(out.end(), compress_native_table, compress_native_table + compress_native_count);
+    out.insert(out.end(), error_native_table, error_native_table + error_native_count);
+    out.insert(out.end(), task_native_table, task_native_table + task_native_count);
+    out.insert(out.end(), channel_native_table, channel_native_table + channel_native_count);
+    // host output helpers. appended last so existing native ids stay put.
+    out.push_back({"write", 1, n_write});
+    out.push_back({"eprint", 1, n_eprint});
+    out.push_back({"eprintln", 1, n_eprintln});
+    return out;
+}
+
+static std::mutex& native_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+static std::vector<native_entry>& native_table() {
+    static std::vector<native_entry> t = build_base_natives();
+    return t;
 }
 
 } // namespace
 
 std::size_t native_count() {
-    return all_natives().size();
+    std::lock_guard<std::mutex> lock(native_mutex());
+    return native_table().size();
 }
 
 const native_entry* native_by_id(std::size_t id) {
-    const std::vector<native_entry>& all = all_natives();
-    if (id >= all.size()) {
-        return nullptr;
-    }
+    std::lock_guard<std::mutex> lock(native_mutex());
+    auto& all = native_table();
+    if (id >= all.size()) return nullptr;
     return &all[id];
 }
 
 const native_entry* native_by_name(const std::string& name) {
-    for (const auto& entry : all_natives()) {
-        if (name == entry.name) {
-            return &entry;
-        }
+    std::lock_guard<std::mutex> lock(native_mutex());
+    for (const auto& entry : native_table()) {
+        if (name == entry.name) return &entry;
     }
     return nullptr;
 }
@@ -881,13 +877,88 @@ bool native_accepts(const native_entry& entry, std::size_t argc) {
 }
 
 int native_id(const std::string& name) {
-    const std::vector<native_entry>& all = all_natives();
+    std::lock_guard<std::mutex> lock(native_mutex());
+    auto& all = native_table();
     for (std::size_t i = 0; i < all.size(); ++i) {
-        if (name == all[i].name) {
-            return static_cast<int>(i);
-        }
+        if (name == all[i].name) return static_cast<int>(i);
     }
     return -1;
+}
+
+void register_native_entries(std::vector<native_entry> entries) {
+    std::lock_guard<std::mutex> lock(native_mutex());
+    auto& all = native_table();
+    for (auto& e : entries) {
+        bool replaced = false;
+        for (auto& existing : all) {
+            if (std::string(existing.name) == e.name) {
+                existing = e;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) all.push_back(std::move(e));
+    }
+}
+
+static value unbound_native_stub(native_context& ctx, const value*, std::size_t) {
+    throw vm_error("extern native is not bound; register the binding before running", ctx.pc);
+}
+
+bool native_is_unbound_stub(native_fn fn) {
+    return fn == &unbound_native_stub;
+}
+
+bool relocate_native_slots(program& p) {
+    if (p.native_names.empty()) return true;
+
+    std::lock_guard<std::mutex> lock(native_mutex());
+    auto& all = native_table();
+    static std::deque<std::string> stub_names;
+
+    std::size_t at = 0;
+    while (at < p.code.size()) {
+        const instruction in = decode(p.code.data(), p.code.size(), at);
+        if (in.size == 0) return false;
+        if (in.code == op::call_native && in.slot < p.native_names.size()) {
+            const std::string& name = p.native_names[in.slot];
+            if (!name.empty()) {
+                std::size_t id = 0;
+                bool found = false;
+                for (std::size_t i = 0; i < all.size(); ++i) {
+                    if (name == all[i].name) {
+                        id = i;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    stub_names.push_back(name);
+                    all.push_back({stub_names.back().c_str(), in.argc,
+                                   &unbound_native_stub, in.argc, in.argc});
+                    id = all.size() - 1;
+                }
+                p.code[at + 1] = static_cast<std::uint8_t>(id & 0xff);
+                p.code[at + 2] = static_cast<std::uint8_t>((id >> 8) & 0xff);
+            }
+        }
+        at += in.size;
+    }
+    return true;
+}
+
+int native_ensure_registered(const std::string& name, std::size_t arity,
+                             std::size_t min_arity, std::size_t max_arity) {
+    std::lock_guard<std::mutex> lock(native_mutex());
+    auto& all = native_table();
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (name == all[i].name) return static_cast<int>(i);
+    }
+    static std::deque<std::string> stub_names;
+    stub_names.push_back(name);
+    const char* stable = stub_names.back().c_str();
+    all.push_back({stable, arity, &unbound_native_stub, min_arity, max_arity});
+    return static_cast<int>(all.size() - 1);
 }
 
 } // namespace virex

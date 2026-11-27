@@ -1,0 +1,35 @@
+import "testing.vx";
+
+fn add(a, b) {
+    return a + b;
+}
+
+fn boom() {
+    throw "boom";
+}
+
+fn case_add() {
+    let r = report_new();
+    expect_eq(r, "add", add(2, 3), 5);
+    expect_true(r, "positive", add(1, 1) > 0);
+    expect_false(r, "negative", add(1, 1) < 0);
+    return finish(r);
+}
+
+fn case_throw() {
+    let r = report_new();
+    expect_throws(r, "boom", boom);
+    expect_throws(r, "no throw", fn () { return 1; });
+    return finish(r);
+}
+
+fn main() {
+    let a = case_add();
+    let b = case_throw();
+    let suite = run_suite([
+        Case("suite ok", fn () { return add(4, 5) == 9; }),
+        Case("suite bad", fn () { return add(4, 5) == 10; })
+    ]);
+    let c = finish(suite);
+    println("failures " + str(a + b + c));
+}

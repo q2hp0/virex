@@ -1,0 +1,9 @@
+import "uuid.vx";
+
+fn main() {
+    let id = "550E8400E29B41D4A716446655440000";
+    println(uuid_canonical(id));
+    println(uuid_ver(id));
+    println(uuid_urn(id));
+    println(uuid_is_nil(uuid_zero()));
+}

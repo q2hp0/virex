@@ -202,6 +202,7 @@ std::string metadata_change(const function_info& a, const function_info& b) {
         out += std::to_string(new_value);
     };
     add("arity", a.arity, b.arity);
+    add("min_arity", a.min_arity, b.min_arity);
     add("locals", a.locals, b.locals);
     add("slots", a.slots, b.slots);
     add("max_stack", a.max_stack, b.max_stack);

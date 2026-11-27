@@ -1,0 +1,18 @@
+import "result.vx";
+
+fn parse_port(text) {
+    let port = int(text);
+    if (port <= 0 || port > 65535) {
+        return err("port out of range");
+    }
+    return ok(port);
+}
+
+fn main() {
+    let good = parse_port("8080");
+    let bad = parse_port("99999");
+
+    println(value_or(good, 0));
+    println(error_or(bad, "none"));
+    println(is_err(map_ok(bad, fn (n) { return n + 1; })));
+}

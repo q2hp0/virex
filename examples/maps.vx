@@ -1,16 +1,13 @@
-# word frequency counter, shows off the map builtins
-// the miss path is written twice: once through has, once through set
+# word frequency counter, shows off map index reads and writes
+// a missing key reads as null, so ??= and += work directly on entries
 fn main() {
     var counts = map();
     var words = ["fox", "dog", "fox", "fox", "dog", "cat"];
     var i = 0;
     while (i < len(words)) {
         var w = words[i];
-        if (has(counts, w)) {
-            set(counts, w, get(counts, w) + 1);
-        } else {
-            set(counts, w, 1);
-        }
+        counts[w] ??= 0;
+        counts[w] += 1;
         i = i + 1;
     }
     print(counts);

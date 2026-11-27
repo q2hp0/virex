@@ -2,9 +2,11 @@
 
 #include "bytecode/assembler.h"
 #include "bytecode/disassembler.h"
+#include "bytecode/opcode.h"
 #include "common/checksum.h"
 #include "module/encoder.h"
 #include "module/vxc_format.h"
+#include "stdlib/native/native.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -34,8 +36,9 @@ void test_format() {
     m.code = {0x10, 0x20, 0x30, 0x40, 0x50};
     m.global_count = 3;
     m.strings = {"alpha", "beta", ""};
-    m.functions.push_back(vxc_function{"main", 0, 2, 2, 0, 5, 8});
-    m.functions.push_back(vxc_function{"helper", 2, 1, 3, 5, 9, 6});
+    m.native_names = {"print", "my_add", ""};
+    m.functions.push_back(vxc_function{"main", 0, 0, 2, 2, 0, 5, 8});
+    m.functions.push_back(vxc_function{"helper", 2, 1, 1, 3, 5, 9, 6});
     m.lines.push_back(line_info{0, 1, 0});
     m.lines.push_back(line_info{5, 2, 1});
     m.files = {"main.vx", "lib/util.vx"};
@@ -53,7 +56,7 @@ void test_format() {
 
     vxc_module back;
     require(decode_vxc(bytes.data(), bytes.size(), back), "decode in memory");
-    require_eq(back.version, 6, "version is 6");
+    require_eq(back.version, 8, "version is 8");
     require_str(back.name, "format_mod", "name round trip");
     require_eq(static_cast<std::int64_t>(back.code.size()), 5, "code size");
     require_eq(back.code[3], 0x40, "code byte");
@@ -61,12 +64,14 @@ void test_format() {
     require_eq(static_cast<std::int64_t>(back.functions.size()), 2, "function count");
     require_str(back.functions[0].name, "main", "function name");
     require_eq(back.functions[0].arity, 0, "function arity");
+    require_eq(back.functions[0].min_arity, 0, "function minimum arity");
     require_eq(back.functions[0].locals, 2, "function locals");
     require_eq(back.functions[0].slots, 2, "function slots");
     require_eq(back.functions[0].entry, 0, "function entry");
     require_eq(back.functions[0].end, 5, "function end");
     require_eq(back.functions[0].max_stack, 8, "function max stack");
     require_str(back.functions[1].name, "helper", "second function name");
+    require_eq(back.functions[1].min_arity, 1, "second minimum arity");
     require_eq(static_cast<std::int64_t>(back.lines.size()), 2, "line table count");
     require_eq(back.lines[0].offset, 0, "first line offset");
     require_eq(back.lines[0].line, 1, "first line number");
@@ -91,6 +96,67 @@ void test_format() {
     require_eq(static_cast<std::int64_t>(back.strings.size()), 3, "string count");
     require_str(back.strings[0], "alpha", "first string");
     require_str(back.strings[2], "", "empty string");
+    require_eq(static_cast<std::int64_t>(back.native_names.size()), 3,
+               "native name count");
+    require_str(back.native_names[0], "print", "native name round trip");
+    require_str(back.native_names[1], "my_add", "second native name");
+    require_str(back.native_names[2], "", "empty native name preserved");
+
+    auto read_u32 = [&](const std::vector<std::uint8_t>& b, std::size_t at) {
+        return static_cast<std::uint32_t>(b[at]) |
+               (static_cast<std::uint32_t>(b[at + 1]) << 8) |
+               (static_cast<std::uint32_t>(b[at + 2]) << 16) |
+               (static_cast<std::uint32_t>(b[at + 3]) << 24);
+    };
+    auto strip_min_arity = [&](std::vector<std::uint8_t>& b) {
+        std::size_t at = 9 + read_u32(b, 5) + 4;
+        const std::uint32_t funcs = read_u32(b, at);
+        at += 4;
+        std::vector<std::size_t> positions;
+        for (std::uint32_t i = 0; i < funcs; ++i) {
+            at += 4 + read_u32(b, at); // name length and name
+            at += 2;                   // arity stays in the old layout
+            positions.push_back(at);
+            at += 18; // min_arity, locals, slots, entry, end, max_stack
+        }
+        for (auto it = positions.rbegin(); it != positions.rend(); ++it) {
+            b.erase(b.begin() + *it, b.begin() + *it + 2);
+        }
+    };
+
+    // a v6 artifact has neither a min_arity field nor a native name table.
+    // strip both from the v8 encoding and flip the version byte, then check
+    // the reader still lands on the module name and restores the old arity.
+    vxc_module legacy = m;
+    legacy.native_names.clear();
+    std::vector<std::uint8_t> v6bytes = encode_vxc(legacy);
+    strip_min_arity(v6bytes);
+    const std::size_t name_len_at =
+        v6bytes.size() - legacy.name.size() - 4;
+    const std::size_t native_count_at = name_len_at - 4;
+    v6bytes.erase(v6bytes.begin() + native_count_at,
+                  v6bytes.begin() + native_count_at + 4);
+    v6bytes[4] = 6;
+    vxc_module old6;
+    require(decode_vxc(v6bytes.data(), v6bytes.size(), old6), "version 6 decodes");
+    require_eq(old6.version, 6, "version 6 marker");
+    require_eq(static_cast<std::int64_t>(old6.native_names.size()), 0,
+               "old module has no native names");
+    require_eq(old6.functions[0].min_arity, 0, "old main keeps its arity");
+    require_eq(old6.functions[1].min_arity, 2, "old helper keeps its arity");
+    require_str(old6.name, "format_mod", "old module name survives");
+
+    // version 7 keeps the native name table but still has no minimum arity
+    std::vector<std::uint8_t> v7bytes = encode_vxc(m);
+    strip_min_arity(v7bytes);
+    v7bytes[4] = 7;
+    vxc_module old7;
+    require(decode_vxc(v7bytes.data(), v7bytes.size(), old7), "version 7 decodes");
+    require_eq(old7.version, 7, "version 7 marker");
+    require_eq(static_cast<std::int64_t>(old7.native_names.size()), 3,
+               "version 7 keeps native names");
+    require_eq(old7.functions[1].min_arity, 2, "version 7 keeps full arity");
+    require_str(old7.name, "format_mod", "version 7 name survives");
 
     const char* path = "/tmp/virex_test_format.vxc";
     require(write_vxc(path, m), "write to disk");
@@ -126,6 +192,18 @@ void test_format() {
         require(!decode_vxc(huge_funcs.data(), huge_funcs.size(), bad),
                 "an unbounded function count is rejected");
     }
+
+    // a hostile module cannot claim to accept more optional arguments than
+    // the function has slots
+    std::vector<std::uint8_t> bad_min = bytes;
+    std::size_t bad_at = 9 + read_u32(bad_min, 5) + 4;
+    bad_at += 4;                              // function count
+    bad_at += 4 + read_u32(bad_min, bad_at);  // first name
+    bad_at += 2;                              // arity
+    bad_min[bad_at] = 3;
+    vxc_module rejected;
+    require(!decode_vxc(bad_min.data(), bad_min.size(), rejected),
+            "minimum arity above arity is rejected");
 
     std::vector<std::uint8_t> wrong_magic = bytes;
     wrong_magic[0] = 'x';
@@ -267,4 +345,67 @@ void test_format() {
     std::string plain = disassemble(p, disasm_style::assembly);
     require(plain.find(".name \"enc_prog\"") != std::string::npos,
             "assembly dump carries the basename too");
+
+    // a saved module can be relocated by native name when the host registers
+    // natives in a different order. this is the .vxc portability path for
+    // extern fn / dynamic bindings.
+    register_native_entries({
+        {"__vx_reloc_probe", 1,
+         [](native_context&, const value*, std::size_t) -> value {
+             return null_value;
+         }},
+    });
+    const int want_native = native_id("__vx_reloc_probe");
+    require(want_native >= 0, "reloc probe native registered");
+    program stale = assemble(
+        ".function main 0 0\n"
+        "call_native \"__vx_reloc_probe\" 1\n"
+        "ret\n",
+        "reloc");
+    require_eq(static_cast<std::int64_t>(stale.native_names.size()),
+               static_cast<std::int64_t>(want_native) + 1,
+               "assembler records native names");
+    // pretend this artifact came from a host where the probe was slot zero
+    stale.native_names.assign(1, "__vx_reloc_probe");
+    stale.code[1] = 0;
+    stale.code[2] = 0;
+    require(relocate_native_slots(stale), "native slots relocate");
+    const instruction relocated_call = decode(stale.code.data(), stale.code.size(), 0);
+    require_eq(static_cast<std::int64_t>(relocated_call.slot), want_native,
+               "stale native id is repaired by name");
+
+    // an extern can be compiled before its host binding exists. the assembler
+    // records the name through an unbound stub, then a later real registration
+    // replaces that stub and relocation resolves to the live native.
+    native_ensure_registered("__vx_late_bind", 1, 1, 1);
+    const int late_id = native_id("__vx_late_bind");
+    require(late_id >= 0, "late binding stub registered");
+    const native_entry* stub = native_by_id(static_cast<std::size_t>(late_id));
+    require(stub != nullptr && native_is_unbound_stub(stub->fn),
+            "late binding starts unbound");
+
+    register_native_entries({
+        {"__vx_late_bind", 1,
+         [](native_context&, const value*, std::size_t) -> value {
+             return null_value;
+         }},
+    });
+    const int bound_id = native_id("__vx_late_bind");
+    require_eq(bound_id, late_id, "late replacement keeps native id");
+    const native_entry* live = native_by_id(static_cast<std::size_t>(bound_id));
+    require(live != nullptr && !native_is_unbound_stub(live->fn),
+            "late binding replaced the stub");
+
+    program late = assemble(
+        ".function main 0 0\n"
+        "call_native \"__vx_late_bind\" 1\n"
+        "ret\n",
+        "late");
+    late.native_names.assign(1, "__vx_late_bind");
+    late.code[1] = 0;
+    late.code[2] = 0;
+    require(relocate_native_slots(late), "late native slots relocate");
+    const instruction late_call = decode(late.code.data(), late.code.size(), 0);
+    require_eq(static_cast<std::int64_t>(late_call.slot), bound_id,
+               "late binding resolves after host registration");
 }

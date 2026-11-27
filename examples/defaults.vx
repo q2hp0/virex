@@ -1,0 +1,40 @@
+// trailing parameters can be omitted. their expressions run at call time and
+// can use parameters that came before them.
+
+fn add(a, b = 10) {
+    return a + b;
+}
+
+fn total(a, b = 2, c = a + b) {
+    return a + b + c;
+}
+
+fn label(prefix = "vx", value = 1) {
+    return prefix + " ${value}";
+}
+
+type Box { value }
+
+fn Box.get(self, fallback = "empty") {
+    if (self.value == null) {
+        return fallback;
+    }
+    return self.value;
+}
+
+fn main() {
+    println(add(5));
+    println(add(5, 7));
+    println(total(1));
+    println(total(1, 3, 10));
+    println(label());
+    println(label("item", 4));
+
+    let box = Box(null);
+    println(box.get());
+    println(box.get("missing"));
+
+    let scale = fn (x, by = 3) { return x * by; };
+    println(scale(4));
+    println(scale(4, 2));
+}

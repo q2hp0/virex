@@ -1,0 +1,104 @@
+// pure-virex sets built on the language map. values are used as map keys, so
+// strings and integers work; record values are not supported as keys here.
+
+fn set_new() {
+    return map();
+}
+
+fn set_from_list(xs) {
+    let out = map();
+    for (x in xs) {
+        set(out, x, 1);
+    }
+    return out;
+}
+
+fn set_add(s, value) {
+    set(s, value, 1);
+    return s;
+}
+
+fn set_has(s, value) {
+    return has(s, value);
+}
+
+fn set_remove(s, value) {
+    if (has(s, value)) {
+        del(s, value);
+        return 1;
+    }
+    return 0;
+}
+
+fn set_size(s) {
+    return maplen(s);
+}
+
+// set_to_list uses the native sort, so it gives stable output for string keys.
+fn set_to_list(s) {
+    let ks = keys(s);
+    sort(ks);
+    return ks;
+}
+
+fn set_copy(s) {
+    let out = map();
+    for (k in s) {
+        set(out, k, 1);
+    }
+    return out;
+}
+
+fn set_union(a, b) {
+    let out = set_copy(a);
+    for (k in b) {
+        set(out, k, 1);
+    }
+    return out;
+}
+
+fn set_intersection(a, b) {
+    let out = map();
+    for (k in a) {
+        if (has(b, k)) {
+            set(out, k, 1);
+        }
+    }
+    return out;
+}
+
+fn set_difference(a, b) {
+    let out = map();
+    for (k in a) {
+        if (!has(b, k)) {
+            set(out, k, 1);
+        }
+    }
+    return out;
+}
+
+fn set_symmetric_difference(a, b) {
+    let out = set_difference(a, b);
+    for (k in b) {
+        if (!has(a, k)) {
+            set(out, k, 1);
+        }
+    }
+    return out;
+}
+
+fn set_is_subset(a, b) {
+    for (k in a) {
+        if (!has(b, k)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+fn set_equal(a, b) {
+    if (maplen(a) != maplen(b)) {
+        return 0;
+    }
+    return set_is_subset(a, b);
+}

@@ -1,0 +1,30 @@
+import "paths.vx";
+
+fn main() {
+    println(path_is_abs("/a/b"));
+    println(path_is_abs("a/b"));
+    println(path_parts("a/./b/../c//d"));
+    println(path_parts("../b"));
+    println(path_join_all(["a", "b", "c"]));
+    println(path_join_all([]));
+    println(path_with_name("a/b/c.txt", "d.md"));
+    println(path_with_name("c.txt", "d.md"));
+    println(path_change_ext("a/b/c.txt", "md"));
+    println(path_change_ext("a/b/c.txt", ".md"));
+    println(path_change_ext("a/b/c.txt", ""));
+    println(path_change_ext("a/b/c", "txt"));
+    println(path_depth("/"));
+    println(path_depth("a/b/c"));
+    println(path_common_prefix("a/b/c", "a/b/d"));
+    println(path_common_prefix("a/b/c", "x/y"));
+    println(path_common_prefix("/a/b", "/a/c"));
+    println(path_common_prefix("/a/b/c", "/x/y"));
+    println(path_is_within("a/b/c", "a/b"));
+    println(path_is_within("a/b", "a/b/c"));
+    println(path_is_within("../b", "a"));
+    println(path_relative("a/b", "a/c"));
+    println(path_relative("a/b", "a/b/c/d"));
+    println(path_relative("a/b/c", "a"));
+    println(path_relative("a/b", "a/b"));
+    println(path_relative("../b", "a"));
+}

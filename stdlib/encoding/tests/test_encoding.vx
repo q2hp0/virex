@@ -1,0 +1,21 @@
+import "encoding.vx";
+
+fn main() {
+    let s = "hello";
+    println(enc_base64(s));
+    println(dec_base64(enc_base64(s)));
+    println(enc_base64url(s));
+    println(dec_base64url(enc_base64url(s)));
+    println(enc_hex(s));
+    println(dec_hex(enc_hex(s)));
+    println(enc_url("a b&c"));
+    println(dec_url(enc_url("a b&c")));
+    println(enc_base85(s));
+    println(dec_base85(enc_base85(s)));
+    println(enc_z85("abcd"));
+    println(dec_z85(enc_z85("abcd")));
+    println(enc_hexdump(s));
+    println(enc_base64_nopad(s));
+    println(enc_is_hex("0aF9"));
+    println(enc_is_hex("0x09"));
+}

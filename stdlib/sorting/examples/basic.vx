@@ -1,0 +1,8 @@
+import "sorting.vx";
+
+fn main() {
+    let names = ["virex", "vx", "language"];
+    println(sort_by(names, fn (a, b) { return len(a) < len(b); }));
+    println(binary_search_by(sort_by(names, fn (a, b) { return a < b; }), "vx",
+        fn (a, b) { return a < b; }));
+}

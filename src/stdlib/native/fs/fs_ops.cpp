@@ -42,7 +42,8 @@ bool stat_path(const std::string& path, bool follow, file_info& out,
 }
 
 std::vector<std::string> list_dir(const std::string& path,
-                                  std::error_code& ec) {
+                                  std::error_code& ec,
+                                  std::size_t limit) {
     std::vector<std::string> names;
     std::error_code walk_ec;
     stdfs::directory_iterator it(path, walk_ec);
@@ -56,6 +57,11 @@ std::vector<std::string> list_dir(const std::string& path,
             ec = walk_ec;
             return names;
         }
+        if (names.size() >= limit) {
+            ec = std::make_error_code(std::errc::result_out_of_range);
+            names.clear();
+            return names;
+        }
         names.push_back(it->path().filename().string());
     }
     std::sort(names.begin(), names.end());
@@ -64,7 +70,8 @@ std::vector<std::string> list_dir(const std::string& path,
 }
 
 std::vector<std::string> walk_tree(const std::string& path,
-                                   std::error_code& ec) {
+                                   std::error_code& ec,
+                                   std::size_t limit) {
     std::vector<std::string> out;
     std::error_code walk_ec;
     stdfs::recursive_directory_iterator it(path, walk_ec);
@@ -76,6 +83,11 @@ std::vector<std::string> walk_tree(const std::string& path,
          it.increment(walk_ec)) {
         if (walk_ec) {
             ec = walk_ec;
+            return out;
+        }
+        if (out.size() >= limit) {
+            ec = std::make_error_code(std::errc::result_out_of_range);
+            out.clear();
             return out;
         }
         out.push_back(it->path().lexically_relative(path).string());

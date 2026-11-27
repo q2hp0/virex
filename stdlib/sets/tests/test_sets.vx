@@ -1,0 +1,32 @@
+import "sets.vx";
+
+fn main() {
+    let a = set_from_list(["b", "a", "c", "a"]);
+    let b = set_from_list(["c", "d"]);
+
+    println(set_size(a));
+    println(set_to_list(a));
+    println(set_has(a, "a"));
+    println(set_has(a, "z"));
+
+    println(set_to_list(set_union(a, b)));
+    println(set_to_list(set_intersection(a, b)));
+    println(set_to_list(set_difference(a, b)));
+    println(set_to_list(set_symmetric_difference(a, b)));
+
+    println(set_is_subset(set_from_list(["a", "c"]), a));
+    println(set_is_subset(set_from_list(["a", "z"]), a));
+    println(set_equal(a, set_copy(a)));
+    println(set_equal(a, b));
+
+    let copy = set_copy(a);
+    println(set_remove(copy, "a"));
+    println(set_remove(copy, "a"));
+    println(set_to_list(copy));
+
+    let nums = set_new();
+    set_add(nums, 3);
+    set_add(nums, 1);
+    println(set_has(nums, 3));
+    println(set_size(nums));
+}

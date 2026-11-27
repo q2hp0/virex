@@ -1,0 +1,171 @@
+// pure-virex dense matrices. a matrix is a record holding row count, column
+// count and a list of row lists. helpers return new matrices for algebra and
+// mutate in place only through `mx_set`.
+
+type Matrix {
+    rows,
+    cols,
+    data,
+}
+
+fn mx_new(rows, cols, fill) {
+    if (rows < 0 || cols < 0) {
+        throw "matrix size must not be negative";
+    }
+    let data = [];
+    for (var r = 0; r < rows; r++) {
+        let row = [];
+        for (var c = 0; c < cols; c++) {
+            push(row, fill);
+        }
+        push(data, row);
+    }
+    return Matrix(rows, cols, data);
+}
+
+fn mx_identity(n) {
+    let m = mx_new(n, n, 0);
+    for (var i = 0; i < n; i++) {
+        m.data[i][i] = 1;
+    }
+    return m;
+}
+
+fn mx_from(nested) {
+    let rows = len(nested);
+    if (rows == 0) {
+        return Matrix(0, 0, []);
+    }
+    let cols = len(nested[0]);
+    let data = [];
+    for (var r = 0; r < rows; r++) {
+        if (len(nested[r]) != cols) {
+            throw "matrix rows must all have the same length";
+        }
+        let row = [];
+        for (var c = 0; c < cols; c++) {
+            push(row, nested[r][c]);
+        }
+        push(data, row);
+    }
+    return Matrix(rows, cols, data);
+}
+
+fn mx_rows(m) {
+    return m.rows;
+}
+
+fn mx_cols(m) {
+    return m.cols;
+}
+
+fn mx_check(m, r, c) {
+    if (r < 0 || r >= m.rows || c < 0 || c >= m.cols) {
+        throw "matrix index out of range";
+    }
+}
+
+fn mx_get(m, r, c) {
+    mx_check(m, r, c);
+    return m.data[r][c];
+}
+
+fn mx_set(m, r, c, value) {
+    mx_check(m, r, c);
+    m.data[r][c] = value;
+    return m;
+}
+
+fn mx_row(m, r) {
+    if (r < 0 || r >= m.rows) {
+        throw "matrix row out of range";
+    }
+    let out = [];
+    for (x in m.data[r]) {
+        push(out, x);
+    }
+    return out;
+}
+
+fn mx_col(m, c) {
+    if (c < 0 || c >= m.cols) {
+        throw "matrix column out of range";
+    }
+    let out = [];
+    for (var r = 0; r < m.rows; r++) {
+        push(out, m.data[r][c]);
+    }
+    return out;
+}
+
+fn mx_values(m) {
+    let out = [];
+    for (row in m.data) {
+        let copy = [];
+        for (x in row) {
+            push(copy, x);
+        }
+        push(out, copy);
+    }
+    return out;
+}
+
+fn mx_same_shape(a, b) {
+    if (a.rows != b.rows) {
+        return 0;
+    }
+    if (a.cols != b.cols) {
+        return 0;
+    }
+    return 1;
+}
+
+fn mx_add(a, b) {
+    if (!mx_same_shape(a, b)) {
+        throw "mx_add needs matching shapes";
+    }
+    let out = mx_new(a.rows, a.cols, 0);
+    for (var r = 0; r < a.rows; r++) {
+        for (var c = 0; c < a.cols; c++) {
+            out.data[r][c] = a.data[r][c] + b.data[r][c];
+        }
+    }
+    return out;
+}
+
+fn mx_scale(m, factor) {
+    let out = mx_new(m.rows, m.cols, 0);
+    for (var r = 0; r < m.rows; r++) {
+        for (var c = 0; c < m.cols; c++) {
+            out.data[r][c] = m.data[r][c] * factor;
+        }
+    }
+    return out;
+}
+
+fn mx_transpose(m) {
+    let out = mx_new(m.cols, m.rows, 0);
+    for (var r = 0; r < m.rows; r++) {
+        for (var c = 0; c < m.cols; c++) {
+            out.data[c][r] = m.data[r][c];
+        }
+    }
+    return out;
+}
+
+fn mx_mul(a, b) {
+    if (a.cols != b.rows) {
+        throw "mx_mul needs a.cols == b.rows";
+    }
+    let out = mx_new(a.rows, b.cols, 0);
+    for (var r = 0; r < a.rows; r++) {
+        for (var c = 0; c < b.cols; c++) {
+            var sum = 0;
+            for (var k = 0; k < a.cols; k++) {
+                sum = sum + a.data[r][k] * b.data[k][c];
+            }
+            out.data[r][c] = sum;
+        }
+    }
+    return out;
+}

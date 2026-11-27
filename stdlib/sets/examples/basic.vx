@@ -1,0 +1,10 @@
+import "sets.vx";
+
+fn main() {
+    let left = set_from_list(["vm", "jit", "gc"]);
+    let right = set_from_list(["gc", "tools"]);
+
+    println(set_to_list(set_union(left, right)));
+    println(set_to_list(set_intersection(left, right)));
+    println(set_to_list(set_difference(left, right)));
+}

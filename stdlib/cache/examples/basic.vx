@@ -1,0 +1,10 @@
+import "cache.vx";
+
+fn main() {
+    let c = cache_new(2);
+    cache_set(c, "a", 1);
+    cache_set(c, "b", 2);
+    println(cache_get(c, "a"));
+    cache_set(c, "c", 3);
+    println(cache_keys(c));
+}

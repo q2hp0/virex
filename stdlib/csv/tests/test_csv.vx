@@ -1,0 +1,25 @@
+import "csv.vx";
+
+fn main() {
+    let text = "name,age\nan,3\nbob,4\n";
+    let rows = csv_read(text);
+    let records = csv_records_of(rows);
+    println(csv_write(rows));
+    println(records);
+    println(csv_header(rows));
+    println(csv_row_count(rows));
+    println(csv_column_count(rows));
+    println(csv_cell(rows, 1, 1));
+    println(csv_cell(rows, 9, 0));
+    println(csv_column(rows, 0));
+    println(csv_column_index(rows, "age"));
+    println(csv_column_index(rows, "missing"));
+    println(csv_has_column(rows, "age"));
+    println(csv_has_column(rows, "missing"));
+    println(csv_named_cell(rows, 1, "name"));
+    println(csv_record_at(rows, 0));
+    println(csv_text_of(records, ["name", "age"]));
+    println(csv_text_with(records, ["age", "name"], ";"));
+    println(csv_read("a;b\n1;2", ";"));
+    println(csv_write([["a", "b"], ["1", "2"]], "|"));
+}

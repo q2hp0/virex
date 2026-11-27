@@ -25,9 +25,11 @@ struct file_info {
 bool stat_path(const std::string& path, bool follow, file_info& out,
                std::error_code& ec);
 std::vector<std::string> list_dir(const std::string& path,
-                                  std::error_code& ec);
+                                  std::error_code& ec,
+                                  std::size_t limit = 65536);
 std::vector<std::string> walk_tree(const std::string& path,
-                                   std::error_code& ec);
+                                   std::error_code& ec,
+                                   std::size_t limit = 65536);
 bool make_dirs(const std::string& path, std::error_code& ec);
 bool remove_tree(const std::string& path, std::error_code& ec);
 bool remove_one(const std::string& path, std::error_code& ec);

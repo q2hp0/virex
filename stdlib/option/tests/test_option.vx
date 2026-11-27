@@ -1,0 +1,39 @@
+import "option.vx";
+
+fn double(x) {
+    return x * 2;
+}
+
+fn maybe_positive(x) {
+    if (x > 0) {
+        return some(x);
+    }
+    return none();
+}
+
+fn main() {
+    let a = some(4);
+    let b = none();
+    println(is_some(a));
+    println(is_none(a));
+    println(is_none(b));
+    println(value_or(a, 7));
+    println(value_or(b, 7));
+    println(unwrap_or_null(b));
+    println(option_map(a, double));
+    println(option_map(b, double));
+    println(and_then(a, maybe_positive));
+    println(and_then(some(-2), maybe_positive));
+    println(filter(a, maybe_positive));
+    println(filter(some(-2), maybe_positive));
+    println(option_flatten(some(a)));
+    println(option_flatten(b));
+    println(to_list(a));
+    println(to_list(b));
+    println(from_index([10, 20], 1));
+    println(from_index([10, 20], 5));
+    let m = map();
+    set(m, "x", 3);
+    println(from_map(m, "x"));
+    println(from_map(m, "y"));
+}

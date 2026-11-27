@@ -1,0 +1,80 @@
+// pure-virex double-ended queue. the items list is mutated through the record
+// reference, so callers do not need to reassign the value returned by helpers.
+
+type Deque {
+    items,
+}
+
+fn deque_new() {
+    return Deque([]);
+}
+
+fn deque_from(xs) {
+    let d = deque_new();
+    for (x in xs) {
+        deque_push_back(d, x);
+    }
+    return d;
+}
+
+fn deque_size(d) {
+    return len(d.items);
+}
+
+fn deque_empty(d) {
+    if (deque_size(d) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn deque_push_back(d, value) {
+    push(d.items, value);
+    return d;
+}
+
+fn deque_push_front(d, value) {
+    insert(d.items, 0, value);
+    return d;
+}
+
+fn deque_pop_back(d) {
+    if (deque_empty(d)) {
+        return null;
+    }
+    return pop(d.items);
+}
+
+fn deque_pop_front(d) {
+    if (deque_empty(d)) {
+        return null;
+    }
+    return remove(d.items, 0);
+}
+
+fn deque_peek_back(d) {
+    if (deque_empty(d)) {
+        return null;
+    }
+    return d.items[len(d.items) - 1];
+}
+
+fn deque_peek_front(d) {
+    if (deque_empty(d)) {
+        return null;
+    }
+    return d.items[0];
+}
+
+fn deque_values(d) {
+    let out = [];
+    for (x in d.items) {
+        push(out, x);
+    }
+    return out;
+}
+
+fn deque_clear(d) {
+    d.items = [];
+    return d;
+}

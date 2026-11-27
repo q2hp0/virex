@@ -18,6 +18,51 @@ json_value server_capabilities() {
     completion.set("triggerCharacters", std::move(triggers));
     completion.set("resolveProvider", json_value::make_bool(false));
 
+    json_value signature = json_value::make_object();
+    json_value sig_triggers = json_value::make_array();
+    sig_triggers.push(json_value::make_string("("));
+    sig_triggers.push(json_value::make_string(","));
+    signature.set("triggerCharacters", std::move(sig_triggers));
+    signature.set("retriggerCharacters", json_value::make_array());
+
+    json_value rename = json_value::make_object();
+    rename.set("prepareProvider", json_value::make_bool(true));
+
+    json_value document_link = json_value::make_object();
+    document_link.set("resolveProvider", json_value::make_bool(false));
+
+    json_value semantic_tokens = json_value::make_object();
+    json_value legend = json_value::make_object();
+    json_value token_types = json_value::make_array();
+    token_types.push(json_value::make_string("namespace"));
+    token_types.push(json_value::make_string("type"));
+    token_types.push(json_value::make_string("class"));
+    token_types.push(json_value::make_string("enum"));
+    token_types.push(json_value::make_string("interface"));
+    token_types.push(json_value::make_string("struct"));
+    token_types.push(json_value::make_string("typeParameter"));
+    token_types.push(json_value::make_string("parameter"));
+    token_types.push(json_value::make_string("variable"));
+    token_types.push(json_value::make_string("property"));
+    token_types.push(json_value::make_string("enumMember"));
+    token_types.push(json_value::make_string("function"));
+    token_types.push(json_value::make_string("method"));
+    token_types.push(json_value::make_string("macro"));
+    token_types.push(json_value::make_string("keyword"));
+    token_types.push(json_value::make_string("comment"));
+    token_types.push(json_value::make_string("string"));
+    token_types.push(json_value::make_string("number"));
+    token_types.push(json_value::make_string("operator"));
+    json_value token_modifiers = json_value::make_array();
+    token_modifiers.push(json_value::make_string("declaration"));
+    token_modifiers.push(json_value::make_string("definition"));
+    token_modifiers.push(json_value::make_string("readonly"));
+    legend.set("tokenTypes", std::move(token_types));
+    legend.set("tokenModifiers", std::move(token_modifiers));
+    semantic_tokens.set("legend", std::move(legend));
+    semantic_tokens.set("full", json_value::make_bool(true));
+    semantic_tokens.set("range", json_value::make_bool(true));
+
     json_value capabilities = json_value::make_object();
     capabilities.set("textDocumentSync", std::move(sync));
     capabilities.set("hoverProvider", json_value::make_bool(true));
@@ -27,6 +72,15 @@ json_value server_capabilities() {
     capabilities.set("documentSymbolProvider", json_value::make_bool(true));
     capabilities.set("workspaceSymbolProvider", json_value::make_bool(true));
     capabilities.set("completionProvider", std::move(completion));
+    capabilities.set("signatureHelpProvider", std::move(signature));
+    capabilities.set("renameProvider", std::move(rename));
+    capabilities.set("semanticTokensProvider", std::move(semantic_tokens));
+    capabilities.set("documentFormattingProvider", json_value::make_bool(true));
+    capabilities.set("foldingRangeProvider", json_value::make_bool(true));
+    capabilities.set("selectionRangeProvider", json_value::make_bool(true));
+    capabilities.set("inlayHintProvider", json_value::make_bool(true));
+    capabilities.set("codeActionProvider", json_value::make_bool(true));
+    capabilities.set("documentLinkProvider", std::move(document_link));
     return capabilities;
 }
 

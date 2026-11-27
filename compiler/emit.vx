@@ -85,6 +85,10 @@ type Emitter {
     label_continue,
     # standard library package paths imported with dot (.) in this file.
     dot_std_imports,
+    # anonymous struct types keyed by their structural c++ name. the order is
+    # child before parent, so nested definitions compile without a topo sort.
+    anon_types,
+    anon_order,
 }
 
 # one exported field of a struct after embedded structs have been flattened.
@@ -106,7 +110,7 @@ type JsonFlat {
 fn em_make(file, path) {
     let e = Emitter(file, path, [], 0, [], map(), map(), map(), map(), map(), 0,
         0, [], "", map(), map(), [], map(), map(), map(), map(), [], map(),
-        map(), map(), map(), map(), [], map(), map(), []);
+        map(), map(), map(), map(), [], map(), map(), [], map(), []);
     var i = 0;
     while (i < len(file.decls)) {
         let decl = file.decls[i];
@@ -173,6 +177,334 @@ fn em_make(file, path) {
         i += 1;
     }
     return e;
+}
+
+# anonymous structs are structural go types, but c++ needs one named record per
+# shape. a pre-pass collects them before any record is emitted, with nested
+# shapes registered first so a by-value field never sees an incomplete type.
+fn em_is_type_node(x) {
+    if (x == null) {
+        return false;
+    }
+    let k = x.kind;
+    # an `inst` here is always an expression in expression positions. semantic
+    # instantiations reach em_collect_type directly, so this stays ambiguous.
+    if (k == "inst") {
+        return false;
+    }
+    let kinds = ["basic", "untyped", "void", "tuple", "named", "defined",
+        "std", "typeparam", "slice", "array", "pointer", "map", "chan",
+        "func", "struct", "interface", "tilde", "union", "constraint"];
+    var i = 0;
+    while (i < len(kinds)) {
+        if (k == kinds[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn em_collect_param_type(e, p, resolved) {
+    if (p == null) {
+        return null;
+    }
+    if (p.kind == "param" || p.kind == "embedded") {
+        if (resolved) {
+            em_collect_type(e, p.typ);
+        } else {
+            em_collect_type(e, em_sem_type(e, p.typ));
+        }
+    } else if (resolved) {
+        em_collect_type(e, p);
+    } else {
+        em_collect_type(e, em_sem_type(e, p));
+    }
+    return null;
+}
+
+fn em_collect_type_node(e, node) {
+    if (node == null) {
+        return null;
+    }
+    em_collect_type(e, em_sem_type(e, node));
+    return null;
+}
+
+fn em_collect_type(e, t) {
+    if (t == null) {
+        return null;
+    }
+    let k = t.kind;
+    if (k == "slice" || k == "array" || k == "pointer" || k == "chan"
+        || k == "tilde") {
+        em_collect_type(e, t.elem);
+    } else if (k == "map") {
+        em_collect_type(e, t.key);
+        em_collect_type(e, t.elem);
+    } else if (k == "func") {
+        var i = 0;
+        while (i < len(t.params)) {
+            em_collect_param_type(e, t.params[i], true);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(t.results)) {
+            em_collect_param_type(e, t.results[i], true);
+            i += 1;
+        }
+    } else if (k == "struct" || k == "interface") {
+        var i = 0;
+        while (i < len(t.fields)) {
+            em_collect_param_type(e, t.fields[i], true);
+            i += 1;
+        }
+    } else if (k == "inst" || k == "union") {
+        var i = 0;
+        while (i < len(t.params)) {
+            em_collect_param_type(e, t.params[i], true);
+            i += 1;
+        }
+    }
+    if (k == "struct" && t.name == "" && t.fields != null
+        && len(t.fields) > 0) {
+        let name = gt_anon_struct_name(t);
+        if (!has(e.anon_types, name)) {
+            set(e.anon_types, name, t);
+            push(e.anon_order, name);
+        }
+    }
+    return null;
+}
+
+fn em_collect_expr(e, x) {
+    if (x == null) {
+        return null;
+    }
+    if (em_is_type_node(x)) {
+        em_collect_type_node(e, x);
+        return null;
+    }
+    em_collect_type(e, x.typ);
+    let k = x.kind;
+    if (k == "composite") {
+        em_collect_type_node(e, x.typenode);
+        var i = 0;
+        while (i < len(x.elems)) {
+            em_collect_expr(e, x.elems[i]);
+            i += 1;
+        }
+    } else if (k == "call") {
+        em_collect_expr(e, x.fun);
+        var i = 0;
+        while (i < len(x.args)) {
+            em_collect_expr(e, x.args[i]);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(x.targs)) {
+            em_collect_type_node(e, x.targs[i]);
+            i += 1;
+        }
+    } else if (k == "inst") {
+        em_collect_expr(e, x.expr);
+        var i = 0;
+        while (i < len(x.typeargs)) {
+            em_collect_type_node(e, x.typeargs[i]);
+            i += 1;
+        }
+    } else if (k == "index") {
+        em_collect_expr(e, x.expr);
+        em_collect_expr(e, x.index);
+        if (x.typeargs != null) {
+            var i = 0;
+            while (i < len(x.typeargs)) {
+                em_collect_type_node(e, x.typeargs[i]);
+                i += 1;
+            }
+        }
+    } else if (k == "typeassert") {
+        em_collect_expr(e, x.expr);
+        em_collect_type_node(e, x.typenode);
+    } else if (k == "selector") {
+        em_collect_expr(e, x.expr);
+        em_collect_type(e, x.mval_recv);
+    } else if (k == "binary") {
+        em_collect_expr(e, x.left);
+        em_collect_expr(e, x.right);
+    } else if (k == "unary" || k == "paren") {
+        em_collect_expr(e, x.expr);
+    } else if (k == "sliceexpr") {
+        em_collect_expr(e, x.expr);
+        em_collect_expr(e, x.low);
+        em_collect_expr(e, x.high);
+        em_collect_expr(e, x.max);
+    } else if (k == "keyvalue") {
+        em_collect_expr(e, x.key);
+        em_collect_expr(e, x.value);
+    } else if (k == "funclit") {
+        em_collect_func_lit(e, x);
+    }
+    return null;
+}
+
+fn em_collect_func_lit(e, x) {
+    var i = 0;
+    while (i < len(x.params)) {
+        em_collect_param_type(e, x.params[i], false);
+        i += 1;
+    }
+    i = 0;
+    while (i < len(x.results)) {
+        em_collect_param_type(e, x.results[i], false);
+        i += 1;
+    }
+    em_collect_stmt(e, x.body);
+    return null;
+}
+
+fn em_collect_case(e, c) {
+    var i = 0;
+    while (i < len(c.exprs)) {
+        em_collect_expr(e, c.exprs[i]);
+        i += 1;
+    }
+    em_collect_stmt(e, c.body);
+    return null;
+}
+
+fn em_collect_comm(e, c) {
+    em_collect_stmt(e, c.comm);
+    em_collect_stmt(e, c.body);
+    return null;
+}
+
+fn em_collect_decl(e, d) {
+    let k = d.kind;
+    if (k == "type") {
+        em_collect_type_node(e, d.typ);
+    } else if (k == "var" || k == "const") {
+        em_collect_type_node(e, d.typ);
+        var i = 0;
+        while (i < len(d.values)) {
+            em_collect_expr(e, d.values[i]);
+            i += 1;
+        }
+    } else if (k == "func") {
+        em_collect_param_type(e, d.recv, false);
+        var i = 0;
+        while (i < len(d.tparams)) {
+            em_collect_param_type(e, d.tparams[i], false);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(d.params)) {
+            em_collect_param_type(e, d.params[i], false);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(d.results)) {
+            em_collect_param_type(e, d.results[i], false);
+            i += 1;
+        }
+        em_collect_stmt(e, d.body);
+    }
+    return null;
+}
+
+fn em_collect_stmt(e, s) {
+    if (s == null) {
+        return null;
+    }
+    let k = s.kind;
+    if (k == "block") {
+        var i = 0;
+        while (i < len(s.stmts)) {
+            em_collect_stmt(e, s.stmts[i]);
+            i += 1;
+        }
+    } else if (k == "exprstmt") {
+        em_collect_expr(e, s.expr);
+    } else if (k == "assign") {
+        var i = 0;
+        while (i < len(s.lhs)) {
+            em_collect_expr(e, s.lhs[i]);
+            i += 1;
+        }
+        i = 0;
+        while (i < len(s.rhs)) {
+            em_collect_expr(e, s.rhs[i]);
+            i += 1;
+        }
+    } else if (k == "incdec") {
+        em_collect_expr(e, s.expr);
+    } else if (k == "declstmt") {
+        var i = 0;
+        while (i < len(s.decls)) {
+            em_collect_decl(e, s.decls[i]);
+            i += 1;
+        }
+    } else if (k == "if") {
+        em_collect_stmt(e, s.init);
+        em_collect_expr(e, s.cond);
+        em_collect_stmt(e, s.then);
+        em_collect_stmt(e, s.els);
+    } else if (k == "for") {
+        em_collect_stmt(e, s.init);
+        em_collect_expr(e, s.cond);
+        em_collect_stmt(e, s.post);
+        em_collect_stmt(e, s.body);
+    } else if (k == "return") {
+        var i = 0;
+        while (i < len(s.results)) {
+            em_collect_expr(e, s.results[i]);
+            i += 1;
+        }
+    } else if (k == "defer" || k == "go") {
+        em_collect_expr(e, s.call);
+    } else if (k == "rangefor") {
+        em_collect_expr(e, s.key);
+        em_collect_expr(e, s.value);
+        em_collect_expr(e, s.expr);
+        em_collect_stmt(e, s.body);
+    } else if (k == "send") {
+        em_collect_expr(e, s.chan);
+        em_collect_expr(e, s.value);
+    } else if (k == "switch") {
+        em_collect_stmt(e, s.init);
+        em_collect_expr(e, s.tag);
+        var i = 0;
+        while (i < len(s.clauses)) {
+            em_collect_case(e, s.clauses[i]);
+            i += 1;
+        }
+    } else if (k == "typeswitch") {
+        em_collect_stmt(e, s.init);
+        em_collect_expr(e, s.expr);
+        var i = 0;
+        while (i < len(s.clauses)) {
+            em_collect_case(e, s.clauses[i]);
+            i += 1;
+        }
+    } else if (k == "select") {
+        var i = 0;
+        while (i < len(s.clauses)) {
+            em_collect_comm(e, s.clauses[i]);
+            i += 1;
+        }
+    } else if (k == "label") {
+        em_collect_stmt(e, s.stmt);
+    }
+    return null;
+}
+
+fn em_collect_file(e) {
+    var i = 0;
+    while (i < len(e.file.decls)) {
+        em_collect_decl(e, e.file.decls[i]);
+        i += 1;
+    }
+    return null;
 }
 
 fn em_type_base_name(node) {
@@ -286,7 +618,7 @@ fn em_fmt_arg_wrap(e, node, temp) {
         return "gocpp::stringer_value<" + gt_cpp(node.typ) + ">{" + temp
             + ", gocpp::time_duration_string(" + temp + ")}";
     }
-    if (named == "os.FileMode") {
+    if (named == "os.FileMode" || named == "fs.FileMode") {
         return "gocpp::stringer_value<" + gt_cpp(node.typ) + ">{" + temp
             + ", gocpp::os_mode_string(" + temp + ")}";
     }
@@ -712,6 +1044,8 @@ fn em_sem_type(e, node) {
                 || name == "os.Signal" || name == "syscall.Signal"
                 || name == "time.Month" || name == "time.Weekday"
                 || name == "time.Location" || name == "bufio.Reader"
+                || name == "textproto.Reader" || name == "textproto.Writer"
+                || name == "rc4.Cipher" || name == "sha3.SHAKE"
                 || name == "bufio.Scanner" || name == "bufio.Writer"
                 || name == "bufio.ReadWriter"
                 || name == "strings.Builder" || name == "strings.Reader"
@@ -731,20 +1065,39 @@ fn em_sem_type(e, node) {
                 || name == "cipher.Stream" || name == "cipher.AEAD"
                 || name == "cipher.StreamReader" || name == "cipher.StreamWriter"
                 || name == "csv.Reader" || name == "csv.Writer"
+                || name == "tar.Reader" || name == "tar.Writer"
                 || name == "exec.Cmd" || name == "exec.ExitError"
                 || name == "flate.Reader" || name == "zlib.Reader"
                 || name == "gzip.Reader" || name == "flate.Writer"
                 || name == "zlib.Writer" || name == "gzip.Writer"
+                || name == "lzw.Reader" || name == "lzw.Writer"
+                || name == "quotedprintable.Reader" || name == "quotedprintable.Writer"
+                || name == "maphash.Hash" || name == "maphash.Seed"
                 || name == "rand.Rand" || name == "rand.Source"
                 || name == "rand.Source64" || name == "rand.Zipf"
                 || name == "randv2.PCG" || name == "randv2.ChaCha8"
                 || name == "randv2.Rand" || name == "randv2.Zipf"
                 || name == "url.URL" || name == "url.Userinfo"
-                || name == "url.Values") {
+                || name == "url.Values"
+                || name == "textproto.MIMEHeader"
+                || name == "pem.Block"
+                || name == "tar.Header" || name == "tar.Reader" || name == "tar.Writer"
+                || name == "user.User" || name == "user.Group"
+                || name == "scanner.Position" || name == "scanner.Scanner"
+                || name == "expvar.Var" || name == "expvar.Int"
+                || name == "expvar.Float" || name == "expvar.String"
+                || name == "expvar.Map"
+                || name == "suffixarray.Index"
+                || name == "tabwriter.Writer"
+                || name == "netip.Addr" || name == "netip.AddrPort"
+                || name == "netip.Prefix") {
                 return gt_std(name);
             }
             if (name == "os.FileMode") {
                 return gt_named_under("os.FileMode", gt_basic("uint32"));
+            }
+            if (name == "fs.FileMode") {
+                return gt_named_under("fs.FileMode", gt_basic("uint32"));
             }
             if (name == "sort.Interface") {
                 return gt_sort_interface();
@@ -1705,7 +2058,8 @@ fn em_builtin(e, name, node) {
             sem = gt_under(sem);
         }
         var built = "";
-        if (sem.kind == "std" && sem.name == "url.Values") {
+        if (sem.kind == "std" && (sem.name == "url.Values"
+            || sem.name == "textproto.MIMEHeader")) {
             built = "gocpp::make_map<std::string, gocpp::Slice<std::string>>()";
         } else if (sem.kind == "map") {
             built = "gocpp::make_map<" + gt_cpp(sem.key) + ", "
@@ -1830,6 +2184,18 @@ fn em_hmac_kind(node) {
     }
     if (p == "sha512" && n == "New512_256") {
         return "sha512_256";
+    }
+    if (p == "sha3" && n == "New224") {
+        return "sha3_224";
+    }
+    if (p == "sha3" && n == "New256") {
+        return "sha3_256";
+    }
+    if (p == "sha3" && n == "New384") {
+        return "sha3_384";
+    }
+    if (p == "sha3" && n == "New512") {
+        return "sha3_512";
     }
     return "sha256";
 }
@@ -2328,6 +2694,15 @@ fn em_package_call(e, path, name, node) {
         if (name == "Sprintf") {
             return "gocpp::sprintf(" + em_fmt_args(e, node.args, 1) + ")";
         }
+        if (name == "Append") {
+            return "gocpp::fmt_append(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "Appendln") {
+            return "gocpp::fmt_appendln(" + em_fmt_args(e, node.args, 1) + ")";
+        }
+        if (name == "Appendf") {
+            return "gocpp::fmt_appendf(" + em_fmt_args(e, node.args, 2) + ")";
+        }
         if (name == "Fprint") {
             return "gocpp::fmt_fprint(" + em_fmt_args(e, node.args, 0) + ")";
         }
@@ -2446,6 +2821,11 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::list_new()";
         }
     }
+    if (path == "container/ring") {
+        if (name == "New") {
+            return "gocpp::ring_new(" + em_call_args(e, node.args) + ")";
+        }
+    }
     if (path == "log") {
         if (name == "New") {
             return "gocpp::log_new(" + em_call_args(e, node.args) + ")";
@@ -2557,6 +2937,34 @@ fn em_package_call(e, path, name, node) {
         em_line(e, "auto " + key + " = " + em_expr(e, node.args[1]) + ";");
         return "gocpp::hmac_new(gocpp::hash_kind_" + kind + ", " + key + ")";
     }
+    if (path == "compress/lzw") {
+        if (name == "NewReader") {
+            let src = em_tmp(e);
+            em_line(e, "auto " + src + " = " + em_expr(e, node.args[0])
+                + ";");
+            let order = em_tmp(e);
+            em_line(e, "auto " + order + " = " + em_expr(e, node.args[1])
+                + ";");
+            let lw = em_tmp(e);
+            em_line(e, "auto " + lw + " = " + em_expr(e, node.args[2])
+                + ";");
+            return "gocpp::lzw_new_reader(" + src + ", (std::int64_t)("
+                + order + "), (std::int64_t)(" + lw + "))";
+        }
+        if (name == "NewWriter") {
+            let dst = em_tmp(e);
+            em_line(e, "auto " + dst + " = " + em_expr(e, node.args[0])
+                + ";");
+            let order = em_tmp(e);
+            em_line(e, "auto " + order + " = " + em_expr(e, node.args[1])
+                + ";");
+            let lw = em_tmp(e);
+            em_line(e, "auto " + lw + " = " + em_expr(e, node.args[2])
+                + ";");
+            return "gocpp::lzw_new_writer(" + dst + ", (std::int64_t)("
+                + order + "), (std::int64_t)(" + lw + "))";
+        }
+    }
     if (path == "compress/flate" || path == "compress/zlib"
         || path == "compress/gzip") {
         var kind = "flate";
@@ -2599,6 +3007,14 @@ fn em_package_call(e, path, name, node) {
     if (path == "crypto/aes" && name == "NewCipher") {
         return "gocpp::aes_new_cipher(" + em_call_args(e, node.args) + ")";
     }
+    if (path == "crypto/des") {
+        if (name == "NewCipher") {
+            return "gocpp::des_new_cipher(" + em_call_args(e, node.args) + ")";
+        }
+        if (name == "NewTripleDESCipher") {
+            return "gocpp::des_new_triple_cipher(" + em_call_args(e, node.args) + ")";
+        }
+    }
     if (path == "crypto/cipher") {
         let ctors = [["NewCBCEncrypter", "new_cbc_encrypter"],
             ["NewCBCDecrypter", "new_cbc_decrypter"],
@@ -2638,6 +3054,24 @@ fn em_package_call(e, path, name, node) {
     }
     if (path == "os" && name == "Getpid") {
         return "gocpp::os_get_pid()";
+    }
+    if (path == "os" && name == "Getppid") {
+        return "gocpp::os_getppid()";
+    }
+    if (path == "os" && name == "Getuid") {
+        return "gocpp::os_getuid()";
+    }
+    if (path == "os" && name == "Geteuid") {
+        return "gocpp::os_geteuid()";
+    }
+    if (path == "os" && name == "Getgid") {
+        return "gocpp::os_getgid()";
+    }
+    if (path == "os" && name == "Getegid") {
+        return "gocpp::os_getegid()";
+    }
+    if (path == "os" && name == "Getpagesize") {
+        return "gocpp::os_getpagesize()";
     }
     if (path == "syscall" && name == "Kill") {
         return "gocpp::syscall_kill(" + args + ")";
@@ -2810,6 +3244,12 @@ fn em_package_call(e, path, name, node) {
         if (name == "UserHomeDir") {
             return "gocpp::os_user_home_dir()";
         }
+        if (name == "UserCacheDir") {
+            return "gocpp::os_user_cache_dir()";
+        }
+        if (name == "UserConfigDir") {
+            return "gocpp::os_user_config_dir()";
+        }
         if (name == "Executable") {
             return "gocpp::os_executable()";
         }
@@ -2947,6 +3387,29 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::io_write_string(" + args + ")";
         }
     }
+    if (path == "io/ioutil") {
+        if (name == "ReadFile") {
+            return "gocpp::os_read_file(" + args + ")";
+        }
+        if (name == "WriteFile") {
+            return "gocpp::os_write_file(" + args + ")";
+        }
+        if (name == "ReadAll") {
+            return "gocpp::io_read_all(" + args + ")";
+        }
+        if (name == "ReadDir") {
+            return "gocpp::os_read_dir_info(" + args + ")";
+        }
+        if (name == "TempDir") {
+            return "gocpp::os_mkdir_temp(" + args + ")";
+        }
+        if (name == "TempFile") {
+            return "gocpp::os_create_temp(" + args + ")";
+        }
+        if (name == "NopCloser") {
+            return "gocpp::io_nop_closer(" + args + ")";
+        }
+    }
     if (path == "time") {
         if (name == "Sleep") {
             return "gocpp::time_sleep(" + args + ")";
@@ -3052,7 +3515,7 @@ fn em_package_call(e, path, name, node) {
             "Compare", "Join", "Split", "Fields", "TrimSpace", "ToUpper",
             "ToLower", "Repeat", "Replace", "Count", "LastIndex", "Trim",
             "TrimLeft", "TrimRight", "SplitN", "ReplaceAll", "Map",
-            "IndexFunc", "FieldsFunc", "ContainsRune", "IndexByte",
+            "IndexFunc", "ContainsFunc", "FieldsFunc", "ContainsRune", "IndexByte",
             "IndexRune", "LastIndexByte", "TrimPrefix", "TrimSuffix",
             "ContainsAny", "SplitAfter", "SplitAfterN", "EqualFold",
             "ToTitle", "Title", "Cut", "CutPrefix", "CutSuffix", "IndexAny",
@@ -3078,6 +3541,57 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "Or") {
             return "gocpp::cmp_or(" + args + ")";
+        }
+    }
+    if (path == "html") {
+        if (name == "EscapeString") {
+            return "gocpp::html_escape_string(" + args + ")";
+        }
+        if (name == "UnescapeString") {
+            return "gocpp::html_unescape_string(" + args + ")";
+        }
+    }
+    if (path == "crypto/subtle") {
+        if (name == "ConstantTimeCompare") {
+            return "gocpp::subtle_constant_time_compare(" + args + ")";
+        }
+        if (name == "ConstantTimeByteEq") {
+            return "gocpp::subtle_constant_time_byte_eq(" + args + ")";
+        }
+        if (name == "ConstantTimeCopy") {
+            return "gocpp::subtle_constant_time_copy(" + args + ")";
+        }
+        if (name == "ConstantTimeEq") {
+            return "gocpp::subtle_constant_time_eq(" + args + ")";
+        }
+        if (name == "ConstantTimeLessOrEq") {
+            return "gocpp::subtle_constant_time_less_or_eq(" + args + ")";
+        }
+        if (name == "ConstantTimeSelect") {
+            return "gocpp::subtle_constant_time_select(" + args + ")";
+        }
+    }
+    if (path == "io/fs") {
+        if (name == "FileMode") {
+            return "static_cast<std::uint32_t>(" + args + ")";
+        }
+        if (name == "ValidPath") {
+            return "gocpp::fs_valid_path(" + args + ")";
+        }
+        if (name == "ErrInvalid") {
+            return "gocpp::fs_err_invalid()";
+        }
+        if (name == "ErrPermission") {
+            return "gocpp::fs_err_permission()";
+        }
+        if (name == "ErrExist") {
+            return "gocpp::fs_err_exist()";
+        }
+        if (name == "ErrNotExist") {
+            return "gocpp::fs_err_not_exist()";
+        }
+        if (name == "ErrClosed") {
+            return "gocpp::fs_err_closed()";
         }
     }
     if (path == "slices") {
@@ -3141,7 +3655,7 @@ fn em_package_call(e, path, name, node) {
             "IndexAny", "SplitN", "SplitAfter", "SplitAfterN", "Replace",
             "ReplaceAll", "Trim", "TrimLeft", "TrimRight", "TrimPrefix",
             "TrimSuffix", "ToLower", "ToUpper", "Title", "ToTitle", "Map",
-            "FieldsFunc", "IndexFunc", "Cut", "CutPrefix", "CutSuffix",
+            "FieldsFunc", "IndexFunc", "LastIndexFunc", "ContainsFunc", "Cut", "CutPrefix", "CutSuffix",
             "Runes"];
         var i = 0;
         while (i < len(names)) {
@@ -3194,6 +3708,12 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "HasPrefix") {
             return "gocpp::filepath_has_prefix(" + args + ")";
+        }
+        if (name == "IsLocal") {
+            return "gocpp::filepath_is_local(" + args + ")";
+        }
+        if (name == "Localize") {
+            return "gocpp::filepath_localize(" + args + ")";
         }
         if (name == "VolumeName") {
             return "gocpp::filepath_volume_name(" + args + ")";
@@ -3342,6 +3862,100 @@ fn em_package_call(e, path, name, node) {
         if (name == "Dump") {
             return "gocpp::hex_dump(" + args + ")";
         }
+        if (name == "AppendEncode") {
+            return "gocpp::hex_append_encode(" + args + ")";
+        }
+        if (name == "AppendDecode") {
+            return "gocpp::hex_append_decode(" + args + ")";
+        }
+    }
+    if (path == "encoding/pem") {
+        if (name == "EncodeToMemory") {
+            return "gocpp::pem_encode_to_memory(" + args + ")";
+        }
+        if (name == "Decode") {
+            return "gocpp::pem_decode(" + args + ")";
+        }
+        if (name == "Encode") {
+            return "gocpp::pem_encode(" + args + ")";
+        }
+    }
+    if (path == "text/tabwriter") {
+        if (name == "NewWriter") {
+            return "gocpp::tabwriter_new_writer(" + args + ")";
+        }
+    }
+    if (path == "text/scanner") {
+        if (name == "TokenString") {
+            return "gocpp::scanner_token_string(" + args + ")";
+        }
+    }
+    if (path == "index/suffixarray") {
+        if (name == "New") {
+            return "gocpp::suffixarray_new(" + args + ")";
+        }
+    }
+    if (path == "expvar") {
+        if (name == "NewInt") {
+            return "gocpp::expvar_new_int(" + args + ")";
+        }
+        if (name == "NewFloat") {
+            return "gocpp::expvar_new_float(" + args + ")";
+        }
+        if (name == "NewString") {
+            return "gocpp::expvar_new_string(" + args + ")";
+        }
+        if (name == "NewMap") {
+            return "gocpp::expvar_new_map(" + args + ")";
+        }
+        if (name == "Get") {
+            return "gocpp::expvar_get(" + args + ")";
+        }
+        if (name == "Publish") {
+            return "gocpp::expvar_publish(" + args + ")";
+        }
+    }
+    if (path == "mime/quotedprintable") {
+        if (name == "NewReader") {
+            return "gocpp::quotedprintable_new_reader(" + args + ")";
+        }
+        if (name == "NewWriter") {
+            return "gocpp::quotedprintable_new_writer(" + args + ")";
+        }
+    }
+    if (path == "mime") {
+        if (name == "ParseMediaType") {
+            return "gocpp::mime_parse_media_type(" + args + ")";
+        }
+        if (name == "FormatMediaType") {
+            return "gocpp::mime_format_media_type(" + args + ")";
+        }
+        if (name == "TypeByExtension") {
+            return "gocpp::mime_type_by_extension(" + args + ")";
+        }
+        if (name == "ExtensionsByType") {
+            return "gocpp::mime_extensions_by_type(" + args + ")";
+        }
+        if (name == "AddExtensionType") {
+            return "gocpp::mime_add_extension_type(" + args + ")";
+        }
+    }
+    if (path == "os/user") {
+        if (name == "Current") {
+            return "gocpp::user_current()";
+        }
+        if (name == "Lookup") {
+            return "gocpp::user_lookup(" + args + ")";
+        }
+        if (name == "LookupId") {
+            return "gocpp::user_lookup_id(" + args + ")";
+        }
+        if (name == "LookupGroup") {
+            return "gocpp::user_lookup_group(" + args + ")";
+        }
+        if (name == "LookupGroupId") {
+            return "gocpp::user_lookup_group_id(" + args + ")";
+        }
     }
     if (path == "encoding/binary") {
         if (name == "PutUvarint") {
@@ -3409,6 +4023,49 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "New512_256") {
             return "gocpp::sha512_new(gocpp::hash_kind_sha512_256)";
+        }
+    }
+    if (path == "crypto/sha3") {
+        if (name == "Sum224") {
+            return "gocpp::sha3_sum224(" + args + ")";
+        }
+        if (name == "Sum256") {
+            return "gocpp::sha3_sum256(" + args + ")";
+        }
+        if (name == "Sum384") {
+            return "gocpp::sha3_sum384(" + args + ")";
+        }
+        if (name == "Sum512") {
+            return "gocpp::sha3_sum512(" + args + ")";
+        }
+        if (name == "SumSHAKE128") {
+            return "gocpp::sha3_sum_shake128(" + args + ")";
+        }
+        if (name == "SumSHAKE256") {
+            return "gocpp::sha3_sum_shake256(" + args + ")";
+        }
+        if (name == "New224") {
+            return "gocpp::sha3_new224()";
+        }
+        if (name == "New256") {
+            return "gocpp::sha3_new256()";
+        }
+        if (name == "New384") {
+            return "gocpp::sha3_new384()";
+        }
+        if (name == "New512") {
+            return "gocpp::sha3_new512()";
+        }
+        if (name == "NewSHAKE128") {
+            return "gocpp::shake_new128()";
+        }
+        if (name == "NewSHAKE256") {
+            return "gocpp::shake_new256()";
+        }
+    }
+    if (path == "crypto/rc4") {
+        if (name == "NewCipher") {
+            return "gocpp::rc4_new_cipher(" + args + ")";
         }
     }
     if (path == "hash/adler32") {
@@ -3481,12 +4138,31 @@ fn em_package_call(e, path, name, node) {
             return "gocpp::fnv_new(gocpp::hash_kind_fnv128a)";
         }
     }
+    if (path == "hash/maphash") {
+        if (name == "MakeSeed") {
+            return "gocpp::maphash_make_seed()";
+        }
+        if (name == "Bytes") {
+            return "gocpp::maphash_bytes(" + args + ")";
+        }
+        if (name == "String") {
+            return "gocpp::maphash_string(" + args + ")";
+        }
+    }
     if (path == "encoding/csv") {
         if (name == "NewReader") {
             return "gocpp::csv_new_reader(" + args + ")";
         }
         if (name == "NewWriter") {
             return "gocpp::csv_new_writer(" + args + ")";
+        }
+    }
+    if (path == "archive/tar") {
+        if (name == "NewReader") {
+            return "gocpp::tar_new_reader(" + args + ")";
+        }
+        if (name == "NewWriter") {
+            return "gocpp::tar_new_writer(" + args + ")";
         }
     }
     if (path == "encoding/base64") {
@@ -3526,6 +4202,63 @@ fn em_package_call(e, path, name, node) {
         }
         if (name == "MaxEncodedLen") {
             return "gocpp::ascii85_max_encoded_len(" + args + ")";
+        }
+    }
+    if (path == "net/netip") {
+        if (name == "ParseAddr") {
+            return "gocpp::netip_parse_addr(" + args + ")";
+        }
+        if (name == "MustParseAddr") {
+            return "gocpp::netip_must_parse_addr(" + args + ")";
+        }
+        if (name == "AddrFrom4") {
+            return "gocpp::netip_addr_from4(" + args + ")";
+        }
+        if (name == "AddrFrom16") {
+            return "gocpp::netip_addr_from16(" + args + ")";
+        }
+        if (name == "AddrFromSlice") {
+            return "gocpp::netip_addr_from_slice(" + args + ")";
+        }
+        if (name == "IPv4Unspecified") { return "gocpp::netip_ipv4_unspecified()"; }
+        if (name == "IPv6Unspecified") { return "gocpp::netip_ipv6_unspecified()"; }
+        if (name == "IPv6Loopback") { return "gocpp::netip_ipv6_loopback()"; }
+        if (name == "IPv6LinkLocalAllNodes") { return "gocpp::netip_ipv6_link_local_all_nodes()"; }
+        if (name == "IPv6LinkLocalAllRouters") { return "gocpp::netip_ipv6_link_local_all_routers()"; }
+        if (name == "ParseAddrPort") {
+            return "gocpp::netip_parse_addrport(" + args + ")";
+        }
+        if (name == "MustParseAddrPort") {
+            return "gocpp::netip_must_parse_addrport(" + args + ")";
+        }
+        if (name == "AddrPortFrom") {
+            return "gocpp::netip_addrport_from(" + args + ")";
+        }
+        if (name == "ParsePrefix") {
+            return "gocpp::netip_parse_prefix(" + args + ")";
+        }
+        if (name == "MustParsePrefix") {
+            return "gocpp::netip_must_parse_prefix(" + args + ")";
+        }
+        if (name == "PrefixFrom") {
+            return "gocpp::netip_prefix_from(" + args + ")";
+        }
+    }
+    if (path == "net/textproto") {
+        if (name == "CanonicalMIMEHeaderKey") {
+            return "gocpp::textproto_canonical_mime_header_key(" + args + ")";
+        }
+        if (name == "TrimString") {
+            return "gocpp::textproto_trim_string(" + args + ")";
+        }
+        if (name == "TrimBytes") {
+            return "gocpp::textproto_trim_bytes(" + args + ")";
+        }
+        if (name == "NewReader") {
+            return "gocpp::textproto_new_reader(" + args + ")";
+        }
+        if (name == "NewWriter") {
+            return "gocpp::textproto_new_writer(" + args + ")";
         }
     }
     if (path == "net/url") {
@@ -3688,7 +4421,7 @@ fn em_special_method_value(e, node) {
     }
     # FileMode / Duration / std types go through runtime helpers
     var prefix = "";
-    if (stdname == "os.FileMode") {
+    if (stdname == "os.FileMode" || stdname == "fs.FileMode") {
         prefix = "os_mode_";
     } else if (stdname == "time.Duration") {
         prefix = "time_duration_";
@@ -3732,6 +4465,9 @@ fn em_std_method_call_body(prefix, method, recv_expr, arg_names, sig) {
         }
     }
     var snake = em_std_method_snake(method);
+    if (pfx == "scanner_" && method == "Next") {
+        snake = "next_char";
+    }
     # WriteTo dispatch: choose overload based on argument type if known.
     if (method == "WriteTo" && len(arg_names) == 1 && len(sig.params) >= 1) {
         var arg_t = null;
@@ -3826,17 +4562,24 @@ fn em_std_method_needs_ptr_recv(stdname) {
         || stdname == "bytes.Reader"
         || stdname == "strings.Reader"
         || stdname == "bufio.Reader" || stdname == "bufio.Writer"
+        || stdname == "textproto.Reader" || stdname == "textproto.Writer"
         || stdname == "bufio.Scanner" || stdname == "bufio.ReadWriter"
         || stdname == "strings.Replacer"
-        || stdname == "hash.Hash" || stdname == "hash.Hash32"
-        || stdname == "hash.Hash64"
         || stdname == "csv.Reader" || stdname == "csv.Writer"
+        || stdname == "tar.Reader" || stdname == "tar.Writer"
+        || stdname == "quotedprintable.Reader" || stdname == "quotedprintable.Writer"
         || stdname == "rand.Rand" || stdname == "rand.Zipf"
         || stdname == "randv2.PCG" || stdname == "randv2.ChaCha8"
         || stdname == "randv2.Rand" || stdname == "randv2.Zipf"
         || stdname == "log.Logger"
         || stdname == "list.List" || stdname == "list.Element"
-        || stdname == "time.Timer" || stdname == "time.Ticker";
+        || stdname == "ring.Ring"
+        || stdname == "maphash.Hash"
+        || stdname == "time.Timer" || stdname == "time.Ticker"
+        || stdname == "scanner.Scanner"
+        || stdname == "expvar.Int" || stdname == "expvar.Float"
+        || stdname == "expvar.String" || stdname == "expvar.Map"
+        || stdname == "rc4.Cipher" || stdname == "sha3.SHAKE";
 }
 
 fn em_std_method_val_value(e, node, stdname, method, prefix, sig) {
@@ -4262,7 +5005,7 @@ fn em_stdlib_func_value(e, path, name) {
             "Join", "Split", "Fields", "TrimSpace", "ToUpper", "ToLower",
             "Repeat", "Replace", "Count", "LastIndex", "Trim", "TrimLeft",
             "TrimRight", "SplitN", "ReplaceAll", "Map", "IndexFunc",
-            "FieldsFunc", "ContainsRune", "IndexByte", "IndexRune",
+            "ContainsFunc", "FieldsFunc", "ContainsRune", "IndexByte", "IndexRune",
             "LastIndexByte", "TrimPrefix", "TrimSuffix", "ContainsAny",
             "SplitAfter", "SplitAfterN", "EqualFold", "Title", "ToTitle",
             "Cut", "CutPrefix", "CutSuffix", "NewReader", "IndexAny",
@@ -4550,6 +5293,16 @@ fn em_selector(e, node) {
                 return "2";
             }
         }
+        if (path == "errors") {
+            if (node.name == "ErrUnsupported") {
+                return "gocpp::errors_err_unsupported()";
+            }
+        }
+        if (path == "io/ioutil") {
+            if (node.name == "Discard") {
+                return "gocpp::io_discard()";
+            }
+        }
         if (path == "crypto/md5") {
             if (node.name == "Size") {
                 return "16";
@@ -4560,6 +5313,9 @@ fn em_selector(e, node) {
         }
         if (path == "crypto/aes" && node.name == "BlockSize") {
             return "16";
+        }
+        if (path == "crypto/des" && node.name == "BlockSize") {
+            return "8";
         }
         if (path == "crypto/sha256") {
             if (node.name == "Size") {
@@ -4664,6 +5420,25 @@ fn em_selector(e, node) {
                 return "gocpp::csv_err_trailing_comma()";
             }
         }
+        if (path == "archive/tar") {
+            if (node.name == "TypeReg") { return "std::uint8_t('0')"; }
+            if (node.name == "TypeRegA") { return "std::uint8_t(0)"; }
+            if (node.name == "TypeLink") { return "std::uint8_t('1')"; }
+            if (node.name == "TypeSymlink") { return "std::uint8_t('2')"; }
+            if (node.name == "TypeChar") { return "std::uint8_t('3')"; }
+            if (node.name == "TypeBlock") { return "std::uint8_t('4')"; }
+            if (node.name == "TypeDir") { return "std::uint8_t('5')"; }
+            if (node.name == "TypeFifo") { return "std::uint8_t('6')"; }
+            if (node.name == "TypeCont") { return "std::uint8_t('7')"; }
+            if (node.name == "TypeXHeader") { return "std::uint8_t('x')"; }
+            if (node.name == "TypeXGlobalHeader") { return "std::uint8_t('g')"; }
+            if (node.name == "TypeGNULongName") { return "std::uint8_t('L')"; }
+            if (node.name == "TypeGNULongLink") { return "std::uint8_t('K')"; }
+            if (node.name == "ErrHeader") { return "gocpp::tar_err_header()"; }
+            if (node.name == "ErrWriteTooLong") { return "gocpp::tar_err_write_too_long()"; }
+            if (node.name == "ErrFieldTooLong") { return "gocpp::tar_err_field_too_long()"; }
+            if (node.name == "ErrWriteAfterClose") { return "gocpp::tar_err_write_after_close()"; }
+        }
         if (path == "os/exec") {
             if (node.name == "ErrNotFound") {
                 return "gocpp::exec_err_not_found()";
@@ -4687,6 +5462,14 @@ fn em_selector(e, node) {
             }
             if (node.name == "HuffmanOnly") {
                 return "-2";
+            }
+        }
+        if (path == "compress/lzw") {
+            if (node.name == "LSB") {
+                return "0";
+            }
+            if (node.name == "MSB") {
+                return "1";
             }
         }
         if (path == "encoding/base64") {
@@ -4762,6 +5545,120 @@ fn em_selector(e, node) {
         }
         if (path == "path" && node.name == "ErrBadPattern") {
             return "gocpp::path_err_bad_pattern()";
+        }
+        if (path == "mime" && node.name == "ErrInvalidMediaParameter") {
+            return "gocpp::mime_err_invalid_media_parameter()";
+        }
+        if (path == "io/fs") {
+            if (node.name == "ErrInvalid") {
+                return "gocpp::fs_err_invalid()";
+            }
+            if (node.name == "ErrPermission") {
+                return "gocpp::fs_err_permission()";
+            }
+            if (node.name == "ErrExist") {
+                return "gocpp::fs_err_exist()";
+            }
+            if (node.name == "ErrNotExist") {
+                return "gocpp::fs_err_not_exist()";
+            }
+            if (node.name == "ErrClosed") {
+                return "gocpp::fs_err_closed()";
+            }
+            let modes = [["ModeDir", "2147483648"], ["ModeAppend", "1073741824"],
+                ["ModeExclusive", "536870912"], ["ModeTemporary", "268435456"],
+                ["ModeSymlink", "134217728"], ["ModeDevice", "67108864"],
+                ["ModeNamedPipe", "33554432"], ["ModeSocket", "16777216"],
+                ["ModeSetuid", "8388608"], ["ModeSetgid", "4194304"],
+                ["ModeCharDevice", "2097152"], ["ModeSticky", "1048576"],
+                ["ModeIrregular", "524288"], ["ModeType", "2401763328"],
+                ["ModePerm", "511"]];
+            var mi = 0;
+            while (mi < len(modes)) {
+                if (modes[mi][0] == node.name) {
+                    return "static_cast<std::uint32_t>(" + modes[mi][1] + ")";
+                }
+                mi += 1;
+            }
+        }
+        if (path == "text/tabwriter") {
+            if (node.name == "FilterHTML") {
+                return "gocpp::tabwriter_filter_html";
+            }
+            if (node.name == "StripEscape") {
+                return "gocpp::tabwriter_strip_escape";
+            }
+            if (node.name == "AlignRight") {
+                return "gocpp::tabwriter_align_right";
+            }
+            if (node.name == "DiscardEmptyColumns") {
+                return "gocpp::tabwriter_discard_empty_columns";
+            }
+            if (node.name == "TabIndent") {
+                return "gocpp::tabwriter_tab_indent";
+            }
+            if (node.name == "Debug") {
+                return "gocpp::tabwriter_debug";
+            }
+            if (node.name == "Escape") {
+                return "gocpp::tabwriter_escape";
+            }
+        }
+        if (path == "text/scanner") {
+            if (node.name == "EOF") {
+                return "gocpp::scanner_EOF";
+            }
+            if (node.name == "Ident") {
+                return "gocpp::scanner_Ident";
+            }
+            if (node.name == "Int") {
+                return "gocpp::scanner_Int";
+            }
+            if (node.name == "Float") {
+                return "gocpp::scanner_Float";
+            }
+            if (node.name == "Char") {
+                return "gocpp::scanner_Char";
+            }
+            if (node.name == "String") {
+                return "gocpp::scanner_String";
+            }
+            if (node.name == "RawString") {
+                return "gocpp::scanner_RawString";
+            }
+            if (node.name == "Comment") {
+                return "gocpp::scanner_Comment";
+            }
+            if (node.name == "ScanIdents") {
+                return "gocpp::scanner_ScanIdents";
+            }
+            if (node.name == "ScanInts") {
+                return "gocpp::scanner_ScanInts";
+            }
+            if (node.name == "ScanFloats") {
+                return "gocpp::scanner_ScanFloats";
+            }
+            if (node.name == "ScanChars") {
+                return "gocpp::scanner_ScanChars";
+            }
+            if (node.name == "ScanStrings") {
+                return "gocpp::scanner_ScanStrings";
+            }
+            if (node.name == "ScanRawStrings") {
+                return "gocpp::scanner_ScanRawStrings";
+            }
+            if (node.name == "ScanComments") {
+                return "gocpp::scanner_ScanComments";
+            }
+            if (node.name == "SkipComments") {
+                return "gocpp::scanner_SkipComments";
+            }
+            if (node.name == "GoTokens") {
+                return "gocpp::scanner_GoTokens";
+            }
+            if (node.name == "GoWhitespace") {
+                return "gocpp::scanner_GoWhitespace";
+            }
         }
         if (path == "unicode/utf8") {
             if (node.name == "RuneError") {
@@ -4873,9 +5770,17 @@ fn em_selector(e, node) {
         }
         return helper + em_expr(e, node.expr) + ")";
     }
-    if (bu != null && bu.kind == "std" && bu.name == "list.Element"
-        && node.name == "Value") {
-        return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
+    if (node.name == "Value") {
+        var vt = gt_under(node.expr.typ);
+        if (vt != null && vt.kind == "pointer") {
+            vt = gt_under(vt.elem);
+        }
+        if (vt != null && vt.kind == "std" && vt.name == "list.Element") {
+            return "gocpp::list_element_value(" + em_expr(e, node.expr) + ")";
+        }
+        if (vt != null && vt.kind == "std" && vt.name == "ring.Ring") {
+            return "(" + em_expr(e, node.expr) + ")->value";
+        }
     }
     if (bu != null && bu.kind == "std" && bu.name == "bufio.ReadWriter") {
         if (node.name == "Reader" || node.name == "Writer") {
@@ -4889,6 +5794,14 @@ fn em_selector(e, node) {
             }
             return em_expr(e, node.expr) + "." + field;
         }
+    }
+    if (bu != null && bu.kind == "std" && bu.name == "textproto.Writer"
+        && node.name == "W") {
+        let pt = gt_under(node.expr.typ);
+        if (pt != null && pt.kind == "pointer") {
+            return "gocpp::textproto_writer_w_checked(" + em_expr(e, node.expr) + ")";
+        }
+        return em_expr(e, node.expr) + ".W";
     }
     if (bu != null && bu.kind == "sync" && bu.name == "Pool"
         && node.name == "New") {
@@ -4971,6 +5884,15 @@ fn em_selector(e, node) {
             return em_expr(e, node.expr) + "." + field;
         }
     }
+    if (bu != null && bu.kind == "std" && bu.name == "quotedprintable.Writer") {
+        if (node.name == "Binary") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->Binary";
+            }
+            return em_expr(e, node.expr) + ".Binary";
+        }
+    }
     if (bu != null && bu.kind == "std" && bu.name == "exec.Cmd") {
         var field = "";
         if (node.name == "Args") {
@@ -5023,6 +5945,34 @@ fn em_selector(e, node) {
         }
         return em_expr(e, node.expr) + ".stderr_bytes";
     }
+    if (bu != null && bu.kind == "std" && bu.name == "scanner.Position") {
+        if (node.name == "Filename" || node.name == "Offset"
+            || node.name == "Line" || node.name == "Column") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + node.name;
+            }
+            return em_expr(e, node.expr) + "." + node.name;
+        }
+    }
+    if (bu != null && bu.kind == "std" && bu.name == "scanner.Scanner") {
+        if (node.name == "Position" || node.name == "ErrorCount"
+            || node.name == "Mode" || node.name == "Whitespace") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->" + node.name;
+            }
+            return em_expr(e, node.expr) + "." + node.name;
+        }
+        if (node.name == "Filename" || node.name == "Offset"
+            || node.name == "Line" || node.name == "Column") {
+            let pt = gt_under(node.expr.typ);
+            if (pt != null && pt.kind == "pointer") {
+                return em_expr(e, node.expr) + "->Position." + node.name;
+            }
+            return em_expr(e, node.expr) + ".Position." + node.name;
+        }
+    }
     if (node.expr.kind == "ident") {
         let ipath = em_import_path(e, node.expr.name);
         if (ipath != "") {
@@ -5068,6 +6018,21 @@ fn em_std_prefix(name) {
     }
     if (name == "bufio.Reader") {
         return "bufio_reader_";
+    }
+    if (name == "rc4.Cipher") {
+        return "rc4_cipher_";
+    }
+    if (name == "sha3.SHAKE") {
+        return "shake_";
+    }
+    if (name == "netip.Addr") {
+        return "netip_addr_";
+    }
+    if (name == "netip.AddrPort") {
+        return "netip_addrport_";
+    }
+    if (name == "netip.Prefix") {
+        return "netip_prefix_";
     }
     if (name == "bufio.Scanner") {
         return "bufio_scanner_";
@@ -5123,6 +6088,9 @@ fn em_std_prefix(name) {
     if (name == "list.Element") {
         return "list_element_";
     }
+    if (name == "ring.Ring") {
+        return "ring_";
+    }
     if (name == "hash.Hash" || name == "hash.Hash32"
         || name == "hash.Hash64") {
         return "hash_";
@@ -5151,6 +6119,27 @@ fn em_std_prefix(name) {
     if (name == "ascii85.Decoder") {
         return "ascii85_reader_";
     }
+    if (name == "scanner.Position") {
+        return "scanner_position_";
+    }
+    if (name == "scanner.Scanner") {
+        return "scanner_";
+    }
+    if (name == "expvar.Var") {
+        return "expvar_var_";
+    }
+    if (name == "expvar.Int") {
+        return "expvar_int_";
+    }
+    if (name == "expvar.Float") {
+        return "expvar_float_";
+    }
+    if (name == "expvar.String") {
+        return "expvar_string_";
+    }
+    if (name == "expvar.Map") {
+        return "expvar_map_";
+    }
     if (name == "binary.ByteOrder") {
         return "binary_order_";
     }
@@ -5178,11 +6167,35 @@ fn em_std_prefix(name) {
     if (name == "csv.Writer") {
         return "csv_writer_";
     }
+    if (name == "tar.Reader") {
+        return "tar_reader_";
+    }
+    if (name == "tar.Writer") {
+        return "tar_writer_";
+    }
+    if (name == "tabwriter.Writer") {
+        return "tabwriter_";
+    }
+    if (name == "suffixarray.Index") {
+        return "suffixarray_";
+    }
+    if (name == "maphash.Hash") {
+        return "maphash_";
+    }
     if (name == "exec.Cmd") {
         return "exec_";
     }
     if (name == "exec.ExitError") {
         return "exec_exit_";
+    }
+    if (name == "lzw.Reader") {
+        return "lzw_";
+    }
+    if (name == "lzw.Writer") {
+        return "lzw_";
+    }
+    if (name == "quotedprintable.Reader" || name == "quotedprintable.Writer") {
+        return "quotedprintable_";
     }
     if (name == "flate.Reader" || name == "zlib.Reader"
         || name == "gzip.Reader") {
@@ -5218,6 +6231,15 @@ fn em_std_prefix(name) {
     }
     if (name == "url.Values") {
         return "url_values_";
+    }
+    if (name == "textproto.MIMEHeader") {
+        return "textproto_mimeheader_";
+    }
+    if (name == "textproto.Reader") {
+        return "textproto_reader_";
+    }
+    if (name == "textproto.Writer") {
+        return "textproto_writer_";
     }
     if (name == "url.Userinfo") {
         return "url_userinfo_";
@@ -5290,6 +6312,13 @@ fn em_std_method_call(e, prefix, method, recv, node) {
     if (method == "RequestURI") {
         snake = "request_uri";
     }
+    # IsSingleIP would split into is_single_i_p but runtime uses is_single_ip.
+    if (method == "IsSingleIP") {
+        snake = "is_single_ip";
+    }
+    if (prefix == "scanner_" && method == "Next") {
+        snake = "next_char";
+    }
     # WriteTo dispatches on the concrete sink, so the helper name says which
     # writer overload the runtime should pick.
     if (method == "WriteTo" && len(node.args) == 1) {
@@ -5353,6 +6382,8 @@ fn em_std_method_call(e, prefix, method, recv, node) {
             skip = 1;
         }
         args = em_fmt_args(e, node.args, skip);
+    } else if (pfx == "textproto_writer_" && method == "PrintfLine") {
+        args = em_fmt_args(e, node.args, 1);
     } else {
         args = em_call_args(e, node.args);
     }
@@ -5385,8 +6416,12 @@ fn em_method_call(e, node) {
         }
     }
     if (recv_base != null && recv_base.kind == "std") {
+        var rc = recv;
+        if (em_std_method_needs_ptr_recv(recv_base.name)) {
+            rc = "(&(" + recv + "))";
+        }
         return em_std_method_call(e, em_std_prefix(recv_base.name), sel.name,
-            recv, node);
+            rc, node);
     }
     if (recv_base != null && recv_base.kind == "pointer") {
         let inner = gt_under(recv_base.elem);
@@ -5396,7 +6431,7 @@ fn em_method_call(e, node) {
         }
     }
     let named_recv = em_struct_name_of(recv_type);
-    if (named_recv == "os.FileMode") {
+    if (named_recv == "os.FileMode" || named_recv == "fs.FileMode") {
         return em_std_method_call(e, "os_mode_", sel.name, recv, node);
     }
     if (named_recv == "time.Duration") {
@@ -6346,6 +7381,13 @@ fn em_binary(e, node) {
                 }
                 return "(" + value + ".st == nullptr)";
             }
+            if (other_type.kind == "std" && other_type.name == "expvar.Var") {
+                let value = em_unwrap_expr(e, other);
+                if (op == "!=") {
+                    return "(!" + value + ".is_nil())";
+                }
+                return "(" + value + ".is_nil())";
+            }
             # ordinary pointers, including the std handles that are spelled as
             # pointers, compare against nil directly.
             if (other_type.kind == "pointer"
@@ -6481,7 +7523,8 @@ fn em_is_map_index(node) {
         return false;
     }
     return t.kind == "map"
-        || (t.kind == "std" && t.name == "url.Values");
+        || (t.kind == "std" && (t.name == "url.Values"
+            || t.name == "textproto.MIMEHeader"));
 }
 
 # map reads never insert, so writes go through the bridge instead of operator[].
@@ -6512,7 +7555,8 @@ fn em_index(e, node) {
     let index = em_expr(e, node.index);
     if (node.expr.typ != null) {
         let t = gt_typeparam_under(node.expr.typ);
-        if (t.kind == "map" || (t.kind == "std" && t.name == "url.Values")) {
+        if (t.kind == "map" || (t.kind == "std" && (t.name == "url.Values"
+            || t.name == "textproto.MIMEHeader"))) {
             if (node.typ != null && node.typ.kind == "tuple") {
                 return "gocpp::map_get_ok(" + base + ", " + index + ")";
             }
@@ -6788,7 +7832,8 @@ fn em_expr(e, node) {
                 t.name == "cipher.StreamReader");
         } else if (t.kind == "std" && t.name == "url.URL") {
             built = em_url_literal(e, node);
-        } else if (t.kind == "std" && t.name == "url.Values") {
+        } else if (t.kind == "std" && (t.name == "url.Values"
+            || t.name == "textproto.MIMEHeader")) {
             var pairs = [];
             var i = 0;
             while (i < len(node.elems)) {
@@ -6802,6 +7847,24 @@ fn em_expr(e, node) {
             }
             built = "gocpp::map_lit<std::string, gocpp::Slice<std::string>>({"
                 + join(pairs, ", ") + "})";
+        } else if (t.kind == "std" && t.name == "pem.Block") {
+            built = em_struct_literal_as(e, node, gt_pem_block_struct(),
+                "gocpp::GoPemBlock");
+        } else if (t.kind == "std" && t.name == "tar.Header") {
+            built = em_struct_literal_as(e, node, gt_tar_header_struct(),
+                "gocpp::GoTarHeader");
+        } else if (t.kind == "std" && t.name == "user.User") {
+            built = em_struct_literal_as(e, node, gt_user_user_struct(),
+                "gocpp::GoUser");
+        } else if (t.kind == "std" && t.name == "user.Group") {
+            built = em_struct_literal_as(e, node, gt_user_group_struct(),
+                "gocpp::GoGroup");
+        } else if (t.kind == "std" && t.name == "scanner.Position") {
+            built = em_struct_literal_as(e, node, gt_scanner_position_struct(),
+                "gocpp::GoScannerPosition");
+        } else if (t.kind == "std" && t.name == "scanner.Scanner") {
+            built = em_struct_literal_as(e, node, gt_scanner_scanner_struct(),
+                "gocpp::GoScanner");
         } else if (t.kind == "std" && t.name == "url.Userinfo") {
             built = "gocpp::GoUserinfo{}";
         } else if (t.kind == "sync" && t.name == "Map") {
@@ -6825,6 +7888,30 @@ fn em_expr(e, node) {
             }
         } else if (t.kind == "sync" && t.name == "Cond") {
             built = "gocpp::GoCond()";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "pem.Block") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_pem_block_struct(), "gocpp::GoPemBlock") + ")";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "tar.Header") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_tar_header_struct(), "gocpp::GoTarHeader") + ")";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "user.User") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_user_user_struct(), "gocpp::GoUser") + ")";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "user.Group") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_user_group_struct(), "gocpp::GoGroup") + ")";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "scanner.Position") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_scanner_position_struct(), "gocpp::GoScannerPosition") + ")";
+        } else if (t.kind == "pointer" && gt_under(t.elem).kind == "std"
+            && gt_under(t.elem).name == "scanner.Scanner") {
+            built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
+                gt_scanner_scanner_struct(), "gocpp::GoScanner") + ")";
         } else if (t.kind == "pointer" && gt_under(t.elem).kind == "struct") {
             # an elided element in []*T or map[K]*T means &T{...}.
             built = "gocpp::heap_new(" + em_struct_literal_as(e, node,
@@ -6909,7 +7996,8 @@ fn em_assign_one(e, lhs, op, rhs_node) {
         let mt = gt_under(lhs.expr.typ);
         if (mt != null && mt.kind == "map") {
             elem = mt.elem;
-        } else if (mt != null && mt.kind == "std" && mt.name == "url.Values") {
+        } else if (mt != null && mt.kind == "std" && (mt.name == "url.Values"
+            || mt.name == "textproto.MIMEHeader")) {
             elem = gt_slice(gt_basic("string"));
         }
         em_line(e, em_map_assign(e, lhs, op,
@@ -6917,15 +8005,18 @@ fn em_assign_one(e, lhs, op, rhs_node) {
         return null;
     }
     if (lhs.kind == "selector" && lhs.name == "Value") {
-        let bu = gt_under(lhs.expr.typ);
-        var inner = bu;
-        if (bu != null && bu.kind == "pointer") {
-            inner = gt_under(bu.elem);
+        var vt = gt_under(lhs.expr.typ);
+        if (vt != null && vt.kind == "pointer") {
+            vt = gt_under(vt.elem);
         }
-        if (inner != null && inner.kind == "std"
-            && inner.name == "list.Element") {
+        if (vt != null && vt.kind == "std" && vt.name == "list.Element") {
             em_line(e, "gocpp::list_element_set_value(" + em_expr(e, lhs.expr)
                 + ", " + em_value_for(e, rhs_node, gt_basic("any")) + ");");
+            return null;
+        }
+        if (vt != null && vt.kind == "std" && vt.name == "ring.Ring") {
+            em_line(e, "(" + em_expr(e, lhs.expr) + ")->value = "
+                + em_value_for(e, rhs_node, gt_basic("any")) + ";");
             return null;
         }
     }
@@ -7120,6 +8211,9 @@ fn em_decl_tuple(e, decl, prefix) {
 fn em_decl_local(e, decl) {
     if (decl.kind == "type") {
         set(e.types, decl.name, decl.typ);
+        if (decl.typ != null && decl.typ.kind == "struct") {
+            em_struct_decl(e, decl.name);
+        }
         return null;
     }
     if (em_single_tuple_rhs(decl.values)) {
@@ -7514,7 +8608,8 @@ fn em_range_for(e, stmt) {
     let index_name = em_tmp(e);
     let range_type = gt_typeparam_under(stmt.expr.typ);
     var is_map = range_type != null && (range_type.kind == "map"
-        || (range_type.kind == "std" && range_type.name == "url.Values"));
+        || (range_type.kind == "std" && (range_type.name == "url.Values"
+            || range_type.name == "textproto.MIMEHeader")));
     var is_chan = range_type != null && range_type.kind == "chan";
     var is_int_range = range_type != null && (gt_is_integer(range_type)
         || (range_type.kind == "untyped"
@@ -8440,7 +9535,8 @@ fn em_range_for_labeled(e, stmt, brk, cont) {
     let index_name = em_tmp(e);
     let range_type = gt_typeparam_under(stmt.expr.typ);
     var is_map = range_type != null && (range_type.kind == "map"
-        || (range_type.kind == "std" && range_type.name == "url.Values"));
+        || (range_type.kind == "std" && (range_type.name == "url.Values"
+            || range_type.name == "textproto.MIMEHeader")));
     var is_chan = range_type != null && range_type.kind == "chan";
     var is_int_range = range_type != null && (gt_is_integer(range_type)
         || (range_type.kind == "untyped"
@@ -9196,6 +10292,11 @@ fn em_record_dep(e, out, t) {
         set(out, em_record_key("p", t.name), 1);
         return null;
     }
+    if (t.kind == "struct" && t.name == "" && t.fields != null
+        && len(t.fields) > 0) {
+        set(out, em_record_key("a", gt_anon_struct_name(t)), 1);
+        return null;
+    }
     if (t.kind == "array") {
         em_record_dep(e, out, t.elem);
     }
@@ -9222,6 +10323,16 @@ fn em_record_visit(e, key, seen, visiting, order) {
             }
         } else {
             em_record_dep(e, deps, body);
+        }
+    } else if (kind == "a") {
+        let t = get(e.anon_types, name);
+        if (t == null) {
+            return null;
+        }
+        var i = 0;
+        while (i < len(t.fields)) {
+            em_record_dep(e, deps, t.fields[i].typ);
+            i += 1;
         }
     } else {
         let t = em_struct_sem(e, name);
@@ -9265,6 +10376,12 @@ fn em_record_order(e) {
                     visiting, order);
             }
         }
+        i += 1;
+    }
+    i = 0;
+    while (i < len(e.anon_order)) {
+        em_record_visit(e, em_record_key("a", e.anon_order[i]), seen,
+            visiting, order);
         i += 1;
     }
     return order;
@@ -9586,8 +10703,53 @@ fn em_generic_struct_op_def(e, name) {
     return null;
 }
 
-# ordinary structs and generic declarations are emitted in one dependency
-# order, because either kind may hold the other by value.
+# an anonymous struct is a real c++ record with a structural name. it shares
+# the record dependency order, so named and anonymous shapes can hold each
+# other by value without either side seeing an incomplete type.
+fn em_anon_struct_def(e, name) {
+    let t = get(e.anon_types, name);
+    em_line(e, "struct " + name + " {");
+    e.depth += 1;
+    var f = 0;
+    while (f < len(t.fields)) {
+        em_line(e, em_field_decl(t.fields[f]));
+        f += 1;
+    }
+    e.depth -= 1;
+    em_line(e, "};");
+    return null;
+}
+
+fn em_anon_op_decl(e, name) {
+    em_line(e, "inline std::ostream& operator<<(std::ostream& out, const "
+        + name + "& v);");
+    return null;
+}
+
+fn em_anon_op_def(e, name) {
+    let t = get(e.anon_types, name);
+    em_line(e, "inline std::ostream& operator<<(std::ostream& out, "
+        + "[[maybe_unused]] const " + name + "& v) {");
+    e.depth += 1;
+    em_line(e, "out << '{';");
+    var f = 0;
+    while (f < len(t.fields)) {
+        if (f > 0) {
+            em_line(e, "out << ' ';");
+        }
+        em_line(e, "gocpp::write_value(out, v."
+            + gt_ident(t.fields[f].name) + ");");
+        f += 1;
+    }
+    em_line(e, "out << '}';");
+    em_line(e, "return out;");
+    e.depth -= 1;
+    em_line(e, "}");
+    return null;
+}
+
+# ordinary, generic, and anonymous structs share one dependency order, because
+# any kind may hold the other by value.
 fn em_records(e) {
     let order = em_record_order(e);
     var i = 0;
@@ -9615,7 +10777,10 @@ fn em_records(e) {
         let key = order[i];
         let kind = slice(key, 0, 1);
         let name = slice(key, 2, len(key));
-        if (kind == "g") {
+        if (kind == "a") {
+            em_anon_struct_def(e, name);
+            em_blank(e);
+        } else if (kind == "g") {
             if (em_generic_is_struct(e, name)) {
                 em_generic_struct_def(e, name);
             } else if (em_is_generic_nominal(e, name)) {
@@ -9634,7 +10799,9 @@ fn em_records(e) {
         let key = order[i];
         let kind = slice(key, 0, 1);
         let name = slice(key, 2, len(key));
-        if (kind == "g") {
+        if (kind == "a") {
+            em_anon_op_decl(e, name);
+        } else if (kind == "g") {
             if (em_generic_is_struct(e, name)
                 || em_is_generic_nominal(e, name)) {
                 em_generic_struct_op_decl(e, name);
@@ -9650,7 +10817,10 @@ fn em_records(e) {
         let key = order[i];
         let kind = slice(key, 0, 1);
         let name = slice(key, 2, len(key));
-        if (kind == "g") {
+        if (kind == "a") {
+            em_anon_op_def(e, name);
+            em_blank(e);
+        } else if (kind == "g") {
             if (em_generic_is_struct(e, name)) {
                 em_generic_struct_op_def(e, name);
             } else if (em_is_generic_nominal(e, name)) {
@@ -10140,10 +11310,12 @@ fn em_collect_stmt_roots(e, stmt, out) {
         var i = 0;
         while (i < len(stmt.decls)) {
             let decl = stmt.decls[i];
-            var k = 0;
-            while (k < len(decl.values)) {
-                em_collect_addr_roots(decl.values[k], out);
-                k += 1;
+            if (decl.kind == "var" || decl.kind == "const") {
+                var k = 0;
+                while (k < len(decl.values)) {
+                    em_collect_addr_roots(decl.values[k], out);
+                    k += 1;
+                }
             }
             i += 1;
         }
@@ -11687,6 +12859,7 @@ fn emit_program(file, path) {
     push(e.lines, "namespace gopkg {");
     e.depth = 1;
     em_blank(e);
+    em_collect_file(e);
     em_defineds(e);
     em_records(e);
     em_forward_decls(e);

@@ -72,6 +72,7 @@ struct module_unit {
     struct function {
         std::string name;
         std::uint16_t arity = 0;
+        std::uint16_t min_arity = 0;
         std::uint16_t locals = 0;
         std::string body;
     };

@@ -24,7 +24,7 @@ namespace virex {
 
 namespace {
 
-enum class tk { end, number, string, ident, punct };
+enum class tk { end, number, string, ident, punct, interp_open, interp_close };
 
 struct token {
     tk kind = tk::end;
@@ -43,15 +43,25 @@ const char* token_name(tk k) {
     case tk::string: return "string";
     case tk::ident: return "name";
     case tk::punct: return "symbol";
+    case tk::interp_open: return "interpolation start";
+    case tk::interp_close: return "interpolation end";
     }
     return "token";
 }
 
+// interpolation recurses into the expression between ${ and }, so keep the
+// line and column in the signature instead of resetting them for the fragment
+std::vector<token> lex_from(const std::string& src, std::size_t line,
+                            std::size_t col);
+
 std::vector<token> lex(const std::string& src) {
+    return lex_from(src, 1, 1);
+}
+
+std::vector<token> lex_from(const std::string& src, std::size_t line,
+                            std::size_t col) {
     std::vector<token> out;
     std::size_t i = 0;
-    std::size_t line = 1;
-    std::size_t col = 1;
 
     auto advance = [&]() {
         if (src[i] == '\n') {
@@ -163,6 +173,87 @@ std::vector<token> lex(const std::string& src) {
             bool closed = false;
             while (i < src.size()) {
                 char ch = src[i];
+                // ${...} ends the literal chunk and hands the inside back to
+                // the lexer, so nested strings, maps and calls all work
+                if (ch == '$' && i + 1 < src.size() && src[i + 1] == '{') {
+                    token chunk;
+                    chunk.kind = tk::string;
+                    chunk.line = t.line;
+                    chunk.column = t.column;
+                    chunk.text = text;
+                    out.push_back(std::move(chunk));
+
+                    token open;
+                    open.kind = tk::interp_open;
+                    open.text = ">${";
+                    open.line = line;
+                    open.column = col;
+                    out.push_back(std::move(open));
+                    advance();
+                    advance();
+
+                    const std::size_t expr_start = i;
+                    int braces = 1;
+                    while (i < src.size() && braces > 0) {
+                        const char inside = src[i];
+                        if (inside == '"') {
+                            advance();
+                            while (i < src.size() && src[i] != '"') {
+                                if (src[i] == '\\' && i + 1 < src.size()) {
+                                    advance();
+                                }
+                                advance();
+                            }
+                            if (i < src.size()) {
+                                advance();
+                            }
+                            continue;
+                        }
+                        if (inside == '{') {
+                            ++braces;
+                            advance();
+                            continue;
+                        }
+                        if (inside == '}') {
+                            --braces;
+                            if (braces == 0) {
+                                break;
+                            }
+                            advance();
+                            continue;
+                        }
+                        advance();
+                    }
+                    if (braces != 0) {
+                        throw lang_error("unterminated interpolation",
+                                         t.line, t.column);
+                    }
+                    std::vector<token> inner =
+                        lex_from(src.substr(expr_start, i - expr_start), line,
+                                 col);
+                    // drop the synthetic end token and shift fragment positions
+                    // onto the enclosing source line
+                    if (!inner.empty() && inner.back().kind == tk::end) {
+                        inner.pop_back();
+                    }
+                    for (token& frag : inner) {
+                        if (frag.line == 1) {
+                            frag.column += col - 1;
+                        }
+                        frag.line += line - 1;
+                        out.push_back(std::move(frag));
+                    }
+
+                    token close;
+                    close.kind = tk::interp_close;
+                    close.text = "}>";
+                    close.line = line;
+                    close.column = col;
+                    out.push_back(std::move(close));
+                    advance();
+                    text.clear();
+                    continue;
+                }
                 if (ch == '"') {
                     advance();
                     closed = true;
@@ -189,6 +280,7 @@ std::vector<token> lex(const std::string& src) {
                 case '0': text.push_back('\0'); break;
                 case '\\': text.push_back('\\'); break;
                 case '"': text.push_back('"'); break;
+                case '$': text.push_back('$'); break;
                 case 'x': {
                     // hex escapes are two digits into one byte, so nothing
                     // above latin-1 can be written this way
@@ -239,7 +331,7 @@ std::vector<token> lex(const std::string& src) {
         // three character operators are tried before pairs, otherwise <<=
         // would lex as two shifts and a stray equals
         static const char* three[] = {
-            "<<=", ">>=",
+            "<<=", ">>=", "?" "?=", "&&=", "||=",
         };
         bool matched = false;
         if (i + 2 < src.size()) {
@@ -262,8 +354,8 @@ std::vector<token> lex(const std::string& src) {
         }
 
         static const char* two[] = {
-            "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=",
-            "%=", "<<", ">>", "&=", "|=", "^=",
+            "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=",
+            "*=", "/=", "%=", "<<", ">>", "&=", "|=", "^=", "??", "..",
         };
         if (i + 1 < src.size()) {
             std::string pair = src.substr(i, 2);
@@ -333,6 +425,7 @@ std::string escape_string(const std::string& s) {
 struct fn_out {
     std::string name;
     std::uint16_t arity = 0;
+    std::uint16_t min_arity = 0;
     std::uint16_t locals = 0;
     std::string body;
     // encoded descriptors, parallel to the parameter slots. the receiver of a
@@ -456,6 +549,24 @@ public:
         std::string name;
     };
 
+    // one link in an assignment target such as xs[i].point.name. plain
+    // variables have no links at all.
+    struct place_step {
+        bool field = false;
+        std::string name;
+        std::uint16_t index = 0;
+    };
+
+    // one syntactic defer. the callee and arguments are evaluated at the defer
+    // statement and parked in plain frame slots, then called from the generated
+    // cleanup blocks in reverse order. flag keeps conditional defers honest.
+    struct defer_call {
+        std::uint16_t flag = 0;
+        std::uint16_t target = 0;
+        std::string member;
+        std::vector<std::uint16_t> args;
+    };
+
     parser(std::vector<token> toks, module_unit& unit,
            const module_compile_context& context)
         : toks_(std::move(toks)),
@@ -504,8 +615,10 @@ public:
                 parse_global();
             } else if (is_ident("import")) {
                 skip_import();
+            } else if (is_ident("extern")) {
+                parse_extern_function();
             } else {
-                fail("expected fn, type, interface, var, or import", peek());
+                fail("expected fn, type, interface, var, extern, or import", peek());
             }
         }
 
@@ -529,7 +642,8 @@ public:
         unit_.functions.clear();
         for (const auto& f : funcs_) {
             unit_.functions.push_back(
-                module_unit::function{f.name, f.arity, f.locals, f.body});
+                module_unit::function{f.name, f.arity, f.min_arity, f.locals,
+                                      f.body});
         }
 
         std::vector<const type_out*> ordered;
@@ -613,6 +727,7 @@ private:
         fn_out f;
         f.name = name;
         f.arity = arity;
+        f.min_arity = arity;
         f.locals = 0;
         f.body = body.str();
         funcs_.push_back(std::move(f));
@@ -671,6 +786,17 @@ private:
                     continue;
                 }
                 local_functions_[toks_[i + 1].text] = mangle(toks_[i + 1].text);
+            } else if (t.text == "extern" && i + 2 < toks_.size() &&
+                       toks_[i + 1].kind == tk::ident && toks_[i + 1].text == "fn" &&
+                       toks_[i + 2].kind == tk::ident) {
+                // extern fn name(...); - declare as extern/native call target
+                const std::string& ename = toks_[i + 2].text;
+                if (extern_functions_.count(ename) == 0) {
+                    extern_functions_[ename] = 0;
+                }
+                if (local_functions_.count(ename) == 0) {
+                    local_functions_[ename] = mangle(ename);
+                }
             }
         }
     }
@@ -1175,6 +1301,69 @@ private:
         predeclared_slots_ = std::move(saved_predeclared);
     }
 
+    void parse_extern_function() {
+        expect("extern");
+        expect("fn");
+        const token& name = peek();
+        if (name.kind != tk::ident) {
+            fail("expected extern function name", name);
+        }
+        if (name.text == "__vx_entry" || name.text == "__vx_init") {
+            fail("reserved function name", name);
+        }
+        std::string fname = name.text;
+        take();
+        for (const auto& f : funcs_) {
+            if (f.name == mangle(fname)) {
+                fail("duplicate function: " + fname, name);
+            }
+        }
+        expect("(");
+        std::uint16_t arity = 0;
+        if (!accept(")")) {
+            while (true) {
+                const token& p = peek();
+                if (p.kind != tk::ident) {
+                    fail("expected parameter name", p);
+                }
+                take();
+                if (accept(":")) {
+                    annotation();
+                }
+                ++arity;
+                if (accept(")")) {
+                    break;
+                }
+                expect(",");
+            }
+        }
+        if (accept(":")) {
+            annotation(); // return type, consumed for syntax
+        }
+        expect(";");
+        extern_functions_[fname] = arity;
+        // make sure the assembler can resolve call_native for this extern
+        native_ensure_registered(fname, arity, arity, arity);
+
+        // emit a wrapper function so extern fns work as values, module exports,
+        // and import targets. direct calls inside this module still emit call_native.
+        std::string mangled = mangle(fname);
+        std::ostringstream body;
+        for (std::uint16_t i = 0; i < arity; ++i) {
+            body << "    load_local " << i << "\n";
+        }
+        body << "    call_native " << escape_string(fname) << " " << arity << "\n";
+        body << "    ret\n";
+        fn_out f;
+        f.name = mangled;
+        f.arity = arity;
+        f.min_arity = arity;
+        f.locals = 0;
+        f.body = body.str();
+        funcs_.push_back(std::move(f));
+        local_functions_[fname] = mangled;
+    }
+
     void parse_function() {
         expect("fn");
         const token& name = peek();
@@ -1223,6 +1412,8 @@ private:
         auto saved_arity = arity_;
         auto saved_prefix = prefix_;
         auto saved_loops = loops_;
+        auto saved_defers = std::move(defers_);
+        defers_.clear();
         auto saved_try_depth = try_depth_;
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = boxed_slots_;
@@ -1243,6 +1434,8 @@ private:
 
         expect("(");
         std::vector<std::string> param_types;
+        std::uint16_t min_arity = 0;
+        bool saw_default = false;
         if (!accept(")")) {
             while (true) {
                 const token& p = peek();
@@ -1257,11 +1450,34 @@ private:
                 if (accept(":")) {
                     annotation_text = annotation();
                 }
+                const bool has_default = accept("=");
+                if (saw_default && !has_default) {
+                    fail("parameters after a default need a default", p);
+                }
+                if (has_default) {
+                    if (!saw_default) {
+                        min_arity = static_cast<std::uint16_t>(arity_ - 1);
+                        saw_default = true;
+                    }
+                    // a missing argument arrives as null, so an explicit null
+                    // also asks for the default. the expression runs at entry,
+                    // before annotations and before parameters are boxed.
+                    std::string skip = label("default");
+                    emit("load_local " + std::to_string(slot));
+                    emit("push_null");
+                    emit("eq");
+                    emit("jz " + skip);
+                    expr();
+                    emit("store_local " + std::to_string(slot));
+                    emit_label(skip);
+                }
                 param_types.push_back(std::move(annotation_text));
                 if (accept(")")) {
                     break;
                 }
-                expect(",");
+                if (comma_then_close(")")) {
+                    break;
+                }
             }
         }
         std::string return_type;
@@ -1300,11 +1516,19 @@ private:
         }
         emit("ret");
 
+        std::uint16_t defer_exception_slot =
+            defers_.empty() ? 0 : temp_slot();
+        std::string function_body =
+            defers_.empty() ? body->str()
+                            : finish_defer_body(body->str(), prefix_,
+                                                defer_exception_slot);
+
         fn_out f;
         f.name = mangled;
         f.arity = arity_;
+        f.min_arity = saw_default ? min_arity : arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
-        f.body = body->str();
+        f.body = std::move(function_body);
         f.param_types = std::move(param_types);
         f.return_type = return_type;
         funcs_.push_back(std::move(f));
@@ -1324,6 +1548,7 @@ private:
         arity_ = saved_arity;
         prefix_ = saved_prefix;
         loops_ = saved_loops;
+        defers_ = std::move(saved_defers);
         try_depth_ = saved_try_depth;
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
@@ -1698,6 +1923,167 @@ private:
         *body_ << name << ":\n";
     }
 
+    // one deferred call, guarded by its flag. both cleanup blocks use this so
+    // the normal return and the exception path stay in the same order.
+    void emit_defer_invocation(std::string& out, const defer_call& d,
+                               const std::string& skip) const {
+        out += "    load_local " + std::to_string(d.flag) + "\n";
+        out += "    jz " + skip + "\n";
+        out += "    load_local " + std::to_string(d.target) + "\n";
+        for (std::uint16_t arg : d.args) {
+            out += "    load_local " + std::to_string(arg) + "\n";
+        }
+        if (d.member.empty()) {
+            out += "    call_value " + std::to_string(d.args.size()) + "\n";
+        } else {
+            out += "    call_member " + escape_string(d.member) + " " +
+                   std::to_string(d.args.size()) + "\n";
+        }
+        out += "    pop\n";
+        out += skip + ":\n";
+    }
+
+    // patch returns to a shared cleanup block and add an exception handler that
+    // runs the same defers before rethrowing. labels do not emit bytes, so the
+    // prologue only costs the handler and the flag initializations.
+    std::string finish_defer_body(const std::string& original,
+                                  const std::string& prefix,
+                                  std::uint16_t exception_slot) const {
+        const std::string cleanup = prefix + "_defer_cleanup";
+        const std::string handler = prefix + "_defer_handler";
+        const std::string done = prefix + "_defer_done";
+
+        std::string out = prefix + "_defer_enter:\n";
+        for (const defer_call& d : defers_) {
+            out += "    push 0\n";
+            out += "    store_local " + std::to_string(d.flag) + "\n";
+        }
+        out += "    try_begin " + handler + "\n";
+
+        std::istringstream input(original);
+        std::string line;
+        while (std::getline(input, line)) {
+            if (line == "    ret") {
+                out += "    jmp " + cleanup + "\n";
+            } else {
+                out += line + "\n";
+            }
+        }
+
+        out += cleanup + ":\n";
+        out += "    try_end\n";
+        for (std::size_t i = defers_.size(); i > 0; --i) {
+            emit_defer_invocation(out, defers_[i - 1],
+                                  prefix + "_defer_skip_c" +
+                                      std::to_string(i - 1));
+        }
+        out += done + ":\n";
+        out += "    ret\n";
+
+        out += handler + ":\n";
+        out += "    store_local " + std::to_string(exception_slot) + "\n";
+        for (std::size_t i = defers_.size(); i > 0; --i) {
+            emit_defer_invocation(out, defers_[i - 1],
+                                  prefix + "_defer_skip_h" +
+                                      std::to_string(i - 1));
+        }
+        out += "    load_local " + std::to_string(exception_slot) + "\n";
+        out += "    throw\n";
+        return out;
+    }
+
+    // compile the thing being deferred as a value. named functions, builtins,
+    // natives and function valued locals all become a value that call_value can
+    // invoke later. a plain `obj.method` stays a receiver plus a method name.
+    void defer_callee(defer_call& d, const token& where) {
+        if (peek().kind != tk::ident) {
+            fail("defer expects a call", peek());
+        }
+        const token name_token = peek();
+        take();
+        const std::string name = name_token.text;
+        var_ref ref;
+        bool is_variable = try_lookup_var(name, ref);
+        bool is_type = local_types_.count(name) != 0 ||
+                       visible_types_.count(name) != 0;
+        if (!is_variable && !is_type &&
+            local_functions_.count(name) == 0 &&
+            visible_functions_.count(name) == 0 &&
+            peek().kind == tk::punct && peek().text == "." &&
+            peek(1).kind == tk::ident) {
+            const std::string combined = name + "_" + peek(1).text;
+            if (const native_entry* native = native_by_name(combined)) {
+                take();
+                take();
+                emit("make_function " +
+                     escape_string(native_target(*native)));
+                return;
+            }
+        }
+        if (is_variable) {
+            emit_load_var(ref);
+        } else if (is_type) {
+            fail("type used as a deferred call", name_token);
+        } else if (const builtin_value_info* info =
+                       builtin_value_info_for(name)) {
+            emit("make_function " +
+                 escape_string(builtin_target(name, *info)));
+        } else if (const native_entry* native = native_by_name(name)) {
+            emit("make_function " + escape_string(native_target(*native)));
+        } else if (local_functions_.count(name) == 0 &&
+                   visible_functions_.count(name) == 0) {
+            fail("unknown variable: " + name, name_token);
+        } else {
+            emit("make_function " +
+                 escape_string(function_target(name, name_token)));
+        }
+        if (accept(".")) {
+            if (peek().kind != tk::ident) {
+                fail("expected a method name after .", peek());
+            }
+            d.member = peek().text;
+            take();
+        }
+        (void)where;
+    }
+
+    void defer_statement() {
+        const token where = peek();
+        take();
+        if (!loops_.empty()) {
+            fail("defer inside a loop is not supported", where);
+        }
+        defer_call d;
+        d.flag = temp_slot();
+        defer_callee(d, where);
+        d.target = temp_slot();
+        emit("store_local " + std::to_string(d.target));
+        if (!accept("(")) {
+            fail("defer expects a call", peek());
+        }
+        if (!accept(")")) {
+            while (true) {
+                expr();
+                std::uint16_t arg = temp_slot();
+                emit("store_local " + std::to_string(arg));
+                d.args.push_back(arg);
+                if (accept(")")) {
+                    break;
+                }
+                if (comma_then_close(")")) {
+                    break;
+                }
+            }
+        }
+        if (d.args.size() > 65535) {
+            fail("too many deferred arguments", where);
+        }
+        emit("push 1");
+        emit("store_local " + std::to_string(d.flag));
+        defers_.push_back(std::move(d));
+        expect(";");
+    }
+
     void statement() {
         depth_guard guard(*this);
         if (accept(";")) {
@@ -1760,6 +2146,10 @@ private:
         }
         if (is_ident("try")) {
             try_statement();
+            return;
+        }
+        if (is_ident("defer")) {
+            defer_statement();
             return;
         }
         if (is_ident("throw")) {
@@ -1862,7 +2252,9 @@ private:
         std::string target = peek().text;
         std::string op = peek(1).text;
         const char* compound = compound_mnemonic(op);
-        if (op != "=" && compound == nullptr) {
+        bool coalesce = op == "?" "?=";
+        bool logical = logical_assignment(op);
+        if (op != "=" && compound == nullptr && !coalesce && !logical) {
             return false;
         }
         take();
@@ -1870,7 +2262,13 @@ private:
         // the target is resolved before the right side is compiled, so
         // x = x + 1 reads the same binding it later writes
         var_ref ref = lookup_var(target, peek());
-        if (compound != nullptr) {
+        if (coalesce) {
+            emit_load_var(ref);
+            coalesce_tail();
+        } else if (logical) {
+            emit_load_var(ref);
+            logical_assign_tail(op);
+        } else if (compound != nullptr) {
             emit_load_var(ref);
             expr();
             emit(compound);
@@ -1930,7 +2328,8 @@ private:
             return false;
         }
         const std::string& op = toks_[at].text;
-        return op == "=" || compound_mnemonic(op) != nullptr;
+        return op == "=" || op == "?" "?=" || logical_assignment(op) ||
+               compound_mnemonic(op) != nullptr;
     }
 
     // every container and index in the chain is evaluated exactly once and
@@ -1938,12 +2337,6 @@ private:
     // innermost place, which the vm performs as a real store on the record or
     // list that the earlier links selected.
     void place_assignment(bool semicolon) {
-        struct step {
-            bool field;
-            std::string name;
-            std::uint16_t index;
-        };
-
         const token& base = peek();
         var_ref base_ref = lookup_var(base.text, base);
         take();
@@ -1951,7 +2344,7 @@ private:
         emit_load_var(base_ref);
         emit("store_local " + std::to_string(current));
 
-        std::vector<step> steps;
+        std::vector<place_step> steps;
         while (true) {
             if (peek().kind == tk::punct && peek().text == ".") {
                 take();
@@ -1959,7 +2352,7 @@ private:
                 if (member.kind != tk::ident) {
                     fail("expected field name", member);
                 }
-                steps.push_back(step{true, member.text, 0});
+                steps.push_back(place_step{true, member.text, 0});
                 take();
                 continue;
             }
@@ -1969,7 +2362,7 @@ private:
                 expect("]");
                 std::uint16_t index = temp_slot();
                 emit("store_local " + std::to_string(index));
-                steps.push_back(step{false, "", index});
+                steps.push_back(place_step{false, "", index});
                 continue;
             }
             break;
@@ -1977,7 +2370,9 @@ private:
 
         const std::string op = peek().text;
         const char* compound = compound_mnemonic(op);
-        if (op != "=" && compound == nullptr) {
+        bool coalesce = op == "?" "?=";
+        bool logical = logical_assignment(op);
+        if (op != "=" && compound == nullptr && !coalesce && !logical) {
             fail("expected assignment after place", peek());
         }
         take();
@@ -1985,7 +2380,7 @@ private:
         // walk every link but the last, each time replacing current with the
         // container that the next link selects
         for (std::size_t i = 0; i + 1 < steps.size(); ++i) {
-            const step& s = steps[i];
+            const place_step& s = steps[i];
             emit("load_local " + std::to_string(current));
             if (s.field) {
                 emit("load_field " + escape_string(s.name));
@@ -1998,8 +2393,8 @@ private:
             current = next;
         }
 
-        const step& last = steps.back();
-        if (compound != nullptr) {
+        const place_step& last = steps.back();
+        if (compound != nullptr || coalesce || logical) {
             emit("load_local " + std::to_string(current));
             if (last.field) {
                 emit("load_field " + escape_string(last.name));
@@ -2007,8 +2402,14 @@ private:
                 emit("load_local " + std::to_string(last.index));
                 emit("load_index");
             }
-            expr();
-            emit(compound);
+            if (coalesce) {
+                coalesce_tail();
+            } else if (logical) {
+                logical_assign_tail(op);
+            } else {
+                expr();
+                emit(compound);
+            }
         } else {
             expr();
         }
@@ -2025,6 +2426,151 @@ private:
             emit("load_local " + std::to_string(last.index));
             emit("load_local " + std::to_string(item));
             emit("store_index");
+        }
+    }
+
+    // find a ++ or -- that directly follows an assignable place. calls are not
+    // places, so a '(' at the end stops the scan and leaves the operator for the
+    // normal expression parser to reject.
+    const token* mutation_operator() const {
+        if (peek().kind != tk::ident) {
+            return nullptr;
+        }
+        std::size_t at = pos_ + 1;
+        while (at < toks_.size()) {
+            if (toks_[at].kind == tk::punct && toks_[at].text == "." &&
+                at + 1 < toks_.size() && toks_[at + 1].kind == tk::ident) {
+                at += 2;
+                continue;
+            }
+            if (toks_[at].kind == tk::punct && toks_[at].text == "[") {
+                int depth = 0;
+                std::size_t close = at;
+                for (; close < toks_.size(); ++close) {
+                    if (toks_[close].kind != tk::punct) {
+                        continue;
+                    }
+                    if (toks_[close].text == "[") {
+                        ++depth;
+                    } else if (toks_[close].text == "]") {
+                        if (--depth == 0) {
+                            break;
+                        }
+                    }
+                }
+                if (close >= toks_.size()) {
+                    return nullptr;
+                }
+                at = close + 1;
+                continue;
+            }
+            break;
+        }
+        if (at < toks_.size() && toks_[at].kind == tk::punct &&
+            (toks_[at].text == "++" || toks_[at].text == "--")) {
+            return &toks_[at];
+        }
+        return nullptr;
+    }
+
+    // ++ and -- are sugar for read, add/sub one, and write. the prefix form
+    // yields the new value and the postfix form yields the old one. every
+    // container and index in a place chain is evaluated exactly once.
+    void mutation_expression(const token& op, bool prefix) {
+        const char* mnemonic = op.text == "++" ? "add" : "sub";
+        const token& base = peek();
+        if (base.kind != tk::ident) {
+            fail("increment expects a variable or place", base);
+        }
+        var_ref base_ref = lookup_var(base.text, base);
+        take();
+
+        std::vector<place_step> steps;
+        while (true) {
+            if (accept(".")) {
+                const token& member = peek();
+                if (member.kind != tk::ident) {
+                    fail("expected field name", member);
+                }
+                steps.push_back(place_step{true, member.text, 0});
+                take();
+                continue;
+            }
+            if (accept("[")) {
+                expr();
+                expect("]");
+                std::uint16_t index = temp_slot();
+                emit("store_local " + std::to_string(index));
+                steps.push_back(place_step{false, "", index});
+                continue;
+            }
+            break;
+        }
+        if (!prefix && !accept(op.text.c_str())) {
+            fail("expected '" + op.text + "'", peek());
+        }
+
+        std::uint16_t old = temp_slot();
+        std::uint16_t fresh = temp_slot();
+
+        if (steps.empty()) {
+            emit_load_var(base_ref);
+            emit("store_local " + std::to_string(old));
+            emit("load_local " + std::to_string(old));
+            emit("push 1");
+            emit(mnemonic);
+            emit("store_local " + std::to_string(fresh));
+            emit("load_local " + std::to_string(fresh));
+            emit_store_check(base_ref);
+            emit_store_var(base_ref);
+        } else {
+            std::uint16_t current = temp_slot();
+            emit_load_var(base_ref);
+            emit("store_local " + std::to_string(current));
+
+            for (std::size_t i = 0; i + 1 < steps.size(); ++i) {
+                const place_step& s = steps[i];
+                emit("load_local " + std::to_string(current));
+                if (s.field) {
+                    emit("load_field " + escape_string(s.name));
+                } else {
+                    emit("load_local " + std::to_string(s.index));
+                    emit("load_index");
+                }
+                std::uint16_t next = temp_slot();
+                emit("store_local " + std::to_string(next));
+                current = next;
+            }
+
+            const place_step& last = steps.back();
+            emit("load_local " + std::to_string(current));
+            if (last.field) {
+                emit("load_field " + escape_string(last.name));
+            } else {
+                emit("load_local " + std::to_string(last.index));
+                emit("load_index");
+            }
+            emit("store_local " + std::to_string(old));
+            emit("load_local " + std::to_string(old));
+            emit("push 1");
+            emit(mnemonic);
+            emit("store_local " + std::to_string(fresh));
+
+            emit("load_local " + std::to_string(current));
+            if (last.field) {
+                emit("load_local " + std::to_string(fresh));
+                emit("store_field " + escape_string(last.name));
+            } else {
+                emit("load_local " + std::to_string(last.index));
+                emit("load_local " + std::to_string(fresh));
+                emit("store_index");
+            }
+        }
+
+        if (prefix) {
+            emit("load_local " + std::to_string(fresh));
+        } else {
+            emit("load_local " + std::to_string(old));
         }
     }
 
@@ -2261,6 +2807,7 @@ private:
             if (!declared_type.empty()) {
                 slot_types_[slot] = declared_type;
             }
+
             emit("push_null");
             emit("new_cell");
             emit("store_local " + std::to_string(slot));
@@ -2569,6 +3116,57 @@ private:
         } else {
             emit_label(else_label);
         }
+    }
+
+    // match (value) { case a, b: expr; default: expr; }
+    // the expression form leaves exactly one value on the stack. every case
+    // jumps to the shared exit, and a default branch is mandatory.
+    void match_expression() {
+        expect("match");
+        expect("(");
+        expr();
+        expect(")");
+        std::uint16_t value = temp_slot();
+        emit("store_local " + std::to_string(value));
+        expect("{");
+        std::string end = label("match_expr_end");
+        bool saw_default = false;
+        while (!accept("}")) {
+            if (accept("case")) {
+                std::string body = label("match_expr_body");
+                std::string next = label("match_expr_next");
+                while (true) {
+                    emit("load_local " + std::to_string(value));
+                    expr();
+                    emit("eq");
+                    emit("jnz " + body);
+                    if (!accept(",")) {
+                        break;
+                    }
+                }
+                expect(":");
+                emit("jmp " + next);
+                emit_label(body);
+                expr();
+                expect(";");
+                emit("jmp " + end);
+                emit_label(next);
+                continue;
+            }
+            if (accept("default")) {
+                expect(":");
+                expr();
+                expect(";");
+                expect("}");
+                saw_default = true;
+                break;
+            }
+            fail("expected case or default", peek());
+        }
+        if (!saw_default) {
+            fail("match expression needs a default", peek());
+        }
+        emit_label(end);
     }
 
     // match (value) { case a, b: { ... } default: { ... } }
@@ -2892,9 +3490,48 @@ private:
         pop_scope();
     }
 
+    // the stack holds the current value on entry. keep it when its truthiness
+    // already decides the result, otherwise evaluate the right side lazily.
+    void logical_assign_tail(const std::string& op) {
+        std::string keep = label(op == "&&=" ? "and_assign_keep" : "or_assign_keep");
+        std::string done = label(op == "&&=" ? "and_assign_end" : "or_assign_end");
+        emit("dup");
+        if (op == "&&=") {
+            emit("jz " + keep);
+        } else {
+            emit("jnz " + keep);
+        }
+        emit("pop");
+        expr();
+        emit("jmp " + done);
+        emit_label(keep);
+        emit_label(done);
+    }
+
+    // the stack holds one value on entry. leave that value when it is not
+    // null, otherwise compile and use expr() as a lazy fallback.
+    void coalesce_tail() {
+        std::string keep = label("coalesce_keep");
+        std::string done = label("coalesce_end");
+        emit("dup");
+        emit("push_null");
+        emit("eq");
+        emit("jz " + keep);
+        emit("pop");
+        expr();
+        emit("jmp " + done);
+        emit_label(keep);
+        emit_label(done);
+    }
+
     void expr() {
         depth_guard guard(*this);
         binary(1);
+        // a ?? b yields a unless a is null; b stays lazy
+        if (accept("??")) {
+            coalesce_tail();
+            return;
+        }
         // cond ? a : b, lowest precedence and right associative
         if (accept("?")) {
             std::string otherwise = label("tern_else");
@@ -2918,6 +3555,7 @@ private:
         if (op == "==" || op == "!=") return 6;
         if (op == "<" || op == "<=" || op == ">" || op == ">=") return 7;
         if (op == "<<" || op == ">>") return 8;
+        if (op == "..") return 8;
         if (op == "+" || op == "-") return 9;
         if (op == "*" || op == "/" || op == "%") return 10;
         return 0;
@@ -2941,6 +3579,12 @@ private:
         if (op == ">") return "gt";
         if (op == ">=") return "ge";
         return nullptr;
+    }
+
+    // the logical assignments keep their right side lazy, so they cannot reuse
+    // an opcode the way the arithmetic compounds do.
+    static bool logical_assignment(const std::string& op) {
+        return op == "&&=" || op == "||=";
     }
 
     static const char* compound_mnemonic(const std::string& op) {
@@ -2979,6 +3623,13 @@ private:
                 continue;
             }
 
+            if (op == "..") {
+                // half open range, the same list that range(a, b) produces
+                binary(prec + 1);
+                emit("call_native " + escape_string("range") + " 2");
+                continue;
+            }
+
             if (op == "&&" || op == "||") {
                 std::string branch = label(op == "&&" ? "and_false" : "or_true");
                 std::string end = label("logic_end");
@@ -3014,6 +3665,13 @@ private:
 
     void unary() {
         depth_guard guard(*this);
+        if (peek().kind == tk::punct &&
+            (peek().text == "++" || peek().text == "--")) {
+            const token op = peek();
+            take();
+            mutation_expression(op, true);
+            return;
+        }
         if (accept("-")) {
             unary();
             emit("neg");
@@ -3037,11 +3695,96 @@ private:
         postfix();
     }
 
+    // called just after '[' has been taken. a colon at bracket depth zero means
+    // this is a slice, so the container needs a temporary for its length. plain
+    // indexing keeps the old code path and pays no extra slot or instruction.
+    bool bracket_has_colon() const {
+        int paren = 0;
+        int bracket = 0;
+        int brace = 0;
+        for (std::size_t i = pos_; i < toks_.size(); ++i) {
+            const token& t = toks_[i];
+            if (t.kind == tk::interp_open) {
+                ++brace;
+                continue;
+            }
+            if (t.kind == tk::interp_close) {
+                --brace;
+                continue;
+            }
+            if (t.kind != tk::punct) {
+                continue;
+            }
+            if (t.text == "(") {
+                ++paren;
+            } else if (t.text == ")") {
+                --paren;
+            } else if (t.text == "[") {
+                ++bracket;
+            } else if (t.text == "]") {
+                if (paren == 0 && bracket == 0 && brace == 0) {
+                    return false;
+                }
+                --bracket;
+            } else if (t.text == "{") {
+                ++brace;
+            } else if (t.text == "}") {
+                --brace;
+            } else if (t.text == ":" && paren == 0 && bracket == 0 &&
+                       brace == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void postfix() {
+        // postfix ++/-- needs the assignable place before any value is read, so
+        // it is recognized here rather than after primary() has emitted code.
+        if (const token* op = mutation_operator()) {
+            mutation_expression(*op, false);
+            return;
+        }
         primary();
         while (true) {
             if (accept("[")) {
+                if (!bracket_has_colon()) {
+                    expr();
+                    expect("]");
+                    emit("load_index");
+                    continue;
+                }
+                // keep the container in a temporary so a slice can ask for its
+                // length after the bounds have been evaluated. a ternary in a
+                // plain index can also land here, then the fallback below just
+                // emits load_index with the extra slot.
+                std::uint16_t source = temp_slot();
+                emit("store_local " + std::to_string(source));
+                emit("load_local " + std::to_string(source));
+                if (accept(":")) {
+                    emit("push 0");
+                    if (accept("]")) {
+                        emit("load_local " + std::to_string(source));
+                        emit("len");
+                    } else {
+                        expr();
+                        expect("]");
+                    }
+                    emit("str_slice");
+                    continue;
+                }
                 expr();
+                if (accept(":")) {
+                    if (accept("]")) {
+                        emit("load_local " + std::to_string(source));
+                        emit("len");
+                    } else {
+                        expr();
+                        expect("]");
+                    }
+                    emit("str_slice");
+                    continue;
+                }
                 expect("]");
                 emit("load_index");
                 continue;
@@ -3057,7 +3800,9 @@ private:
                         if (accept(")")) {
                             break;
                         }
-                        expect(",");
+                        if (comma_then_close(")")) {
+                            break;
+                        }
                     }
                 }
                 emit("call_value " + std::to_string(argc));
@@ -3078,7 +3823,9 @@ private:
                             if (accept(")")) {
                                 break;
                             }
-                            expect(",");
+                            if (comma_then_close(")")) {
+                                break;
+                            }
                         }
                     }
                     emit("call_member " + escape_string(name) + " " +
@@ -3092,9 +3839,52 @@ private:
         }
     }
 
+    // after a comma in a comma separated list, a closing token is a valid end.
+    // this makes trailing commas harmless in list literals and argument lists.
+    bool comma_then_close(const char* close) {
+        expect(",");
+        return accept(close);
+    }
+
+    // an interpolated string is just literal chunks joined with the values of
+    // ${...} expressions. the lexer keeps the chunks and the expression tokens
+    // adjacent, so this stays ordinary bytecode with no runtime support.
+    void interpolated_string() {
+        emit("push_string " + escape_string(peek().text));
+        take();
+        while (peek().kind == tk::interp_open) {
+            take();
+            // format uses the same value formatter as println, so records,
+            // lists and maps can be interpolated too
+            emit("push_string " + escape_string("{}"));
+            expr();
+            emit("call_native " + escape_string("format") + " 2");
+            if (peek().kind != tk::interp_close) {
+                fail("expected } after interpolation expression", peek());
+            }
+            take();
+            emit("str_concat");
+            if (peek().kind != tk::string) {
+                fail("expected a string chunk after interpolation", peek());
+            }
+            emit("push_string " + escape_string(peek().text));
+            take();
+            emit("str_concat");
+        }
+    }
+
     void primary() {
         depth_guard guard(*this);
         const token& t = peek();
+        if (t.kind == tk::string && peek(1).kind == tk::interp_open) {
+            interpolated_string();
+            return;
+        }
+        if (t.kind == tk::ident && t.text == "match" &&
+            peek(1).kind == tk::punct && peek(1).text == "(") {
+            match_expression();
+            return;
+        }
         if (t.kind == tk::number) {
             take();
             if (t.is_real) {
@@ -3125,10 +3915,31 @@ private:
                     if (accept("]")) {
                         break;
                     }
-                    expect(",");
+                    if (comma_then_close("]")) {
+                        break;
+                    }
                 }
             }
             emit("new_list " + std::to_string(count));
+            return;
+        }
+        if (t.kind == tk::punct && t.text == "{") {
+            take();
+            emit("new_map");
+            if (!accept("}")) {
+                while (true) {
+                    expr();
+                    expect(":");
+                    expr();
+                    emit("map_set");
+                    if (accept("}")) {
+                        break;
+                    }
+                    if (comma_then_close("}")) {
+                        break;
+                    }
+                }
+            }
             return;
         }
         if (t.kind == tk::ident && t.text == "fn") {
@@ -3185,7 +3996,9 @@ private:
                                 if (accept(")")) {
                                     break;
                                 }
-                                expect(",");
+                                if (comma_then_close(")")) {
+                                    break;
+                                }
                             }
                         }
                         if (!native_accepts(*native, argc)) {
@@ -3212,7 +4025,9 @@ private:
                             if (accept(")")) {
                                 break;
                             }
-                            expect(",");
+                            if (comma_then_close(")")) {
+                                break;
+                            }
                         }
                     }
                     emit("call_value " + std::to_string(argc));
@@ -3278,6 +4093,8 @@ private:
         std::uint16_t saved_arity = arity_;
         std::string saved_prefix = prefix_;
         auto saved_loops = std::move(loops_);
+        auto saved_defers = std::move(defers_);
+        defers_.clear();
         std::size_t saved_try = try_depth_;
         bool saved_box_locals = box_locals_;
         auto saved_boxed_slots = std::move(boxed_slots_);
@@ -3303,6 +4120,8 @@ private:
 
         expect("(");
         std::vector<std::string> param_types;
+        std::uint16_t min_arity = 0;
+        bool saw_default = false;
         if (!accept(")")) {
             while (true) {
                 const token& p = peek();
@@ -3317,11 +4136,31 @@ private:
                 if (accept(":")) {
                     annotation_text = annotation();
                 }
+                const bool has_default = accept("=");
+                if (saw_default && !has_default) {
+                    fail("parameters after a default need a default", p);
+                }
+                if (has_default) {
+                    if (!saw_default) {
+                        min_arity = static_cast<std::uint16_t>(arity_ - 1);
+                        saw_default = true;
+                    }
+                    std::string skip = label("default");
+                    emit("load_local " + std::to_string(slot));
+                    emit("push_null");
+                    emit("eq");
+                    emit("jz " + skip);
+                    expr();
+                    emit("store_local " + std::to_string(slot));
+                    emit_label(skip);
+                }
                 param_types.push_back(std::move(annotation_text));
                 if (accept(")")) {
                     break;
                 }
-                expect(",");
+                if (comma_then_close(")")) {
+                    break;
+                }
             }
         }
         std::string return_type;
@@ -3359,11 +4198,19 @@ private:
         }
         emit("ret");
 
+        std::uint16_t defer_exception_slot =
+            defers_.empty() ? 0 : temp_slot();
+        std::string function_body =
+            defers_.empty() ? body->str()
+                            : finish_defer_body(body->str(), prefix_,
+                                                defer_exception_slot);
+
         fn_out f;
         f.name = mangled;
         f.arity = arity_;
+        f.min_arity = saw_default ? min_arity : arity_;
         f.locals = static_cast<std::uint16_t>(slot_count_ - arity_);
-        f.body = body->str();
+        f.body = std::move(function_body);
         f.param_types.push_back(std::string());
         for (const auto& type : param_types) {
             f.param_types.push_back(type);
@@ -3382,6 +4229,7 @@ private:
         arity_ = saved_arity;
         prefix_ = saved_prefix;
         loops_ = std::move(saved_loops);
+        defers_ = std::move(saved_defers);
         try_depth_ = saved_try;
         box_locals_ = saved_box_locals;
         boxed_slots_ = std::move(saved_boxed_slots);
@@ -3407,7 +4255,9 @@ private:
                 if (accept(")")) {
                     break;
                 }
-                expect(",");
+                if (comma_then_close(")")) {
+                    break;
+                }
             }
         }
         if (argc > 65535) {
@@ -3426,7 +4276,9 @@ private:
                 if (accept(")")) {
                     break;
                 }
-                expect(",");
+                if (comma_then_close(")")) {
+                    break;
+                }
             }
         }
 
@@ -3496,6 +4348,16 @@ private:
             return;
         }
 
+        auto ext = extern_functions_.find(name);
+        if (ext != extern_functions_.end()) {
+            if (ext->second != static_cast<std::uint16_t>(argc)) {
+                fail("wrong number of arguments for " + name, where);
+            }
+            emit("call_native " + escape_string(name) + " " +
+                 std::to_string(argc));
+            return;
+        }
+
         emit("call " + function_target(name, where) + " " +
              std::to_string(argc));
     }
@@ -3510,6 +4372,8 @@ private:
     bool require_main_ = false;
     std::unordered_map<std::string, std::string> local_functions_;
     std::unordered_map<std::string, std::string> visible_functions_;
+    // extern fn name -> arity; emitted as call_native at call sites
+    std::unordered_map<std::string, std::uint16_t> extern_functions_;
     std::unordered_map<std::string, std::string> visible_types_;
     std::unordered_map<std::string, type_out> local_types_;
     std::unordered_map<std::string, iface_out> interfaces_;
@@ -3560,6 +4424,7 @@ private:
     std::unordered_set<std::uint16_t> predeclared_slots_;
     std::string prefix_;
     std::vector<loop_scope> loops_;
+    std::vector<defer_call> defers_;
     std::size_t try_depth_ = 0;
     std::size_t parse_depth_ = 0;
 
@@ -3632,6 +4497,10 @@ module_decls scan_module(const std::string& source) {
                 continue;
             }
             out.functions.push_back(toks[i + 1].text);
+        } else if (t.text == "extern" && i + 2 < toks.size() &&
+                   toks[i + 1].kind == tk::ident && toks[i + 1].text == "fn" &&
+                   toks[i + 2].kind == tk::ident) {
+            out.functions.push_back(toks[i + 2].text);
         } else if (t.text == "var" && toks[i + 1].kind == tk::ident) {
             out.globals.push_back(toks[i + 1].text);
         }
@@ -3725,7 +4594,7 @@ program link_module_units(std::vector<module_unit> units, std::size_t entry,
         out << ".file " << escape_string(unit.source_name) << "\n";
         for (const auto& f : unit.functions) {
             out << ".function " << f.name << " " << f.arity << " " << f.locals
-                << "\n";
+                << " " << f.min_arity << "\n";
             out << f.body;
         }
     }

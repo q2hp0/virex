@@ -1,0 +1,30 @@
+import "queues.vx";
+
+fn main() {
+    let q = queue_from([1, 2, 3]);
+    println(queue_size(q));
+    println(queue_peek(q));
+    println(queue_pop(q));
+    println(queue_pop(q));
+    queue_push(q, 4);
+    println(queue_size(q));
+
+    while (!queue_empty(q)) {
+        println(queue_pop(q));
+    }
+    println(queue_pop(q));
+    println(queue_peek(q));
+
+    let s = stack_from(["a", "b", "c"]);
+    println(stack_size(s));
+    println(stack_peek(s));
+    println(stack_pop(s));
+    println(stack_pop(s));
+    stack_push(s, "d");
+    println(stack_peek(s));
+
+    while (!stack_empty(s)) {
+        println(stack_pop(s));
+    }
+    println(stack_pop(s));
+}

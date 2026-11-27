@@ -1,0 +1,8 @@
+import "stats.vx";
+
+fn main() {
+    let xs = [1, 2, 3, 4, 100];
+    println(stat_describe(xs));
+    println(stat_outliers(xs));
+    println(stat_moving_average(xs, 2));
+}

@@ -1,0 +1,104 @@
+// pure-virex inclusive integer intervals. `interval_new` normalizes reversed
+// bounds, so every interval keeps lo <= hi. helpers do not mutate the record.
+
+type Interval {
+    lo,
+    hi,
+}
+
+fn interval_new(a, b) {
+    if (a <= b) {
+        return Interval(a, b);
+    }
+    return Interval(b, a);
+}
+
+fn interval_lo(i) {
+    return i.lo;
+}
+
+fn interval_hi(i) {
+    return i.hi;
+}
+
+fn interval_empty(i) {
+    if (i.lo > i.hi) {
+        return 1;
+    }
+    return 0;
+}
+
+fn interval_size(i) {
+    if (interval_empty(i)) {
+        return 0;
+    }
+    return i.hi - i.lo + 1;
+}
+
+fn interval_contains(i, value) {
+    if (value < i.lo || value > i.hi) {
+        return 0;
+    }
+    return 1;
+}
+
+fn interval_overlaps(a, b) {
+    if (a.hi < b.lo || b.hi < a.lo) {
+        return 0;
+    }
+    return 1;
+}
+
+fn interval_intersection(a, b) {
+    let lo = a.lo;
+    if (b.lo > lo) {
+        lo = b.lo;
+    }
+    let hi = a.hi;
+    if (b.hi < hi) {
+        hi = b.hi;
+    }
+    if (lo > hi) {
+        return null;
+    }
+    return Interval(lo, hi);
+}
+
+fn interval_clamp(i, value) {
+    if (value < i.lo) {
+        return i.lo;
+    }
+    if (value > i.hi) {
+        return i.hi;
+    }
+    return value;
+}
+
+fn interval_shift(i, amount) {
+    return Interval(i.lo + amount, i.hi + amount);
+}
+
+fn interval_values(i) {
+    let out = [];
+    var at = i.lo;
+    while (at <= i.hi) {
+        push(out, at);
+        at++;
+    }
+    return out;
+}
+
+fn interval_merge(a, b) {
+    if (!interval_overlaps(a, b)) {
+        return null;
+    }
+    let lo = a.lo;
+    if (b.lo < lo) {
+        lo = b.lo;
+    }
+    let hi = a.hi;
+    if (b.hi > hi) {
+        hi = b.hi;
+    }
+    return Interval(lo, hi);
+}

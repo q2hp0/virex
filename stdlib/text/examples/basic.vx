@@ -1,0 +1,7 @@
+import "text.vx";
+
+fn main() {
+    println(txt_camel("hello virex world"));
+    println(txt_wrap("the quick brown fox jumps", 12));
+    println(txt_truncate("a long sentence", 10, "..."));
+}

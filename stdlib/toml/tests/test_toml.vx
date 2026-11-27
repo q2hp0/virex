@@ -1,0 +1,20 @@
+import "toml.vx";
+
+fn main() {
+    let text = "name = \"vx\"\nversion = 2\n[owner]\nactive = true\n[server]\nhost = \"localhost\"\nport = 8080\n";
+    let doc = toml_load(text);
+    println(toml_dump(doc));
+    println(toml_has_path(doc, "owner.active"));
+    println(toml_has_path(doc, "owner.missing"));
+    println(toml_path_get(doc, "server.port"));
+    println(toml_path_get(doc, "server.missing", "none"));
+    println(toml_text(doc, "name"));
+    println(toml_text(doc, "owner.missing", "none"));
+    println(toml_int(doc, "version"));
+    println(toml_int(doc, "server.missing", -1));
+    println(toml_flag(doc, "owner.active"));
+    println(toml_keys(doc));
+    println(toml_dump(toml_section(doc, "owner")));
+    println(toml_dump(toml_section(doc, "missing")));
+    println(toml_dump(toml_merge(toml_section(doc, "owner"), {"team": "vx"})));
+}

@@ -1,0 +1,16 @@
+1
+0
+1
+["main.vx", "main_test.vx"]
+["notes.md", "README"]
+2
+1
+0
+notes.md
+
+a\[1\].vx
+1
+1
+0
+gz
+

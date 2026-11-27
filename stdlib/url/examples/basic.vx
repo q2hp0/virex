@@ -1,0 +1,8 @@
+import "url.vx";
+
+fn main() {
+    let u = url_parse("https://example.com/docs?lang=vx#intro");
+    println(url_host(u));
+    println(url_path(u));
+    println(url_query_get(u, "lang"));
+}

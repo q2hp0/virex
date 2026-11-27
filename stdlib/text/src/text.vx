@@ -1,0 +1,150 @@
+// pure-virex text helpers. these are byte oriented and aimed at ascii prose;
+// unicode case folding is deliberately out of scope.
+
+fn txt_lower(s) {
+    let up = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+    let lo = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"];
+    var out = s;
+    var i = 0;
+    while (i < len(up)) {
+        out = replace(out, up[i], lo[i]);
+        i += 1;
+    }
+    return out;
+}
+
+fn txt_upper(s) {
+    let lo = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"];
+    let up = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+    var out = s;
+    var i = 0;
+    while (i < len(lo)) {
+        out = replace(out, lo[i], up[i]);
+        i += 1;
+    }
+    return out;
+}
+
+fn txt_words(s) {
+    let flat = replace(replace(replace(trim(s), "\t", " "), "\r", " "),
+        "\n", " ");
+    var out = [];
+    for (part in split(flat, " ")) {
+        if (part != "") {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+fn txt_starts_with(s, prefix) {
+    if (prefix == "") {
+        return 1;
+    }
+    if (len(prefix) > len(s)) {
+        return 0;
+    }
+    return slice(s, 0, len(prefix)) == prefix;
+}
+
+fn txt_ends_with(s, suffix) {
+    if (suffix == "") {
+        return 1;
+    }
+    if (len(suffix) > len(s)) {
+        return 0;
+    }
+    return slice(s, len(s) - len(suffix), len(s)) == suffix;
+}
+
+fn txt_repeat(s, n) {
+    if (n <= 0) {
+        return "";
+    }
+    var out = "";
+    var i = 0;
+    while (i < n) {
+        out += s;
+        i += 1;
+    }
+    return out;
+}
+
+// truncate keeps width bytes including the suffix.
+fn txt_truncate(s, width, suffix) {
+    if (width < 0) {
+        width = 0;
+    }
+    if (len(s) <= width) {
+        return s;
+    }
+    let keep = width - len(suffix);
+    if (keep <= 0) {
+        return slice(suffix, 0, width);
+    }
+    return slice(s, 0, keep) + suffix;
+}
+
+// wrap returns lines of at most width bytes, breaking on ascii whitespace.
+fn txt_wrap(s, width) {
+    if (width <= 0) {
+        return [];
+    }
+    var lines = [];
+    var line = "";
+    for (word in txt_words(s)) {
+        if (line == "") {
+            line = word;
+            continue;
+        }
+        if (len(line) + 1 + len(word) <= width) {
+            line += " " + word;
+        } else {
+            push(lines, line);
+            line = word;
+        }
+    }
+    if (line != "") {
+        push(lines, line);
+    }
+    return lines;
+}
+
+fn txt_capitalize(s) {
+    if (s == "") {
+        return "";
+    }
+    return txt_upper(slice(s, 0, 1)) + txt_lower(slice(s, 1, len(s)));
+}
+
+fn txt_snake(s) {
+    var out = txt_lower(s);
+    out = replace(out, " ", "_");
+    out = replace(out, "-", "_");
+    while (find(out, "__") >= 0) {
+        out = replace(out, "__", "_");
+    }
+    while (len(out) > 0 && slice(out, 0, 1) == "_") {
+        out = slice(out, 1, len(out));
+    }
+    while (len(out) > 0 && slice(out, len(out) - 1, len(out)) == "_") {
+        out = slice(out, 0, len(out) - 1);
+    }
+    return out;
+}
+
+fn txt_kebab(s) {
+    return replace(txt_snake(s), "_", "-");
+}
+
+fn txt_camel(s) {
+    var out = "";
+    for (word in txt_words(s)) {
+        out += txt_capitalize(word);
+    }
+    return out;
+}

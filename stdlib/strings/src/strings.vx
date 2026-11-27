@@ -1,0 +1,106 @@
+// pure-virex string helpers. these build on the language builtins and the
+// core split/join natives, so they need no host bindings.
+
+// words splits on ascii whitespace and drops empty fields.
+fn str_words(s) {
+    let flat = replace(replace(replace(trim(s), "\t", " "), "\r", " "),
+        "\n", " ");
+    var out = [];
+    for (part in split(flat, " ")) {
+        if (part != "") {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+// lines splits on newline and drops empty lines.
+fn str_lines(s) {
+    var out = [];
+    for (part in split(s, "\n")) {
+        if (part != "") {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+// join_lines is the inverse of str_lines for non-empty lines.
+fn str_join_lines(lines) {
+    return join(lines, "\n");
+}
+
+// count reports non-overlapping matches of needle in s.
+fn str_count(s, needle) {
+    if (len(needle) == 0) {
+        return 0;
+    }
+    var total = 0;
+    var at = 0;
+    while (true) {
+        let hit = find(slice(s, at, len(s)), needle);
+        if (hit < 0) {
+            return total;
+        }
+        total += 1;
+        at += hit + len(needle);
+    }
+}
+
+// reverse walks bytes backwards, which is exact for ascii strings.
+fn str_reverse(s) {
+    var out = "";
+    var i = len(s) - 1;
+    while (i >= 0) {
+        out += slice(s, i, i + 1);
+        i -= 1;
+    }
+    return out;
+}
+
+fn str_pad_left(s, width, fill) {
+    let need = width - len(s);
+    if (need <= 0) {
+        return s;
+    }
+    let one = slice(fill, 0, 1);
+    if (one == "") {
+        return s;
+    }
+    var out = "";
+    var i = 0;
+    while (i < need) {
+        out += one;
+        i += 1;
+    }
+    return out + s;
+}
+
+fn str_pad_right(s, width, fill) {
+    let need = width - len(s);
+    if (need <= 0) {
+        return s;
+    }
+    let one = slice(fill, 0, 1);
+    if (one == "") {
+        return s;
+    }
+    var out = "";
+    var i = 0;
+    while (i < need) {
+        out += one;
+        i += 1;
+    }
+    return s + out;
+}
+
+fn str_capitalize(s) {
+    if (len(s) == 0) {
+        return s;
+    }
+    return upper(slice(s, 0, 1)) + slice(s, 1, len(s));
+}
+
+fn str_is_blank(s) {
+    return trim(s) == "";
+}

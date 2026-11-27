@@ -1,0 +1,116 @@
+// pure-virex binary min-heap. the heap is a record with one list field, so
+// helpers mutate it in place through the record reference.
+//
+// ordering uses the language `<` operator, so numbers and strings work as
+// keys. mixed or unsupported values fail the same way `<` does elsewhere.
+
+type Heap {
+    items,
+}
+
+fn heap_new() {
+    return Heap([]);
+}
+
+fn heap_from(xs) {
+    let h = heap_new();
+    for (x in xs) {
+        heap_push(h, x);
+    }
+    return h;
+}
+
+fn heap_size(h) {
+    return len(h.items);
+}
+
+fn heap_empty(h) {
+    if (heap_size(h) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn heap_peek(h) {
+    if (heap_empty(h)) {
+        return null;
+    }
+    return h.items[0];
+}
+
+fn heap_push(h, value) {
+    push(h.items, value);
+    var i = len(h.items) - 1;
+    while (i > 0) {
+        let parent = (i - 1) / 2;
+        if (!(h.items[i] < h.items[parent])) {
+            break;
+        }
+        let tmp = h.items[i];
+        h.items[i] = h.items[parent];
+        h.items[parent] = tmp;
+        i = parent;
+    }
+    return h;
+}
+
+fn heap_pop(h) {
+    if (heap_empty(h)) {
+        return null;
+    }
+    let smallest = h.items[0];
+    let last = pop(h.items);
+    let n = len(h.items);
+    if (n > 0) {
+        h.items[0] = last;
+        var i = 0;
+        while (true) {
+            let left = i * 2 + 1;
+            let right = left + 1;
+            let pick = i;
+            if (left < n && h.items[left] < h.items[pick]) {
+                pick = left;
+            }
+            if (right < n && h.items[right] < h.items[pick]) {
+                pick = right;
+            }
+            if (pick == i) {
+                break;
+            }
+            let tmp = h.items[i];
+            h.items[i] = h.items[pick];
+            h.items[pick] = tmp;
+            i = pick;
+        }
+    }
+    return smallest;
+}
+
+fn heap_clear(h) {
+    h.items = [];
+    return h;
+}
+
+fn heap_clone(h) {
+    let out = heap_new();
+    for (x in h.items) {
+        push(out.items, x);
+    }
+    return out;
+}
+
+fn heap_merge(h, other) {
+    for (x in other.items) {
+        heap_push(h, x);
+    }
+    return h;
+}
+
+fn heap_sorted(h) {
+    let copy = heap_clone(h);
+    let out = [];
+    while (!heap_empty(copy)) {
+        push(out, heap_pop(copy));
+    }
+    return out;
+}

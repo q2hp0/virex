@@ -1,0 +1,9 @@
+import "strings.vx";
+
+fn main() {
+    let note = "  virex strings  ";
+    println(str_capitalize(note));
+    println(str_words(note));
+    println(str_pad_left(str(str_count("banana", "na")), 3, "0"));
+    println(str_reverse("virex"));
+}

@@ -59,4 +59,13 @@ func main() {
 	buf := make([]byte, base64.StdEncoding.EncodedLen(len(payload)))
 	base64.StdEncoding.Encode(buf, payload)
 	fmt.Println(string(buf))
+
+	// AppendEncode/AppendDecode
+	dst2 := []byte("pre:")
+	dst2 = base64.StdEncoding.AppendEncode(dst2, []byte("hello"))
+	fmt.Println(string(dst2))
+	out, err3 := base64.StdEncoding.AppendDecode([]byte("got:"), []byte("aGVsbG8="))
+	fmt.Println(string(out), err3)
+	out2, err4 := base64.StdEncoding.AppendDecode(nil, []byte("bad!"))
+	fmt.Println(string(out2), err4 == nil)
 }

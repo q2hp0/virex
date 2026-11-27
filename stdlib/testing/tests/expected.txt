@@ -1,0 +1,6 @@
+3/3 checks passed
+FAIL no throw
+1/2 checks passed
+FAIL suite bad
+1/2 checks passed
+failures 2

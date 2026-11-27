@@ -1,0 +1,14 @@
+import "lists.vx";
+
+fn main() {
+    let xs = [1, 2, 3, 4, 5];
+    println(list_map(xs, fn (x) { return x * x; }));
+    println(list_filter(xs, fn (x) { return x % 2 == 0; }));
+    println(list_reduce(xs, 0, fn (a, b) { return a + b; }));
+    println(list_any(xs, fn (x) { return x > 4; }));
+    println(list_all(xs, fn (x) { return x > 0; }));
+    println(list_count(xs, fn (x) { return x > 2; }));
+    println(list_flatten([[1, 2], [], [3, [4]]]));
+    println(list_range(4));
+    println(list_repeat("vx", 3));
+}

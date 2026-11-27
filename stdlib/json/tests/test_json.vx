@@ -1,0 +1,18 @@
+import "json.vx";
+
+fn main() {
+    let v = json_parse("{\"name\":\"vx\",\"tags\":[1,2],\"ok\":true,\"nested\":{\"x\":7}}");
+    println(v);
+    println(json_string(v));
+    println(json_get(v, ["name"]));
+    println(json_get(v, ["tags", 1]));
+    println(json_get(v, ["nested", "x"]));
+    println(json_has(v, ["tags", 5]));
+    println(json_has(v, ["missing"]));
+    println(json_get_or(v, ["missing"], "fallback"));
+    println(json_set(v, ["name"], "virex"));
+    println(json_set(v, ["tags", 0], 9));
+    println(json_set(v, ["nested", "y"], 8));
+    println(json_keys(v));
+    println(json_values(v));
+}

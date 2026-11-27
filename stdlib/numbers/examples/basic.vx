@@ -1,0 +1,8 @@
+import "numbers.vx";
+
+fn main() {
+    println(num_gcd(48, 18));
+    println(num_lcm(4, 6));
+    println(num_clamp(num_sum([1, 2, 3]), 0, 5));
+    println(num_average([2, 4, 6]));
+}

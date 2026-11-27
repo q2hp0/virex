@@ -1,0 +1,66 @@
+// pure-virex map helpers. these use the language map builtins and keep map
+// iteration deterministic where the result is printed.
+
+fn map_size(m) {
+    return maplen(m);
+}
+
+fn map_get_or(m, key, fallback) {
+    if (has(m, key)) {
+        return get(m, key);
+    }
+    return fallback;
+}
+
+fn map_put_all(dst, src) {
+    for (k, v in src) {
+        set(dst, k, v);
+    }
+    return dst;
+}
+
+fn map_copy(src) {
+    return map_put_all(map(), src);
+}
+
+fn map_keys_sorted(m) {
+    let ks = keys(m);
+    sort(ks);
+    return ks;
+}
+
+fn map_values_sorted(m) {
+    var out = [];
+    for (k in map_keys_sorted(m)) {
+        push(out, get(m, k));
+    }
+    return out;
+}
+
+fn map_invert(m) {
+    let out = map();
+    for (k, v in m) {
+        set(out, v, k);
+    }
+    return out;
+}
+
+fn map_has_all(m, ks) {
+    for (k in ks) {
+        if (!has(m, k)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+fn map_delete_all(m, ks) {
+    var removed = 0;
+    for (k in ks) {
+        if (has(m, k)) {
+            del(m, k);
+            removed += 1;
+        }
+    }
+    return removed;
+}

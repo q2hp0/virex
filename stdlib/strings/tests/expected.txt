@@ -1,0 +1,11 @@
+["hello", "world", "from", "virex"]
+["a", "b"]
+c
+d
+2
+xeriv
+007
+700
+Virex lang
+1
+0

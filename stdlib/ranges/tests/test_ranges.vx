@@ -1,0 +1,18 @@
+import "ranges.vx";
+
+fn main() {
+    println(1..5);
+    println(rng_step(0, 10, 3));
+    println(rng_step(10, 0, -3));
+    println(rng_step(0, 5, 0));
+    println(rng_inclusive(2, 4));
+    println(rng_inclusive(4, 2));
+    println(rng_desc(4, 1));
+    println(rng_take([1, 2, 3, 4], 2));
+    println(rng_take([1, 2], 9));
+    println(rng_drop([1, 2, 3, 4], 2));
+    println(rng_drop([1, 2], 9));
+    println(rng_chunk([1, 2, 3, 4, 5], 2));
+    println(rng_chunk([1, 2], 0));
+    println(rng_enumerate(["a", "b"]));
+}

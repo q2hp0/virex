@@ -1,0 +1,66 @@
+// pure-virex unit recipes over the existing conversion natives. conversions
+// are floating point; callers that need exact integers should round at the
+// edge themselves.
+
+fn unit_convert(value, from, to) {
+    return units_convert(value, from, to);
+}
+
+fn unit_all(value, from) {
+    return units_convert_all(value, from);
+}
+
+fn unit_categories() {
+    return units_categories();
+}
+
+fn unit_names(category) {
+    return units_names(category);
+}
+
+fn unit_category(unit) {
+    return units_category(unit);
+}
+
+fn unit_compatible(a, b) {
+    return units_compatible(a, b);
+}
+
+fn unit_describe(unit) {
+    return units_describe(unit);
+}
+
+fn unit_in_category(unit, category) {
+    return unit_category(unit) == category;
+}
+
+fn unit_format(value, unit) {
+    return str(value) + " " + unit;
+}
+
+// total converts every value to the target unit before summing.
+fn unit_total(values, from, to) {
+    var total = 0.0;
+    for (x in values) {
+        total += unit_convert(x, from, to);
+    }
+    return total;
+}
+
+// fit picks the first candidate whose converted value is at least one, or the
+// last candidate when every value is smaller. it returns a two item list.
+fn unit_fit(value, from, candidates) {
+    if (len(candidates) == 0) {
+        return [value, from];
+    }
+    var i = 0;
+    while (i < len(candidates)) {
+        let amount = unit_convert(value, from, candidates[i]);
+        if (amount >= 1) {
+            return [amount, candidates[i]];
+        }
+        i += 1;
+    }
+    let last = candidates[len(candidates) - 1];
+    return [unit_convert(value, from, last), last];
+}

@@ -1,0 +1,46 @@
+import "result.vx";
+
+fn double(x) {
+    return x * 2;
+}
+
+fn label(e) {
+    return "wrapped: " + e;
+}
+
+fn double_ok(x) {
+    return ok(x * 2);
+}
+
+fn boom() {
+    throw "bad";
+}
+
+fn main() {
+    let good = ok(21);
+    let bad = err("missing");
+
+    println(is_ok(good));
+    println(is_err(bad));
+    println(value_or(good, 0));
+    println(value_or(bad, 0));
+    println(error_or(bad, "none"));
+    println(error_or(good, "none"));
+
+    println(unwrap(map_ok(good, double)));
+    println(value_or(map_ok(bad, double), -1));
+    println(error_or(map_err(bad, label), "none"));
+    println(value_or(and_then(good, double_ok), -1));
+    println(error_or(and_then(bad, double_ok), "none"));
+
+    let caught = from_try(boom);
+    println(is_err(caught));
+    println(error_or(caught, "none"));
+    println(value_or(from_try(fn () { return 5; }), 0));
+
+    try {
+        unwrap(bad);
+    } catch (e) {
+        println("caught: " + e);
+    }
+}

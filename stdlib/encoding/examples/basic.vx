@@ -1,0 +1,8 @@
+import "encoding.vx";
+
+fn main() {
+    let token = "virex token";
+    println(enc_base64_nopad(token));
+    println(dec_base64(enc_base64(token)));
+    println(enc_hexdump("vx"));
+}

@@ -1,0 +1,7 @@
+import "units.vx";
+
+fn main() {
+    println(unit_format(unit_convert(5, "km", "mi"), "mi"));
+    println(unit_total([1, 2, 3], "h", "min"));
+    println(unit_fit(0.5, "km", ["km", "m"]));
+}

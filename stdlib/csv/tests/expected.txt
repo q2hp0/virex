@@ -1,0 +1,25 @@
+name,age
+an,3
+bob,4
+[{"name": "an", "age": "3"}, {"name": "bob", "age": "4"}]
+["name", "age"]
+2
+2
+3
+
+["an", "bob"]
+1
+-1
+1
+0
+bob
+{"name": "an", "age": "3"}
+name,age
+an,3
+bob,4
+age;name
+3;an
+4;bob
+[["a", "b"], ["1", "2"]]
+a|b
+1|2

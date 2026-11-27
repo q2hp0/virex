@@ -1,0 +1,20 @@
+import "numbers.vx";
+
+fn main() {
+    println(num_clamp(12, 0, 10));
+    println(num_clamp(-3, 0, 10));
+    println(num_sign(-7));
+    println(num_sign(0));
+    println(num_gcd(48, 18));
+    println(num_gcd(-48, 18));
+    println(num_lcm(4, 6));
+    println(num_lcm(0, 6));
+    println(num_pow(2, 10));
+    println(num_pow(-3, 3));
+    println(num_sum([1, 2, 3, 4]));
+    println(num_product([2, 3, 4]));
+    println(num_average([1, 2, 3, 4]));
+    println(num_min([5, 2, 9]));
+    println(num_max([5, 2, 9]));
+    println(num_min([]));
+}

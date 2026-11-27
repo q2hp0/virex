@@ -1,0 +1,20 @@
+{
+  "name": "tree-sitter-virex",
+  "version": "0.1.0",
+  "description": "tree-sitter grammar for virex",
+  "main": "bindings/node",
+  "keywords": ["parser", "tree-sitter", "virex"],
+  "dependencies": {
+    "nan": "^2.17.0"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.22.0"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.virex",
+      "file-types": ["vx"],
+      "highlights": "queries/highlights.scm"
+    }
+  ]
+}

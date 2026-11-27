@@ -1,0 +1,21 @@
+import "geo.vx";
+
+fn main() {
+    println(geo_distance_m(0, 0, 0, 1));
+    println(geo_distance_km(0, 0, 0, 1));
+    println(geo_bearing_deg(0, 0, 0, 1));
+    println(geo_destination_point(0, 0, 90, 1000));
+    println(geo_midpoint_point(0, 0, 0, 1));
+    println(geo_bbox(0, 0, 1000));
+    println(geo_valid_point(10, 20));
+    println(geo_valid_point(100, 20));
+    let h = geo_hash(0, 0, 5);
+    println(h);
+    println(geo_unhash(h));
+    println(geo_hash_bbox(h));
+    println(geo_hash_neighbors(h));
+    println(geo_inside_bbox(0.01, 0.01, geo_hash_bbox(h)));
+    println(geo_bbox_width_deg(geo_hash_bbox(h)));
+    println(geo_compass(geo_bearing_deg(0, 0, 0, 1)));
+    println(geo_compass(350));
+}

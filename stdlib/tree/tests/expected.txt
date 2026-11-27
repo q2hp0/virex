@@ -1,0 +1,14 @@
+1
+0
+4
+1
+0
+two
+null
+1
+8
+[1, 2, 5, 8]
+["one", "two", "FIVE", "eight"]
+["apple", "orange", "pear"]
+[1, 3, 2]
+1

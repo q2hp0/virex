@@ -1,0 +1,15 @@
+1
+1
+21
+0
+missing
+none
+42
+-1
+wrapped: missing
+42
+missing
+1
+bad
+5
+caught: missing

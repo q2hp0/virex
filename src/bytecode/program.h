@@ -31,6 +31,10 @@ inline std::string display_symbol_name(const std::string& name) {
 struct function_info {
     std::string name;
     std::uint16_t arity = 0;
+    // smallest number of arguments a caller may pass. defaults fill the gap
+    // with null at entry, and the compiled body assigns each default in turn.
+    // older containers set this to arity.
+    std::uint16_t min_arity = 0;
     std::uint16_t locals = 0;
     std::uint16_t slots = 0;
     std::uint32_t entry = 0;
@@ -70,6 +74,10 @@ struct program {
     std::vector<line_info> lines;
     std::vector<struct_info> structs;
     std::vector<std::string> members;
+    // native slot id -> native name. empty when the program predates this
+    // table; the vm re-resolves these names against the current native table
+    // so a saved artifact can survive registration order changes.
+    std::vector<std::string> native_names;
     std::uint32_t global_count = 0;
     std::string name;
 

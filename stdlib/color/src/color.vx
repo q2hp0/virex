@@ -1,0 +1,82 @@
+// pure-virex color recipes over the existing color natives. colors are maps
+// with r, g, b and a channels; hex strings are accepted anywhere a color is.
+
+fn color_parse_hex(text) {
+    return color_parse(text);
+}
+
+fn color_make_rgb(r, g, b) {
+    return color_rgb(r, g, b);
+}
+
+fn color_to_hex(value) {
+    return color_hex(value);
+}
+
+fn color_to_hex_alpha(value) {
+    return color_hex(value, 1);
+}
+
+fn color_to_hsl(value) {
+    return color_hsl(value);
+}
+
+fn color_make_hsl(h, s, l) {
+    return color_from_hsl(h, s, l);
+}
+
+fn color_mix(a, b, amount) {
+    return color_blend(a, b, amount);
+}
+
+fn color_lighten_by(value, amount) {
+    return color_lighten(value, amount);
+}
+
+fn color_darken_by(value, amount) {
+    return color_darken(value, amount);
+}
+
+fn color_inverted(value) {
+    return color_invert(value);
+}
+
+fn color_brightness(value) {
+    return color_luminance(value);
+}
+
+fn color_contrast_ratio(a, b) {
+    return color_contrast(a, b);
+}
+
+fn color_channel(value, name) {
+    return get(value, name);
+}
+
+fn color_red(value) {
+    return color_channel(value, "r");
+}
+
+fn color_green(value) {
+    return color_channel(value, "g");
+}
+
+fn color_blue(value) {
+    return color_channel(value, "b");
+}
+
+fn color_alpha(value) {
+    return color_channel(value, "a");
+}
+
+fn color_is_dark(value) {
+    return color_luminance(value) < 0.5;
+}
+
+// readable_text picks black or white text for a background color.
+fn color_readable_text(background) {
+    if (color_is_dark(background)) {
+        return "#ffffff";
+    }
+    return "#000000";
+}

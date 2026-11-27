@@ -1,0 +1,85 @@
+// pure-virex lru cache. values live in a map and a second list keeps key
+// recency, with the least recently used key at the front.
+
+type Cache {
+    values,
+    order,
+    limit,
+}
+
+fn cache_new(limit) {
+    return Cache(map(), [], limit);
+}
+
+fn cache_size(c) {
+    return len(c.order);
+}
+
+fn cache_has(c, key) {
+    return has(c.values, key);
+}
+
+fn cache_touch(c, key) {
+    var at = -1;
+    for (var i = 0; i < len(c.order); i++) {
+        if (c.order[i] == key) {
+            at = i;
+            break;
+        }
+    }
+    if (at >= 0) {
+        remove(c.order, at);
+        push(c.order, key);
+    }
+}
+
+fn cache_get(c, key) {
+    if (!has(c.values, key)) {
+        return null;
+    }
+    cache_touch(c, key);
+    return get(c.values, key);
+}
+
+fn cache_set(c, key, value) {
+    if (c.limit <= 0) {
+        return c;
+    }
+    if (has(c.values, key)) {
+        set(c.values, key, value);
+        cache_touch(c, key);
+        return c;
+    }
+    set(c.values, key, value);
+    push(c.order, key);
+    while (len(c.order) > c.limit) {
+        let oldest = remove(c.order, 0);
+        del(c.values, oldest);
+    }
+    return c;
+}
+
+fn cache_delete(c, key) {
+    if (!has(c.values, key)) {
+        return null;
+    }
+    let value = get(c.values, key);
+    del(c.values, key);
+    cache_touch(c, key);
+    remove(c.order, len(c.order) - 1);
+    return value;
+}
+
+fn cache_keys(c) {
+    let out = [];
+    for (key in c.order) {
+        push(out, key);
+    }
+    return out;
+}
+
+fn cache_clear(c) {
+    c.values = map();
+    c.order = [];
+    return c;
+}

@@ -1,0 +1,8 @@
+import "interval.vx";
+
+fn main() {
+    let a = interval_new(3, 7);
+    let b = interval_new(6, 10);
+    println(interval_intersection(a, b));
+    println(interval_values(interval_new(1, 4)));
+}

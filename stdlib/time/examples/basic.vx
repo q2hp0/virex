@@ -1,0 +1,9 @@
+import "time.vx";
+
+fn main() {
+    let release = time_epoch(2024, 6, 14, 9, 0, 0);
+    println(time_date(release) + " " + time_clock(release));
+    println(time_weekday_name(release));
+    println(time_shift_days(time_start_of_month(release), 7));
+    println(time_hms(3661000));
+}

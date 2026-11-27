@@ -1,0 +1,9 @@
+import "regex.vx";
+
+fn main() {
+    let found = rx_find("([a-z]+)-([0-9]+)", "ab-12");
+    println(rx_text(found));
+    println(rx_group(found, 1));
+    println(rx_group(found, 2));
+    println(rx_replace("([a-z]+)-([0-9]+)", "ab-12", "$2/$1"));
+}

@@ -34,7 +34,7 @@ std::uint64_t read_u64(const std::uint8_t* p) {
 // every fixed width read goes through here, so a short tail becomes an error
 // rather than a read past the end of the buffer
 void need(std::size_t offset, std::size_t want, std::size_t total) {
-    if (offset + want > total) {
+    if (want > total || offset > total - want) {
         throw verify_error("truncated instruction", offset);
     }
 }

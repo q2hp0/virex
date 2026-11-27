@@ -26,10 +26,9 @@ inline std::string eval_output(const std::string& src) {
     return out.str();
 }
 
-inline std::int64_t eval_int(const std::string& src) {
+inline std::int64_t eval_int(const std::string& src, virex::vm_options o = {}) {
     virex::program p = virex::compile_language(src, "nativetest");
     virex::heap h(1 << 20);
-    virex::vm_options o;
     o.jit = false;
     o.gc_threshold = 4096;
     virex::vm m(p, h, o);
@@ -40,9 +39,9 @@ inline std::int64_t eval_int(const std::string& src) {
     return virex::int_of(v);
 }
 
-inline bool run_fails(const std::string& src) {
+inline bool run_fails(const std::string& src, virex::vm_options o = {}) {
     try {
-        (void)eval_int(src);
+        (void)eval_int(src, o);
     } catch (const std::exception&) {
         return true;
     }

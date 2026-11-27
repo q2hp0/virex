@@ -1,0 +1,171 @@
+// pure-virex time recipes. the host already provides epoch, parsing and
+// formatting natives; this module adds small deterministic helpers on top.
+// every helper here works in utc unless it takes an already computed epoch.
+
+fn time_epoch(year, month, day, hour, minute, second) {
+    return time_from_parts({"year": year, "month": month, "day": day,
+        "hour": hour, "minute": minute, "second": second}, 1);
+}
+
+fn time_date_epoch(year, month, day) {
+    return time_epoch(year, month, day, 0, 0, 0);
+}
+
+fn time_shift_seconds(epoch, seconds) {
+    return time_add_seconds(epoch, seconds);
+}
+
+fn time_shift_minutes(epoch, minutes) {
+    return time_add_seconds(epoch, minutes * 60);
+}
+
+fn time_shift_hours(epoch, hours) {
+    return time_add_seconds(epoch, hours * 3600);
+}
+
+fn time_shift_days(epoch, days) {
+    return time_add_seconds(epoch, days * 86400);
+}
+
+fn time_parts_utc(epoch) {
+    return time_parts(epoch, 1);
+}
+
+fn time_field(epoch, key) {
+    return get(time_parts(epoch, 1), key);
+}
+
+// integer division in the vm truncates toward zero, but day numbers need a
+// floor so 1969-12-31 is day -1 instead of day 0.
+fn _time_floor_div(value, divisor) {
+    if (value >= 0) {
+        return value / divisor;
+    }
+    return -((-value + divisor - 1) / divisor);
+}
+
+fn time_day_number(epoch) {
+    return _time_floor_div(epoch, 86400);
+}
+
+fn time_start_of_day(epoch) {
+    let p = time_parts(epoch, 1);
+    return time_date_epoch(get(p, "year"), get(p, "month"), get(p, "day"));
+}
+
+fn time_start_of_month(epoch) {
+    let p = time_parts(epoch, 1);
+    return time_date_epoch(get(p, "year"), get(p, "month"), 1);
+}
+
+fn time_start_of_year(epoch) {
+    let p = time_parts(epoch, 1);
+    return time_date_epoch(get(p, "year"), 1, 1);
+}
+
+fn time_days_between(from, to) {
+    return time_day_number(to) - time_day_number(from);
+}
+
+fn time_same_day(a, b) {
+    return time_start_of_day(a) == time_start_of_day(b);
+}
+
+fn time_weekday_name(epoch) {
+    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return names[time_field(epoch, "weekday")];
+}
+
+fn time_month_name(epoch) {
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return names[time_field(epoch, "month") - 1];
+}
+
+fn time_date(epoch) {
+    return time_format(epoch, "%Y-%m-%d", 1);
+}
+
+fn time_clock(epoch) {
+    return time_format(epoch, "%H:%M:%S", 1);
+}
+
+fn time_iso_utc(epoch) {
+    return time_iso(epoch);
+}
+
+fn time_is_leap(year) {
+    return time_leap(year);
+}
+
+fn time_is_weekend(epoch) {
+    let wd = time_field(epoch, "weekday");
+    return wd == 0 || wd == 6;
+}
+
+// next_weekday keeps the clock part of epoch and moves to the following
+// non-weekend day. a weekday input stays on the same day.
+fn time_next_weekday(epoch) {
+    let base = time_start_of_day(epoch);
+    let clock = epoch - base;
+    var day = time_day_number(base);
+    while (true) {
+        let wd = time_field(day * 86400, "weekday");
+        if (wd != 0 && wd != 6) {
+            return day * 86400 + clock;
+        }
+        day += 1;
+    }
+}
+
+// add_business_days counts monday to friday, skipping both weekend days. the
+// result is at the start of day, so callers can add a clock time themselves.
+fn time_add_business_days(epoch, days) {
+    var step = 1;
+    var left = days;
+    if (days < 0) {
+        step = -1;
+        left = -days;
+    }
+    var result = time_start_of_day(epoch);
+    var moved = 0;
+    while (moved < left) {
+        result = time_shift_days(result, step);
+        let wd = time_field(result, "weekday");
+        if (wd != 0 && wd != 6) {
+            moved += 1;
+        }
+    }
+    return result;
+}
+
+fn _time_pad2(n) {
+    if (n < 10) {
+        return "0" + str(n);
+    }
+    return str(n);
+}
+
+// hms renders a duration in milliseconds as [-]hh:mm:ss.
+fn time_hms(ms) {
+    let p = duration_parts(ms);
+    var sign = "";
+    if (get(p, "negative") != 0) {
+        sign = "-";
+    }
+    let h = get(p, "hours");
+    let m = get(p, "minutes");
+    let s = get(p, "seconds");
+    return sign + _time_pad2(h) + ":" + _time_pad2(m) + ":" + _time_pad2(s);
+}
+
+fn time_elapsed_ms(start_ms, end_ms) {
+    return end_ms - start_ms;
+}
+
+fn time_until_ms(target_ms, now_ms) {
+    if (target_ms > now_ms) {
+        return target_ms - now_ms;
+    }
+    return 0;
+}

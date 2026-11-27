@@ -1,0 +1,90 @@
+// pure-virex optional values. an option is a record with a `some` flag and a
+// `value` field, so a missing result can be passed around without using null
+// everywhere. `some(v)` and `none()` build values; helpers never throw.
+
+type Option {
+    some,
+    value,
+}
+
+fn some(value) {
+    return Option(1, value);
+}
+
+fn none() {
+    return Option(0, null);
+}
+
+fn is_some(o) {
+    return o.some;
+}
+
+fn is_none(o) {
+    if (o.some) {
+        return 0;
+    }
+    return 1;
+}
+
+fn value_or(o, fallback) {
+    if (o.some) {
+        return o.value;
+    }
+    return fallback;
+}
+
+// unwrap_or_null is handy at a boundary where null is the local convention.
+fn unwrap_or_null(o) {
+    return value_or(o, null);
+}
+
+fn option_map(o, f) {
+    if (o.some) {
+        return some(f(o.value));
+    }
+    return o;
+}
+
+fn and_then(o, f) {
+    if (o.some) {
+        return f(o.value);
+    }
+    return o;
+}
+
+fn filter(o, pred) {
+    if (o.some && pred(o.value)) {
+        return o;
+    }
+    return none();
+}
+
+fn option_flatten(o) {
+    if (o.some) {
+        return o.value;
+    }
+    return none();
+}
+
+fn to_list(o) {
+    if (o.some) {
+        return [o.value];
+    }
+    return [];
+}
+
+// from_index keeps a failed list lookup inside the option convention.
+fn from_index(xs, index) {
+    if (index < 0 || index >= len(xs)) {
+        return none();
+    }
+    return some(xs[index]);
+}
+
+// from_map turns a missing map key into none.
+fn from_map(m, key) {
+    if (!has(m, key)) {
+        return none();
+    }
+    return some(get(m, key));
+}

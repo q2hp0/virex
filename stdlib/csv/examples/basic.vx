@@ -1,0 +1,8 @@
+import "csv.vx";
+
+fn main() {
+    let rows = csv_read("name,age\nan,3\n");
+    println(csv_header(rows));
+    println(csv_named_cell(rows, 0, "age"));
+    println(csv_write(rows, ";"));
+}

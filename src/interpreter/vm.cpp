@@ -49,6 +49,10 @@ vm::vm(program& p, heap& h, vm_options options)
             *out_ << "jit: off for a bounded run, every instruction has to be counted\n";
         }
     }
+    // a loaded module may have been compiled against a different native
+    // registration order. fix up call_native slots by name before the verifier
+    // decides the ids are trustworthy.
+    (void)relocate_native_slots(program_);
     heap_.bind_program(&program_);
     // check the bytecode before the vm starts trusting it. finding broken stack state halfway through is a terrible plan.
     // let the verifier be the annoying one up front.
@@ -174,9 +178,14 @@ void vm::start_function(value callable, const std::vector<value>& args) {
     const function_info& f = program_.functions[o->type_id];
     const bool has_env = closure_has_env(o);
     const std::size_t hidden = has_env ? 1 : 0;
-    if (args.size() + hidden != f.arity) {
-        throw vm_error("task function expects " +
-                           std::to_string(f.arity - hidden) + " arguments",
+    const std::size_t supplied = args.size() + hidden;
+    if (supplied < f.min_arity || supplied > f.arity) {
+        const std::size_t shown_min =
+            f.min_arity > hidden ? f.min_arity - hidden : 0;
+        const std::size_t shown_max =
+            f.arity > hidden ? f.arity - hidden : 0;
+        throw vm_error("task function expects " + std::to_string(shown_min) +
+                           " to " + std::to_string(shown_max) + " arguments",
                        0, "type");
     }
     if (options_.stack_limit <= f.slots) {
@@ -193,7 +202,8 @@ void vm::start_function(value callable, const std::vector<value>& args) {
     for (value v : args) {
         push(v);
     }
-    for (std::uint16_t i = f.arity; i < f.slots; ++i) {
+    for (std::uint16_t i = static_cast<std::uint16_t>(supplied); i < f.slots;
+         ++i) {
         push(null_value);
     }
     pc_ = f.entry;
@@ -275,6 +285,8 @@ void vm::step_checked() {
         step();
     } catch (const fatal_error&) {
         throw;
+    } catch (const verify_error& e) {
+        throw fatal_error(e.what(), e.pc);
     } catch (const vm_error& e) {
         if (e.final) {
             throw;
@@ -372,11 +384,17 @@ void vm::step() {
         break;
     }
     case op::load_global: {
-        push(globals_->at(in.slot));
+        if (in.slot >= globals_->size()) {
+            throw fatal_error("global out of range", here);
+        }
+        push((*globals_)[in.slot]);
         break;
     }
     case op::store_global: {
-        globals_->at(in.slot) = pop();
+        if (in.slot >= globals_->size()) {
+            throw fatal_error("global out of range", here);
+        }
+        (*globals_)[in.slot] = pop();
         break;
     }
     case op::add: {
@@ -527,6 +545,9 @@ void vm::step() {
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
             throw fatal_error("method call is missing arguments", here);
         }
+        if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+            throw fatal_error("argument count overflow", here);
+        }
         value receiver = state.stack[state.sp - in.argc - 1];
         object_header* o = heap_.object_of(receiver);
         if (o == nullptr || o->kind != obj_kind::record) {
@@ -552,6 +573,9 @@ void vm::step() {
     case op::call_member: {
         if (static_cast<std::size_t>(in.argc) + 1 > state.sp) {
             throw fatal_error("member call is missing arguments", here);
+        }
+        if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+            throw fatal_error("argument count overflow", here);
         }
         std::size_t rec_at = state.sp - in.argc - 1;
         value receiver = state.stack[rec_at];
@@ -616,12 +640,22 @@ void vm::step() {
         if (!native_accepts(*e, in.argc)) {
             throw fatal_error("native argument count mismatch", here);
         }
+        if (native_is_unbound_stub(e->fn)) {
+            throw vm_error(std::string("extern native is not bound: ") + e->name +
+                               "; register the binding before running",
+                           here);
+        }
         if (in.argc > state.sp) {
             throw fatal_error("native call is missing arguments", here);
         }
         native_context ctx{heap_, here, out_, &options_.program_args};
         ctx.code = &program_;
         ctx.runtime = runtime_;
+        ctx.allow_process = options_.allow_process;
+        ctx.allow_fs_read = options_.allow_fs_read;
+        ctx.allow_fs_write = options_.allow_fs_write;
+        ctx.allow_net = options_.allow_net;
+        ctx.allow_env = options_.allow_env;
         value r = null_value;
         try {
             r = e->fn(ctx, state.stack + (state.sp - in.argc), in.argc);
@@ -740,6 +774,9 @@ void vm::step() {
             throw fatal_error("function value points at a missing function", here);
         }
         if (closure_has_env(o)) {
+            if (in.argc == std::numeric_limits<std::uint16_t>::max()) {
+                throw fatal_error("argument count overflow", here);
+            }
             call_function(static_cast<std::uint16_t>(o->type_id),
                           static_cast<std::uint16_t>(in.argc + 1), next);
         } else {
@@ -870,9 +907,20 @@ void vm::step() {
         break;
     }
     case op::store_index: {
-        value item = pop();
-        value index = pop();
-        value container = pop();
+        value item = peek();
+        value index = state.stack[state.sp - 2];
+        value container = state.stack[state.sp - 3];
+        object_header* target = heap_.object_of(container);
+        if (target != nullptr && target->kind == obj_kind::map) {
+            // map_set can grow the map and trigger a collection, so the three
+            // operands stay rooted on the vm stack for the whole write.
+            with_gc_void([&] {
+                builtin_store_index(container, index, item, heap_, here);
+            });
+            state.sp -= 3;
+            break;
+        }
+        state.sp -= 3;
         builtin_store_index(container, index, item, heap_, here);
         break;
     }
@@ -1173,12 +1221,17 @@ void vm::step() {
         }
         break;
     }
-    case op::try_begin:
+    case op::try_begin: {
+        constexpr std::size_t max_handlers = 16384;
+        if (handlers_.size() >= max_handlers) {
+            throw fatal_error("exception handler overflow", here);
+        }
         // the handler stores the frame index and stack height, because unwinding has to restore both
         handlers_.push(exception_handler{
             in.target, static_cast<std::uint32_t>(frames_.size() - 1),
             static_cast<std::size_t>(state.sp)});
         break;
+    }
     case op::try_end:
         // only the innermost handler is checked, so a try in an outer frame cannot be closed from here
         if (handlers_.empty() ||
@@ -1266,8 +1319,12 @@ void vm::call_function(std::uint16_t fn, std::uint16_t argc, std::uint32_t ret_p
     if (fn >= program_.functions.size()) {
         throw fatal_error("call to missing function", pc_);
     }
+    constexpr std::size_t max_frames = 16384;
+    if (frames_.size() >= max_frames) {
+        throw fatal_error("call stack overflow", pc_);
+    }
     const function_info& f = program_.functions[fn];
-    if (argc != f.arity) {
+    if (argc < f.min_arity || argc > f.arity) {
         throw fatal_error("argument count mismatch", pc_);
     }
     if (state.sp < argc) {

@@ -28,6 +28,10 @@ using native::want_text;
 }
 
 value n_hostname(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_hostname is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::string name;
     if (!sysx::hostname(name)) {
         fail(ctx, "sys_hostname");
@@ -36,6 +40,10 @@ value n_hostname(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_uname(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_uname is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     sysx::system_info info;
     if (!sysx::uname(info)) {
         fail(ctx, "sys_uname");
@@ -50,6 +58,9 @@ value n_uname(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_cwd(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("sys_cwd is disabled by sandbox policy", ctx.pc, "security");
+    }
     std::string path;
     if (!sysx::cwd(path)) {
         fail(ctx, "sys_cwd");
@@ -58,6 +69,10 @@ value n_cwd(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_chdir(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_write) {
+        throw vm_error("sys_chdir is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string path = want_text(ctx, args[0], "sys_chdir");
     if (::chdir(path.c_str()) != 0) {
         fail(ctx, "sys_chdir");
@@ -65,15 +80,27 @@ value n_chdir(native_context& ctx, const value* args, std::size_t) {
     return null_value;
 }
 
-value n_pid(native_context&, const value*, std::size_t) {
+value n_pid(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_pid is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     return make_int(static_cast<std::int64_t>(::getpid()));
 }
 
-value n_ppid(native_context&, const value*, std::size_t) {
+value n_ppid(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_ppid is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     return make_int(static_cast<std::int64_t>(::getppid()));
 }
 
 value n_environ(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_environ is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     object_header* out = ctx.h.alloc_map();
     for (char** it = environ; it != nullptr && *it != nullptr; ++it) {
         const char* entry = *it;
@@ -89,6 +116,10 @@ value n_environ(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_setenv(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_setenv is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string name = want_text(ctx, args[0], "sys_setenv");
     const std::string value_text = want_text(ctx, args[1], "sys_setenv");
     if (name.empty() || name.find('=') != std::string::npos) {
@@ -101,6 +132,10 @@ value n_setenv(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_unsetenv(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_unsetenv is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::string name = want_text(ctx, args[0], "sys_unsetenv");
     if (name.empty() || name.find('=') != std::string::npos) {
         throw vm_error("sys_unsetenv expects a name without '='", ctx.pc);
@@ -112,6 +147,10 @@ value n_unsetenv(native_context& ctx, const value* args, std::size_t) {
 }
 
 value n_platform(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_platform is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     sysx::system_info info;
     if (!sysx::uname(info)) {
         fail(ctx, "sys_platform");
@@ -126,6 +165,10 @@ value n_platform(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_arch(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_arch is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     sysx::system_info info;
     if (!sysx::uname(info)) {
         fail(ctx, "sys_arch");
@@ -134,15 +177,22 @@ value n_arch(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_which(native_context& ctx, const value* args, std::size_t) {
+    if (!ctx.allow_fs_read) {
+        throw vm_error("sys_which is disabled by sandbox policy", ctx.pc, "security");
+    }
     const std::string program = want_text(ctx, args[0], "sys_which");
     std::string path;
-    if (!sysx::which(program, path)) {
+    if (!sysx::which(program, path, ctx.allow_env)) {
         return null_value;
     }
     return text(ctx, path);
 }
 
 value n_uptime(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_uptime is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const std::int64_t seconds = sysx::uptime_seconds();
     if (seconds < 0) {
         throw vm_error("sys_uptime is not available on this platform", ctx.pc);
@@ -151,6 +201,10 @@ value n_uptime(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_loadavg(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_loadavg is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     double one = 0.0;
     double five = 0.0;
     double fifteen = 0.0;
@@ -161,11 +215,19 @@ value n_loadavg(native_context& ctx, const value*, std::size_t) {
     return native::list(ctx, out);
 }
 
-value n_nproc(native_context&, const value*, std::size_t) {
+value n_nproc(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_nproc is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     return make_int(sysx::processor_count());
 }
 
 value n_memory(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_memory is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     std::int64_t total = 0;
     std::int64_t free_bytes = 0;
     std::int64_t available = 0;
@@ -180,6 +242,10 @@ value n_memory(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_user(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_user is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const struct passwd* pw = ::getpwuid(::getuid());
     if (pw == nullptr) {
         fail(ctx, "sys_user");
@@ -188,6 +254,10 @@ value n_user(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_home(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_home is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const char* home = std::getenv("HOME");
     if (home == nullptr) {
         return null_value;
@@ -196,6 +266,10 @@ value n_home(native_context& ctx, const value*, std::size_t) {
 }
 
 value n_shell(native_context& ctx, const value*, std::size_t) {
+    if (!ctx.allow_env) {
+        throw vm_error("sys_shell is disabled by sandbox policy", ctx.pc,
+                       "security");
+    }
     const char* shell = std::getenv("SHELL");
     if (shell == nullptr || shell[0] == '\0') {
         return text(ctx, "/bin/sh");

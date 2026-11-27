@@ -311,6 +311,11 @@ std::string disassemble(const program& p, disasm_style style) {
     std::int64_t current_file = -1;
     for (const auto& f : p.functions) {
         out << "\n.function " << f.name << " " << f.arity << " " << f.locals;
+        // older listings stay byte for byte readable; only defaulted functions
+        // need the extra field to survive an assemble/disassemble round trip
+        if (f.min_arity != f.arity) {
+            out << " " << f.min_arity;
+        }
         if (!plain) {
             out << " ; entry " << f.entry << ", end " << f.end
                 << ", max_stack " << f.max_stack;

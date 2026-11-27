@@ -1,0 +1,106 @@
+// pure-virex number helpers. the builtins cover single operations; this module
+// adds the small integer and accumulator recipes that come up everywhere.
+
+fn num_clamp(x, lo, hi) {
+    if (x < lo) {
+        return lo;
+    }
+    if (x > hi) {
+        return hi;
+    }
+    return x;
+}
+
+fn num_sign(x) {
+    if (x < 0) {
+        return -1;
+    }
+    if (x > 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn num_gcd(a, b) {
+    var x = abs(a);
+    var y = abs(b);
+    while (y != 0) {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    return x;
+}
+
+fn num_lcm(a, b) {
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    return abs(a / num_gcd(a, b) * b);
+}
+
+fn num_pow(base, exponent) {
+    if (exponent < 0) {
+        return 0;
+    }
+    var result = 1;
+    var b = base;
+    var n = exponent;
+    while (n > 0) {
+        if (n % 2 == 1) {
+            result *= b;
+        }
+        b *= b;
+        n /= 2;
+    }
+    return result;
+}
+
+fn num_sum(xs) {
+    var total = 0;
+    for (x in xs) {
+        total += x;
+    }
+    return total;
+}
+
+fn num_product(xs) {
+    var total = 1;
+    for (x in xs) {
+        total *= x;
+    }
+    return total;
+}
+
+fn num_average(xs) {
+    if (len(xs) == 0) {
+        return 0;
+    }
+    return float(num_sum(xs)) / len(xs);
+}
+
+fn num_min(xs) {
+    if (len(xs) == 0) {
+        return null;
+    }
+    var best = xs[0];
+    for (x in xs) {
+        if (x < best) {
+            best = x;
+        }
+    }
+    return best;
+}
+
+fn num_max(xs) {
+    if (len(xs) == 0) {
+        return null;
+    }
+    var best = xs[0];
+    for (x in xs) {
+        if (x > best) {
+            best = x;
+        }
+    }
+    return best;
+}

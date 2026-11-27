@@ -1,0 +1,80 @@
+// pure-virex validation recipes over the existing validate natives. results
+// are 1 or 0, which keeps them easy to print and combine.
+
+fn valid_email(s) {
+    return validate_email(s);
+}
+
+fn valid_domain(s) {
+    return validate_domain(s);
+}
+
+fn valid_ipv4(s) {
+    return validate_ipv4(s);
+}
+
+fn valid_ipv6(s) {
+    return validate_ipv6(s);
+}
+
+fn valid_mac(s) {
+    return validate_mac(s);
+}
+
+fn valid_url(s) {
+    return validate_url(s);
+}
+
+fn valid_luhn(s) {
+    return validate_luhn(s);
+}
+
+fn valid_iban(s) {
+    return validate_iban(s);
+}
+
+fn valid_isbn10(s) {
+    return validate_isbn10(s);
+}
+
+fn valid_isbn13(s) {
+    return validate_isbn13(s);
+}
+
+fn valid_utf8(s) {
+    return validate_utf8(s);
+}
+
+// valid_report runs a small fixed set of checks and returns a map, so callers
+// can print or store the whole result in one step.
+fn valid_report(email, host, ip, card) {
+    return {"email": valid_email(email), "host": valid_domain(host),
+        "ip": valid_ipv4(ip), "card": valid_luhn(card)};
+}
+
+// valid_all and valid_any take a map of 1/0 results.
+fn valid_all(results) {
+    for (name, value in results) {
+        if (!value) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+fn valid_any(results) {
+    for (name, value in results) {
+        if (value) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// valid_require throws with a caller supplied message on a failed check.
+fn valid_require(ok, message) {
+    if (!ok) {
+        throw message;
+    }
+    return 1;
+}

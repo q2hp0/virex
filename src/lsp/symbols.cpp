@@ -337,12 +337,18 @@ symbol_index scan_symbols(const std::string& source) {
             continue;
         }
 
-        if (is_ident(token, "fn") && i + 1 < tokens.size() &&
-            tokens[i + 1].kind == token_kind::ident) {
-            std::size_t name_index = i + 1;
+        bool is_extern_fn = is_ident(token, "extern") && i + 2 < tokens.size() &&
+                            is_ident(tokens[i + 1], "fn") &&
+                            tokens[i + 2].kind == token_kind::ident;
+        bool is_fn = is_ident(token, "fn") && i + 1 < tokens.size() &&
+                     tokens[i + 1].kind == token_kind::ident;
+        if (is_fn || is_extern_fn) {
+            std::size_t keyword_index = is_extern_fn ? i + 1 : i;
+            std::size_t name_index = is_extern_fn ? i + 2 : i + 1;
             std::string owner;
             bool method = false;
-            if (i + 3 < tokens.size() && is_punct(tokens[i + 2], ".") &&
+            if (!is_extern_fn && i + 3 < tokens.size() &&
+                is_punct(tokens[i + 2], ".") &&
                 tokens[i + 3].kind == token_kind::ident) {
                 owner = tokens[i + 1].text;
                 name_index = i + 3;
@@ -356,7 +362,8 @@ symbol_index scan_symbols(const std::string& source) {
             entry.length = name.length;
             entry.depth = depth;
             entry.detail = collapse(source.substr(
-                token.offset, declaration_end(tokens, i) - token.offset));
+                tokens[keyword_index].offset,
+                declaration_end(tokens, keyword_index) - tokens[keyword_index].offset));
             index.add(std::move(entry));
             collect_parameters(tokens, name_index + 1,
                                method ? owner + "." + name.text : name.text,

@@ -1,0 +1,70 @@
+// pure-virex toml recipes over the native parser and writer. a path may be a
+// dotted string or a list of keys, matching the native helpers.
+
+fn toml_load(text) {
+    return toml_parse(text);
+}
+
+fn toml_dump(value) {
+    return toml_build(value);
+}
+
+fn toml_has_path(value, path) {
+    return toml_has(value, path);
+}
+
+fn toml_path_get(value, path, fallback = null) {
+    return toml_get(value, path, fallback);
+}
+
+fn toml_text(value, path, fallback = "") {
+    let found = toml_path_get(value, path, null);
+    if (found == null) {
+        return fallback;
+    }
+    return str(found);
+}
+
+fn toml_int(value, path, fallback = 0) {
+    let found = toml_path_get(value, path, null);
+    if (found == null) {
+        return fallback;
+    }
+    return found;
+}
+
+fn toml_flag(value, path, fallback = 0) {
+    let found = toml_path_get(value, path, null);
+    if (found == null) {
+        return fallback;
+    }
+    if (found != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn toml_keys(value) {
+    let out = keys(value);
+    sort(out);
+    return out;
+}
+
+fn toml_section(value, name) {
+    let found = toml_path_get(value, name, null);
+    if (found == null) {
+        return map();
+    }
+    return found;
+}
+
+fn toml_merge(a, b) {
+    let out = map();
+    for (k, v in a) {
+        set(out, k, v);
+    }
+    for (k, v in b) {
+        set(out, k, v);
+    }
+    return out;
+}

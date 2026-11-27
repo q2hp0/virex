@@ -1,0 +1,21 @@
+import "interval.vx";
+
+fn main() {
+    let a = interval_new(3, 7);
+    let b = interval_new(1, 4);
+    println(interval_lo(a));
+    println(interval_hi(a));
+    println(interval_size(a));
+    println(interval_contains(a, 5));
+    println(interval_contains(a, 9));
+    println(interval_overlaps(a, b));
+    println(interval_intersection(a, b));
+    println(interval_intersection(a, interval_new(8, 10)));
+    println(interval_clamp(a, 1));
+    println(interval_clamp(a, 9));
+    println(interval_shift(a, 2));
+    println(interval_values(interval_new(2, 4)));
+    println(interval_merge(a, b));
+    println(interval_merge(a, interval_new(9, 10)));
+    println(interval_new(7, 3));
+}

@@ -1,0 +1,31 @@
+import "maps.vx";
+
+fn main() {
+    let m = map();
+    set(m, "b", 2);
+    set(m, "a", 1);
+    set(m, "c", 3);
+
+    println(map_size(m));
+    println(map_keys_sorted(m));
+    println(map_values_sorted(m));
+    println(map_get_or(m, "a", 99));
+    println(map_get_or(m, "z", 99));
+    println(map_has_all(m, ["a", "c"]));
+    println(map_has_all(m, ["a", "z"]));
+
+    let copy = map_copy(m);
+    del(copy, "a");
+    println(map_keys_sorted(m));
+    println(map_keys_sorted(copy));
+
+    let flipped = map_invert(m);
+    println(get(flipped, 1));
+    println(get(flipped, 3));
+
+    let other = map();
+    set(other, "d", 4);
+    println(map_keys_sorted(map_put_all(map(), other)));
+    println(map_delete_all(copy, ["b", "missing"]));
+    println(map_keys_sorted(copy));
+}

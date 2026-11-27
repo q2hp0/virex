@@ -1,0 +1,21 @@
+import "glob.vx";
+
+fn main() {
+    let files = ["main.vx", "notes.md", "main_test.vx", "README"];
+    println(glob_is("*.vx", "main.vx"));
+    println(glob_is("*.vx", "notes.md"));
+    println(glob_is("src/*.vx", "src/main.vx"));
+    println(glob_select("*.vx", files));
+    println(glob_except("*.vx", files));
+    println(glob_count("*.vx", files));
+    println(glob_any("*.md", files));
+    println(glob_any("*.rs", files));
+    println(glob_first("*.md", files));
+    println(glob_first("*.rs", files));
+    println(glob_quote("a[1].vx"));
+    println(glob_is(glob_quote("a[1].vx"), "a[1].vx"));
+    println(glob_has_wildcard("a*.vx"));
+    println(glob_has_wildcard(glob_quote("a*.vx")));
+    println(glob_extension("file.tar.gz"));
+    println(glob_extension("README"));
+}

@@ -1,0 +1,10 @@
+import "tree.vx";
+
+fn main() {
+    let t = tree_new();
+    tree_insert(t, 3, "three");
+    tree_insert(t, 1, "one");
+    tree_insert(t, 2, "two");
+    println(tree_keys(t));
+    println(tree_get(t, 2));
+}

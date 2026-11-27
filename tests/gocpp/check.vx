@@ -5,6 +5,8 @@
 # this keeps checker regressions visible without depending on exact line or
 # column numbers, which move when test sources are reformatted.
 
+var g_check_count = 0;
+
 fn check_case(name, src, expected) {
     let dir = "/tmp/opencode/gocpp_diag";
     if (!dir_exists(dir)) {
@@ -33,6 +35,7 @@ fn check_case(name, src, expected) {
         exit(1);
     }
     println("ok " + name);
+    g_check_count += 1;
     return null;
 }
 
@@ -565,12 +568,12 @@ fn main() {
     check_case("bufio_reader_arg",
         "package main\nimport \"bufio\"\n"
         + "func main() { bufio.NewReader(\"x\") }\n",
-        "argument 1 of bufio.NewReader is string, want *os.File");
+        "argument 1 of bufio.NewReader is string, want io.Reader");
 
     check_case("bufio_writer_arg",
         "package main\nimport \"bufio\"\n"
         + "func main() { bufio.NewWriter(5) }\n",
-        "argument 1 of bufio.NewWriter is int, want *os.File");
+        "argument 1 of bufio.NewWriter is int, want io.Writer");
 
     check_case("bufio_reader_unknown_method",
         "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
@@ -580,7 +583,7 @@ fn main() {
     check_case("bufio_reader_size",
         "package main\nimport (\n\"bufio\"\n)\n"
         + "func main() { bufio.NewReaderSize(1, 16) }\n",
-        "argument 1 of bufio.NewReaderSize is int, want *os.File");
+        "argument 1 of bufio.NewReaderSize is int, want io.Reader");
 
     check_case("bufio_readstring_arg",
         "package main\nimport (\n\"bufio\"\n\"os\"\n)\n"
@@ -881,11 +884,6 @@ fn main() {
         + "func main() { base64.StdEncoding.Flush() }\n",
         "undefined method Flush on base64.Encoding");
 
-    check_case("base64_append_unsupported",
-        "package main\nimport \"encoding/base64\"\n"
-        + "func main() { base64.StdEncoding.AppendEncode(nil, nil) }\n",
-        "base64.Encoding.AppendEncode is not supported yet");
-
     check_case("base64_stream_writer_type",
         "package main\nimport \"encoding/base64\"\n"
         + "func main() { base64.NewEncoder(base64.StdEncoding, nil) }\n",
@@ -1055,6 +1053,21 @@ fn main() {
         "package main\nimport \"bufio\"\n"
         + "func main() { bufio.NewReaderSize(nil, \"x\") }\n",
         "argument 2 of bufio.NewReaderSize is string, want int");
+
+    check_case("bufio_writer_size",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewWriterSize(1, 16) }\n",
+        "argument 1 of bufio.NewWriterSize is int, want io.Writer");
+
+    check_case("bufio_writer_size_arity",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewWriterSize(nil) }\n",
+        "bufio.NewWriterSize expects 2 arguments, got 1");
+
+    check_case("bufio_writer_size_type",
+        "package main\nimport \"bufio\"\n"
+        + "func main() { bufio.NewWriterSize(nil, \"x\") }\n",
+        "argument 2 of bufio.NewWriterSize is string, want int");
 
     check_case("bufio_new_read_writer_types",
         "package main\nimport \"bufio\"\n"
@@ -1862,10 +1875,15 @@ fn main() {
         + "func main() { rand.NewChaCha8([32]byte{}).Read() }\n",
         "rand.ChaCha8.Read expects 1 arguments, got 0");
 
-    check_case("randv2_n_unsupported",
+    check_case("randv2_n_type",
         "package main\nimport (\n\"math/rand/v2\"\n)\n"
-        + "func main() { rand.N(5) }\n",
-        "rand.N is not supported yet");
+        + "func main() { rand.N(\"x\") }\n",
+        "argument 1 of rand.N is string, want integer");
+
+    check_case("randv2_n_arity",
+        "package main\nimport (\n\"math/rand/v2\"\n)\n"
+        + "func main() { rand.N() }\n",
+        "rand.N expects 1 arguments, got 0");
 
     check_case("randv2_source_unsupported",
         "package main\nimport (\n\"math/rand/v2\"\n)\n"
@@ -2333,6 +2351,6 @@ fn main() {
         + "func main() { Println(1) }\n",
         "ambiguous selector Println");
 
-    println("458 diagnostic case(s) passed");
+    println(str(g_check_count) + " diagnostic case(s) passed");
     exit(0);
 }
