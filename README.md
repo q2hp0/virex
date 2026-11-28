@@ -4,9 +4,7 @@ virex is a small bytecode vm and jit written in c++17 and c. it ships a `.vx` la
 
 the jit encodes real x86-64 bytes into executable pages, seals them read-execute, and runs them from the interpreter loop.
 
-a static documentation site lives in `site/`. serve it with
-`python3 -m http.server 8080 --directory site` and open
-`http://localhost:8080/`.
+the documentation site lives in `site/` and is served from `master:/site` on github pages.
 
 ## build
 
