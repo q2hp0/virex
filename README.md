@@ -1,5 +1,9 @@
 # virex
 
+## a language built from zero, then used to build a compiler from golang to c++
+
+virex is a programming language made from scratch: lexer, parser, bytecode vm, jit, and tools. then the language itself is used to write the compiler under `compiler/`, which turns golang source into c++17.
+
 virex is a small bytecode vm and jit written in c++17 and c. it ships a `.vx` language, a bytecode assembler/disassembler, verifier, mark-sweep gc, mmap-backed heap allocator, binary module format, and a hand-written x86-64 jit.
 
 the jit encodes real x86-64 bytes into executable pages, seals them read-execute, and runs them from the interpreter loop.
