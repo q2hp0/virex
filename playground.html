@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>virex playground</title>
+  <meta name="description" content="a tiny local compiler playground for the virex language: run, interpret, check, disassemble, analyze and emit modules.">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="inner">
+      <a class="brand" href="index.html">
+        <img src="assets/logo.svg" alt="virex VX logo">
+        <span>virex</span>
+      </a>
+      <nav class="site-nav" aria-label="main navigation">
+        <a href="docs.html">documentation</a>
+        <a href="playground.html">playground</a>
+        <a href="https://github.com/q2hp0/virex">source</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="playground">
+    <section class="section">
+      <div class="wrap">
+        <h2>compiler playground</h2>
+        <p>
+          this calls the locally built <code>build/virex</code> binary. start the
+          loopback server from the repository root with
+          <code>python3 tools/site_server.py --port 8000</code>, then open
+          <code>http://localhost:8000/playground.html</code>. requirements use a
+          time limit, a fuel limit, and capability gates; the gates are not an
+          os sandbox.
+        </p>
+
+        <div class="card">
+          <label for="play-mode">compiler mode</label>
+          <select id="play-mode">
+            <option value="interpret">interpret</option>
+            <option value="run">run with jit</option>
+            <option value="check">check only</option>
+            <option value="disasm">disassemble bytecode</option>
+            <option value="analyze">analyze program</option>
+            <option value="emit">emit .vxc module</option>
+          </select>
+          <p><label for="play-source">source</label></p>
+          <textarea id="play-source" rows="14" spellcheck="false"></textarea>
+          <p>
+            <button id="play-run" type="button">compile</button>
+            <span id="play-status">ready</span>
+          </p>
+        </div>
+
+        <div class="card" style="margin-top: 16px;">
+          <h3>stdout</h3>
+          <pre id="play-out">(no stdout)</pre>
+          <h3>stderr</h3>
+          <pre id="play-err">(no stderr)</pre>
+          <p id="play-meta"></p>
+        </div>
+
+        <p>
+          see <a href="docs.html#playground">how the playground works</a> and
+          <a href="docs.html#sandbox-and-security">what the gates really mean</a>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap landing-footer">
+    virex playground · local only · stdlib python server
+  </footer>
+
+  <script src="assets/playground.js"></script>
+</body>
+</html>

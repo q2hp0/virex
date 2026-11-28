@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>virex documentation</title>
+  <meta name="description" content="deep documentation for the virex language, bytecode vm, jit, gc, standard library, package tooling, language server and editor integrations.">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="inner">
+      <a class="brand" href="index.html">
+        <img src="assets/logo.svg" alt="virex VX logo">
+        <span>virex</span>
+      </a>
+      <nav class="site-nav" aria-label="main navigation">
+        <a href="docs.html">documentation</a>
+        <a href="playground.html">playground</a>
+        <a href="https://github.com/q2hp0/virex">source</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="documentation navigation">
+      <input id="docs-search" class="docs-search" type="search" placeholder="filter documentation" aria-label="filter documentation">
+      <nav id="docs-toc" class="docs-toc"></nav>
+    </aside>
+
+    <main id="docs-content" class="docs-content">
+      <section id="overview">
+        <h2>overview</h2>
+        <p>
+          virex is a small runtime written in c++17 and a little c. it has its
+          own language called <code>.vx</code>, a bytecode compiler, a stack
+          virtual machine, a mark-sweep garbage collector, a binary module
+          format, an x86-64 jit, and a hand-written language server. the
+          repository also contains a go-to-c++ translator, a large standard
+          library written in virex itself, editor grammars, and a local
+          playground.
+        </p>
+        <p>
+          the design is deliberately old-fashioned in the good way: explicit
+          values, explicit bytecode, explicit frames, and no external runtime
+          dependency. the generated c++ is expected to build with
+          <code>g++ -std=c++17 -Wall -Wextra -Werror -Icompiler/runtime</code>.
+          the interpreter and jit share the same program image, so a program
+          can be disassembled, verified, patched, debugged, and then run
+          without changing source.
+        </p>
+        <h3>what the project is</h3>
+        <ul>
+          <li>a language you can actually run: <code>./build/virex examples/fib.vx</code>.</li>
+          <li>a bytecode target with assembler, disassembler, verifier, optimizer, diff and stats.</li>
+          <li>a runtime with gc, structured exceptions, closures, records, native calls and cooperative tasks.</li>
+          <li>a stdlib of 103 modules written in the language, not wrappers around a foreign stdlib.</li>
+          <li>tooling: <code>pkg</code>, <code>fmt</code>, <code>lsp</code>, <code>bind</code>, debugger and module emission.</li>
+        </ul>
+        <h3>what it is not</h3>
+        <p>
+          it is not a full go runtime, not a complete os sandbox, not a
+          whole-program optimizing compiler, and not a portable jit for every
+          architecture. the jit targets x86-64 posix. the sandbox flags are
+          capability gates. the go-to-c++ suite is a tested subset with
+          documented gaps. those boundaries are part of the design, not
+          accidents to hide.
+        </p>
+      </section>
+
+      <section id="quick-start">
+        <h2>quick start</h2>
+        <p>
+          the only build requirements are cmake 3.16+, a c++17 compiler, a c
+          compiler for the small posix layer, and <code>mmap</code> /
+          <code>mprotect</code>. sources are globbed under <code>src/</code>
+          and <code>tests/</code>, so adding a file is enough.
+        </p>
+<pre><code>cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+
+./build/virex examples/fib.vx
+./build/virex examples/loops.vx --no-jit --stats
+./build/virex examples/lists.vx --disasm
+./build/virex pkg check --root .</code></pre>
+        <h3>useful first programs</h3>
+        <ul>
+          <li><code>examples/fib.vx</code> — functions, recursion and jit warm-up.</li>
+          <li><code>examples/loops.vx</code> — loops with interpreter statistics.</li>
+          <li><code>examples/lists.vx</code> — collection ops and disassembly.</li>
+          <li><code>examples/hot_loop.vxasm</code> — raw bytecode assembly.</li>
+          <li><code>examples/modules/main.vx</code> — a small multi-module program.</li>
+        </ul>
+        <h3>sanitizer build</h3>
+<pre><code>cmake -S . -B build-asan -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+cmake --build build-asan -j
+ASAN_OPTIONS=detect_leaks=1 ./build-asan/virex_tests</code></pre>
+        <p>
+          the sanitizer build is the right place to work on the vm, gc, and
+          native boundary. release builds are used for differential runs and
+          timing.
+        </p>
+      </section>
+
+      <section id="playground">
+        <h2>compiler playground</h2>
+        <p>
+          the playground is a plain html page that talks to a tiny loopback
+          server written with the python standard library. it is honest about
+          what it does: every request is written to a fresh temp directory and
+          the real <code>build/virex</code> binary is invoked. nothing is
+          compiled in javascript and no fake semantic analysis is shipped.
+        </p>
+<pre><code>python3 tools/site_server.py --port 8000</code></pre>
+        <p>
+          open <code>http://localhost:8000/playground.html</code>. the mode
+          selector maps to real compiler entry points:
+        </p>
+        <table>
+          <thead><tr><th>mode</th><th>command shape</th><th>what you see</th></tr></thead>
+          <tbody>
+            <tr><td>interpret</td><td><code>--no-jit --fuel 2000000</code></td><td>program stdout with the interpreter.</td></tr>
+            <tr><td>run with jit</td><td><code>--fuel 2000000</code></td><td>same program with hot blocks compiled.</td></tr>
+            <tr><td>check only</td><td><code>--check</code></td><td>verifier and compiler diagnostics.</td></tr>
+            <tr><td>disassemble</td><td><code>--no-jit --disasm</code></td><td>decoded instructions and constants.</td></tr>
+            <tr><td>analyze</td><td><code>--analyze</code></td><td>functions, reachability, opcode histogram and hints.</td></tr>
+            <tr><td>emit module</td><td><code>--emit module.vxc</code></td><td>module size and sha-256 of the canonical image.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          requests are limited by source size, output size, a wall-clock
+          timeout and a fuel budget. non-emit modes pass
+          <code>--no-process --no-net --no-env --no-fs-write</code>. this is
+          capability gating, not process isolation; see
+          <a href="#sandbox-and-security">sandbox and security</a>.
+        </p>
+      </section>
+
+      <section id="language-tour">
+        <h2>language tour</h2>
+        <p>
+          <code>.vx</code> is a statically-slotted language: names are resolved
+          into local slots, captured cells, globals, fields or native names at
+          compile time. values remain dynamic at runtime, but the shape of a
+          function frame is known before execution.
+        </p>
+<pre><code>fn greet(name = "world") {
+    return "hello ${name}";
+}
+
+fn main() {
+    let names = ["ada", "grace"];
+    for (name in names) {
+        println(greet(name));
+    }
+    match (len(names)) {
+        1 =&gt; println("one"),
+        2 =&gt; println("two"),
+        default =&gt; println("many"),
+    }
+}</code></pre>
+        <h3>the small surface</h3>
+        <ul>
+          <li><code>fn</code> declares functions; <code>return</code> exits them.</li>
+          <li><code>let</code> and <code>var</code> declare locals; assignment uses <code>=</code>.</li>
+          <li><code>if</code>, <code>while</code>, <code>do</code>, <code>for</code> and <code>match</code> cover control flow.</li>
+          <li><code>try</code>, <code>catch</code>, <code>throw</code> and <code>defer</code> cover cleanup.</li>
+          <li><code>type</code> declares records; <code>interface</code> declares method shapes.</li>
+          <li><code>import "x.vx";</code> compiles another source file into the same program.</li>
+        </ul>
+        <p>
+          the compiler is hand-written in <code>src/lang/lang.cpp</code>. there
+          is no generated parser and no external parser dependency.
+        </p>
+      </section>
+
+      <section id="values-and-types">
+        <h2>values and types</h2>
+        <p>
+          runtime values are tagged. integers and reals are distinct, strings
+          are byte strings with length, lists and maps are gc objects, and
+          functions can be first-class values. <code>null</code> is its own
+          value, not zero and not an empty string.
+        </p>
+        <table>
+          <thead><tr><th>value</th><th>literal or constructor</th><th>notes</th></tr></thead>
+          <tbody>
+            <tr><td>null</td><td><code>null</code></td><td>missing map reads return it; <code>get()</code> still throws.</td></tr>
+            <tr><td>bool-like int</td><td><code>1</code>, <code>0</code></td><td>conditions use truthiness; there is no separate bool tag in the language surface.</td></tr>
+            <tr><td>int</td><td><code>42</code>, <code>0xff</code></td><td>64-bit signed host integer.</td></tr>
+            <tr><td>real</td><td><code>1.5</code>, <code>2e3</code></td><td>double precision.</td></tr>
+            <tr><td>string</td><td><code>"abc"</code>, <code>"hi ${name}"</code></td><td><code>\$</code> is a literal dollar sign.</td></tr>
+            <tr><td>list</td><td><code>[1, 2]</code></td><td>indexed from zero; slices are half-open.</td></tr>
+            <tr><td>map</td><td><code>map()</code>, <code>{"a": 1}</code></td><td>string keys; <code>m[k]</code> reads insert a null slot.</td></tr>
+            <tr><td>function</td><td><code>fn ...</code> or a name</td><td>closures capture cells, not raw stack slots.</td></tr>
+            <tr><td>record</td><td><code>type Point { x, y }</code></td><td>fields plus optional methods.</td></tr>
+          </tbody>
+        </table>
+        <h3>annotations and checks</h3>
+        <p>
+          optional type annotations are accepted for parameters and locals.
+          they are useful to readers and to a few compiler checks, but this is
+          not a full static type system. runtime operations still validate
+          their operands, and bad stores produce vm errors with file and line
+          information.
+        </p>
+      </section>
+
+      <section id="expressions-and-operators">
+        <h2>expressions and operators</h2>
+        <p>
+          precedence follows a familiar order: logical or, logical and,
+          bitwise or, xor, and, equality, comparison, shifts and ranges,
+          additive, then multiplicative. parentheses always win.
+        </p>
+        <table>
+          <thead><tr><th>group</th><th>operators</th><th>notes</th></tr></thead>
+          <tbody>
+            <tr><td>logic</td><td><code>||</code>, <code>&amp;&amp;</code>, <code>!</code></td><td>short circuit.</td></tr>
+            <tr><td>bitwise</td><td><code>|</code>, <code>^</code>, <code>&amp;</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code></td><td>emit <code>bor</code>, <code>bxor</code>, <code>band</code>, <code>shl</code>, <code>shr</code>.</td></tr>
+            <tr><td>comparison</td><td><code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td><td>strings compare lexicographically.</td></tr>
+            <tr><td>arithmetic</td><td><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code></td><td><code>+</code> also concatenates strings.</td></tr>
+            <tr><td>range</td><td><code>..</code></td><td>used by <code>for</code> and range helpers.</td></tr>
+            <tr><td>ternary</td><td><code>cond ? a : b</code></td><td>only the chosen branch is evaluated.</td></tr>
+            <tr><td>compound</td><td><code>++</code>, <code>--</code>, <code>??=</code>, <code>||=</code>, <code>&amp;&amp;=</code></td><td>variables and place chains evaluate the place once with a typed store check.</td></tr>
+          </tbody>
+        </table>
+        <h3>slices and indexing</h3>
+<pre><code>let part = text[1:4];      // half open, bounds evaluated once
+let item = list[2];         // list index
+let value = map["k"];       // missing key inserts and reads null
+map["k"] = 7;               // explicit write</code></pre>
+        <p>
+          string interpolation uses <code>${name}</code> inside double quotes.
+          a literal dollar sign is written <code>\$</code>. template strings in
+          virex source that want to show a placeholder must escape it as
+          <code>\${name}</code> so the outer template does not consume it.
+        </p>
+      </section>
+
+      <section id="statements-and-declarations">
+        <h2>statements and declarations</h2>
+        <p>
+          statements are compiled into straight-line bytecode with jump
+          targets. the parser prefers statement form in statement position,
+          so a <code>match</code> used as a statement does not accidentally
+          parse as an expression.
+        </p>
+        <h3>match</h3>
+<pre><code>match (value) {
+    1 =&gt; println("one"),
+    2, 3 =&gt; println("small"),
+    default =&gt; println("other"),
+}</code></pre>
+        <p>
+          the final <code>default</code> is mandatory and the first matching
+          arm wins. arms are evaluated in source order.
+        </p>
+        <h3>destructuring</h3>
+<pre><code>let [a, b] = pair;
+let Point(px, py) = point;</code></pre>
+        <h3>loops</h3>
+        <p>
+          <code>while</code> tests first, <code>do</code> tests last, and
+          <code>for</code> walks lists, maps, strings or ranges. loop bodies
+          are normal lexical scopes, so closures capture per-iteration cells
+          rather than sharing one mutable slot.
+        </p>
+      </section>
+
+      <section id="functions-and-closures">
+        <h2>functions and closures</h2>
+<pre><code>fn make_counter(start = 0) {
+    var count = start;
+    return fn () {
+        count++;
+        return count;
+    };
+}</code></pre>
+        <p>
+          functions compile to bytecode functions with a fixed slot count.
+          captured locals are promoted to cells with
+          <code>new_cell</code>, <code>load_cell</code> and
+          <code>store_cell</code>. a closure stores those cell references in
+          its captures, so two calls to <code>make_counter</code> get
+          independent state.
+        </p>
+        <h3>default parameters</h3>
+        <p>
+          trailing parameters may have defaults. the compiler records a
+          minimum arity in the module image (version 8 and newer), so calls
+          with fewer arguments are legal and missing arguments trigger the
+          default expression at call time. passing <code>null</code> also
+          triggers the default.
+        </p>
+        <h3>function values</h3>
+        <p>
+          names can be used as values, stored in lists and maps, and called
+          with <code>call_value</code>. method calls use
+          <code>call_method</code>; member function fields use
+          <code>call_member</code>. all three share the same frame and
+          exception machinery.
+        </p>
+      </section>
+
+      <section id="records-and-interfaces">
+        <h2>records and interfaces</h2>
+<pre><code>type Pair {
+    left,
+    right,
+
+    fn sum() {
+        return this.left + this.right;
+    }
+}
+
+interface Shape {
+    fn area();
+}</code></pre>
+        <p>
+          records are gc objects with named member slots. field access emits
+          <code>load_field</code> and <code>store_field</code>; methods are
+          functions stored on the type metadata in the module image. there is
+          no inheritance chain and no virtual dispatch table beyond method
+          lookup on the record type.
+        </p>
+        <p>
+          interfaces are used by the compiler and the language server to
+          describe expected method shapes. they are intentionally small: they
+          help tools and readability without pretending to be a full
+          typeclass or trait system.
+        </p>
+      </section>
+
+      <section id="errors-and-defer">
+        <h2>errors and defer</h2>
+<pre><code>fn read_value(map, key) {
+    defer println("read finished");
+    try {
+        return get(map, key);
+    } catch (error) {
+        println(error);
+        return null;
+    }
+}</code></pre>
+        <p>
+          bytecode exceptions use <code>try_begin</code> and
+          <code>try_end</code> ranges with a handler table. <code>throw</code>
+          unwinds frames and renders a call trace with file and line data from
+          the module image.
+        </p>
+        <p>
+          <code>defer f(args)</code> is lowered by the compiler, not by a new
+          opcode. deferred calls run in reverse order on normal return and on
+          exception unwind. arguments are captured when the defer statement
+          executes, so later mutations do not change what is called.
+        </p>
+        <h3>map access semantics</h3>
+        <p>
+          <code>m[k]</code> is an insert-or-write place. reading a missing key
+          creates a null slot, which makes <code>m[k] = v</code> simple and
+          predictable. <code>get(m, k)</code> is the strict form and throws on
+          a missing key. <code>has</code>, <code>getor</code> and
+          <code>map_get_or</code> are available when a caller wants the check
+          to be explicit.
+        </p>
+      </section>
+
+      <section id="modules-and-imports">
+        <h2>modules and imports</h2>
+<pre><code>./build/virex -I stdlib/strings/src main.vx
+./build/virex -I stdlib/json/src -I stdlib/result/src main.vx</code></pre>
+        <p>
+          imports are textual: <code>import "name.vx";</code> resolves through
+          include directories, compiles that file into the current program,
+          and makes its module-level functions visible. the compiler caches
+          compiled modules by canonical path so a diamond import does not
+          duplicate a definition.
+        </p>
+        <p>
+          pure-virex stdlib modules have no entry point. they are compiled as
+          modules and tested by small programs that import them. package
+          tooling never fetches anything; it only inspects the local
+          <code>stdlib/</code> tree. include directories remain the explicit
+          way to make an import resolvable.
+        </p>
+        <h3>module output</h3>
+        <p>
+          <code>--emit file.vxc</code> writes a versioned binary image that can
+          be run later with <code>./build/virex file.vxc</code>. the same
+          container is used by the assembler path and by
+          <code>.vxbc</code> text-assembled programs.
+        </p>
+      </section>
+
+      <section id="compiler-pipeline">
+        <h2>compiler pipeline</h2>
+        <p>
+          the compiler lives almost entirely in <code>src/lang/lang.cpp</code>
+          and <code>src/lang/module.cpp</code>. a source file is lexed into
+          tokens, parsed into expressions and statements, lowered into a
+          bytecode program, and optionally written to a module image. each
+          stage keeps file and line information so runtime errors and tools
+          can point back at source.
+        </p>
+        <table>
+          <thead><tr><th>stage</th><th>where</th><th>output</th></tr></thead>
+          <tbody>
+            <tr><td>lexing</td><td><code>src/lang/lang.cpp</code></td><td>identifiers, numbers, strings, operators and comments skipped.</td></tr>
+            <tr><td>parsing</td><td><code>src/lang/lang.cpp</code></td><td>expression tree with precedence and statement forms.</td></tr>
+            <tr><td>name resolution</td><td>compiler passes</td><td>local slots, captures, globals and native references.</td></tr>
+            <tr><td>lowering</td><td>compiler passes</td><td>bytecode instructions, labels and exception ranges.</td></tr>
+            <tr><td>verification</td><td><code>src/bytecode/verifier.cpp</code></td><td>stack and code checks before execution.</td></tr>
+            <tr><td>optional optimization</td><td><code>src/bytecode/optimizer.cpp</code></td><td>peephole rewrites under <code>--opt</code>.</td></tr>
+            <tr><td>emission</td><td><code>src/module/encoder.cpp</code></td><td><code>.vxc</code> image or in-memory program.</td></tr>
+          </tbody>
+        </table>
+        <h3>what lowering actually does</h3>
+        <ul>
+          <li>local variables become integer slot indexes; captured variables become cells.</li>
+          <li>string interpolation becomes string concatenation instructions.</li>
+          <li><code>defer</code> becomes hidden cleanup calls in every return path.</li>
+          <li>default parameters become arity checks and default expressions.</li>
+          <li>slices become one bounds calculation followed by a string or list slice.</li>
+          <li><code>match</code> becomes comparison chains with a mandatory final branch.</li>
+        </ul>
+        <p>
+          <code>--analyze</code> prints functions, reachability, dead bytes,
+          peephole hints and an opcode histogram. <code>--diff a b</code>
+          compares two programs instruction by instruction, which is how the
+          gocpp suite proves that a source change did not alter generated code
+          for unrelated cases.
+        </p>
+      </section>
+
+      <section id="bytecode-and-vm">
+        <h2>bytecode and vm</h2>
+        <p>
+          the vm is a stack machine. each frame has a function image, an
+          instruction pointer, a base pointer into the value stack, local
+          slots, and an optional exception range. instructions are small and
+          deliberately readable in disassembly.
+        </p>
+        <h3>instruction families</h3>
+        <table>
+          <thead><tr><th>family</th><th>examples</th><th>purpose</th></tr></thead>
+          <tbody>
+            <tr><td>constants and stack</td><td><code>push</code>, <code>push_real</code>, <code>push_string</code>, <code>dup</code>, <code>swap</code>, <code>pop</code></td><td>move values through the evaluation stack.</td></tr>
+            <tr><td>locals and globals</td><td><code>load_local</code>, <code>store_local</code>, <code>load_global</code>, <code>store_global</code>, <code>load_cell</code></td><td>access slots and captured cells.</td></tr>
+            <tr><td>arithmetic</td><td><code>add</code>, <code>sub</code>, <code>mul</code>, <code>div</code>, <code>mod</code>, <code>pow</code></td><td>typed numeric operations.</td></tr>
+            <tr><td>comparison and logic</td><td><code>eq</code>, <code>ne</code>, <code>lt</code>, <code>le</code>, <code>gt</code>, <code>ge</code>, <code>lnot</code></td><td>conditions and truthiness.</td></tr>
+            <tr><td>bitwise</td><td><code>band</code>, <code>bor</code>, <code>bxor</code>, <code>shl</code>, <code>shr</code></td><td>integer bit operations.</td></tr>
+            <tr><td>control flow</td><td><code>jmp</code>, <code>jz</code>, <code>jnz</code>, <code>call</code>, <code>ret</code>, <code>halt</code></td><td>branches and frames.</td></tr>
+            <tr><td>containers</td><td><code>new_list</code>, <code>new_map</code>, <code>load_index</code>, <code>store_index</code>, <code>map_keys</code>, <code>iter_pairs</code></td><td>list and map operations.</td></tr>
+            <tr><td>strings</td><td><code>str_concat</code>, <code>str_slice</code>, <code>str_find</code>, <code>str_lower</code>, <code>str_upper</code>, <code>str_replace</code></td><td>byte string operations.</td></tr>
+            <tr><td>records</td><td><code>new_struct</code>, <code>load_field</code>, <code>store_field</code>, <code>call_method</code></td><td>record layout and methods.</td></tr>
+            <tr><td>exceptions</td><td><code>try_begin</code>, <code>try_end</code>, <code>throw</code></td><td>structured unwinding.</td></tr>
+            <tr><td>native and gc</td><td><code>call_native</code>, <code>gc</code>, <code>check_type</code></td><td>host calls and runtime checks.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          source files for this layer are in <code>src/bytecode/</code>:
+          <code>opcode.cpp</code>, <code>program.h</code>,
+          <code>assembler.cpp</code>, <code>disassembler.cpp</code>,
+          <code>verifier.cpp</code>, <code>cfg.cpp</code>,
+          <code>optimizer.cpp</code>, <code>diff.cpp</code> and
+          <code>stats.cpp</code>. the vm loop is
+          <code>src/interpreter/vm.cpp</code>, with exceptions in
+          <code>src/interpreter/exceptions/</code> and profiling in
+          <code>src/interpreter/profiler.cpp</code>.
+        </p>
+        <h3>debugging</h3>
+        <p>
+          <code>--debug</code> starts an interactive bytecode debugger;
+          <code>--debug-script file</code> runs commands from a file and forces
+          interpretation. <code>--break pc</code> adds a breakpoint before the
+          debugger starts. the debugger supports breakpoints, watchpoints,
+          stepping, a small repl and hex dumps.
+        </p>
+      </section>
+
+      <section id="jit-tier">
+        <h2>jit tier</h2>
+        <p>
+          the jit is a hand-written x86-64 compiler in
+          <code>src/jit/</code>. it emits real machine bytes into executable
+          pages, seals those pages read-execute, and enters compiled code from
+          the interpreter loop. it is not a whole-program compiler: hot
+          blocks and supported shapes are compiled, while complex or dynamic
+          paths stay interpreted.
+        </p>
+        <table>
+          <thead><tr><th>file</th><th>role</th></tr></thead>
+          <tbody>
+            <tr><td><code>src/jit/jit.cpp</code></td><td>hot block selection and compilation state.</td></tr>
+            <tr><td><code>src/jit/x64_emitter.cpp</code></td><td>raw x86-64 instruction encoding.</td></tr>
+            <tr><td><code>src/jit/regalloc.cpp</code></td><td>host register assignment for compiled operands.</td></tr>
+            <tr><td><code>src/jit/machine_code_buffer.cpp</code></td><td>owned executable buffers.</td></tr>
+            <tr><td><code>src/jit/disasm_x64.cpp</code></td><td>runtime disassembly for debugging generated code.</td></tr>
+            <tr><td><code>src/memory/exec_mem.cpp</code></td><td><code>mmap</code> and <code>mprotect</code> page handling.</td></tr>
+          </tbody>
+        </table>
+        <h3>knobs</h3>
+        <ul>
+          <li><code>--hot n</code> sets the block hit threshold, default 32.</li>
+          <li><code>--trace</code> prints compilation events.</li>
+          <li><code>--no-jit</code> forces the interpreter.</li>
+          <li><code>--stats</code> prints result, op counts, jit stats and gc stats.</li>
+        </ul>
+        <p>
+          the honest limit is that many dynamic operations are not compiled.
+          integer arithmetic, control flow and call-return shapes are the
+          sweet spot. strings, maps, exceptions and native calls generally
+          fall back or deoptimize to shared runtime helpers.
+        </p>
+      </section>
+
+      <section id="gc-and-memory">
+        <h2>gc and memory</h2>
+        <p>
+          the collector is stop-the-world and non-moving. gc objects include
+          strings, lists, maps, functions, closures, cells, records and task
+          state. allocation comes from an mmap-backed heap with a block
+          allocator in <code>src/memory/block_allocator.cpp</code>.
+        </p>
+        <table>
+          <thead><tr><th>area</th><th>source</th><th>behavior</th></tr></thead>
+          <tbody>
+            <tr><td>object model</td><td><code>src/gc/objects/</code></td><td>tagged objects with type and size metadata.</td></tr>
+            <tr><td>heap</td><td><code>src/gc/heap/</code></td><td>mark-sweep collection over traced roots.</td></tr>
+            <tr><td>system memory</td><td><code>src/memory/sys_mem.c</code></td><td>posix mapping layer.</td></tr>
+            <tr><td>executable memory</td><td><code>src/memory/exec_mem.cpp</code></td><td>writable then read-execute jit pages.</td></tr>
+          </tbody>
+        </table>
+        <h3>flags</h3>
+        <ul>
+          <li><code>--heap n</code> sets initial heap bytes, default 4m.</li>
+          <li><code>--heap-max n</code> sets the maximum, default 1g.</li>
+          <li><code>--gc n</code> sets the collection threshold, default 64k.</li>
+          <li><code>--gc-stress</code> collects on every allocation.</li>
+        </ul>
+        <p>
+          a non-moving collector keeps native pointers simple but means the
+          heap can fragment. there is no compacting phase, no generational
+          nursery, and no concurrent marking. for vm work, run the sanitizer
+          build with <code>--gc-stress</code> on small programs.
+        </p>
+      </section>
+
+      <section id="module-format">
+        <h2>module format</h2>
+        <p>
+          <code>.vxc</code> and <code>.vxbc</code> share a versioned,
+          little-endian container implemented in
+          <code>src/module/vxc_format.cpp</code>. the encoder is
+          <code>src/module/encoder.cpp</code>, linking is
+          <code>src/module/linker.cpp</code>, and manifest helpers are in
+          <code>src/module/manifest.cpp</code>.
+        </p>
+        <p>
+          the image carries code, globals, function records, file and line
+          tables, member names, struct and type metadata, methods, string
+          constants, native names from version 7 onward, minimum arity for
+          default parameters from version 8 onward, and the module name.
+          older versions remain readable.
+        </p>
+        <h3>loader hardening</h3>
+        <ul>
+          <li>verifier limits on stack depth and code size.</li>
+          <li>loader caps on counts and string sizes.</li>
+          <li>vm frame and handler caps.</li>
+          <li>canonical hashing through <code>--hash</code>.</li>
+          <li>path verification through <code>--verify</code>.</li>
+        </ul>
+        <p>
+          <code>--patch file</code> replaces or adds functions in a target
+          image then runs it, which is useful for debugging a single function
+          without rebuilding a whole program.
+        </p>
+      </section>
+
+      <section id="native-stdlib">
+        <h2>native stdlib</h2>
+        <p>
+          native functions live under <code>src/stdlib/native/</code>. each
+          folder registers a small, flat set of host functions with the vm
+          through <code>native.cpp</code> and <code>native.h</code>. there is
+          no dynamic plugin loading; the native table is compiled into the
+          binary.
+        </p>
+        <table>
+          <thead><tr><th>area</th><th>examples</th></tr></thead>
+          <tbody>
+            <tr><td>text and data</td><td><code>text</code>, <code>encoding</code>, <code>json</code>, <code>toml</code>, <code>xml</code>, <code>compress</code>, <code>binary</code></td></tr>
+            <tr><td>math and structure</td><td><code>math</code>, <code>matrix</code>, <code>bits</code>, <code>stats</code>, <code>units</code>, <code>geo</code>, <code>color</code></td></tr>
+            <tr><td>system</td><td><code>fs</code>, <code>path</code>, <code>process</code>, <code>sys</code>, <code>term</code>, <code>time</code>, <code>random</code></td></tr>
+            <tr><td>network</td><td><code>net</code>, <code>http</code></td></tr>
+            <tr><td>security and validation</td><td><code>crypto</code>, <code>regex</code>, <code>validate</code>, <code>uuid</code>, <code>semver</code></td></tr>
+            <tr><td>runtime</td><td><code>task</code>, <code>error</code>, <code>duration</code></td></tr>
+          </tbody>
+        </table>
+        <p>
+          natives receive a <code>native_context</code> and a packed argument
+          array. they validate arity and value kinds through helpers such as
+          <code>want_text</code>, then return a tagged <code>value</code>.
+          throwing from a native uses the current program counter so the
+          runtime can render a useful trace.
+        </p>
+        <h3>adding a native</h3>
+        <ol>
+          <li>create a file under <code>src/stdlib/native/&lt;area&gt;/</code>.</li>
+          <li>write small <code>n_*</code> functions with explicit argument checks.</li>
+          <li>register names and arities in the area registration table.</li>
+          <li>add a test under <code>tests/</code> and keep output deterministic.</li>
+        </ol>
+      </section>
+
+      <section id="capabilities">
+        <h2>capabilities</h2>
+        <p>
+          capability flags gate whole classes of natives. they are checked at
+          the native boundary, not inside the language, and they do not create
+          a separate operating-system process jail.
+        </p>
+        <table>
+          <thead><tr><th>flag</th><th>what it disables</th></tr></thead>
+          <tbody>
+            <tr><td><code>--no-process</code></td><td>process spawning natives.</td></tr>
+            <tr><td><code>--no-fs-read</code></td><td>filesystem read natives.</td></tr>
+            <tr><td><code>--no-fs-write</code></td><td>filesystem mutation natives.</td></tr>
+            <tr><td><code>--no-net</code></td><td>network natives.</td></tr>
+            <tr><td><code>--no-env</code></td><td>environment reads and mutation covered by policy.</td></tr>
+            <tr><td><code>--sandbox</code></td><td>process, fs read/write, net and env access covered by policy.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          there are also bounded native reads, compressed and decompressed
+          output caps, http body and header caps, verifier and loader limits,
+          and env-gated host info in some system and terminal natives. these
+          are hardening measures, not proof of isolation. the playground uses
+          the same gates plus a timeout and a fuel limit.
+        </p>
+      </section>
+
+      <section id="stdlib-architecture">
+        <h2>stdlib architecture</h2>
+        <p>
+          every pure-virex module has the same tree:
+        </p>
+<pre><code>stdlib/&lt;module&gt;/
+  src/&lt;module&gt;.vx
+  tests/test_&lt;module&gt;.vx
+  tests/expected.txt
+  tests/run.sh
+  docs/api.md
+  examples/basic.vx
+  readme.md</code></pre>
+        <p>
+          source files are imported with
+          <code>import "&lt;module&gt;.vx";</code> and a matching
+          <code>-I stdlib/&lt;module&gt;/src</code>. tests run the module with
+          <code>--no-jit</code> and compare stdout byte-for-byte against
+          <code>expected.txt</code>. ctest registers one
+          <code>virex_stdlib_&lt;module&gt;</code> entry per module.
+        </p>
+        <h3>naming rules</h3>
+        <ul>
+          <li>functions use a short module prefix, for example <code>cal_*</code>, <code>crc_*</code> or <code>pct_*</code>.</li>
+          <li>module names stay lowercase and avoid collisions with native names.</li>
+          <li>the <code>ini</code> module uses <code>cfg_*</code> because native <code>ini_*</code> names already exist.</li>
+          <li>docs list every public function and its limits; examples are runnable without extra setup.</li>
+        </ul>
+        <p>
+          <code>virex pkg check --root .</code> verifies required files,
+          compiles each module, and compiles each test and example. it is
+          read-only and never downloads anything.
+        </p>
+      </section>
+
+      <section id="stdlib-catalog">
+        <h2>stdlib catalog</h2>
+        <p>
+          there are 103 modules. the table groups them by the job they do;
+          every entry has the same folder layout and a ctest entry. stdout is
+          the contract that each test compares.
+        </p>
+        <table>
+          <thead><tr><th>group</th><th>modules</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>text and documents</td>
+              <td><code>strings</code>, <code>text</code>, <code>textwrap</code>, <code>template</code>, <code>shellquote</code>, <code>markdown</code>, <code>texttable</code>, <code>textstats</code>, <code>humanize</code>, <code>phonetic</code>, <code>roman</code>, <code>lcs</code>, <code>fuzzy</code>, <code>morse</code>, <code>ngram</code>, <code>suffixarray</code>, <code>string_builder</code></td>
+            </tr>
+            <tr>
+              <td>structured data and protocols</td>
+              <td><code>json</code>, <code>canonicaljson</code>, <code>jsonpointer</code>, <code>jsonpatch</code>, <code>yaml</code>, <code>toml</code>, <code>ini</code>, <code>properties</code>, <code>csv</code>, <code>querystring</code>, <code>url</code>, <code>xmlp</code>, <code>html</code>, <code>encoding</code>, <code>bencode</code>, <code>crc32</code>, <code>adler32</code></td>
+            </tr>
+            <tr>
+              <td>containers and algorithms</td>
+              <td><code>lists</code>, <code>maps</code>, <code>sets</code>, <code>queues</code>, <code>heap</code>, <code>deque</code>, <code>stack</code>, <code>priorityqueue</code>, <code>tree</code>, <code>trie</code>, <code>ring</code>, <code>graph</code>, <code>dag</code>, <code>grid</code>, <code>interval</code>, <code>ranges</code>, <code>search</code>, <code>sorting</code>, <code>numbers</code>, <code>result</code>, <code>option</code>, <code>pairs</code>, <code>sequence</code>, <code>bloom</code>, <code>bitfield</code>, <code>bitstream</code>, <code>unionfind</code>, <code>segmenttree</code>, <code>cache</code>, <code>statemachine</code>, <code>diff</code>, <code>invertedindex</code>, <code>astar</code>, <code>pagerank</code>, <code>testing</code>, <code>expression</code>, <code>matrix</code>, <code>orderedmap</code></td>
+            </tr>
+            <tr>
+              <td>numeric, time and utility</td>
+              <td><code>bigint</code>, <code>decimal</code>, <code>rational</code>, <code>complex</code>, <code>polynomial</code>, <code>combinatorics</code>, <code>primes</code>, <code>bits</code>, <code>percent</code>, <code>units</code>, <code>money</code>, <code>geo</code>, <code>color</code>, <code>stats</code>, <code>rate</code>, <code>pagination</code>, <code>duration</code>, <code>time</code>, <code>calendar</code>, <code>cron</code>, <code>semver</code>, <code>uuid</code>, <code>validation</code>, <code>regex</code>, <code>glob</code>, <code>paths</code>, <code>ipaddr</code>, <code>logging</code>, <code>cli</code>, <code>graphviz</code>, <code>crypto</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          a few modules deliberately wrap host helpers instead of reimplementing
+          them. <code>regex</code> uses posix regex, <code>crypto</code> uses
+          native digests, and <code>json</code> uses the host encoder for
+          scalars. the rest of the logic is written in virex.
+        </p>
+      </section>
+
+      <section id="tooling">
+        <h2>tooling</h2>
+        <p>
+          the cli is intentionally one binary with subcommands and flags.
+          <code>virex pkg</code> is read-only; <code>virex fmt</code> shares its
+          formatting pass with the lsp; <code>virex lsp</code> speaks stdio
+          json-rpc; <code>virex bind</code> generates c++ glue from a manifest.
+        </p>
+        <h3>package commands</h3>
+        <ul>
+          <li><code>virex pkg list --root .</code> lists module names.</li>
+          <li><code>virex pkg check --root .</code> checks trees and compiles sources, tests and examples.</li>
+          <li><code>virex pkg path &lt;name&gt; --root .</code> prints a module path.</li>
+        </ul>
+        <p>
+          there is no <code>pkg add</code>, no registry client, and no implicit
+          include resolution. imports still use <code>-I</code>. that keeps
+          builds reproducible and the tool honest.
+        </p>
+        <h3>compiler inspection</h3>
+        <ul>
+          <li><code>--check</code> verifies without running.</li>
+          <li><code>--disasm</code> prints decoded bytecode.</li>
+          <li><code>--analyze</code> prints function, reachability and opcode reports.</li>
+          <li><code>--emit-asm</code> writes reassemblable text.</li>
+          <li><code>--hash</code> prints a sha-256 of the canonical module image.</li>
+          <li><code>--verify</code> checks paths against a sha-256 list.</li>
+          <li><code>--diff</code> compares two programs instruction by instruction.</li>
+          <li><code>--patch</code> replaces or adds functions in a target image.</li>
+        </ul>
+      </section>
+
+      <section id="formatter">
+        <h2>formatter</h2>
+        <p>
+          the formatter is line-based and conservative. it fixes indentation,
+          trims trailing spaces, and leaves blank lines alone. it tracks
+          strings, line comments and brace depth so a <code>{</code> inside a
+          literal never changes indentation.
+        </p>
+<pre><code>./build/virex fmt file.vx
+./build/virex fmt --write file.vx
+./build/virex fmt --check file.vx</code></pre>
+        <p>
+          the lsp exposes the same pass as whole-document formatting and as
+          range formatting. range edits only touch selected lines, use lsp
+          exclusive end positions, and never add a final newline. running the
+          formatter twice on the same text is idempotent.
+        </p>
+        <p>
+          there is no line-width wrapping, no import sorting, and no semantic
+          rewrite. code actions are also conservative: only
+          <code>var</code> to <code>let</code> for locals never assigned after
+          declaration.
+        </p>
+      </section>
+
+      <section id="lsp-architecture">
+        <h2>lsp architecture</h2>
+        <p>
+          the language server is a synchronous stdio json-rpc loop in
+          <code>src/lsp/server.cpp</code>. one request at a time keeps document
+          versions and diagnostics ordered without locks. clients send full
+          text replacement on every edit, so incremental sync is intentionally
+          not advertised.
+        </p>
+        <table>
+          <thead><tr><th>layer</th><th>source</th><th>job</th></tr></thead>
+          <tbody>
+            <tr><td>transport</td><td><code>transport.cpp</code></td><td>content-length framing and json messages.</td></tr>
+            <tr><td>protocol</td><td><code>protocol.cpp</code></td><td>positions, ranges, locations, utf-16 conversion.</td></tr>
+            <tr><td>document</td><td><code>document.cpp</code></td><td>open buffer text, line starts and word_at.</td></tr>
+            <tr><td>analysis</td><td><code>analysis.cpp</code></td><td>lexical symbols and diagnostics per buffer.</td></tr>
+            <tr><td>features</td><td>one file per feature</td><td>hover, refs, symbols, formatting, and so on.</td></tr>
+            <tr><td>capabilities</td><td><code>capabilities.cpp</code></td><td>the exact feature set advertised at initialize.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          the server keeps text exactly as the client sent it and converts
+          byte offsets to protocol utf-16 offsets itself. this matters as soon
+          as a file contains characters outside ascii. diagnostics are
+          published on open and change, and cleared on close.
+        </p>
+        <h3>what the analysis can and cannot know</h3>
+        <p>
+          <code>symbols.cpp</code> scans identifiers outside comments and
+          strings. it records declaration offset, kind, brace depth and a
+          one-line detail string. it does not perform type inference or a full
+          compile. definition, declaration, references, highlights and code
+          lens answers are therefore based on lexical name matching plus a few
+          scope rules, never on a pretend type database.
+        </p>
+        <p>
+          cross-file answers are limited to buffers the editor has opened.
+          locals stay buffer-local. module-level declarations are shared across
+          open buffers because imports can use them from anywhere. virex has
+          no separate declaration files, so definition and declaration answers
+          are intentionally the same.
+        </p>
+      </section>
+
+      <section id="lsp-features">
+        <h2>lsp features</h2>
+        <table>
+          <thead><tr><th>feature</th><th>behavior</th><th>honest boundary</th></tr></thead>
+          <tbody>
+            <tr><td>hover and completion</td><td>declaration detail, keywords, functions and module names.</td><td>no inferred types for arbitrary expressions.</td></tr>
+            <tr><td>definition and declaration</td><td>locals first, then module names across open buffers.</td><td>same answer for both methods; no declaration files exist.</td></tr>
+            <tr><td>implementation and type definition</td><td>method and record declaration lookup.</td><td>small record and interface model, not full polymorphism.</td></tr>
+            <tr><td>references</td><td>lexical identifier matches across open buffers.</td><td>not data-flow resolved; comments and strings are skipped.</td></tr>
+            <tr><td>document highlight</td><td>all occurrences of the word under the cursor in one buffer.</td><td>all occurrences are kind <code>text</code> because reads and writes need data flow.</td></tr>
+            <tr><td>document and workspace symbols</td><td>flat symbol list and workspace query across open buffers.</td><td>lexical scan, not a persisted workspace index.</td></tr>
+            <tr><td>call hierarchy</td><td>prepared callables, incoming and outgoing calls.</td><td>name-based call matching inside a function body.</td></tr>
+            <tr><td>rename and prepare rename</td><td>lexical identifier rename in open buffers.</td><td>no cross-project disk edits.</td></tr>
+            <tr><td>signature help</td><td>active parameter from comma and parenthesis position.</td><td>parameter names come from declaration text.</td></tr>
+            <tr><td>formatting and range formatting</td><td>indentation and trailing-space edits.</td><td>range edits touch only selected lines and add no final newline.</td></tr>
+            <tr><td>folding, links, selection, inlay hints</td><td>brace ranges, import links, nested selections and small hints.</td><td>line and text based.</td></tr>
+            <tr><td>semantic tokens</td><td>full, ranged and delta results with a real previous-result cache.</td><td>lexical token classes from the same scanner.</td></tr>
+            <tr><td>code actions</td><td><code>var</code> to <code>let</code> for never-reassigned locals.</td><td>deliberately conservative.</td></tr>
+            <tr><td>code lens</td><td>real use counts for module-level declarations across open buffers.</td><td>informational only; no command and no fake action.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          every advertised capability has a handler. there are no command-only
+          lenses, no fake diagnostics, and no workspace index that silently
+          reads files outside open buffers.
+        </p>
+      </section>
+
+      <section id="editor-integration">
+        <h2>editor integration</h2>
+        <p>
+          editor assets are real files in the repository, not screenshots or
+          placeholders.
+        </p>
+        <table>
+          <thead><tr><th>editor</th><th>files</th><th>notes</th></tr></thead>
+          <tbody>
+            <tr><td>vs code</td><td><code>editors/vscode/</code></td><td>language config, textmate grammar, extension manifest and a transparent green VX icon.</td></tr>
+            <tr><td>jetbrains</td><td><code>editors/jetbrains/virex.tmbundle/</code></td><td>textmate bundle syntax for a lightweight plugin.</td></tr>
+            <tr><td>visual studio</td><td><code>editors/visual-studio/</code></td><td>textmate grammar and package metadata.</td></tr>
+            <tr><td>textmate</td><td><code>grammars/textmate/</code></td><td>shared grammar source.</td></tr>
+            <tr><td>tree-sitter</td><td><code>grammars/tree-sitter-virex/</code></td><td>grammar source and smoke script.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          <code>bash grammars/tree-sitter-virex/smoke.sh</code> checks the
+          grammar assets locally. <code>tree-sitter generate</code> and
+          <code>tree-sitter test</code> are not available in this environment,
+          so the project does not claim those commands passed. the json
+          grammars are validated by a small ctest-side json check.
+        </p>
+      </section>
+
+      <section id="gocpp-translator">
+        <h2>go-to-c++ translator</h2>
+        <p>
+          <code>compiler/main.vx</code> is a translator written in virex that
+          maps a practical subset of go to c++17 with a header-only runtime
+          under <code>compiler/runtime/</code>. it is a compatibility and
+          validation tool, not the main path for writing virex programs.
+        </p>
+<pre><code>./build/virex compiler/main.vx -- input.go -o out.cpp
+./build/virex compiler/main.vx -- input.go --build bin --run
+./build/virex tests/gocpp/check.vx
+./build/virex tests/gocpp/pkg.vx
+./build/virex tests/gocpp/run.vx</code></pre>
+        <h3>differential suites</h3>
+        <ul>
+          <li><code>tests/gocpp/run.vx</code> compares runtime stdout and exit status against go for 251 cases.</li>
+          <li><code>tests/gocpp/check.vx</code> checks 457 compiler diagnostic cases.</li>
+          <li><code>tests/gocpp/pkg.vx</code> checks 9 small package projects.</li>
+        </ul>
+        <p>
+          stderr is intentionally not compared; the suites compare stdout and
+          exit status for supported cases. generated c++ is compiled with
+          strict warnings and <code>-Werror</code>.
+        </p>
+        <h3>unsupported areas</h3>
+        <p>
+          full go parity is not a goal that has been met. reflect, unsafe,
+          cgo, plugin, <code>go/debug/runtime</code>, gc and scheduler parity,
+          full <code>net/http</code> with tls and x509, database drivers,
+          <code>encoding/xml</code>, <code>gob</code>, <code>asn1</code>, and
+          full <code>math/big</code> or <code>cmplx</code> are documented gaps.
+          see <code>docs/go-to-cpp.md</code> for the detailed matrix.
+        </p>
+      </section>
+
+      <section id="testing">
+        <h2>testing</h2>
+        <p>
+          tests are split into c++ unit groups, ctest smoke scripts, stdlib
+          output comparisons, language and bytecode suites, and virex-driven
+          gocpp suites. the main binary is <code>virex_tests</code>; individual
+          groups can be selected by name on the command line.
+        </p>
+<pre><code>./build/virex_tests
+./build/virex_tests lsp_formatter lsp_code_lens
+ctest --test-dir build --output-on-failure
+./build/virex tests/gocpp/check.vx
+./build/virex tests/gocpp/pkg.vx
+./build/virex tests/gocpp/run.vx</code></pre>
+        <h3>what each layer guards</h3>
+        <ul>
+          <li>core c++ tests cover values, maps, bytecode, gc, vm, jit, module format and lsp helpers.</li>
+          <li>stdlib tests compare stdout against <code>expected.txt</code> with no jit.</li>
+          <li>examples are run with and without jit and must agree.</li>
+          <li>the bind smoke test generates glue and compiles it with strict warnings.</li>
+          <li>the site smoke tests check links, documentation sections and the playground API.</li>
+          <li>gocpp suites protect compatibility claims and diagnostic output.</li>
+        </ul>
+        <p>
+          a clean tree currently has 103 modules checked by <code>pkg check</code>,
+          42 root examples matching across jit modes, 0 markdown prose audit
+          issues, 7 valid json grammar files, and a clean
+          <code>git diff --check</code>.
+        </p>
+      </section>
+
+      <section id="performance">
+        <h2>performance notes</h2>
+        <p>
+          performance work is measured, not assumed. <code>--stats</code>
+          prints op counts, jit stats and gc stats. <code>--analyze</code>
+          shows opcode histograms and dead bytes. <code>--hot</code> controls
+          how quickly a block is considered hot.
+        </p>
+        <h3>fast paths</h3>
+        <ul>
+          <li>integer arithmetic and local slot access in compiled hot blocks.</li>
+          <li>simple loops with predictable branches.</li>
+          <li>direct native calls with small argument counts.</li>
+          <li>map index writes after the key already exists.</li>
+        </ul>
+        <h3>expected costs</h3>
+        <ul>
+          <li>stop-the-world mark-sweep pauses grow with live object count.</li>
+          <li>string concatenation allocates; loops that build text should be measured.</li>
+          <li>map reads through <code>m[k]</code> can insert a null slot.</li>
+          <li>lexical lsp scans are cheap per buffer but not a whole-workspace index.</li>
+          <li>quadratic stdlib routines such as lcs and long division are documented as such.</li>
+        </ul>
+        <p>
+          the jit does not make every operation fast. dynamic calls, strings,
+          maps and exceptions usually remain interpreted or call shared
+          helpers. that is why <code>--no-jit</code> is a first-class mode and
+          why examples are validated in both modes.
+        </p>
+      </section>
+
+      <section id="sandbox-and-security">
+        <h2>sandbox and security</h2>
+        <p>
+          the word sandbox in this project means capability gating. flags turn
+          off classes of natives at the host boundary. they do not create a
+          jail, a separate uid, a container, or a syscall filter. a program
+          that needs files, network or processes should be run without the
+          relevant gates; a program that should not have them should be run
+          with the gates and with the understanding that resource exhaustion
+          is still possible.
+        </p>
+        <div class="note">
+          <p>
+            <code>--sandbox</code> disables process spawning, filesystem reads
+            and writes, network access, and env access covered by policy. it
+            does not stop cpu or memory exhaustion, and some host-info reads
+            may remain depending on the native surface in use.
+          </p>
+        </div>
+        <h3>hardening already present</h3>
+        <ul>
+          <li>bounded native reads and output caps for compression.</li>
+          <li>http body and header caps.</li>
+          <li>verifier stack and code limits.</li>
+          <li>vxc loader caps on counts and strings.</li>
+          <li>vm frame and handler caps.</li>
+          <li>fuel as an instruction budget.</li>
+          <li>env-gated host info in some system and terminal natives.</li>
+        </ul>
+        <h3>regex caveat</h3>
+        <p>
+          regex support uses posix regex with size caps. there is no hard
+          execution-time or step budget for a pathological pattern, so
+          untrusted regex input should still be treated as risky.
+        </p>
+      </section>
+
+      <section id="limitations">
+        <h2>limitations</h2>
+        <p>
+          these are the current, honest limits of the tree. they are not
+          hidden behind a claim of completeness.
+        </p>
+        <table>
+          <thead><tr><th>area</th><th>limitation</th></tr></thead>
+          <tbody>
+            <tr><td>platform</td><td>jit and executable pages target x86-64 posix.</td></tr>
+            <tr><td>gc</td><td>stop-the-world, non-moving, no generational nursery.</td></tr>
+            <tr><td>concurrency</td><td>cooperative tasks with yield, sleep and channel switches; not os threads per task.</td></tr>
+            <tr><td>jit</td><td>partial coverage; many dynamic paths stay interpreted.</td></tr>
+            <tr><td>natives</td><td>no dynamic native loading.</td></tr>
+            <tr><td>sandbox</td><td>capability gates, not complete isolation.</td></tr>
+            <tr><td>regex</td><td>size caps but no hard execution budget.</td></tr>
+            <tr><td>lsp</td><td>lexical and open-buffer based; no full compiler semantics.</td></tr>
+            <tr><td>tree-sitter</td><td>grammar assets and smoke script exist, but generate and test tools are unavailable here.</td></tr>
+            <tr><td>gocpp</td><td>tested subset, not full go parity.</td></tr>
+            <tr><td>stdlib</td><td>some modules are intentionally small and document their bounds in <code>docs/api.md</code>.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          when in doubt, run the module test, the example, and the relevant
+          ctest group. the repository prefers a documented limit over a quiet
+          approximation.
+        </p>
+      </section>
+
+      <section id="contributing">
+        <h2>contributing</h2>
+        <p>
+          keep changes small, local and testable. source prose in markdown is
+          informal and lowercase; code, commands and identifiers keep their
+          exact spelling. generated c++ must compile with
+          <code>-Wall -Wextra -Werror</code>.
+        </p>
+        <h3>adding a stdlib module</h3>
+        <ol>
+          <li>create the full folder tree under <code>stdlib/&lt;name&gt;/</code>.</li>
+          <li>write pure-virex source with prefixed function names.</li>
+          <li>add a deterministic test and regenerate <code>expected.txt</code>.</li>
+          <li>write <code>docs/api.md</code> with functions and limits.</li>
+          <li>add a runnable <code>examples/basic.vx</code>.</li>
+          <li>register the module in <code>CMakeLists.txt</code> and the catalogs.</li>
+          <li>run <code>ctest</code> and <code>virex pkg check --root .</code>.</li>
+        </ol>
+        <h3>adding an lsp feature</h3>
+        <ol>
+          <li>add a line/text-based helper rather than inventing compiler semantics.</li>
+          <li>advertise the capability only with a real handler.</li>
+          <li>keep answers scoped to open buffers unless a disk index truly exists.</li>
+          <li>add a c++ test that drives <code>server::handle_message</code>.</li>
+        </ol>
+        <h3>changing the language</h3>
+        <p>
+          update the compiler, bytecode tests, language examples, editor
+          grammars, this documentation and the gocpp differential expectations
+          together. a syntax change that only touches the parser is not done.
+        </p>
+      </section>
+
+      <section id="roadmap">
+        <h2>roadmap</h2>
+        <p>
+          the direction is depth before breadth: keep the runtime honest,
+          expand tested library coverage, and improve editor answers without
+          pretending the lsp has a full compiler frontend.
+        </p>
+        <ul>
+          <li>more pure-virex modules with the same folder and ctest contract.</li>
+          <li>better disassembly and analysis reports for compiler work.</li>
+          <li>more jit shapes, always with interpreter parity tests.</li>
+          <li>richer lsp answers that remain explicit about open-buffer scope.</li>
+          <li>tree-sitter generate and test when the toolchain is available.</li>
+          <li>documented gocpp subset growth driven by differential cases.</li>
+          <li>hardening around regex budgets and untrusted input surfaces.</li>
+        </ul>
+        <p>
+          items are added only when they can be backed by a test and a
+          document. the repository does not ship roadmap claims as if they
+          were shipped features.
+        </p>
+      </section>
+
+      <section id="appendix-cli">
+        <h2>appendix: cli reference</h2>
+        <table>
+          <thead><tr><th>command or flag</th><th>meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>lsp</code></td><td>run the language server over stdin and stdout.</td></tr>
+            <tr><td><code>bind &lt;manifest&gt;</code></td><td>generate c++ and virex bindings from a manifest.</td></tr>
+            <tr><td><code>pkg list|check|path</code></td><td>inspect local pure-virex modules.</td></tr>
+            <tr><td><code>fmt [--check|--write] file|-</code></td><td>format source or stdin with the lsp formatting pass.</td></tr>
+            <tr><td><code>--disasm</code></td><td>print decoded bytecode and exit.</td></tr>
+            <tr><td><code>--check</code></td><td>verify the program and exit.</td></tr>
+            <tr><td><code>--analyze</code></td><td>print functions, reachability, dead bytes, hints and opcode histogram.</td></tr>
+            <tr><td><code>--opt</code></td><td>run the peephole optimizer before execution.</td></tr>
+            <tr><td><code>--debug</code></td><td>start the interactive bytecode debugger.</td></tr>
+            <tr><td><code>--debug-script file</code></td><td>run debugger commands from a file and force interpretation.</td></tr>
+            <tr><td><code>--break pc</code></td><td>add a breakpoint before the debugger starts.</td></tr>
+            <tr><td><code>--emit file</code></td><td>write a <code>.vxc</code> module and exit.</td></tr>
+            <tr><td><code>--emit-asm file</code></td><td>write reassemblable bytecode text.</td></tr>
+            <tr><td><code>--hash</code></td><td>print the sha-256 of the canonical module image.</td></tr>
+            <tr><td><code>--verify file</code></td><td>check paths against a sha-256 list; <code>-</code> reads stdin.</td></tr>
+            <tr><td><code>--diff a b</code></td><td>compare two programs instruction by instruction.</td></tr>
+            <tr><td><code>--patch file</code></td><td>replace or add functions in a target image then run it.</td></tr>
+            <tr><td><code>--no-jit</code></td><td>interpreter only.</td></tr>
+            <tr><td><code>--hot n</code></td><td>block hit threshold before jit compilation, default 32.</td></tr>
+            <tr><td><code>--heap n</code></td><td>initial heap bytes, default 4m.</td></tr>
+            <tr><td><code>--heap-max n</code></td><td>maximum heap bytes, default 1g.</td></tr>
+            <tr><td><code>--gc n</code></td><td>collection threshold in bytes, default 64k.</td></tr>
+            <tr><td><code>--gc-stress</code></td><td>collect on every allocation.</td></tr>
+            <tr><td><code>--fuel n</code></td><td>run at most <code>n</code> instructions; 0 is unlimited.</td></tr>
+            <tr><td><code>--trace</code></td><td>print jit compilation events.</td></tr>
+            <tr><td><code>--stats</code></td><td>print result, op counts, jit stats and gc stats.</td></tr>
+            <tr><td><code>--sandbox</code></td><td>apply the broad capability gate.</td></tr>
+            <tr><td><code>--no-process</code>, <code>--no-fs-read</code>, <code>--no-fs-write</code>, <code>--no-net</code>, <code>--no-env</code></td><td>individual capability gates.</td></tr>
+            <tr><td><code>--version</code>, <code>--help</code></td><td>version and usage output.</td></tr>
+          </tbody>
+        </table>
+        <p>
+          arguments after the source file are passed to the program and are
+          available through <code>args()</code>. anything after
+          <code>--</code> is passed through.
+        </p>
+      </section>
+
+      <section id="appendix-file-map">
+        <h2>appendix: file map</h2>
+<pre><code>src/
+  common/       values, errors, arena, hashmap, bitset, checksum, json
+  bytecode/     opcodes, assembler, disassembler, verifier, cfg, optimizer
+  interpreter/  vm loop, profiler, jit state, exceptions and frames
+  jit/          x64 emitter, regalloc, machine code, runtime disasm
+  gc/           object kinds and mark-sweep heap
+  memory/       mmap, block allocator, executable pages
+  stdlib/       builtins, native modules, containers, numeric helpers
+  lang/         lexer, parser, compiler and source module loader
+  module/       vxc container, encoder, linker and manifest
+  diagnostics/  call trace and stack rendering
+  debugger/     breakpoints, watchpoints, repl and hexdump
+  lsp/          protocol, transport, analysis and every feature handler
+  concurrency/  spinlock, channel, thread pool and task scheduler
+compiler/       go-to-c++ translator and runtime headers
+stdlib/         103 pure-virex modules
+tests/          c++ tests, smoke scripts, gocpp suites and golden output
+examples/       .vx and .vxasm programs
+docs/           extra project documents
+editors/        vs code, jetbrains and visual studio assets
+grammars/       textmate and tree-sitter grammars
+site/           this website and its playground frontend
+tools/          local site server</code></pre>
+        <p>
+          build outputs and local editor noise are ignored by git. the site is
+          plain static html, so the repository remains readable without a
+          frontend toolchain.
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <script src="assets/site.js"></script>
+</body>
+</html>

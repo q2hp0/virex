@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>virex — language, vm, jit, tools</title>
+  <meta name="description" content="virex is a small bytecode vm and jit with a .vx language, a pure-virex standard library, package tooling, and real editor integration.">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="inner">
+      <a class="brand" href="index.html">
+        <img src="assets/logo.svg" alt="virex VX logo">
+        <span>virex</span>
+      </a>
+      <nav class="site-nav" aria-label="main navigation">
+        <a href="docs.html">documentation</a>
+        <a href="playground.html">playground</a>
+        <a href="https://github.com/q2hp0/virex">source</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>one small runtime,<br>everything built on it.</h1>
+        <p>
+          virex is a c++17 bytecode vm and x86-64 jit. it runs the .vx language,
+          ships 103 pure-virex standard library modules, and includes an lsp,
+          formatter, package checker, module format, debugger, and go-to-c++
+          translator with differential tests.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="docs.html">read the full documentation</a>
+          <a class="button" href="docs.html#quick-start">quick start</a>
+          <a class="button" href="docs.html#compiler-pipeline">compiler internals</a>
+          <a class="button" href="playground.html">playground</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>what is here</h2>
+        <p>no filler: the site is a direct map of the repository and what it can actually do.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>language</h3>
+            <p>closures, records, interfaces, match, defer, destructuring, slices, interpolation, compound assignment, and exceptions.</p>
+            <a href="docs.html#language-tour">read the tour →</a>
+          </div>
+          <div class="card">
+            <h3>runtime</h3>
+            <p>stack vm, verifier, peephole optimizer, mark-sweep gc, mmap heap, and a hand-written hot-block jit.</p>
+            <a href="docs.html#bytecode-and-vm">see the vm →</a>
+          </div>
+          <div class="card">
+            <h3>standard library</h3>
+            <p>103 modules written in virex, each with source, tests, expected output, docs, and an example.</p>
+            <a href="docs.html#stdlib-catalog">browse the catalog →</a>
+          </div>
+          <div class="card">
+            <h3>tooling</h3>
+            <p>pkg list/check/path, fmt with --check and --write, lsp, module emission, disassembly, debugger, and capability gates.</p>
+            <a href="docs.html#tooling">see the tools →</a>
+          </div>
+          <div class="card">
+            <h3>editors</h3>
+            <p>textmate and tree-sitter grammars, vs code, jetbrains and visual studio assets, plus a real language server.</p>
+            <a href="docs.html#editor-integration">see integrations →</a>
+          </div>
+          <div class="card">
+            <h3>playground</h3>
+            <p>run, check, disassemble, analyze and emit modules from a plain browser page backed by the local compiler binary.</p>
+            <a href="playground.html">open the playground →</a>
+          </div>
+          <div class="card">
+            <h3>honest limits</h3>
+            <p>capability gating is not an os jail. the jit is partial. gocpp is a tested subset, not full go.</p>
+            <a href="docs.html#limitations">read the limits →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>start in five commands</h2>
+        <p>the same commands work from the repository root.</p>
+<pre><code>cmake -S . -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+./build/virex examples/fib.vx
+./build/virex pkg check --root .</code></pre>
+        <p><a href="docs.html#quick-start">more setup, flags, and workflows →</a></p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <h2>documentation map</h2>
+        <p>the documentation page is intentionally plain to read, but the content is deep: language reference, compiler internals, vm and jit, gc, module format, natives, stdlib, lsp, editor assets, gocpp, testing, limits, and roadmap.</p>
+        <div class="grid">
+          <div class="card"><h3><a href="docs.html#overview">overview and goals</a></h3><p>what virex is, what it is not, and how the pieces fit.</p></div>
+          <div class="card"><h3><a href="docs.html#language-tour">language reference</a></h3><p>values, expressions, statements, functions, records, errors, and modules.</p></div>
+          <div class="card"><h3><a href="docs.html#compiler-pipeline">compiler and runtime</a></h3><p>lexer, parser, bytecode, verifier, optimizer, vm, jit, gc, and module container.</p></div>
+          <div class="card"><h3><a href="docs.html#lsp-architecture">editor support</a></h3><p>lsp design, every feature, honest limits, and editor assets.</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap landing-footer">
+    virex · c++17 · posix · no external runtime dependencies
+  </footer>
+
+  <script src="assets/site.js"></script>
+</body>
+</html>
