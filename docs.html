@@ -110,16 +110,22 @@ ASAN_OPTIONS=detect_leaks=1 ./build-asan/virex_tests</code></pre>
       <section id="playground">
         <h2>compiler playground</h2>
         <p>
-          the playground is a plain html page that talks to a tiny loopback
-          server written with the python standard library. it is honest about
-          what it does: every request is written to a fresh temp directory and
-          the real <code>build/virex</code> binary is invoked. nothing is
-          compiled in javascript and no fake semantic analysis is shipped.
+          the playground works straight from github pages. the page first tries
+          a loopback compiler api; when that is absent, it runs the source with
+          a small in-browser interpreter for a documented subset of virex. the
+          browser engine is not the c++ compiler: it supports functions,
+          records, lists, maps, loops, match, interpolation and the common
+          builtins, and it labels disassembly and module output as previews.
+        </p>
+        <p>
+          to use the real compiler, run the python standard library server from
+          the repository root. every request is written to a fresh temp
+          directory and the real <code>build/virex</code> binary is invoked:
         </p>
 <pre><code>python3 tools/site_server.py --port 8000</code></pre>
         <p>
-          open <code>http://localhost:8000/playground.html</code>. the mode
-          selector maps to real compiler entry points:
+          open <code>http://localhost:8000/playground.html</code>. with the
+          server present, the mode selector maps to real compiler entry points:
         </p>
         <table>
           <thead><tr><th>mode</th><th>command shape</th><th>what you see</th></tr></thead>
@@ -133,7 +139,16 @@ ASAN_OPTIONS=detect_leaks=1 ./build-asan/virex_tests</code></pre>
           </tbody>
         </table>
         <p>
-          requests are limited by source size, output size, a wall-clock
+          on github pages, interpret and run execute the subset with a step
+          limit; check reports syntax errors, duplicate functions, unknown
+          calls and arity mismatches; analyze prints source-level counts;
+          disassembly is an instruction preview rather than real bytecode;
+          emit is a textual module preview with a fnv1a hash, not a
+          <code>.vxc</code> file. the status line always names the engine that
+          answered.
+        </p>
+        <p>
+          local requests are limited by source size, output size, a wall-clock
           timeout and a fuel budget. non-emit modes pass
           <code>--no-process --no-net --no-env --no-fs-write</code>. this is
           capability gating, not process isolation; see
@@ -642,8 +657,8 @@ interface Shape {
           there are also bounded native reads, compressed and decompressed
           output caps, http body and header caps, verifier and loader limits,
           and env-gated host info in some system and terminal natives. these
-          are hardening measures, not proof of isolation. the playground uses
-          the same gates plus a timeout and a fuel limit.
+          are hardening measures, not proof of isolation. the locally served
+          playground uses the same gates plus a timeout and a fuel limit.
         </p>
       </section>
 
