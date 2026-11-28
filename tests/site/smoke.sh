@@ -4,7 +4,7 @@ set -euo pipefail
 root="$1"
 cd "$root/site"
 
-for file in .nojekyll index.html docs.html playground.html assets/logo.svg assets/site.css assets/site.js assets/playground.js; do
+for file in .nojekyll index.html docs.html playground.html assets/logo.svg assets/site.css assets/site.js assets/playground.js assets/virex_browser.js assets/examples.js; do
     if [[ ! -f "$file" ]]; then
         echo "missing site file: $file" >&2
         exit 1

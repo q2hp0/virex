@@ -77,6 +77,12 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:virex>)
         set_tests_properties(virex_site_playground_smoke PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME virex_site_playground_browser_smoke
+            COMMAND ${BASH_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/site/playground_browser_smoke.sh
+                ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(virex_site_playground_browser_smoke PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         add_test(NAME virex_pkg_check
             COMMAND $<TARGET_FILE:virex> pkg check --root ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(virex_pkg_check PROPERTIES

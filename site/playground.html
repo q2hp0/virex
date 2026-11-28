@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>virex playground</title>
-  <meta name="description" content="a tiny local compiler playground for the virex language: run, interpret, check, disassemble, analyze and emit modules.">
+  <meta name="description" content="a browser playground for the virex language: run, interpret, check, preview instructions, analyze and emit a module preview. the real compiler is used when served locally.">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
 </head>
@@ -28,11 +28,14 @@
       <div class="wrap">
         <h2>compiler playground</h2>
         <p>
-          this calls the locally built <code>build/virex</code> binary. start the
-          loopback server from the repository root with
-          <code>python3 tools/site_server.py --port 8000</code>, then open
-          <code>http://localhost:8000/playground.html</code>. requirements use a
-          time limit, a fuel limit, and capability gates; the gates are not an
+          this page works straight from github pages: when there is no compiler
+          api, it runs the source with a small in-browser interpreter for the
+          documented subset. if you serve the repository with
+          <code>python3 tools/site_server.py --port 8000</code>, the same buttons
+          call the real <code>build/virex</code> binary instead. the browser
+          mode is not the c++ compiler: its disassembly and module output are
+          labelled previews, not real <code>.vxc</code> bytecode. local runs use
+          a timeout, a fuel limit, and capability gates; those gates are not an
           os sandbox.
         </p>
 
@@ -47,7 +50,7 @@
             <option value="emit">emit .vxc module</option>
           </select>
           <p><label for="play-source">source</label></p>
-          <textarea id="play-source" rows="14" spellcheck="false"></textarea>
+          <textarea id="play-source" rows="22" spellcheck="false"></textarea>
           <p>
             <button id="play-run" type="button">compile</button>
             <span id="play-status">ready</span>
@@ -71,9 +74,11 @@
   </main>
 
   <footer class="wrap landing-footer">
-    virex playground · local only · stdlib python server
+    virex playground · runs in the browser · real compiler when served locally
   </footer>
 
+  <script src="assets/virex_browser.js"></script>
+  <script src="assets/examples.js"></script>
   <script src="assets/playground.js"></script>
 </body>
 </html>
