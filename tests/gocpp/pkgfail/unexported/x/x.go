@@ -1,3 +1,4 @@
+// contributor: zenobiatranoss
 package x
 
 func hidden() int { return 1 }

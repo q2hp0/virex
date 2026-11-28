@@ -1,3 +1,4 @@
+// contributor: zenobiatranoss
 package sub
 
 const K = 10

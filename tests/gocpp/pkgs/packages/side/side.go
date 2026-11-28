@@ -1,3 +1,4 @@
+// contributor: zenobiatranoss
 package side
 
 import "fmt"

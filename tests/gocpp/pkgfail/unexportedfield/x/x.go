@@ -1,3 +1,4 @@
+// contributor: zenobiatranoss
 package x
 
 type Visible struct {

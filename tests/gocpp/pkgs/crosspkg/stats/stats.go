@@ -1,3 +1,4 @@
+// contributor: zenobiatranoss
 package stats
 
 import "example.com/crosspkg/mathx"
