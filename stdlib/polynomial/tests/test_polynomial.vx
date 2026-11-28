@@ -1,0 +1,13 @@
+import "polynomial.vx";
+
+fn main() {
+    let p = poly_new([1, 2]);
+    let q = poly_new([3, 1]);
+    println(poly_to_string(p));
+    println(poly_degree(p));
+    println(poly_eval(p, 3));
+    println(poly_to_string(poly_add(p, q)));
+    println(poly_to_string(poly_sub(p, q)));
+    println(poly_to_string(poly_mul(p, q)));
+    println(poly_to_string(poly_new([0, 0])));
+}

@@ -1,0 +1,9 @@
+import "ring.vx";
+
+fn main() {
+    let r = ring_new(2);
+    ring_push(r, "a");
+    ring_push(r, "b");
+    ring_push(r, "c");
+    println(ring_values(r));
+}

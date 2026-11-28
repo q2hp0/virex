@@ -1,0 +1,62 @@
+// pure-virex properties files. comments start with # or !, and keys may be
+// separated from values with = or :. whitespace around both sides is trimmed.
+fn prop_parse(text) {
+    let out = map();
+    for (line in split(str(text), "\n")) {
+        let bare = trim(line);
+        if (bare == "" || slice(bare, 0, 1) == "#" ||
+            slice(bare, 0, 1) == "!") {
+            continue;
+        }
+        let equals = find(bare, "=");
+        let colon = find(bare, ":");
+        var at = equals;
+        if (at < 0 || (colon >= 0 && colon < at)) {
+            at = colon;
+        }
+        if (at < 0) {
+            set(out, bare, "");
+            continue;
+        }
+        let key = trim(slice(bare, 0, at));
+        let value = trim(slice(bare, at + 1, len(bare)));
+        set(out, key, value);
+    }
+    return out;
+}
+
+fn prop_get(params, key, fallback) {
+    if (!has(params, key)) {
+        return fallback;
+    }
+    return get(params, key);
+}
+
+fn prop_has(params, key) {
+    return has(params, key) ? 1 : 0;
+}
+
+fn prop_keys(params) {
+    let out = keys(params);
+    sort(out);
+    return out;
+}
+
+fn prop_to_string(params) {
+    var lines = [];
+    for (key in prop_keys(params)) {
+        push(lines, key + "=" + str(get(params, key)));
+    }
+    return join(lines, "\n");
+}
+
+fn prop_merge(base, extra) {
+    let out = map();
+    for (key in keys(base)) {
+        set(out, key, get(base, key));
+    }
+    for (key in keys(extra)) {
+        set(out, key, get(extra, key));
+    }
+    return out;
+}

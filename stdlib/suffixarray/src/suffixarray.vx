@@ -1,0 +1,73 @@
+// pure-virex suffix arrays for strings. the array is sorted by suffix text
+// with insertion sort, which is small and predictable for the examples this
+// module is meant for.
+fn suf_indexes(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, at);
+        at++;
+    }
+    var i = 1;
+    while (i < len(out)) {
+        let value = out[i];
+        let suffix = slice(text, value, len(text));
+        var j = i - 1;
+        while (j >= 0 && slice(text, out[j], len(text)) > suffix) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = value;
+        i++;
+    }
+    return out;
+}
+
+fn suf_search(text, pattern) {
+    let out = [];
+    if (pattern == "") {
+        return out;
+    }
+    for (start in suf_indexes(text)) {
+        if (starts(slice(text, start, len(text)), pattern)) {
+            push(out, start);
+        }
+    }
+    return out;
+}
+
+fn suf_lcp(left, right) {
+    let size = len(left);
+    if (len(right) < size) {
+        size = len(right);
+    }
+    var at = 0;
+    while (at < size && slice(left, at, at + 1) == slice(right, at, at + 1)) {
+        at++;
+    }
+    return at;
+}
+
+fn suf_longest_repeat(text) {
+    let array = suf_indexes(text);
+    var best = 0;
+    var at = 1;
+    while (at < len(array)) {
+        let left = slice(text, array[at - 1], len(text));
+        let right = slice(text, array[at], len(text));
+        let shared = suf_lcp(left, right);
+        if (shared > best) {
+            best = shared;
+        }
+        at++;
+    }
+    return best;
+}
+
+fn suf_suffixes(text) {
+    var out = [];
+    for (start in suf_indexes(text)) {
+        push(out, slice(text, start, len(text)));
+    }
+    return out;
+}

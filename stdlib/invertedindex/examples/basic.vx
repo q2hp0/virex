@@ -1,0 +1,6 @@
+import "invertedindex.vx";
+
+fn main() {
+    let index = ii_build(["ada loves cats", "bob loves dogs"]);
+    println(ii_search(index, ["loves"]));
+}

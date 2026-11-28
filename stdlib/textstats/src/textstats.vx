@@ -1,0 +1,110 @@
+// pure-virex text counts and word frequency helpers. words are lower case
+// alphanumeric runs, so punctuation only separates words.
+fn ts_is_word(ch) {
+    if (ch >= "a" && ch <= "z") {
+        return 1;
+    }
+    if (ch >= "A" && ch <= "Z") {
+        return 1;
+    }
+    if (ch >= "0" && ch <= "9") {
+        return 1;
+    }
+    return 0;
+}
+
+fn ts_words(text) {
+    let source = lower(str(text));
+    var out = [];
+    var current = "";
+    var at = 0;
+    while (at < len(source)) {
+        let ch = slice(source, at, at + 1);
+        if (ts_is_word(ch)) {
+            current += ch;
+        } else if (current != "") {
+            push(out, current);
+            current = "";
+        }
+        at++;
+    }
+    if (current != "") {
+        push(out, current);
+    }
+    return out;
+}
+
+fn ts_line_count(text) {
+    let body = str(text);
+    if (body == "") {
+        return 0;
+    }
+    var count = 1;
+    var at = 0;
+    while (at < len(body)) {
+        if (slice(body, at, at + 1) == "\n") {
+            count++;
+        }
+        at++;
+    }
+    return count;
+}
+
+fn ts_word_count(text) {
+    return len(ts_words(text));
+}
+
+fn ts_char_count(text) {
+    return len(str(text));
+}
+
+fn ts_frequencies(text) {
+    let out = map();
+    for (word in ts_words(text)) {
+        if (has(out, word)) {
+            set(out, word, get(out, word) + 1);
+        } else {
+            set(out, word, 1);
+        }
+    }
+    return out;
+}
+
+fn ts_top(frequencies, limit) {
+    var items = [];
+    for (word in keys(frequencies)) {
+        push(items, [get(frequencies, word), word]);
+    }
+    var i = 1;
+    while (i < len(items)) {
+        let item = items[i];
+        var j = i - 1;
+        while (j >= 0 &&
+               (items[j][0] < item[0] ||
+                (items[j][0] == item[0] && items[j][1] > item[1]))) {
+            items[j + 1] = items[j];
+            j--;
+        }
+        items[j + 1] = item;
+        i++;
+    }
+    if (limit < 0) {
+        limit = 0;
+    }
+    if (limit < len(items)) {
+        return slice(items, 0, limit);
+    }
+    return items;
+}
+
+fn ts_average_word_length(text) {
+    let words = ts_words(text);
+    if (len(words) == 0) {
+        return 0;
+    }
+    var total = 0;
+    for (word in words) {
+        total += len(word);
+    }
+    return total / len(words);
+}

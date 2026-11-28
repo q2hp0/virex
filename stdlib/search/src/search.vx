@@ -1,0 +1,68 @@
+// pure-virex searches over sorted lists. every helper takes an already sorted
+// list of numbers or strings and returns a list index, not a value.
+fn search_lower_bound(xs, key) {
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = (lo + hi) / 2;
+        if (xs[mid] < key) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+fn search_upper_bound(xs, key) {
+    var lo = 0;
+    var hi = len(xs);
+    while (lo < hi) {
+        let mid = (lo + hi) / 2;
+        if (key < xs[mid]) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    return lo;
+}
+
+fn search_binary(xs, key) {
+    let at = search_lower_bound(xs, key);
+    if (at >= len(xs)) {
+        return -1;
+    }
+    if (xs[at] == key) {
+        return at;
+    }
+    return -1;
+}
+
+fn search_contains(xs, key) {
+    if (search_binary(xs, key) >= 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn search_insert(xs, key) {
+    return search_lower_bound(xs, key);
+}
+
+fn search_nearest(xs, key) {
+    if (len(xs) == 0) {
+        return null;
+    }
+    let right = search_lower_bound(xs, key);
+    if (right == 0) {
+        return xs[0];
+    }
+    if (right >= len(xs)) {
+        return xs[len(xs) - 1];
+    }
+    if (xs[right] - key < key - xs[right - 1]) {
+        return xs[right];
+    }
+    return xs[right - 1];
+}

@@ -1,0 +1,119 @@
+// pure-virex grids with four way neighbours and breadth first paths. cells
+// are stored in one flat list and a zero cell is treated as blocked.
+type Grid {
+    width,
+    height,
+    cells,
+}
+
+fn grid_new(width, height, fill) {
+    var cells = [];
+    var at = 0;
+    while (at < width * height) {
+        push(cells, fill);
+        at++;
+    }
+    return Grid(width, height, cells);
+}
+
+fn grid_inside(g, x, y) {
+    if (x < 0 || y < 0) {
+        return 0;
+    }
+    if (x >= g.width || y >= g.height) {
+        return 0;
+    }
+    return 1;
+}
+
+fn grid_at(g, x, y) {
+    if (!grid_inside(g, x, y)) {
+        return null;
+    }
+    return g.cells[y * g.width + x];
+}
+
+fn grid_set(g, x, y, value) {
+    if (!grid_inside(g, x, y)) {
+        return g;
+    }
+    g.cells[y * g.width + x] = value;
+    return g;
+}
+
+fn grid_key(x, y) {
+    return str(x) + "," + str(y);
+}
+
+fn grid_neighbors(g, x, y) {
+    var out = [];
+    let steps = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (step in steps) {
+        let nx = x + step[0];
+        let ny = y + step[1];
+        if (grid_inside(g, nx, ny)) {
+            push(out, [nx, ny]);
+        }
+    }
+    return out;
+}
+
+fn grid_path(g, start, goal) {
+    if (!grid_inside(g, start[0], start[1]) ||
+        !grid_inside(g, goal[0], goal[1])) {
+        return [];
+    }
+    if (grid_at(g, start[0], start[1]) == 0 ||
+        grid_at(g, goal[0], goal[1]) == 0) {
+        return [];
+    }
+    if (start[0] == goal[0] && start[1] == goal[1]) {
+        return [[start[0], start[1]]];
+    }
+    let start_key = grid_key(start[0], start[1]);
+    let goal_key = grid_key(goal[0], goal[1]);
+    var queue = [[start[0], start[1]]];
+    var seen = map();
+    var parent = map();
+    set(seen, start_key, 1);
+    var head = 0;
+    while (head < len(queue)) {
+        let current = queue[head];
+        head++;
+        let current_key = grid_key(current[0], current[1]);
+        for (next in grid_neighbors(g, current[0], current[1])) {
+            let key = grid_key(next[0], next[1]);
+            if (has(seen, key)) {
+                continue;
+            }
+            set(seen, key, 1);
+            set(parent, key, current);
+            if (grid_at(g, next[0], next[1]) == 0) {
+                continue;
+            }
+            if (key == goal_key) {
+                var path = [];
+                var walker = goal_key;
+                while (walker != "" && walker != start_key) {
+                    let step = get(parent, walker);
+                    push(path, step);
+                    walker = grid_key(step[0], step[1]);
+                }
+                push(path, [start[0], start[1]]);
+                return slice(reverse(path), 1, len(path));
+            }
+            push(queue, [next[0], next[1]]);
+        }
+    }
+    return [];
+}
+
+fn grid_count(g, value) {
+    var total = 0;
+    for (cell in g.cells) {
+        if (cell == value) {
+            total++;
+        }
+    }
+    return total;
+}

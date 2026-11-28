@@ -1,0 +1,8 @@
+import "texttable.vx";
+
+fn main() {
+    let table = table_new(["name", "score"]);
+    table_add(table, ["ada", "10"]);
+    table_add(table, ["grace long", "7"]);
+    println(table_render(table));
+}

@@ -1,0 +1,85 @@
+// pure-virex iterative segment tree for maximum queries and point updates.
+// queries use half open ranges, and the tree stores a power of two leaves.
+fn st_sentinel() {
+    return -1000000000000000000;
+}
+
+fn st_build(values) {
+    var size = 1;
+    while (size < len(values)) {
+        size = size * 2;
+    }
+    let nodes = [];
+    var at = 0;
+    while (at < size * 2) {
+        push(nodes, st_sentinel());
+        at++;
+    }
+    at = 0;
+    while (at < len(values)) {
+        nodes[size + at] = values[at];
+        at++;
+    }
+    at = size - 1;
+    while (at > 0) {
+        nodes[at] = max(nodes[at * 2], nodes[at * 2 + 1]);
+        at--;
+    }
+    return [size, nodes];
+}
+
+fn st_query(tree, left, right) {
+    let size = tree[0];
+    let nodes = tree[1];
+    var low = left;
+    var high = right;
+    if (low < 0) {
+        low = 0;
+    }
+    if (high > size) {
+        high = size;
+    }
+    if (high <= low) {
+        return st_sentinel();
+    }
+    low = low + size;
+    high = high + size;
+    var best = st_sentinel();
+    while (low < high) {
+        if (low % 2 == 1) {
+            best = max(best, nodes[low]);
+            low++;
+        }
+        if (high % 2 == 1) {
+            high--;
+            best = max(best, nodes[high]);
+        }
+        low = low / 2;
+        high = high / 2;
+    }
+    return best;
+}
+
+fn st_update(tree, index, value) {
+    let size = tree[0];
+    let nodes = tree[1];
+    if (index < 0 || index >= size) {
+        return tree;
+    }
+    var at = size + index;
+    nodes[at] = value;
+    at = at / 2;
+    while (at > 0) {
+        nodes[at] = max(nodes[at * 2], nodes[at * 2 + 1]);
+        at = at / 2;
+    }
+    return tree;
+}
+
+fn st_max(tree) {
+    let nodes = tree[1];
+    if (len(nodes) < 2) {
+        return st_sentinel();
+    }
+    return nodes[1];
+}

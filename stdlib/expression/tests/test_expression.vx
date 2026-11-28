@@ -1,0 +1,14 @@
+import "expression.vx";
+
+fn main() {
+    println(expr_eval_simple("1 + 2 * 3"));
+    println(expr_eval_simple("(1 + 2) * 3"));
+    println(expr_eval_simple("-3 + 5"));
+    println(expr_eval_simple("7 / 2"));
+    println(expr_eval_simple("7 % 2"));
+    println(expr_eval_simple("1 +"));
+    let vars = map();
+    set(vars, "x", 4);
+    println(expr_eval("(x + 1) * 2", vars));
+    println(expr_eval("missing + 1", vars));
+}

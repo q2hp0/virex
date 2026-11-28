@@ -16,4 +16,4 @@
 
 - automatic `.vx` recognition
 - textmate syntax highlighting
-- lsp: completion, hover, definition, references, diagnostics, document symbols, workspace symbols, semantic tokens, rename, signature help, formatting, folding ranges, document links, selection ranges, inlay hints, code actions
+- lsp: completion, hover, definition and declaration across open buffers, type definition, implementation, references across open buffers, diagnostics, document symbols, workspace symbols, semantic tokens (full, range and delta), call hierarchy (incoming and outgoing calls), rename, signature help, formatting including selected ranges, folding ranges, document links, selection ranges, inlay hints, code actions, reference-count code lenses

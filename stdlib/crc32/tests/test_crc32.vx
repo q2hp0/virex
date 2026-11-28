@@ -1,0 +1,7 @@
+import "crc32.vx";
+
+fn main() {
+    println(crc_value("123456789"));
+    println(crc32_of("123456789"));
+    println(crc32_matches("123456789", "CBF43926"));
+}

@@ -1,0 +1,6 @@
+import "sequence.vx";
+
+fn main() {
+    println(seq_range(1, 6, 2));
+    println(seq_cycle(["a", "b"], 5));
+}

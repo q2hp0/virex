@@ -1,0 +1,9 @@
+import "textwrap.vx";
+
+fn main() {
+    println(wrap_words(" one  two\nthree "));
+    println(wrap_line("the quick brown fox jumps", 12));
+    println(wrap_join(wrap_text("the quick brown fox\njumps over", 10)));
+    println(wrap_indent(["a", "b"], "> "));
+    println(wrap_bullets(["a", "b"], "-"));
+}

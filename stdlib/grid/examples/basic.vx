@@ -1,0 +1,6 @@
+import "grid.vx";
+
+fn main() {
+    let g = grid_new(3, 3, 1);
+    println(grid_path(g, [0, 0], [2, 2]));
+}

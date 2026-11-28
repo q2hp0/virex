@@ -1,0 +1,34 @@
+// pure-virex adler32 checksum. both sums are reduced modulo 65521 after every
+// byte, so the vm integer never grows large enough to lose precision.
+fn adler32_value(text) {
+    var low = 1;
+    var high = 0;
+    var at = 0;
+    let body = str(text);
+    while (at < len(body)) {
+        low = (low + ord(slice(body, at, at + 1))) % 65521;
+        high = (high + low) % 65521;
+        at++;
+    }
+    return (high * 65536 + low) & 0xffffffff;
+}
+
+fn adler32_hex(value) {
+    let digits = "0123456789abcdef";
+    var out = "";
+    var shift = 28;
+    while (shift >= 0) {
+        let nibble = (value >> shift) & 15;
+        out = out + slice(digits, nibble, nibble + 1);
+        shift -= 4;
+    }
+    return out;
+}
+
+fn adler32_of(text) {
+    return adler32_hex(adler32_value(text));
+}
+
+fn adler32_matches(text, expected) {
+    return adler32_of(text) == lower(expected) ? 1 : 0;
+}

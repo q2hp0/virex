@@ -1,0 +1,7 @@
+import "trie.vx";
+
+fn main() {
+    let trie = trie_new();
+    trie_insert(trie, "car");
+    println(trie_has(trie, "car"));
+}

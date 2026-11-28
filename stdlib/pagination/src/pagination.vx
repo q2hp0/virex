@@ -1,0 +1,61 @@
+// pure-virex paging helpers. pages are one based, and a request beyond the
+// end returns an empty list rather than throwing.
+type Page {
+    items,
+    size,
+}
+
+fn page_new(items, size) {
+    if (size < 1) {
+        size = 1;
+    }
+    return Page(items, size);
+}
+
+fn page_count(page) {
+    if (len(page.items) == 0) {
+        return 0;
+    }
+    return (len(page.items) + page.size - 1) / page.size;
+}
+
+fn page_get(page, number) {
+    if (number < 1 || number > page_count(page)) {
+        return [];
+    }
+    let start = (number - 1) * page.size;
+    let end = start + page.size;
+    if (end > len(page.items)) {
+        end = len(page.items);
+    }
+    return slice(page.items, start, end);
+}
+
+fn page_info(page, number) {
+    let total = page_count(page);
+    var current = number;
+    if (current < 1) {
+        current = 1;
+    }
+    if (total > 0 && current > total) {
+        current = total;
+    }
+    let info = map();
+    set(info, "number", current);
+    set(info, "size", page.size);
+    set(info, "total", total);
+    set(info, "count", len(page.items));
+    set(info, "has_prev", current > 1 ? 1 : 0);
+    set(info, "has_next", total > 0 && current < total ? 1 : 0);
+    return info;
+}
+
+fn page_numbers(page) {
+    let out = [];
+    var at = 1;
+    while (at <= page_count(page)) {
+        push(out, at);
+        at++;
+    }
+    return out;
+}

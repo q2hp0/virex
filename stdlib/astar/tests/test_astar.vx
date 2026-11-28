@@ -1,0 +1,10 @@
+import "astar.vx";
+
+fn main() {
+    let grid = ["S..", "##.", "..G"];
+    println(ag_find(grid));
+    println(ag_step_count(grid));
+    let blocked = ["S#G"];
+    println(ag_find(blocked));
+    println(ag_step_count(blocked));
+}

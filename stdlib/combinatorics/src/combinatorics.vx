@@ -1,0 +1,98 @@
+// pure-virex combinatorics. counting helpers use integer arithmetic, while the
+// list helpers build fresh lists so callers can keep their input unchanged.
+fn comb_factorial(n) {
+    if (n < 0) {
+        return -1;
+    }
+    var result = 1;
+    var at = 2;
+    while (at <= n) {
+        result = result * at;
+        at++;
+    }
+    return result;
+}
+
+fn comb_choose(n, k) {
+    if (k < 0 || k > n) {
+        return 0;
+    }
+    let pick = k;
+    if (n - pick < pick) {
+        pick = n - pick;
+    }
+    var result = 1;
+    var at = 1;
+    while (at <= pick) {
+        result = result * (n - pick + at) / at;
+        at++;
+    }
+    return result;
+}
+
+fn comb_permutation_count(n, k) {
+    if (k < 0 || k > n) {
+        return 0;
+    }
+    var result = 1;
+    var at = n - k + 1;
+    while (at <= n) {
+        result = result * at;
+        at++;
+    }
+    return result;
+}
+
+fn comb_copy(xs) {
+    var out = [];
+    for (item in xs) {
+        push(out, item);
+    }
+    return out;
+}
+
+fn comb_swap(items, left, right) {
+    let temporary = items[left];
+    items[left] = items[right];
+    items[right] = temporary;
+}
+
+fn comb_permute_at(items, at, out) {
+    if (at == len(items)) {
+        push(out, comb_copy(items));
+        return;
+    }
+    var index = at;
+    while (index < len(items)) {
+        comb_swap(items, at, index);
+        comb_permute_at(items, at + 1, out);
+        comb_swap(items, at, index);
+        index++;
+    }
+}
+
+fn comb_permutations(xs) {
+    let items = comb_copy(xs);
+    var out = [];
+    comb_permute_at(items, 0, out);
+    return out;
+}
+
+fn comb_subsets(xs) {
+    let n = len(xs);
+    var out = [];
+    var mask = 0;
+    while (mask < (1 << n)) {
+        var subset = [];
+        var at = 0;
+        while (at < n) {
+            if (((mask >> at) & 1) == 1) {
+                push(subset, xs[at]);
+            }
+            at++;
+        }
+        push(out, subset);
+        mask++;
+    }
+    return out;
+}

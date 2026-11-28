@@ -1,0 +1,17 @@
+import "dag.vx";
+
+fn main() {
+    let dag = dag_new();
+    dag_edge(dag, "build", "test");
+    dag_edge(dag, "test", "deploy");
+    dag_edge(dag, "build", "deploy");
+    println(dag_roots(dag));
+    println(dag_leaves(dag));
+    println(dag_topo(dag));
+    println(dag_has_cycle(dag));
+    let looped = dag_new();
+    dag_edge(looped, "a", "b");
+    dag_edge(looped, "b", "a");
+    println(dag_topo(looped));
+    println(dag_has_cycle(looped));
+}

@@ -1,0 +1,90 @@
+// pure-virex pagerank over a map of node to outgoing node list. scores are
+// thousandths of a rank so the module stays entirely in integer arithmetic.
+fn pr_nodes(graph) {
+    var out = [];
+    for (node in keys(graph)) {
+        if (index_of(out, node) < 0) {
+            push(out, node);
+        }
+    }
+    for (node in keys(graph)) {
+        for (target in get(graph, node)) {
+            if (index_of(out, target) < 0) {
+                push(out, target);
+            }
+        }
+    }
+    sort(out);
+    return out;
+}
+
+fn pr_rank(graph, iterations) {
+    let nodes = pr_nodes(graph);
+    let count = len(nodes);
+    var ranks = map();
+    if (count == 0) {
+        return ranks;
+    }
+    let base = 1000 / count;
+    let remainder = 1000 % count;
+    var at = 0;
+    while (at < count) {
+        set(ranks, nodes[at], base + (at < remainder ? 1 : 0));
+        at++;
+    }
+
+    var rounds = iterations < 0 ? 0 : iterations;
+    while (rounds > 0) {
+        let next = map();
+        for (node in nodes) {
+            set(next, node, 0);
+        }
+        var dangling = 0;
+        for (node in nodes) {
+            let score = get(ranks, node);
+            let out = has(graph, node) ? get(graph, node) : [];
+            if (len(out) == 0) {
+                dangling += score;
+                continue;
+            }
+            let share = score / len(out);
+            for (target in out) {
+                set(next, target, get(next, target) + share);
+            }
+        }
+        let bonus = dangling / count;
+        for (node in nodes) {
+            set(next, node, get(next, node) + bonus);
+        }
+        ranks = next;
+        rounds--;
+    }
+    return ranks;
+}
+
+fn pr_top(ranks, limit) {
+    var items = [];
+    for (node in keys(ranks)) {
+        push(items, [get(ranks, node), node]);
+    }
+    var i = 1;
+    while (i < len(items)) {
+        let item = items[i];
+        var j = i - 1;
+        while (j >= 0 &&
+               (items[j][0] < item[0] ||
+                (items[j][0] == item[0] && items[j][1] > item[1]))) {
+            items[j + 1] = items[j];
+            j--;
+        }
+        items[j + 1] = item;
+        i++;
+    }
+    if (limit < 0) {
+        limit = 0;
+    }
+    if (limit < len(items)) {
+        return slice(items, 0, limit);
+    }
+    return items;
+}

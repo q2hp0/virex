@@ -1,0 +1,7 @@
+import "xmlp.vx";
+
+fn main() {
+    let root = xmlp_parse("<note id=\"7\">hi</note>");
+    println(xmlp_attr(root, "id"));
+    println(xmlp_to_string(root));
+}

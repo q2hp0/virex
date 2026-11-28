@@ -6,7 +6,10 @@ this directory documents how to get virex (`.vx`) working in editors and ides.
 
 - `.vx` file association / language id `virex`
 - syntax highlighting (textmate or tree-sitter, depending on editor)
-- lsp features through `virex lsp`: completion, hover, go to definition, references, document highlight, document symbols, workspace symbols, diagnostics, semantic tokens (full and range), rename, signature help, formatting, folding ranges, document links, selection ranges, inlay hints, code actions
+- lsp features through `virex lsp`: completion, hover, go to definition and declaration (including open buffers), type definition, implementation, references across open buffers, document highlight, document symbols, workspace symbols, diagnostics, semantic tokens (full, range and delta), call hierarchy (incoming and outgoing calls), rename, signature help, formatting (whole document and selected range), folding ranges, document links, selection ranges, inlay hints, code actions, reference-count code lenses
+
+virex has no separate declaration files, so declaration and definition answer
+with the same lexical declaration.
 
 ## prerequisites
 

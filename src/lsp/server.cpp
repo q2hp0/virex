@@ -1,7 +1,9 @@
 #include "lsp/server.h"
 
+#include "lsp/call_hierarchy.h"
 #include "lsp/capabilities.h"
 #include "lsp/code_action.h"
+#include "lsp/code_lens.h"
 #include "lsp/completion.h"
 #include "lsp/definition.h"
 #include "lsp/document_links.h"
@@ -9,13 +11,16 @@
 #include "lsp/folding.h"
 #include "lsp/formatting.h"
 #include "lsp/hover.h"
+#include "lsp/implementation.h"
 #include "lsp/inlay_hint.h"
 #include "lsp/references.h"
 #include "lsp/rename.h"
 #include "lsp/selection_range.h"
+#include "lsp/semantic_delta.h"
 #include "lsp/semantic_tokens.h"
 #include "lsp/signature_help.h"
 #include "lsp/transport.h"
+#include "lsp/type_definition.h"
 #include "lsp/uri.h"
 #include "lsp/workspace_symbols.h"
 
@@ -23,6 +28,7 @@
 #include <istream>
 #include <ostream>
 #include <utility>
+#include <vector>
 
 namespace virex {
 namespace lsp {
@@ -188,6 +194,10 @@ void server::handle_message(const std::string& body) {
             handle_definition(id, params);
             return;
         }
+        if (name == "textDocument/declaration") {
+            handle_declaration(id, params);
+            return;
+        }
         if (name == "textDocument/completion") {
             handle_completion(id, params);
             return;
@@ -212,12 +222,36 @@ void server::handle_message(const std::string& body) {
             handle_code_action(id, params);
             return;
         }
+        if (name == "textDocument/codeLens") {
+            handle_code_lens(id, params);
+            return;
+        }
         if (name == "textDocument/references") {
             handle_references(id, params);
             return;
         }
+        if (name == "textDocument/implementation") {
+            handle_implementation(id, params);
+            return;
+        }
+        if (name == "textDocument/typeDefinition") {
+            handle_type_definition(id, params);
+            return;
+        }
         if (name == "textDocument/documentHighlight") {
             handle_highlights(id, params);
+            return;
+        }
+        if (name == "textDocument/prepareCallHierarchy") {
+            handle_prepare_call_hierarchy(id, params);
+            return;
+        }
+        if (name == "callHierarchy/incomingCalls") {
+            handle_incoming_calls(id, params);
+            return;
+        }
+        if (name == "callHierarchy/outgoingCalls") {
+            handle_outgoing_calls(id, params);
             return;
         }
         if (name == "workspace/symbol") {
@@ -240,6 +274,10 @@ void server::handle_message(const std::string& body) {
             handle_formatting(id, params);
             return;
         }
+        if (name == "textDocument/rangeFormatting") {
+            handle_range_formatting(id, params);
+            return;
+        }
         if (name == "textDocument/foldingRange") {
             handle_folding_range(id, params);
             return;
@@ -250,6 +288,10 @@ void server::handle_message(const std::string& body) {
         }
         if (name == "textDocument/semanticTokens/range") {
             handle_semantic_tokens_range(id, params);
+            return;
+        }
+        if (name == "textDocument/semanticTokens/full/delta") {
+            handle_semantic_tokens_delta(id, params);
             return;
         }
 
@@ -388,6 +430,8 @@ void server::handle_did_close(const json_value* params) {
         version = found->second.doc.version();
         documents_.erase(found);
     }
+    token_ids_.erase(uri);
+    token_data_.erase(uri);
     publish_empty_diagnostics(uri, version);
 }
 
@@ -415,8 +459,31 @@ void server::handle_definition(const json_value* id,
         respond(*id, json_value::make_null());
         return;
     }
-    respond(*id,
-            definition_at(entry->doc, entry->analysis.symbols, offset));
+    std::vector<symbol_document> open;
+    for (const auto& document : documents_) {
+        open.push_back({&document.second.doc, &document.second.analysis.symbols});
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, definition_in_documents(open, current, offset));
+}
+
+void server::handle_declaration(const json_value* id,
+                                const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    open_document* entry = find_document(params);
+    std::size_t offset = 0;
+    if (entry == nullptr || !request_offset(params, entry->doc, offset)) {
+        respond(*id, json_value::make_null());
+        return;
+    }
+    std::vector<symbol_document> open;
+    for (const auto& document : documents_) {
+        open.push_back({&document.second.doc, &document.second.analysis.symbols});
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, definition_in_documents(open, current, offset));
 }
 
 void server::handle_completion(const json_value* id,
@@ -539,8 +606,13 @@ void server::handle_references(const json_value* id,
     const json_value* include = field(context, "includeDeclaration");
     const bool include_declaration =
         include != nullptr && include->is_bool() ? include->as_bool() : true;
-    respond(*id, references_to_json(entry->doc, entry->analysis.symbols,
-                                    offset, include_declaration));
+    std::vector<symbol_document> open;
+    for (const auto& document : documents_) {
+        open.push_back({&document.second.doc, &document.second.analysis.symbols});
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, references_in_documents(open, current, offset,
+                                         include_declaration));
 }
 
 void server::handle_highlights(const json_value* id,
@@ -557,6 +629,23 @@ void server::handle_highlights(const json_value* id,
     respond(*id, document_highlights_to_json(entry->doc, offset));
 }
 
+void server::handle_code_lens(const json_value* id, const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    open_document* entry = find_document(params);
+    if (entry == nullptr) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    std::vector<symbol_document> open;
+    for (const auto& candidate : documents_) {
+        open.push_back(
+            {&candidate.second.doc, &candidate.second.analysis.symbols});
+    }
+    respond(*id, code_lenses_to_json(entry->doc, entry->analysis.symbols, open));
+}
+
 void server::handle_workspace_symbol(const json_value* id,
                                      const json_value* params) {
     if (id == nullptr) {
@@ -569,6 +658,95 @@ void server::handle_workspace_symbol(const json_value* id,
         open.push_back({&entry.second.doc, &entry.second.analysis.symbols});
     }
     respond(*id, workspace_symbols_to_json(open, query));
+}
+
+void server::handle_implementation(const json_value* id,
+                                   const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    open_document* entry = find_document(params);
+    std::size_t offset = 0;
+    if (entry == nullptr || !request_offset(params, entry->doc, offset)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    std::vector<symbol_document> open;
+    for (const auto& document : documents_) {
+        open.push_back({&document.second.doc, &document.second.analysis.symbols});
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, implementation_locations(open, current, offset));
+}
+
+void server::handle_type_definition(const json_value* id,
+                                    const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    open_document* entry = find_document(params);
+    std::size_t offset = 0;
+    if (entry == nullptr || !request_offset(params, entry->doc, offset)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    std::vector<symbol_document> open;
+    for (const auto& document : documents_) {
+        open.push_back({&document.second.doc, &document.second.analysis.symbols});
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, type_definition_locations(open, current, offset));
+}
+
+void server::handle_prepare_call_hierarchy(const json_value* id,
+                                           const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    open_document* entry = find_document(params);
+    std::size_t offset = 0;
+    if (entry == nullptr || !request_offset(params, entry->doc, offset)) {
+        respond(*id, json_value::make_null());
+        return;
+    }
+    const symbol_document current = {&entry->doc, &entry->analysis.symbols};
+    respond(*id, prepare_call_hierarchy(current, offset));
+}
+
+void server::handle_incoming_calls(const json_value* id,
+                                   const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    const json_value* item = field(params, "item");
+    std::vector<symbol_document> open;
+    for (const auto& entry : documents_) {
+        open.push_back({&entry.second.doc, &entry.second.analysis.symbols});
+    }
+    call_item parsed;
+    if (item == nullptr || !call_item_from_json(*item, open, parsed)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    respond(*id, call_items_to_json(incoming_call_relations(parsed, open)));
+}
+
+void server::handle_outgoing_calls(const json_value* id,
+                                   const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    const json_value* item = field(params, "item");
+    std::vector<symbol_document> open;
+    for (const auto& entry : documents_) {
+        open.push_back({&entry.second.doc, &entry.second.analysis.symbols});
+    }
+    call_item parsed;
+    if (item == nullptr || !call_item_from_json(*item, open, parsed)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    respond(*id, call_items_to_json(outgoing_call_relations(parsed, open)));
 }
 
 void server::handle_prepare_rename(const json_value* id, const json_value* params) {
@@ -616,6 +794,20 @@ void server::handle_formatting(const json_value* id, const json_value* params) {
     respond(*id, format_document(entry->doc));
 }
 
+void server::handle_range_formatting(const json_value* id,
+                                     const json_value* params) {
+    if (id == nullptr) return;
+    open_document* entry = find_document(params);
+    const json_value* range_value = field(params, "range");
+    text_range requested;
+    if (entry == nullptr || range_value == nullptr ||
+        !range_from_json(*range_value, requested)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    respond(*id, format_document_range(entry->doc, requested));
+}
+
 void server::handle_folding_range(const json_value* id, const json_value* params) {
     if (id == nullptr) return;
     open_document* entry = find_document(params);
@@ -626,16 +818,74 @@ void server::handle_folding_range(const json_value* id, const json_value* params
     respond(*id, folding_ranges(entry->doc));
 }
 
+std::string server::next_token_id() {
+    ++token_counter_;
+    return std::to_string(token_counter_);
+}
+
 void server::handle_semantic_tokens_full(const json_value* id, const json_value* params) {
     if (id == nullptr) return;
     open_document* entry = find_document(params);
     if (entry == nullptr) {
         json_value out = json_value::make_object();
         out.set("data", json_value::make_array());
+        out.set("resultId", json_value::make_string(next_token_id()));
         respond(*id, std::move(out));
         return;
     }
-    respond(*id, semantic_tokens_full(entry->doc, entry->analysis.symbols));
+    json_value result = semantic_tokens_full(entry->doc, entry->analysis.symbols);
+    const std::string result_id = next_token_id();
+    result.set("resultId", json_value::make_string(result_id));
+    token_ids_[entry->doc.uri()] = result_id;
+    token_data_[entry->doc.uri()] = token_values(result);
+    respond(*id, std::move(result));
+}
+
+void server::handle_semantic_tokens_delta(const json_value* id,
+                                          const json_value* params) {
+    if (id == nullptr) {
+        return;
+    }
+    std::string uri;
+    std::string previous;
+    if (!text_document_uri(params, uri)) {
+        respond(*id, json_value::make_array());
+        return;
+    }
+    string_field(params, "previousResultId", previous);
+
+    open_document* entry = find_document(params);
+    if (entry == nullptr) {
+        json_value empty = json_value::make_object();
+        empty.set("data", json_value::make_array());
+        empty.set("resultId", json_value::make_string(next_token_id()));
+        respond(*id, std::move(empty));
+        return;
+    }
+
+    json_value full = semantic_tokens_full(entry->doc, entry->analysis.symbols);
+    const std::vector<double> current = token_values(full);
+    const std::string result_id = next_token_id();
+    full.set("resultId", json_value::make_string(result_id));
+
+    const auto known_id = token_ids_.find(uri);
+    const auto known_data = token_data_.find(uri);
+    const bool reusable = known_id != token_ids_.end() &&
+                          known_id->second == previous &&
+                          known_data != token_data_.end();
+    if (!reusable) {
+        // an unknown or stale result id gets a full result, which the spec
+        // allows a delta request to return.
+        token_ids_[uri] = result_id;
+        token_data_[uri] = current;
+        respond(*id, std::move(full));
+        return;
+    }
+
+    json_value delta = semantic_delta(known_data->second, current, result_id);
+    token_ids_[uri] = result_id;
+    token_data_[uri] = current;
+    respond(*id, std::move(delta));
 }
 
 void server::handle_semantic_tokens_range(const json_value* id,

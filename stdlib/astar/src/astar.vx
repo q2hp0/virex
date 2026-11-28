@@ -1,0 +1,131 @@
+// pure-virex grid pathfinding with a four direction A* search. grids are lists
+// of strings: '.' is open, '#' is blocked, 'S' is the start and 'G' is the goal.
+type AStarNode {
+    row,
+    col,
+    cost,
+    score,
+}
+
+fn ag_key(row, col) {
+    return str(row) + "," + str(col);
+}
+
+fn ag_parse_key(key) {
+    let parts = split(key, ",");
+    return [int(parts[0]), int(parts[1])];
+}
+
+fn ag_remove_at(items, index) {
+    var out = [];
+    var at = 0;
+    while (at < len(items)) {
+        if (at != index) {
+            push(out, items[at]);
+        }
+        at++;
+    }
+    return out;
+}
+
+fn ag_open(rows, row, col) {
+    if (row < 0 || row >= len(rows) || col < 0 || col >= len(rows[row])) {
+        return 0;
+    }
+    return slice(rows[row], col, col + 1) == "#" ? 0 : 1;
+}
+
+fn ag_find(rows) {
+    var start = [-1, -1];
+    var goal = [-1, -1];
+    var row = 0;
+    while (row < len(rows)) {
+        var col = 0;
+        while (col < len(rows[row])) {
+            let ch = slice(rows[row], col, col + 1);
+            if (ch == "S") {
+                start = [row, col];
+            } else if (ch == "G") {
+                goal = [row, col];
+            }
+            col++;
+        }
+        row++;
+    }
+    if (start[0] < 0 || goal[0] < 0) {
+        return [];
+    }
+
+    let start_key = ag_key(start[0], start[1]);
+    var frontier = [AStarNode(start[0], start[1], 0,
+                              abs(start[0] - goal[0]) +
+                                  abs(start[1] - goal[1]))];
+    var best_cost = map();
+    var came_from = map();
+    set(best_cost, start_key, 0);
+    let directions = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+    while (len(frontier) > 0) {
+        var best = 0;
+        var at = 1;
+        while (at < len(frontier)) {
+            if (frontier[at].score < frontier[best].score) {
+                best = at;
+            }
+            at++;
+        }
+        let node = frontier[best];
+        frontier = ag_remove_at(frontier, best);
+        let current = ag_key(node.row, node.col);
+        if (node.row == goal[0] && node.col == goal[1]) {
+            var reversed = [];
+            var cursor = current;
+            while (true) {
+                let position = ag_parse_key(cursor);
+                push(reversed, position);
+                if (cursor == start_key) {
+                    break;
+                }
+                if (!has(came_from, cursor)) {
+                    break;
+                }
+                cursor = get(came_from, cursor);
+            }
+            var path = [];
+            var i = len(reversed) - 1;
+            while (i >= 0) {
+                push(path, reversed[i]);
+                i--;
+            }
+            return path;
+        }
+
+        for (direction in directions) {
+            let next_row = node.row + direction[0];
+            let next_col = node.col + direction[1];
+            if (!ag_open(rows, next_row, next_col)) {
+                continue;
+            }
+            let tentative = node.cost + 1;
+            let next_key = ag_key(next_row, next_col);
+            if (has(best_cost, next_key) &&
+                tentative >= get(best_cost, next_key)) {
+                continue;
+            }
+            set(best_cost, next_key, tentative);
+            set(came_from, next_key, current);
+            let score = tentative + abs(next_row - goal[0]) +
+                        abs(next_col - goal[1]);
+            push(frontier, AStarNode(next_row, next_col, tentative, score));
+        }
+    }
+    return [];
+}
+
+fn ag_step_count(rows) {
+    let path = ag_find(rows);
+    if (len(path) == 0) {
+        return -1;
+    }
+    return len(path) - 1;
+}

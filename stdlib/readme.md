@@ -16,7 +16,8 @@ module/
 modules are imported with `--include stdlib/<module>/src` and
 `import "<module>.vx";`. `virex pkg list` prints the module names,
 `virex pkg path <name>` prints the include directory, and `virex pkg check`
-verifies that every module keeps this layout and that its source still parses.
+verifies that every module keeps this layout, that its source still parses, and
+that its test and example still compile with the module include path.
 a package manager will make imports automatic later, but the layout is stable
 now so tools and docs can rely on it.
 
@@ -39,6 +40,70 @@ current modules:
 - `interval` - inclusive integer ranges with clamp, overlap and walk helpers
 - `url` - string-level url records with query accessors
 - `tree` - binary search tree with sorted key and value walks
+- `string_builder` - chunked string assembly with a single final join
+- `unionfind` - disjoint sets with path compression and rank
+- `ring` - fixed capacity ring buffer with a moving head
+- `search` - binary search and bound helpers over sorted lists
+- `template` - runtime placeholder rendering from a map
+- `statemachine` - transition table state machines with history
+- `diff` - line diff with longest common subsequence changes
+- `decimal` - fixed scale decimal strings with alignment and formatting
+- `ipaddr` - ipv4 addresses, cidr masks and private range checks
+- `ini` - sectioned ini documents with stable round trip writing
+- `cli` - long options, short flags and positional argument parsing
+- `logging` - leveled message storage with a numeric threshold
+- `dag` - topological walks, cycle checks and boundary vertices
+- `rational` - reduced fractions with cross multiplication comparisons
+- `complex` - complex record arithmetic and string formatting
+- `roman` - canonical roman numerals with validation
+- `humanize` - bytes, counts, percentages, plurals and clocks
+- `phonetic` - soundex codes and levenshtein edit distance
+- `combinatorics` - factorial, choose, permutations and subsets
+- `grid` - cell grids, neighbours and breadth first paths
+- `texttable` - padded terminal tables rendered as plain text
+- `stack` - simple last in first out stack over a list
+- `priorityqueue` - binary min heap with priority and value entries
+- `trie` - prefix trie with sorted word listing
+- `bitfield` - bit get, set, toggle and mask helpers
+- `polynomial` - polynomial arithmetic, evaluation and formatting
+- `sequence` - range, repeat, zip, take, drop and cycle helpers
+- `bloom` - small string bloom filter with three hashes
+- `markdown` - line based headings, links and inline code readers
+- `expression` - integer arithmetic expression evaluator
+- `textwrap` - greedy wrapping, indenting and bullet helpers
+- `shellquote` - simple posix shell argument quoting
+- `suffixarray` - suffix ordering, search and longest repeat
+- `cron` - five field cron expression matcher
+- `xmlp` - small xml reader and compact serializer
+- `jsonpatch` - add, replace and remove operations on json values
+- `orderedmap` - map with stable first insertion key order
+- `primes` - primality, prime lists and factorization
+- `graphviz` - graphviz dot graph and edge rendering
+- `rate` - token bucket rate limiter driven by caller time
+- `pagination` - one based paging over existing lists
+- `bigint` - decimal string integers with signed add, subtract and multiply
+- `html` - markup escaping, attributes and compact tag builders
+- `querystring` - query parsing, repeated keys and sorted query building
+- `money` - integer minor units, scaling and currency formatting
+- `bitstream` - bit level writing and reading over byte lists
+- `properties` - key value properties parsing and serialization
+- `lcs` - longest common subsequence length, text and similarity ratio
+- `fuzzy` - subsequence scoring, matching and candidate ranking
+- `jsonpointer` - json pointer parsing, lookup and replacement
+- `yaml` - small indentation based yaml subset reader
+- `astar` - four direction grid pathfinding with manhattan heuristic
+- `percent` - integer percentage math and fixed decimal formatting
+- `calendar` - gregorian leap years, dates, day shifts and date differences
+- `crc32` - reflected crc32 checksums and hex rendering
+- `invertedindex` - token postings, all-term and any-term document search
+- `textstats` - line, word and character counts plus word frequencies
+- `canonicaljson` - recursive key sorting and canonical json comparison
+- `bencode` - integer, string, list and map bencode codec
+- `adler32` - adler32 checksums and hex rendering
+- `morse` - international morse encoding and decoding
+- `ngram` - token n-gram counts, ranking and overlap
+- `pagerank` - integer rank scores over a link graph
+- `segmenttree` - maximum segment tree with point updates
 - `testing` - small assertion and suite runner written in virex
 - `ranges` - stepped, inclusive and descending walks over `a..b`
 - `paths` - posix path splitting, rewriting, containment and relative paths

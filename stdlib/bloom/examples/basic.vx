@@ -1,0 +1,7 @@
+import "bloom.vx";
+
+fn main() {
+    let filter = bloom_new(64);
+    bloom_add(filter, "alpha");
+    println(bloom_has(filter, "alpha"));
+}

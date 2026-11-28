@@ -1,0 +1,101 @@
+// pure-virex json pointer helpers. pointers are slash separated strings with
+// ~1 standing for a slash and ~0 standing for a tilde inside a token.
+fn ptr_digits(text) {
+    if (text == "") {
+        return 0;
+    }
+    var at = 0;
+    while (at < len(text)) {
+        let ch = slice(text, at, at + 1);
+        if (ch < "0" || ch > "9") {
+            return 0;
+        }
+        at++;
+    }
+    return 1;
+}
+
+fn ptr_parse(text) {
+    let out = [];
+    let body = str(text);
+    if (body == "" || body == "/") {
+        return out;
+    }
+    for (token in split(body, "/")) {
+        if (token == "") {
+            continue;
+        }
+        let unescaped = replace(replace(token, "~1", "/"), "~0", "~");
+        if (ptr_digits(unescaped)) {
+            push(out, int(unescaped));
+        } else {
+            push(out, unescaped);
+        }
+    }
+    return out;
+}
+
+fn ptr_is_map(value) {
+    try {
+        maplen(value);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+}
+
+fn ptr_get(root, parts) {
+    let cur = root;
+    for (part in parts) {
+        if (ptr_is_map(cur)) {
+            if (!has(cur, part)) {
+                return null;
+            }
+            cur = get(cur, part);
+        } else {
+            try {
+                cur = cur[part];
+            } catch (e) {
+                return null;
+            }
+        }
+    }
+    return cur;
+}
+
+fn ptr_has(root, parts) {
+    let cur = root;
+    for (part in parts) {
+        if (ptr_is_map(cur)) {
+            if (!has(cur, part)) {
+                return 0;
+            }
+            cur = get(cur, part);
+        } else {
+            try {
+                cur = cur[part];
+            } catch (e) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+fn ptr_set(root, parts, value) {
+    if (len(parts) == 0) {
+        return value;
+    }
+    let parent = ptr_get(root, slice(parts, 0, len(parts) - 1));
+    let last = parts[len(parts) - 1];
+    if (ptr_is_map(parent)) {
+        set(parent, last, value);
+    } else {
+        parent[last] = value;
+    }
+    return root;
+}
+
+fn ptr_string(value) {
+    return json_encode(value);
+}

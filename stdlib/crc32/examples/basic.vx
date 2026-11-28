@@ -1,0 +1,5 @@
+import "crc32.vx";
+
+fn main() {
+    println(crc32_of("123456789"));
+}

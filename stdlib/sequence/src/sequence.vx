@@ -1,0 +1,96 @@
+// pure-virex list helpers for building and slicing sequences. every helper
+// returns a fresh list, so callers can keep using their input unchanged.
+fn seq_range(start, end, step) {
+    let out = [];
+    if (step == 0) {
+        return out;
+    }
+    let value = start;
+    if (step > 0) {
+        while (value < end) {
+            push(out, value);
+            value = value + step;
+        }
+        return out;
+    }
+    while (value > end) {
+        push(out, value);
+        value = value + step;
+    }
+    return out;
+}
+
+fn seq_repeat(value, count) {
+    let out = [];
+    var at = 0;
+    while (at < count) {
+        push(out, value);
+        at++;
+    }
+    return out;
+}
+
+fn seq_zip(left, right) {
+    let size = len(left);
+    if (len(right) < size) {
+        size = len(right);
+    }
+    let out = [];
+    var at = 0;
+    while (at < size) {
+        push(out, [left[at], right[at]]);
+        at++;
+    }
+    return out;
+}
+
+fn seq_enumerate(values) {
+    let out = [];
+    var at = 0;
+    while (at < len(values)) {
+        push(out, [at, values[at]]);
+        at++;
+    }
+    return out;
+}
+
+fn seq_take(values, count) {
+    if (count <= 0) {
+        return [];
+    }
+    if (count >= len(values)) {
+        let copy = [];
+        for (value in values) {
+            push(copy, value);
+        }
+        return copy;
+    }
+    return slice(values, 0, count);
+}
+
+fn seq_drop(values, count) {
+    if (count <= 0) {
+        let copy = [];
+        for (value in values) {
+            push(copy, value);
+        }
+        return copy;
+    }
+    if (count >= len(values)) {
+        return [];
+    }
+    return slice(values, count, len(values));
+}
+
+fn seq_cycle(values, count) {
+    let out = [];
+    if (len(values) == 0) {
+        return out;
+    }
+    var at = 0;
+    while (len(out) < count) {
+        push(out, values[at % len(values)]);
+        at++;
+    }
+    return out;
+}

@@ -1,0 +1,86 @@
+// pure-virex map with stable key order. keys and values live in parallel
+// lists, so lookups stay simple while iteration follows first insertion.
+type Ordered {
+    names,
+    values,
+}
+
+fn om_new() {
+    return Ordered([], []);
+}
+
+fn om_set(ordered, key, value) {
+    let at = index_of(ordered.names, key);
+    if (at >= 0) {
+        ordered.values[at] = value;
+        return ordered;
+    }
+    push(ordered.names, key);
+    push(ordered.values, value);
+    return ordered;
+}
+
+fn om_get(ordered, key) {
+    let at = index_of(ordered.names, key);
+    if (at < 0) {
+        return null;
+    }
+    return ordered.values[at];
+}
+
+fn om_has(ordered, key) {
+    if (index_of(ordered.names, key) < 0) {
+        return 0;
+    }
+    return 1;
+}
+
+fn om_remove(ordered, key) {
+    let at = index_of(ordered.names, key);
+    if (at < 0) {
+        return ordered;
+    }
+    let names = [];
+    let values = [];
+    var index = 0;
+    while (index < len(ordered.names)) {
+        if (index != at) {
+            push(names, ordered.names[index]);
+            push(values, ordered.values[index]);
+        }
+        index++;
+    }
+    ordered.names = names;
+    ordered.values = values;
+    return ordered;
+}
+
+fn om_keys(ordered) {
+    let out = [];
+    for (name in ordered.names) {
+        push(out, name);
+    }
+    return out;
+}
+
+fn om_values(ordered) {
+    let out = [];
+    for (value in ordered.values) {
+        push(out, value);
+    }
+    return out;
+}
+
+fn om_items(ordered) {
+    let out = [];
+    var at = 0;
+    while (at < len(ordered.names)) {
+        push(out, [ordered.names[at], ordered.values[at]]);
+        at++;
+    }
+    return out;
+}
+
+fn om_size(ordered) {
+    return len(ordered.names);
+}

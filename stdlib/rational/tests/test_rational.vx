@@ -1,0 +1,16 @@
+import "rational.vx";
+
+fn main() {
+    println(rat_to_string(rat_make(2, 4)));
+    println(rat_to_string(rat_make(-2, -4)));
+    println(rat_to_string(rat_make(2, -4)));
+    println(rat_to_string(rat_from(3)));
+    println(rat_to_string(rat_add(rat_make(1, 2), rat_make(1, 3))));
+    println(rat_to_string(rat_sub(rat_make(1, 2), rat_make(1, 3))));
+    println(rat_to_string(rat_mul(rat_make(1, 2), rat_make(2, 3))));
+    println(rat_to_string(rat_div(rat_make(1, 2), rat_make(1, 3))));
+    println(rat_div(rat_make(1, 2), rat_make(0, 1)));
+    println(rat_cmp(rat_make(1, 2), rat_make(2, 3)));
+    println(rat_equal(rat_make(2, 4), rat_make(1, 2)));
+    println(rat_to_float(rat_make(1, 4)));
+}

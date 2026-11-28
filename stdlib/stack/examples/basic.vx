@@ -1,0 +1,8 @@
+import "stack.vx";
+
+fn main() {
+    let stack = stack_new();
+    stack_push(stack, "a");
+    stack_push(stack, "b");
+    println(stack_pop(stack));
+}

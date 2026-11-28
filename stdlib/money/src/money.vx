@@ -1,0 +1,96 @@
+// pure-virex money values kept as integer minor units. amounts stay exact for
+// values that fit the vm integer range.
+type Money {
+    amount,
+    code,
+    scale,
+}
+
+fn money_power(scale) {
+    var out = 1;
+    var at = 0;
+    while (at < scale) {
+        out = out * 10;
+        at++;
+    }
+    return out;
+}
+
+fn money_new(amount, code, scale) {
+    let digits = scale < 0 ? 0 : scale;
+    return Money(amount, code, digits);
+}
+
+fn money_from_major(major, code, scale) {
+    return Money(major * money_power(scale), code, scale);
+}
+
+fn money_scale_to(value, code, scale) {
+    if (value.code != code) {
+        return value;
+    }
+    if (value.scale < scale) {
+        return Money(value.amount * money_power(scale - value.scale), code,
+                     scale);
+    }
+    if (value.scale > scale) {
+        return Money(value.amount / money_power(value.scale - scale), code,
+                     scale);
+    }
+    return value;
+}
+
+fn money_add(left, right) {
+    let adjusted = money_scale_to(right, left.code, left.scale);
+    if (adjusted.code != left.code) {
+        return left;
+    }
+    return Money(left.amount + adjusted.amount, left.code, left.scale);
+}
+
+fn money_sub(left, right) {
+    let adjusted = money_scale_to(right, left.code, left.scale);
+    if (adjusted.code != left.code) {
+        return left;
+    }
+    return Money(left.amount - adjusted.amount, left.code, left.scale);
+}
+
+fn money_neg(value) {
+    return Money(-value.amount, value.code, value.scale);
+}
+
+fn money_sum(values, code, scale) {
+    var total = Money(0, code, scale);
+    for (value in values) {
+        total = money_add(total, value);
+    }
+    return total;
+}
+
+fn money_of_bps(value, basis_points) {
+    return Money(value.amount * basis_points / 10000, value.code, value.scale);
+}
+
+fn money_format(value) {
+    let factor = money_power(value.scale);
+    let sign = value.amount < 0 ? "-" : "";
+    let whole = abs(value.amount) / factor;
+    let fraction = abs(value.amount) % factor;
+    var digits = str(fraction);
+    while (len(digits) < value.scale) {
+        digits = "0" + digits;
+    }
+    if (value.scale == 0) {
+        return sign + value.code + " " + str(whole);
+    }
+    return sign + value.code + " " + str(whole) + "." + digits;
+}
+
+fn money_major(value) {
+    return value.amount / money_power(value.scale);
+}
+
+fn money_minor(value) {
+    return value.amount % money_power(value.scale);
+}

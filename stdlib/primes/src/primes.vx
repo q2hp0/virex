@@ -1,0 +1,73 @@
+// pure-virex prime helpers using trial division. the divisor loop stops once
+// its square passes the remaining value, which keeps small inputs fast.
+fn pr_is_prime(value) {
+    if (value < 2) {
+        return 0;
+    }
+    if (value == 2) {
+        return 1;
+    }
+    if (value % 2 == 0) {
+        return 0;
+    }
+    let divisor = 3;
+    while (divisor * divisor <= value) {
+        if (value % divisor == 0) {
+            return 0;
+        }
+        divisor += 2;
+    }
+    return 1;
+}
+
+fn pr_first(count) {
+    let out = [];
+    let candidate = 2;
+    while (len(out) < count) {
+        if (pr_is_prime(candidate)) {
+            push(out, candidate);
+        }
+        candidate++;
+    }
+    return out;
+}
+
+fn pr_up_to(limit) {
+    let out = [];
+    let candidate = 2;
+    while (candidate <= limit) {
+        if (pr_is_prime(candidate)) {
+            push(out, candidate);
+        }
+        candidate++;
+    }
+    return out;
+}
+
+fn pr_factor(value) {
+    let out = [];
+    if (value < 2) {
+        return out;
+    }
+    let rest = value;
+    let divisor = 2;
+    while (divisor * divisor <= rest) {
+        while (rest % divisor == 0) {
+            push(out, divisor);
+            rest = rest / divisor;
+        }
+        divisor++;
+    }
+    if (rest > 1) {
+        push(out, rest);
+    }
+    return out;
+}
+
+fn pr_next(value) {
+    let candidate = value + 1;
+    while (!pr_is_prime(candidate)) {
+        candidate++;
+    }
+    return candidate;
+}

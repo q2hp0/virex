@@ -1,0 +1,12 @@
+import "rate.vx";
+
+fn main() {
+    let bucket = rate_new(2, 10);
+    println(rate_allow(bucket, 0));
+    println(rate_allow(bucket, 0));
+    println(rate_allow(bucket, 1));
+    println(rate_tokens(bucket, 10));
+    println(rate_allow(bucket, 10));
+    println(rate_take(bucket, 20, 2));
+    println(rate_tokens(bucket, 20));
+}

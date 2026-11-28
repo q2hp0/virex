@@ -1,0 +1,91 @@
+// pure-virex morse code helpers. letters, digits and a few punctuation marks
+// use the international table; unknown symbols become a question mark when
+// decoding and are skipped when encoding.
+fn morse_table() {
+    let table = map();
+    set(table, "A", ".-");
+    set(table, "B", "-...");
+    set(table, "C", "-.-.");
+    set(table, "D", "-..");
+    set(table, "E", ".");
+    set(table, "F", "..-.");
+    set(table, "G", "--.");
+    set(table, "H", "....");
+    set(table, "I", "..");
+    set(table, "J", ".---");
+    set(table, "K", "-.-");
+    set(table, "L", ".-..");
+    set(table, "M", "--");
+    set(table, "N", "-.");
+    set(table, "O", "---");
+    set(table, "P", ".--.");
+    set(table, "Q", "--.-");
+    set(table, "R", ".-.");
+    set(table, "S", "...");
+    set(table, "T", "-");
+    set(table, "U", "..-");
+    set(table, "V", "...-");
+    set(table, "W", ".--");
+    set(table, "X", "-..-");
+    set(table, "Y", "-.--");
+    set(table, "Z", "--..");
+    set(table, "0", "-----");
+    set(table, "1", ".----");
+    set(table, "2", "..---");
+    set(table, "3", "...--");
+    set(table, "4", "....-");
+    set(table, "5", ".....");
+    set(table, "6", "-....");
+    set(table, "7", "--...");
+    set(table, "8", "---..");
+    set(table, "9", "----.");
+    set(table, ".", ".-.-.-");
+    set(table, ",", "--..--");
+    set(table, "?", "..--..");
+    set(table, " ", "/");
+    return table;
+}
+
+fn morse_reverse() {
+    let table = morse_table();
+    let out = map();
+    for (symbol in keys(table)) {
+        set(out, get(table, symbol), symbol);
+    }
+    return out;
+}
+
+fn morse_encode(text) {
+    let table = morse_table();
+    let body = upper(str(text));
+    var parts = [];
+    var at = 0;
+    while (at < len(body)) {
+        let symbol = slice(body, at, at + 1);
+        if (has(table, symbol)) {
+            push(parts, get(table, symbol));
+        }
+        at++;
+    }
+    return join(parts, " ");
+}
+
+fn morse_decode(text) {
+    let reverse = morse_reverse();
+    var out = "";
+    for (code in split(str(text), " ")) {
+        if (code == "") {
+            continue;
+        }
+        if (has(reverse, code)) {
+            out += get(reverse, code);
+        } else {
+            out += "?";
+        }
+    }
+    return out;
+}
+
+fn morse_is_code(code) {
+    return has(morse_reverse(), str(code)) ? 1 : 0;
+}

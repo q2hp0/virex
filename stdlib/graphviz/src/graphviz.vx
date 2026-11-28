@@ -1,0 +1,74 @@
+// pure-virex graphviz dot output. helpers build compact text so a program can
+// print a graph or write it straight to a file.
+fn dot_safe_id(text) {
+    if (text == "") {
+        return "\"\"";
+    }
+    var at = 0;
+    while (at < len(text)) {
+        let ch = slice(text, at, at + 1);
+        if (!((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+              (ch >= "0" && ch <= "9") || ch == "_")) {
+            return dot_quote(text);
+        }
+        at++;
+    }
+    return text;
+}
+
+fn dot_quote(text) {
+    let out = replace(str(text), "\\", "\\\\");
+    out = replace(out, "\"", "\\\"");
+    out = replace(out, "\n", "\\n");
+    return "\"" + out + "\"";
+}
+
+fn dot_attr_text(attrs) {
+    let names = keys(attrs);
+    sort(names);
+    let out = "";
+    for (name in names) {
+        if (out != "") {
+            out = out + ",";
+        }
+        out = out + name + "=" + dot_quote(get(attrs, name));
+    }
+    return out;
+}
+
+fn dot_node(name, attrs) {
+    let out = "  " + dot_safe_id(name);
+    let body = dot_attr_text(attrs);
+    if (body != "") {
+        out = out + " [" + body + "]";
+    }
+    return out + ";";
+}
+
+fn dot_edge(from, to, attrs) {
+    let out = "  " + dot_safe_id(from) + " -> " + dot_safe_id(to);
+    let body = dot_attr_text(attrs);
+    if (body != "") {
+        out = out + " [" + body + "]";
+    }
+    return out + ";";
+}
+
+fn dot_digraph(name, edges) {
+    var lines = ["digraph " + dot_safe_id(name) + " {"];
+    for (edge in edges) {
+        push(lines, dot_edge(edge[0], edge[1], map()));
+    }
+    push(lines, "}");
+    return join(lines, "\n");
+}
+
+fn dot_graph(name, edges) {
+    var lines = ["graph " + dot_safe_id(name) + " {"];
+    for (edge in edges) {
+        push(lines, "  " + dot_safe_id(edge[0]) + " -- " +
+            dot_safe_id(edge[1]) + ";");
+    }
+    push(lines, "}");
+    return join(lines, "\n");
+}

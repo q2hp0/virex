@@ -1,0 +1,67 @@
+// pure-virex shell argument quoting. safe words are passed through unchanged,
+// and everything else is wrapped in double quotes with shell metacharacters
+// escaped, which is enough for simple posix command lines.
+fn shq_safe(ch) {
+    if (ch >= "a" && ch <= "z") {
+        return 1;
+    }
+    if (ch >= "A" && ch <= "Z") {
+        return 1;
+    }
+    if (ch >= "0" && ch <= "9") {
+        return 1;
+    }
+    return contains("_@%+=:,./-", ch);
+}
+
+fn shq_is_safe(value) {
+    if (value == "") {
+        return 0;
+    }
+    var at = 0;
+    while (at < len(value)) {
+        let ch = slice(value, at, at + 1);
+        if (!shq_safe(ch)) {
+            return 0;
+        }
+        at++;
+    }
+    return 1;
+}
+
+fn shq_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn shq_double(value) {
+    var out = "\"";
+    for (ch in shq_chars(value)) {
+        if (ch == "\\" || ch == "\"" || ch == "`" || ch == "$") {
+            out = out + "\\" + ch;
+        } else {
+            out = out + ch;
+        }
+    }
+    return out + "\"";
+}
+
+fn shq_quote(value) {
+    if (shq_is_safe(value)) {
+        return value;
+    }
+    return shq_double(value);
+}
+
+fn shq_join(values) {
+    var out = [];
+    for (value in values) {
+        push(out, shq_quote(str(value)));
+    }
+    return join(out, " ");
+}

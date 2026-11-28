@@ -1,0 +1,7 @@
+import "polynomial.vx";
+
+fn main() {
+    let p = poly_new([1, 2]);
+    let q = poly_new([3, 1]);
+    println(poly_to_string(poly_mul(p, q)));
+}

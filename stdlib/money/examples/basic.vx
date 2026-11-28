@@ -1,0 +1,5 @@
+import "money.vx";
+
+fn main() {
+    println(money_format(money_new(1234, "USD", 2)));
+}

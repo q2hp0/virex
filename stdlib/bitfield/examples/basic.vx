@@ -1,0 +1,6 @@
+import "bitfield.vx";
+
+fn main() {
+    let flags = bf_set(0, 3, 1);
+    println(bf_to_list(flags, 4));
+}

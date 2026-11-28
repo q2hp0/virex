@@ -1,0 +1,6 @@
+import "phonetic.vx";
+
+fn main() {
+    println(ph_soundex("Ashcraft"));
+    println(ph_levenshtein("kitten", "sitting"));
+}

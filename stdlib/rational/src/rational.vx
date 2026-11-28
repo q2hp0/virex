@@ -1,0 +1,93 @@
+// pure-virex rational numbers. a rational keeps a numerator and a positive
+// denominator reduced by their greatest common divisor, so equality and
+// ordering can use cross multiplication without floating point drift.
+type Rat {
+    num,
+    den,
+}
+
+fn rat_gcd(a, b) {
+    let x = a;
+    let y = b;
+    if (x < 0) {
+        x = -x;
+    }
+    if (y < 0) {
+        y = -y;
+    }
+    while (y != 0) {
+        let rest = x % y;
+        x = y;
+        y = rest;
+    }
+    if (x == 0) {
+        return 1;
+    }
+    return x;
+}
+
+fn rat_make(num, den) {
+    if (den == 0) {
+        return Rat(0, 1);
+    }
+    let n = num;
+    let d = den;
+    if (d < 0) {
+        n = -n;
+        d = -d;
+    }
+    let divisor = rat_gcd(n, d);
+    return Rat(n / divisor, d / divisor);
+}
+
+fn rat_from(value) {
+    return Rat(value, 1);
+}
+
+fn rat_add(left, right) {
+    return rat_make(left.num * right.den + right.num * left.den,
+        left.den * right.den);
+}
+
+fn rat_sub(left, right) {
+    return rat_make(left.num * right.den - right.num * left.den,
+        left.den * right.den);
+}
+
+fn rat_mul(left, right) {
+    return rat_make(left.num * right.num, left.den * right.den);
+}
+
+fn rat_div(left, right) {
+    if (right.num == 0) {
+        return null;
+    }
+    return rat_make(left.num * right.den, left.den * right.num);
+}
+
+fn rat_cmp(left, right) {
+    let a = left.num * right.den;
+    let b = right.num * left.den;
+    if (a < b) {
+        return -1;
+    }
+    if (a > b) {
+        return 1;
+    }
+    return 0;
+}
+
+fn rat_equal(left, right) {
+    return rat_cmp(left, right) == 0;
+}
+
+fn rat_to_string(value) {
+    if (value.den == 1) {
+        return str(value.num);
+    }
+    return str(value.num) + "/" + str(value.den);
+}
+
+fn rat_to_float(value) {
+    return float(value.num) / float(value.den);
+}

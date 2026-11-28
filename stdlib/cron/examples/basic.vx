@@ -1,0 +1,5 @@
+import "cron.vx";
+
+fn main() {
+    println(cron_matches("*/15 * * * 1-5", 15, 9, 3, 11, 1));
+}

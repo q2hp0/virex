@@ -1,0 +1,84 @@
+// pure-virex text tables. a table keeps headers and rows, and rendering pads
+// every column to the widest cell so output lines up in a terminal.
+type Table {
+    headers,
+    rows,
+}
+
+fn table_new(headers) {
+    var copy = [];
+    for (header in headers) {
+        push(copy, str(header));
+    }
+    return Table(copy, []);
+}
+
+fn table_add(table, row) {
+    var copy = [];
+    for (cell in row) {
+        push(copy, str(cell));
+    }
+    push(table.rows, copy);
+    return table;
+}
+
+fn table_widths(table) {
+    var widths = [];
+    var column = 0;
+    while (column < len(table.headers)) {
+        push(widths, len(table.headers[column]));
+        column++;
+    }
+    for (row in table.rows) {
+        column = 0;
+        while (column < len(row) && column < len(widths)) {
+            if (len(row[column]) > widths[column]) {
+                widths[column] = len(row[column]);
+            }
+            column++;
+        }
+    }
+    return widths;
+}
+
+fn table_pad(text, width) {
+    let body = str(text);
+    var out = body;
+    while (len(out) < width) {
+        out = out + " ";
+    }
+    return out;
+}
+
+fn table_rule(widths) {
+    var out = "+";
+    for (width in widths) {
+        out = out + repeat("-", width + 2) + "+";
+    }
+    return out;
+}
+
+fn table_line(cells, widths) {
+    var out = "|";
+    var column = 0;
+    while (column < len(widths)) {
+        let value = "";
+        if (column < len(cells)) {
+            value = cells[column];
+        }
+        out = out + " " + table_pad(value, widths[column]) + " |";
+        column++;
+    }
+    return out;
+}
+
+fn table_render(table) {
+    let widths = table_widths(table);
+    let rule = table_rule(widths);
+    var lines = [rule, table_line(table.headers, widths), rule];
+    for (row in table.rows) {
+        push(lines, table_line(row, widths));
+    }
+    push(lines, rule);
+    return join(lines, "\n");
+}

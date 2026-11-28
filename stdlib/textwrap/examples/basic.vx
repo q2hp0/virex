@@ -1,0 +1,5 @@
+import "textwrap.vx";
+
+fn main() {
+    println(wrap_join(wrap_text("the quick brown fox jumps", 12)));
+}

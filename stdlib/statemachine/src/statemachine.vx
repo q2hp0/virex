@@ -1,0 +1,52 @@
+// pure-virex finite state machines driven by a transition map. a transition
+// key is the current state, a "|" and the event name; keep those characters out
+// of state and event names. helpers mutate the machine through its reference.
+type StateMachine {
+    state,
+    table,
+    history,
+}
+
+fn sm_new(initial) {
+    return StateMachine(initial, map(), [initial]);
+}
+
+fn sm_add(machine, from, event, to) {
+    set(machine.table, from + "|" + event, to);
+    return machine;
+}
+
+fn sm_state(machine) {
+    return machine.state;
+}
+
+fn sm_history(machine) {
+    var out = [];
+    for (state in machine.history) {
+        push(out, state);
+    }
+    return out;
+}
+
+fn sm_can(machine, event) {
+    if (has(machine.table, machine.state + "|" + event)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn sm_send(machine, event) {
+    let key = machine.state + "|" + event;
+    if (!has(machine.table, key)) {
+        return 0;
+    }
+    machine.state = get(machine.table, key);
+    push(machine.history, machine.state);
+    return 1;
+}
+
+fn sm_reset(machine) {
+    machine.state = machine.history[0];
+    machine.history = [machine.state];
+    return machine;
+}

@@ -1,0 +1,6 @@
+import "canonicaljson.vx";
+
+fn main() {
+    let value = json_decode("{\"b\":1,\"a\":2}");
+    println(cjson_encode(value));
+}

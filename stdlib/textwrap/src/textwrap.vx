@@ -1,0 +1,65 @@
+// pure-virex text wrapping. the greedy wrapper keeps words whole and does not
+// break long words, so a line may exceed the requested width in that case.
+fn wrap_words(text) {
+    let flat = replace(replace(replace(trim(text), "\t", " "), "\r", " "),
+        "\n", " ");
+    var out = [];
+    for (word in split(flat, " ")) {
+        if (word != "") {
+            push(out, word);
+        }
+    }
+    return out;
+}
+
+fn wrap_line(text, width) {
+    let words = wrap_words(text);
+    if (width <= 0 || len(words) == 0) {
+        return [];
+    }
+    var out = [];
+    let current = words[0];
+    var at = 1;
+    while (at < len(words)) {
+        let word = words[at];
+        if (len(current) + 1 + len(word) <= width) {
+            current = current + " " + word;
+        } else {
+            push(out, current);
+            current = word;
+        }
+        at++;
+    }
+    push(out, current);
+    return out;
+}
+
+fn wrap_text(text, width) {
+    var out = [];
+    for (line in split(text, "\n")) {
+        for (piece in wrap_line(line, width)) {
+            push(out, piece);
+        }
+    }
+    return out;
+}
+
+fn wrap_indent(lines, prefix) {
+    var out = [];
+    for (line in lines) {
+        push(out, prefix + str(line));
+    }
+    return out;
+}
+
+fn wrap_bullets(lines, marker) {
+    var out = [];
+    for (line in lines) {
+        push(out, marker + " " + str(line));
+    }
+    return out;
+}
+
+fn wrap_join(lines) {
+    return join(lines, "\n");
+}

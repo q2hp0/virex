@@ -1,0 +1,13 @@
+import "ini.vx";
+
+fn main() {
+    let config = cfg_read("[server]\nhost=localhost\nport = 8080\n# comment\n[ui]\ntheme=dark\n");
+    println(cfg_sections(config));
+    println(cfg_get(config, "server", "host"));
+    println(cfg_get(config, "server", "port"));
+    println(cfg_has(config, "ui", "theme"));
+    println(cfg_has(config, "ui", "missing"));
+    println(cfg_keys(config, "server"));
+    cfg_set(config, "server", "debug", "1");
+    println(cfg_to_string(config));
+}

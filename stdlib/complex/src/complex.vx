@@ -1,0 +1,57 @@
+// pure-virex complex numbers stored as two numbers. arithmetic is plain
+// record arithmetic, so it works with the integers and reals the vm already
+// knows without adding a host binding.
+type Complex {
+    re,
+    im,
+}
+
+fn cx_make(re, im) {
+    return Complex(re, im);
+}
+
+fn cx_from_real(value) {
+    return Complex(value, 0);
+}
+
+fn cx_add(left, right) {
+    return Complex(left.re + right.re, left.im + right.im);
+}
+
+fn cx_sub(left, right) {
+    return Complex(left.re - right.re, left.im - right.im);
+}
+
+fn cx_mul(left, right) {
+    return Complex(left.re * right.re - left.im * right.im,
+        left.re * right.im + left.im * right.re);
+}
+
+fn cx_conjugate(value) {
+    return Complex(value.re, -value.im);
+}
+
+fn cx_abs2(value) {
+    return value.re * value.re + value.im * value.im;
+}
+
+fn cx_equal(left, right) {
+    if (left.re != right.re) {
+        return 0;
+    }
+    if (left.im != right.im) {
+        return 0;
+    }
+    return 1;
+}
+
+fn cx_scale(value, factor) {
+    return Complex(value.re * factor, value.im * factor);
+}
+
+fn cx_to_string(value) {
+    if (value.im < 0) {
+        return str(value.re) + "-" + str(-value.im) + "i";
+    }
+    return str(value.re) + "+" + str(value.im) + "i";
+}

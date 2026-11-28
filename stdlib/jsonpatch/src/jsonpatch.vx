@@ -1,0 +1,174 @@
+// pure-virex json patch helpers. paths are slash separated strings, and
+// numeric segments address list slots. the host decodes and encodes json.
+fn jp_parse(text) {
+    return json_decode(text);
+}
+
+fn jp_string(value) {
+    return json_encode(value);
+}
+
+// jp_op builds one operation record for jp_apply.
+fn jp_op(kind, path, value) {
+    let operation = map();
+    set(operation, "op", kind);
+    set(operation, "path", path);
+    set(operation, "value", value);
+    return operation;
+}
+
+fn jp_digits(text) {
+    if (text == "") {
+        return 0;
+    }
+    var at = 0;
+    while (at < len(text)) {
+        let ch = slice(text, at, at + 1);
+        if (ch < "0" || ch > "9") {
+            return 0;
+        }
+        at++;
+    }
+    return 1;
+}
+
+fn jp_path(text) {
+    let out = [];
+    if (text == "" || text == "/") {
+        return out;
+    }
+    for (part in split(text, "/")) {
+        if (part == "") {
+            continue;
+        }
+        if (jp_digits(part)) {
+            push(out, int(part));
+        } else {
+            push(out, part);
+        }
+    }
+    return out;
+}
+
+fn jp_is_map(value) {
+    try {
+        maplen(value);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+}
+
+fn jp_get(root, path) {
+    let cur = root;
+    for (key in path) {
+        if (jp_is_map(cur)) {
+            cur = get(cur, key);
+        } else {
+            cur = cur[key];
+        }
+    }
+    return cur;
+}
+
+fn jp_set(root, path, value) {
+    if (len(path) == 0) {
+        return value;
+    }
+    let parent = jp_get(root, slice(path, 0, len(path) - 1));
+    let last = path[len(path) - 1];
+    if (jp_is_map(parent)) {
+        set(parent, last, value);
+    } else {
+        parent[last] = value;
+    }
+    return root;
+}
+
+fn jp_insert(list, index, value) {
+    let out = [];
+    var at = 0;
+    var inserted = 0;
+    while (at < len(list)) {
+        if (at == index) {
+            push(out, value);
+            inserted = 1;
+        }
+        push(out, list[at]);
+        at++;
+    }
+    if (!inserted) {
+        push(out, value);
+    }
+    return out;
+}
+
+fn jp_without(table, key) {
+    let out = map();
+    for (name in keys(table)) {
+        if (name != key) {
+            set(out, name, get(table, name));
+        }
+    }
+    return out;
+}
+
+fn jp_add(root, path, value) {
+    if (len(path) == 0) {
+        return value;
+    }
+    let parent = jp_get(root, slice(path, 0, len(path) - 1));
+    let last = path[len(path) - 1];
+    if (jp_is_map(parent)) {
+        set(parent, last, value);
+        return root;
+    }
+    let updated = jp_insert(parent, last, value);
+    if (len(path) == 1) {
+        return updated;
+    }
+    return jp_set(root, slice(path, 0, len(path) - 1), updated);
+}
+
+fn jp_remove(root, path) {
+    if (len(path) == 0) {
+        return null;
+    }
+    let parent = jp_get(root, slice(path, 0, len(path) - 1));
+    let last = path[len(path) - 1];
+    if (jp_is_map(parent)) {
+        let updated = jp_without(parent, last);
+        if (len(path) == 1) {
+            return updated;
+        }
+        return jp_set(root, slice(path, 0, len(path) - 1), updated);
+    }
+    let updated = [];
+    var at = 0;
+    while (at < len(parent)) {
+        if (at != last) {
+            push(updated, parent[at]);
+        }
+        at++;
+    }
+    if (len(path) == 1) {
+        return updated;
+    }
+    return jp_set(root, slice(path, 0, len(path) - 1), updated);
+}
+
+fn jp_apply(root, operations) {
+    let current = root;
+    for (operation in operations) {
+        let kind = get(operation, "op");
+        let path = jp_path(get(operation, "path"));
+        if (kind == "add") {
+            current = jp_add(current, path, get(operation, "value"));
+        } else if (kind == "replace") {
+            current = jp_set(current, path, get(operation, "value"));
+        } else if (kind == "remove") {
+            current = jp_remove(current, path);
+        }
+    }
+    return current;
+}

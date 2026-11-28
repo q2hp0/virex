@@ -1,0 +1,10 @@
+import "jsonpointer.vx";
+
+fn main() {
+    println(ptr_parse("/a~1b/c~0d"));
+    let root = json_decode("{\"a/b\":{\"x\":1},\"list\":[10,20]}");
+    println(ptr_get(root, ptr_parse("/a~1b/x")));
+    println(ptr_has(root, ptr_parse("/list/1")));
+    println(ptr_has(root, ptr_parse("/list/9")));
+    println(ptr_string(ptr_set(root, ptr_parse("/list/1"), 99)));
+}

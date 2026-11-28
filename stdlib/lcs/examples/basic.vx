@@ -1,0 +1,5 @@
+import "lcs.vx";
+
+fn main() {
+    println(lcs_string("abcde", "ace"));
+}

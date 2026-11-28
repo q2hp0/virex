@@ -1,0 +1,13 @@
+import "money.vx";
+
+fn main() {
+    let usd = money_new(1234, "USD", 2);
+    let thousands = money_from_major(2, "USD", 3);
+    println(money_format(usd));
+    println(money_format(money_add(usd, thousands)));
+    println(money_format(money_sub(usd, thousands)));
+    println(money_format(money_neg(usd)));
+    println(money_format(money_of_bps(usd, 250)));
+    println(money_major(usd));
+    println(money_minor(usd));
+}

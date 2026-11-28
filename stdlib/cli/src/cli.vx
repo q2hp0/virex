@@ -1,0 +1,113 @@
+// pure-virex command line parsing. value flags are named in a list, so an
+// option like --port 8080 is read as a pair while --verbose stays a flag.
+type Cli {
+    options,
+    flags,
+    rest,
+    order,
+}
+
+fn cli_parse(argv, value_flags) {
+    var out = Cli(map(), map(), [], []);
+    var seen = map();
+    var positional = false;
+    var at = 1;
+    while (at < len(argv)) {
+        let arg = argv[at];
+        if (positional) {
+            push(out.rest, arg);
+            at++;
+            continue;
+        }
+        if (arg == "--") {
+            positional = true;
+            at++;
+            continue;
+        }
+        if (starts(arg, "--")) {
+            let body = slice(arg, 2, len(arg));
+            let equal = find(body, "=");
+            var name = body;
+            var value = null;
+            if (equal >= 0) {
+                name = slice(body, 0, equal);
+                value = slice(body, equal + 1, len(body));
+            } else if (index_of(value_flags, name) >= 0 &&
+                       at + 1 < len(argv)) {
+                at++;
+                value = argv[at];
+            }
+            if (value == null) {
+                set(out.flags, name, 1);
+            } else {
+                set(out.options, name, value);
+            }
+            if (!has(seen, name)) {
+                set(seen, name, 1);
+                push(out.order, name);
+            }
+            at++;
+            continue;
+        }
+        if (starts(arg, "-") && len(arg) > 1) {
+            let name = slice(arg, 1, len(arg));
+            if (!has(seen, name)) {
+                set(seen, name, 1);
+                push(out.order, name);
+            }
+            set(out.flags, name, 1);
+            at++;
+            continue;
+        }
+        push(out.rest, arg);
+        at++;
+    }
+    return out;
+}
+
+fn cli_option(parsed, name) {
+    if (!has(parsed.options, name)) {
+        return null;
+    }
+    return get(parsed.options, name);
+}
+
+fn cli_flag(parsed, name) {
+    if (!has(parsed.flags, name)) {
+        return 0;
+    }
+    return get(parsed.flags, name);
+}
+
+fn cli_has_option(parsed, name) {
+    if (has(parsed.options, name)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn cli_has_flag(parsed, name) {
+    if (has(parsed.flags, name)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn cli_positional(parsed, index) {
+    if (index < 0 || index >= len(parsed.rest)) {
+        return null;
+    }
+    return parsed.rest[index];
+}
+
+fn cli_count(parsed) {
+    return len(parsed.rest);
+}
+
+fn cli_order(parsed) {
+    var out = [];
+    for (name in parsed.order) {
+        push(out, name);
+    }
+    return out;
+}

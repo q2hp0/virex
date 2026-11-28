@@ -1,0 +1,110 @@
+// pure-virex phonetic and edit distance helpers. soundex maps letters to four
+// digits, while levenshtein counts the single character edits between strings.
+fn ph_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn ph_code(ch) {
+    if (ch == "B" || ch == "F" || ch == "P" || ch == "V") {
+        return "1";
+    }
+    if (ch == "C" || ch == "G" || ch == "J" || ch == "K" || ch == "Q" ||
+        ch == "S" || ch == "X" || ch == "Z") {
+        return "2";
+    }
+    if (ch == "D" || ch == "T") {
+        return "3";
+    }
+    if (ch == "L") {
+        return "4";
+    }
+    if (ch == "M" || ch == "N") {
+        return "5";
+    }
+    if (ch == "R") {
+        return "6";
+    }
+    return "0";
+}
+
+fn ph_letters(text) {
+    let body = upper(text);
+    var out = "";
+    for (ch in ph_chars(body)) {
+        if (ch >= "A" && ch <= "Z") {
+            out = out + ch;
+        }
+    }
+    return out;
+}
+
+fn ph_soundex(text) {
+    let letters = ph_letters(text);
+    if (letters == "") {
+        return "0000";
+    }
+    let out = slice(letters, 0, 1);
+    let previous = ph_code(slice(letters, 0, 1));
+    var at = 1;
+    while (at < len(letters) && len(out) < 4) {
+        let code = ph_code(slice(letters, at, at + 1));
+        if (code != "0" && code != previous) {
+            out = out + code;
+        }
+        if (code != "0") {
+            previous = code;
+        }
+        at++;
+    }
+    while (len(out) < 4) {
+        out = out + "0";
+    }
+    return slice(out, 0, 4);
+}
+
+fn ph_levenshtein(left, right) {
+    let a = ph_chars(left);
+    let b = ph_chars(right);
+    var previous = [];
+    var current = [];
+    var at = 0;
+    while (at <= len(b)) {
+        push(previous, at);
+        at++;
+    }
+    var row = 1;
+    while (row <= len(a)) {
+        current = [row];
+        var column = 1;
+        while (column <= len(b)) {
+            let cost = 1;
+            if (a[row - 1] == b[column - 1]) {
+                cost = 0;
+            }
+            let best = previous[column] + 1;
+            let insertion = current[column - 1] + 1;
+            let replacement = previous[column - 1] + cost;
+            if (insertion < best) {
+                best = insertion;
+            }
+            if (replacement < best) {
+                best = replacement;
+            }
+            push(current, best);
+            column++;
+        }
+        previous = current;
+        row++;
+    }
+    return previous[len(b)];
+}
+
+fn ph_same_sound(left, right) {
+    return ph_soundex(left) == ph_soundex(right) ? 1 : 0;
+}

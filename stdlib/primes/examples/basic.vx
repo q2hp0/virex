@@ -1,0 +1,6 @@
+import "primes.vx";
+
+fn main() {
+    println(pr_first(5));
+    println(pr_factor(360));
+}

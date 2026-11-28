@@ -1,0 +1,17 @@
+import "ipaddr.vx";
+
+fn main() {
+    let ip = ip_parse("192.168.1.10");
+    println(ip_to_string(ip));
+    println(ip_value(ip));
+    println(ip_to_string(ip_network(ip, 24)));
+    println(ip_to_string(ip_broadcast(ip, 24)));
+    println(ip_contains(ip_parse("192.168.1.0"), 24, ip));
+    println(ip_contains(ip_parse("10.0.0.0"), 8, ip));
+    println(ip_is_private(ip));
+    println(ip_is_private(ip_parse("8.8.8.8")));
+    println(ip_parse("999.1.1.1"));
+    println(ip_parse("1.2.3"));
+    println(ip_mask(0));
+    println(ip_mask(32));
+}

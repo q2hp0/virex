@@ -1,0 +1,17 @@
+import "bencode.vx";
+
+fn main() {
+    println(bc_encode(42));
+    println(bc_encode("spam"));
+    println(bc_encode([1, "a"]));
+    let packed = map();
+    set(packed, "c", 3);
+    set(packed, "a", 1);
+    println(bc_encode(packed));
+    println(bc_decode("i-12e"));
+    println(bc_decode("4:spam"));
+    println(bc_decode("li1e3:abce"));
+    println(bc_decode("d1:ai1e1:bl1:cee"));
+    println(bc_decode("i12x"));
+    println(bc_equal(packed, bc_decode(bc_encode(packed))));
+}

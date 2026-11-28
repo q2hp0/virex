@@ -1,0 +1,210 @@
+// pure-virex reader for small well formed xml documents. it keeps element
+// names, attributes, direct text and child elements, and skips declarations.
+type XmlNode {
+    name,
+    attrs,
+    text,
+    children,
+}
+
+type XmlParser {
+    chars,
+    at,
+}
+
+fn xmlp_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn xmlp_skip(parser) {
+    while (parser.at < len(parser.chars)) {
+        let ch = parser.chars[parser.at];
+        if (ch != " " && ch != "\t" && ch != "\n" && ch != "\r") {
+            return;
+        }
+        parser.at++;
+    }
+}
+
+fn xmlp_peek(parser) {
+    xmlp_skip(parser);
+    if (parser.at >= len(parser.chars)) {
+        return "";
+    }
+    return parser.chars[parser.at];
+}
+
+fn xmlp_take(parser) {
+    let ch = xmlp_peek(parser);
+    if (ch != "") {
+        parser.at++;
+    }
+    return ch;
+}
+
+fn xmlp_name_char(ch) {
+    if (ch == "" || ch <= " " || ch == "/" || ch == ">" || ch == "=" ||
+        ch == "?") {
+        return 0;
+    }
+    return 1;
+}
+
+fn xmlp_read_name(parser) {
+    xmlp_skip(parser);
+    var out = "";
+    while (parser.at < len(parser.chars) &&
+           xmlp_name_char(parser.chars[parser.at])) {
+        out = out + parser.chars[parser.at];
+        parser.at++;
+    }
+    return out;
+}
+
+fn xmlp_read_quoted(parser) {
+    xmlp_skip(parser);
+    let quote = xmlp_take(parser);
+    if (quote != "\"" && quote != "'") {
+        return "";
+    }
+    var out = "";
+    while (parser.at < len(parser.chars)) {
+        let ch = parser.chars[parser.at];
+        parser.at++;
+        if (ch == quote) {
+            return out;
+        }
+        out = out + ch;
+    }
+    return "";
+}
+
+fn xmlp_parse_node(parser) {
+    if (xmlp_take(parser) != "<") {
+        return null;
+    }
+    if (xmlp_peek(parser) == "?") {
+        while (parser.at < len(parser.chars)) {
+            let ch = xmlp_take(parser);
+            if (ch == ">") {
+                return xmlp_parse_node(parser);
+            }
+        }
+        return null;
+    }
+    let name = xmlp_read_name(parser);
+    if (name == "") {
+        return null;
+    }
+    let attrs = map();
+    var self_closing = 0;
+    while (true) {
+        let ch = xmlp_peek(parser);
+        if (ch == "/") {
+            xmlp_take(parser);
+            if (xmlp_take(parser) != ">") {
+                return null;
+            }
+            self_closing = 1;
+            break;
+        }
+        if (ch == ">") {
+            xmlp_take(parser);
+            break;
+        }
+        if (ch == "") {
+            return null;
+        }
+        let key = xmlp_read_name(parser);
+        if (key == "" || xmlp_take(parser) != "=") {
+            return null;
+        }
+        let value = xmlp_read_quoted(parser);
+        set(attrs, key, value);
+    }
+    if (self_closing) {
+        return XmlNode(name, attrs, "", []);
+    }
+    var text = "";
+    var children = [];
+    while (true) {
+        if (parser.at >= len(parser.chars)) {
+            return null;
+        }
+        if (xmlp_peek(parser) != "<") {
+            text = text + xmlp_take(parser);
+            continue;
+        }
+        if (parser.at + 1 < len(parser.chars) &&
+            parser.chars[parser.at + 1] == "/") {
+            parser.at += 2;
+            let closing = xmlp_read_name(parser);
+            if (closing != name || xmlp_take(parser) != ">") {
+                return null;
+            }
+            return XmlNode(name, attrs, text, children);
+        }
+        let child = xmlp_parse_node(parser);
+        if (child == null) {
+            return null;
+        }
+        push(children, child);
+    }
+}
+
+fn xmlp_parse(text) {
+    let parser = XmlParser(xmlp_chars(text), 0);
+    return xmlp_parse_node(parser);
+}
+
+fn xmlp_attr(node, key) {
+    if (node == null || !has(node.attrs, key)) {
+        return null;
+    }
+    return get(node.attrs, key);
+}
+
+fn xmlp_find(node, name) {
+    if (node == null) {
+        return null;
+    }
+    for (child in node.children) {
+        if (child.name == name) {
+            return child;
+        }
+    }
+    return null;
+}
+
+fn xmlp_escape(text) {
+    let out = replace(str(text), "&", "&amp;");
+    return replace(replace(replace(out, "<", "&lt;"), ">", "&gt;"),
+        "\"", "&quot;");
+}
+
+fn xmlp_to_string(node) {
+    if (node == null) {
+        return "";
+    }
+    let out = "<" + node.name;
+    let keys_sorted = keys(node.attrs);
+    sort(keys_sorted);
+    for (key in keys_sorted) {
+        out = out + " " + key + "=\"" + xmlp_escape(get(node.attrs, key)) +
+              "\"";
+    }
+    if (node.text == "" && len(node.children) == 0) {
+        return out + "/>";
+    }
+    out = out + ">" + xmlp_escape(node.text);
+    for (child in node.children) {
+        out = out + xmlp_to_string(child);
+    }
+    return out + "</" + node.name + ">";
+}

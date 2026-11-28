@@ -1,0 +1,13 @@
+import "sequence.vx";
+
+fn main() {
+    println(seq_range(1, 7, 2));
+    println(seq_range(5, 0, -2));
+    println(seq_range(0, 3, 0));
+    println(seq_repeat("x", 3));
+    println(seq_zip([1, 2], [3, 4, 5]));
+    println(seq_enumerate(["a", "b"]));
+    println(seq_take([1, 2, 3], 2));
+    println(seq_drop([1, 2, 3], 2));
+    println(seq_cycle([1, 2], 5));
+}

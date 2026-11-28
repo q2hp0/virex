@@ -1,0 +1,14 @@
+import "search.vx";
+
+fn main() {
+    let nums = [1, 3, 3, 5, 8];
+    println(search_binary(nums, 3));
+    println(search_binary(nums, 4));
+    println(search_lower_bound(nums, 3));
+    println(search_upper_bound(nums, 3));
+    println(search_contains(nums, 8));
+    println(search_insert(nums, 4));
+    println(search_nearest(nums, 4));
+    println(search_nearest([], 4));
+    println(search_binary(["a", "b", "c"], "b"));
+}

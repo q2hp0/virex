@@ -1,0 +1,13 @@
+import "querystring.vx";
+
+fn main() {
+    let params = qs_parse("?a=1&b=hello+world&a=2");
+    println(qs_keys(params));
+    println(get(params, "a"));
+    println(get(params, "b"));
+    let all = qs_parse_all("a=1&a=2&b=3");
+    println(get(all, "a"));
+    println(qs_build(params));
+    println(qs_build_pairs([["x y", "a&b"]]));
+    println(qs_get(params, "missing", "fallback"));
+}

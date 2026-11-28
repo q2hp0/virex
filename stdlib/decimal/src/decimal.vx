@@ -1,0 +1,120 @@
+// pure-virex fixed scale decimal strings. a decimal keeps an integer whole
+// part, an integer fraction and the number of fraction digits, so formatting
+// preserves trailing zeros. arithmetic stays inside the vm's integer range.
+type Decimal {
+    whole,
+    frac,
+    scale,
+    sign,
+}
+
+fn dec_pow10(count) {
+    var out = 1;
+    var i = 0;
+    while (i < count) {
+        out = out * 10;
+        i++;
+    }
+    return out;
+}
+
+fn dec_from_units(value, scale) {
+    var sign = 1;
+    var magnitude = value;
+    if (magnitude < 0) {
+        sign = -1;
+        magnitude = -magnitude;
+    }
+    let divisor = dec_pow10(scale);
+    return Decimal(magnitude / divisor, magnitude % divisor, scale, sign);
+}
+
+fn dec_from(text) {
+    var body = text;
+    var sign = 1;
+    if (starts(body, "-")) {
+        sign = -1;
+        body = slice(body, 1, len(body));
+    } else if (starts(body, "+")) {
+        body = slice(body, 1, len(body));
+    }
+    var whole_text = body;
+    var frac_text = "0";
+    var scale = 0;
+    let dot = find(body, ".");
+    if (dot >= 0) {
+        whole_text = slice(body, 0, dot);
+        frac_text = slice(body, dot + 1, len(body));
+        scale = len(frac_text);
+    }
+    if (whole_text == "") {
+        whole_text = "0";
+    }
+    if (frac_text == "") {
+        frac_text = "0";
+        scale = 0;
+    }
+    try {
+        let whole = int(whole_text);
+        let frac = int(frac_text);
+        return Decimal(whole, frac, scale, sign);
+    } catch (e) {
+        return Decimal(0, 0, 0, 1);
+    }
+}
+
+fn dec_units(value) {
+    let scale = max(value.scale, 0);
+    let total = value.whole * dec_pow10(value.scale) + value.frac;
+    return total * value.sign;
+}
+
+fn dec_align(left, right) {
+    let scale = max(left.scale, right.scale);
+    let a = dec_units(left) * dec_pow10(scale - left.scale);
+    let b = dec_units(right) * dec_pow10(scale - right.scale);
+    return [a, b, scale];
+}
+
+fn dec_add(left, right) {
+    let parts = dec_align(left, right);
+    return dec_from_units(parts[0] + parts[1], parts[2]);
+}
+
+fn dec_neg(value) {
+    return Decimal(value.whole, value.frac, value.scale, -value.sign);
+}
+
+fn dec_sub(left, right) {
+    return dec_add(left, dec_neg(right));
+}
+
+fn dec_cmp(left, right) {
+    let parts = dec_align(left, right);
+    if (parts[0] < parts[1]) {
+        return -1;
+    }
+    if (parts[0] > parts[1]) {
+        return 1;
+    }
+    return 0;
+}
+
+fn dec_to_string(value) {
+    var out = str(value.whole);
+    if (value.scale > 0) {
+        var fraction = str(value.frac);
+        if (len(fraction) < value.scale) {
+            fraction = repeat("0", value.scale - len(fraction)) + fraction;
+        }
+        out = out + "." + fraction;
+    }
+    if (value.sign < 0 && (value.whole != 0 || value.frac != 0)) {
+        out = "-" + out;
+    }
+    return out;
+}
+
+fn dec_to_float(value) {
+    return float(dec_to_string(value));
+}

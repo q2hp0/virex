@@ -1,0 +1,79 @@
+// pure-virex prefix trie. each node is a map from one character to another
+// map, and the special key "#" marks a node where a word ends.
+type Trie {
+    root,
+}
+
+fn trie_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn trie_new() {
+    return Trie(map());
+}
+
+fn trie_insert(trie, word) {
+    let node = trie.root;
+    for (ch in trie_chars(word)) {
+        if (!has(node, ch)) {
+            set(node, ch, map());
+        }
+        node = get(node, ch);
+    }
+    set(node, "#", 1);
+    return trie;
+}
+
+fn trie_node(trie, text) {
+    let node = trie.root;
+    for (ch in trie_chars(text)) {
+        if (!has(node, ch)) {
+            return null;
+        }
+        node = get(node, ch);
+    }
+    return node;
+}
+
+fn trie_has(trie, word) {
+    let node = trie_node(trie, word);
+    if (node == null || !has(node, "#")) {
+        return 0;
+    }
+    return 1;
+}
+
+fn trie_has_prefix(trie, prefix) {
+    if (trie_node(trie, prefix) == null) {
+        return 0;
+    }
+    return 1;
+}
+
+fn trie_collect(node, prefix, out) {
+    if (has(node, "#")) {
+        push(out, prefix);
+    }
+    for (ch in keys(node)) {
+        if (ch != "#") {
+            trie_collect(get(node, ch), prefix + ch, out);
+        }
+    }
+}
+
+fn trie_words(trie) {
+    var out = [];
+    trie_collect(trie.root, "", out);
+    sort(out);
+    return out;
+}
+
+fn trie_count(trie) {
+    return len(trie_words(trie));
+}

@@ -1,0 +1,15 @@
+import "priorityqueue.vx";
+
+fn main() {
+    let queue = pq_new();
+    pq_push(queue, 2, "b");
+    pq_push(queue, 1, "a");
+    pq_push(queue, 3, "c");
+    println(pq_size(queue));
+    println(pq_peek(queue));
+    println(pq_pop(queue));
+    println(pq_pop(queue));
+    println(pq_pop(queue));
+    println(pq_empty(queue));
+    println(pq_pop(queue));
+}

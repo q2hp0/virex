@@ -64,11 +64,24 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:virex>)
         set_tests_properties(virex_fmt_smoke PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME virex_site_smoke
+            COMMAND ${BASH_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/site/smoke.sh
+                ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(virex_site_smoke PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME virex_site_playground_smoke
+            COMMAND ${BASH_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/site/playground_smoke.sh
+                ${CMAKE_CURRENT_SOURCE_DIR}
+                $<TARGET_FILE:virex>)
+        set_tests_properties(virex_site_playground_smoke PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         add_test(NAME virex_pkg_check
             COMMAND $<TARGET_FILE:virex> pkg check --root ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(virex_pkg_check PROPERTIES
-            PASS_REGULAR_EXPRESSION "39 module\\(s\\) checked, 0 bad")
-        foreach(module strings lists maps sorting numbers sets result queues heap deque graph cache matrix option interval url tree testing ranges paths time text pairs stats validation encoding bits json semver crypto units geo color csv toml uuid duration regex glob)
+            PASS_REGULAR_EXPRESSION "103 module\\(s\\) checked, 0 bad")
+        foreach(module strings lists maps sorting numbers sets result queues heap deque graph cache matrix option interval url tree string_builder unionfind ring search template statemachine diff decimal ipaddr ini cli logging dag rational complex roman humanize phonetic combinatorics grid texttable stack priorityqueue trie bitfield polynomial sequence bloom markdown expression textwrap shellquote suffixarray cron xmlp jsonpatch orderedmap primes graphviz rate pagination bigint html querystring money bitstream properties lcs fuzzy jsonpointer yaml astar percent calendar crc32 invertedindex textstats canonicaljson bencode adler32 morse ngram pagerank segmenttree testing ranges paths time text pairs stats validation encoding bits json semver crypto units geo color csv toml uuid duration regex glob)
             add_test(NAME virex_stdlib_${module}
                 COMMAND ${BASH_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/${module}/tests/run.sh

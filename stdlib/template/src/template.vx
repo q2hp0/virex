@@ -1,0 +1,66 @@
+// pure-virex runtime string templates. placeholders use ${name} and are read
+// from a map at render time, so the text can come from a file or a request.
+fn template_find_from(text, needle, from) {
+    let at = find(slice(text, from, len(text)), needle);
+    if (at < 0) {
+        return -1;
+    }
+    return at + from;
+}
+
+fn template_render(source, values) {
+    var out = "";
+    var at = 0;
+    while (at < len(source)) {
+        if (at + 2 <= len(source) && slice(source, at, at + 2) == "\${") {
+            let close = template_find_from(source, "}", at + 2);
+            if (close < 0) {
+                out = out + slice(source, at, len(source));
+                return out;
+            }
+            let name = slice(source, at + 2, close);
+            if (has(values, name)) {
+                out = out + str(get(values, name));
+            } else {
+                out = out + "\${" + name + "}";
+            }
+            at = close + 1;
+        } else {
+            out = out + slice(source, at, at + 1);
+            at++;
+        }
+    }
+    return out;
+}
+
+fn template_names(source) {
+    var out = [];
+    var at = 0;
+    var seen = map();
+    while (at < len(source)) {
+        if (at + 2 <= len(source) && slice(source, at, at + 2) == "\${") {
+            let close = template_find_from(source, "}", at + 2);
+            if (close < 0) {
+                return out;
+            }
+            let name = slice(source, at + 2, close);
+            if (!has(seen, name)) {
+                set(seen, name, 1);
+                push(out, name);
+            }
+            at = close + 1;
+        } else {
+            at++;
+        }
+    }
+    return out;
+}
+
+fn template_escape(value) {
+    var out = value;
+    out = replace(out, "&", "&amp;");
+    out = replace(out, "<", "&lt;");
+    out = replace(out, ">", "&gt;");
+    out = replace(out, "\"", "&quot;");
+    return out;
+}

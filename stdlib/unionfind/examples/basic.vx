@@ -1,0 +1,9 @@
+import "unionfind.vx";
+
+fn main() {
+    let set = uf_new(4);
+    uf_union(set, 0, 1);
+    uf_union(set, 1, 2);
+    println(uf_connected(set, 0, 2));
+    println(uf_groups(set));
+}

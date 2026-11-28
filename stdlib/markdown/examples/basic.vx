@@ -1,0 +1,7 @@
+import "markdown.vx";
+
+fn main() {
+    let doc = "# Title\n\na [link](https://example.com)\n";
+    println(md_headings(doc));
+    println(md_links(doc));
+}

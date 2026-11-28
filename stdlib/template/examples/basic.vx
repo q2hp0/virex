@@ -1,0 +1,7 @@
+import "template.vx";
+
+fn main() {
+    var values = map();
+    set(values, "who", "virex");
+    println(template_render("hi \${who}!", values));
+}

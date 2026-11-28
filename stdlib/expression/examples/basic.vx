@@ -1,0 +1,7 @@
+import "expression.vx";
+
+fn main() {
+    let vars = map();
+    set(vars, "x", 4);
+    println(expr_eval("(x + 1) * 2", vars));
+}

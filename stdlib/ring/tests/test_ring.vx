@@ -1,0 +1,21 @@
+import "ring.vx";
+
+fn main() {
+    let r = ring_new(3);
+    println(ring_empty(r));
+    println(ring_push(r, "a"));
+    println(ring_push(r, "b"));
+    println(ring_push(r, "c"));
+    println(ring_full(r));
+    println(ring_push(r, "d"));
+    println(ring_values(r));
+    println(ring_peek(r));
+    println(ring_pop(r));
+    println(ring_push(r, "e"));
+    println(ring_values(r));
+    println(ring_size(r));
+    println(ring_capacity(r));
+    ring_clear(r);
+    println(ring_values(r));
+    println(ring_pop(r));
+}

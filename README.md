@@ -4,6 +4,10 @@ virex is a small bytecode vm and jit written in c++17 and c. it ships a `.vx` la
 
 the jit encodes real x86-64 bytes into executable pages, seals them read-execute, and runs them from the interpreter loop.
 
+a static documentation site lives in `site/`. serve it with
+`python3 -m http.server 8080 --directory site` and open
+`http://localhost:8080/`.
+
 ## build
 
 ```sh
@@ -113,7 +117,7 @@ regex uses posix regex with size caps; there is no hard execution time/step budg
 
 `.vx` is a small statically-slotted language that compiles to virex bytecode. it has functions, closures, globals/locals, lists, maps, strings, ints/reals, records with methods, optional type annotations, interfaces, bitwise ops, and normal control flow.
 
-features include: `if/while/do-while/for/match`, `try/catch/throw`, `defer` cleanup on return and unwind, `++`/`--` on variables and place chains, `??=`/`||=`/`&&=` assignment, destructuring, ranges and `obj[start:end]` slices, string/list/map operations, map index reads and writes with `m[k]` (missing keys read as `null`), imports, a fixed native stdlib, and 39 pure-virex stdlib modules under `stdlib/`.
+features include: `if/while/do-while/for/match`, `try/catch/throw`, `defer` cleanup on return and unwind, `++`/`--` on variables and place chains, `??=`/`||=`/`&&=` assignment, destructuring, ranges and `obj[start:end]` slices, string/list/map operations, map index reads and writes with `m[k]` (missing keys read as `null`), imports, a fixed native stdlib, and 103 pure-virex stdlib modules under `stdlib/`.
 
 for language details and examples, check `examples/` and tests under `tests/lang`.
 
@@ -130,7 +134,7 @@ run from `virex/`:
 ./build/virex tests/gocpp/run.vx -- [case.go]
 ```
 
-wrappers: `virex/goc` and `/home/ollama/Desktop/goc` (when present).
+wrapper: `virex/goc`.
 
 supported behavior, deviations, and unsupported areas are documented in `docs/go-to-cpp.md`. don't assume full go compatibility; this is a growing subset with honest gaps.
 

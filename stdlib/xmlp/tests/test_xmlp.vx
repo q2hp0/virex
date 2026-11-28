@@ -1,0 +1,12 @@
+import "xmlp.vx";
+
+fn main() {
+    let doc = "<?xml version=\"1.0\"?><note id=\"7\"><to>ada</to><body>hi</body></note>";
+    let root = xmlp_parse(doc);
+    println(root.name);
+    println(xmlp_attr(root, "id"));
+    println(xmlp_find(root, "to").text);
+    println(len(root.children));
+    println(xmlp_to_string(root));
+    println(xmlp_to_string(xmlp_parse("<empty/>")));
+}

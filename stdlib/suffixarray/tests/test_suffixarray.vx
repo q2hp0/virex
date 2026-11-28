@@ -1,0 +1,9 @@
+import "suffixarray.vx";
+
+fn main() {
+    println(suf_indexes("banana"));
+    println(suf_search("banana", "ana"));
+    println(suf_lcp("banana", "bananas"));
+    println(suf_longest_repeat("banana"));
+    println(suf_suffixes("banana"));
+}

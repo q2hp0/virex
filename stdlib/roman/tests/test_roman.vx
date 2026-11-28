@@ -1,0 +1,11 @@
+import "roman.vx";
+
+fn main() {
+    println(roman_from(1994));
+    println(roman_from(0));
+    println(roman_parse("MCMXCIV"));
+    println(roman_parse("IIII"));
+    println(roman_parse(""));
+    println(roman_valid("XLII"));
+    println(roman_add("X", "V"));
+}

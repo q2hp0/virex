@@ -1,0 +1,4 @@
+{"name":"demo","server":{"host":"local","port":80},"items":["one","two"],"flags":{"debug":1}}
+80
+["one", "two"]
+1

@@ -4,6 +4,7 @@
 
 void test_lsp_formatter() {
     using namespace virex::lsp;
+    using virex::json_value;
 
     const std::string messy =
         "fn main() {\n"
@@ -37,4 +38,26 @@ void test_lsp_formatter() {
     const std::string tidy_trailing = "let x = 1;\n\n";
     require_str(format_source(trailing), tidy_trailing,
                 "trailing spaces are removed but blank lines stay");
+
+    document buffer("file:///tmp/range.vx", messy);
+    const json_value edits = format_document_range(
+        buffer, text_range{text_position{1, 0}, text_position{4, 0}});
+    require_eq(static_cast<std::int64_t>(edits.items().size()), 2,
+               "range formatting edits only changed lines in the selection");
+    const json_value* first = &edits.items()[0];
+    const json_value* first_range = first->find("range");
+    require(first_range != nullptr &&
+                first_range->find("start")->find("line")->as_number() == 1.0 &&
+                first->find("newText")->as_string() == "    let x = 1;",
+            "first range edit rewrites line one");
+    const json_value* second = &edits.items()[1];
+    require(second->find("range")->find("start")->find("line")->as_number() ==
+                3.0 &&
+                second->find("newText")->as_string() == "        println(x);",
+            "second range edit rewrites line three");
+
+    const json_value unchanged = format_document_range(
+        buffer, text_range{text_position{2, 0}, text_position{3, 0}});
+    require_eq(static_cast<std::int64_t>(unchanged.items().size()), 0,
+               "already tidy lines produce no edits");
 }

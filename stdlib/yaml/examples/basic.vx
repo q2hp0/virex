@@ -1,0 +1,6 @@
+import "yaml.vx";
+
+fn main() {
+    let config = yaml_parse("name: demo\nport: 80\n");
+    println(yaml_to_string(config));
+}

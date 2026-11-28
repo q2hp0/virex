@@ -1,0 +1,8 @@
+import "orderedmap.vx";
+
+fn main() {
+    let ordered = om_new();
+    om_set(ordered, "b", 2);
+    om_set(ordered, "a", 1);
+    println(om_keys(ordered));
+}

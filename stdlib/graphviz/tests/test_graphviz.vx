@@ -1,0 +1,11 @@
+import "graphviz.vx";
+
+fn main() {
+    let attrs = map();
+    set(attrs, "label", "my node");
+    println(dot_digraph("g", [["a", "b"], ["a", "c"]]));
+    println(dot_graph("g", [["a", "b"]]));
+    println(dot_node("my node", attrs));
+    println(dot_edge("a", "b", attrs));
+    println(dot_quote("a\"b"));
+}

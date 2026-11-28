@@ -1,0 +1,11 @@
+import "phonetic.vx";
+
+fn main() {
+    println(ph_soundex("Robert"));
+    println(ph_soundex("Rupert"));
+    println(ph_soundex("Ashcraft"));
+    println(ph_soundex(""));
+    println(ph_levenshtein("kitten", "sitting"));
+    println(ph_levenshtein("same", "same"));
+    println(ph_same_sound("Robert", "Rupert"));
+}

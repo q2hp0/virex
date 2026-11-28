@@ -1,0 +1,6 @@
+plain
+"hello world"
+"a\$b"
+1
+0
+run "a b" x

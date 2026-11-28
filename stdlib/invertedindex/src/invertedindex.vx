@@ -1,0 +1,114 @@
+// pure-virex inverted index over plain text documents. document ids are the
+// caller's list indexes, and tokens are lower case alphanumeric runs.
+fn ii_is_word(ch) {
+    if (ch >= "a" && ch <= "z") {
+        return 1;
+    }
+    if (ch >= "A" && ch <= "Z") {
+        return 1;
+    }
+    if (ch >= "0" && ch <= "9") {
+        return 1;
+    }
+    return 0;
+}
+
+fn ii_tokenize(text) {
+    let source = lower(str(text));
+    var out = [];
+    var current = "";
+    var at = 0;
+    while (at < len(source)) {
+        let ch = slice(source, at, at + 1);
+        if (ii_is_word(ch)) {
+            current += ch;
+        } else if (current != "") {
+            push(out, current);
+            current = "";
+        }
+        at++;
+    }
+    if (current != "") {
+        push(out, current);
+    }
+    return out;
+}
+
+fn ii_new() {
+    return map();
+}
+
+fn ii_add(index, doc_id, text) {
+    for (token in ii_tokenize(text)) {
+        if (!has(index, token)) {
+            set(index, token, []);
+        }
+        let docs = get(index, token);
+        if (len(docs) == 0 || docs[len(docs) - 1] != doc_id) {
+            push(docs, doc_id);
+        }
+    }
+    return index;
+}
+
+fn ii_build(documents) {
+    let index = ii_new();
+    var at = 0;
+    while (at < len(documents)) {
+        ii_add(index, at, documents[at]);
+        at++;
+    }
+    return index;
+}
+
+fn ii_postings(index, token) {
+    if (!has(index, lower(token))) {
+        return [];
+    }
+    return get(index, lower(token));
+}
+
+fn ii_search(index, terms) {
+    var result = [];
+    var at = 0;
+    while (at < len(terms)) {
+        let postings = ii_postings(index, terms[at]);
+        if (len(postings) == 0) {
+            return [];
+        }
+        if (at == 0) {
+            for (doc_id in postings) {
+                push(result, doc_id);
+            }
+        } else {
+            var kept = [];
+            for (doc_id in result) {
+                if (index_of(postings, doc_id) >= 0) {
+                    push(kept, doc_id);
+                }
+            }
+            result = kept;
+        }
+        at++;
+    }
+    return result;
+}
+
+fn ii_search_any(index, terms) {
+    var result = [];
+    for (term in terms) {
+        for (doc_id in ii_postings(index, term)) {
+            if (index_of(result, doc_id) < 0) {
+                push(result, doc_id);
+            }
+        }
+    }
+    sort(result);
+    return result;
+}
+
+fn ii_tokens(index) {
+    let out = keys(index);
+    sort(out);
+    return out;
+}

@@ -1,0 +1,11 @@
+import "percent.vx";
+
+fn main() {
+    println(pct_of(3, 4));
+    println(pct_part(25, 200));
+    println(pct_change(50, 60));
+    println(pct_clamp(120));
+    println(pct_format(1250, 2));
+    println(pct_format(1250, 1));
+    println(pct_format(-500, 2));
+}

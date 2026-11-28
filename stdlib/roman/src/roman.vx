@@ -1,0 +1,64 @@
+// pure-virex roman numerals for the usual 1 through 3999 range. values are
+// checked in descending order, so the subtractive forms can live in the same
+// tables as the single letters.
+var roman_values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+var roman_glyphs = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX",
+    "V", "IV", "I"];
+
+fn roman_from(value) {
+    if (value < 1 || value > 3999) {
+        return "";
+    }
+    let rest = value;
+    var out = "";
+    var at = 0;
+    while (at < len(roman_values)) {
+        while (rest >= roman_values[at]) {
+            out = out + roman_glyphs[at];
+            rest = rest - roman_values[at];
+        }
+        at++;
+    }
+    return out;
+}
+
+fn roman_parse(text) {
+    let body = upper(text);
+    if (body == "") {
+        return -1;
+    }
+    var rest = body;
+    var total = 0;
+    var at = 0;
+    while (at < len(roman_glyphs)) {
+        let glyph = roman_glyphs[at];
+        while (starts(rest, glyph)) {
+            total = total + roman_values[at];
+            rest = slice(rest, len(glyph), len(rest));
+        }
+        at++;
+    }
+    if (rest != "") {
+        return -1;
+    }
+    if (roman_from(total) != body) {
+        return -1;
+    }
+    return total;
+}
+
+fn roman_valid(text) {
+    if (roman_parse(text) < 0) {
+        return 0;
+    }
+    return 1;
+}
+
+fn roman_add(left, right) {
+    let a = roman_parse(left);
+    let b = roman_parse(right);
+    if (a < 0 || b < 0 || a + b > 3999) {
+        return "";
+    }
+    return roman_from(a + b);
+}

@@ -1,0 +1,6 @@
+import "humanize.vx";
+
+fn main() {
+    println(hum_bytes(1536));
+    println(hum_count(1234567));
+}

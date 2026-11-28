@@ -1,0 +1,20 @@
+import "string_builder.vx";
+
+fn main() {
+    let b = sb_new();
+    sb_add(b, "hello");
+    sb_add(b, ", ");
+    sb_add(b, "virex");
+    println(sb_size(b));
+    println(sb_length(b));
+    println(sb_to_string(b));
+    sb_add_line(b, "!");
+    println(sb_to_string(b));
+    let c = sb_from("start");
+    sb_add_line(c, "end");
+    println(sb_to_string(c));
+    sb_clear(c);
+    println(sb_size(c));
+    println(sb_length(c));
+    println("[" + sb_to_string(c) + "]");
+}

@@ -1,0 +1,63 @@
+// pure-virex stacks built on a list. the top is the end of the list, which
+// keeps push and pop cheap and makes the stored order easy to inspect.
+type Stack {
+    items,
+}
+
+fn stack_new() {
+    return Stack([]);
+}
+
+fn stack_from(xs) {
+    var items = [];
+    for (item in xs) {
+        push(items, item);
+    }
+    return Stack(items);
+}
+
+fn stack_push(stack, value) {
+    push(stack.items, value);
+    return stack;
+}
+
+fn stack_pop(stack) {
+    if (len(stack.items) == 0) {
+        return null;
+    }
+    let last = len(stack.items) - 1;
+    let value = stack.items[last];
+    stack.items = slice(stack.items, 0, last);
+    return value;
+}
+
+fn stack_peek(stack) {
+    if (len(stack.items) == 0) {
+        return null;
+    }
+    return stack.items[len(stack.items) - 1];
+}
+
+fn stack_size(stack) {
+    return len(stack.items);
+}
+
+fn stack_empty(stack) {
+    if (len(stack.items) == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn stack_clear(stack) {
+    stack.items = [];
+    return stack;
+}
+
+fn stack_to_list(stack) {
+    let out = [];
+    for (item in stack.items) {
+        push(out, item);
+    }
+    return out;
+}

@@ -1,0 +1,13 @@
+import "bloom.vx";
+
+fn main() {
+    let filter = bloom_new(64);
+    bloom_add(filter, "alpha");
+    bloom_add(filter, "beta");
+    println(bloom_has(filter, "alpha"));
+    println(bloom_has(filter, "beta"));
+    println(bloom_has(filter, "gamma"));
+    println(bloom_count(filter));
+    bloom_clear(filter);
+    println(bloom_count(filter));
+}

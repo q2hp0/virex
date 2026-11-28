@@ -31,6 +31,9 @@ json_value server_capabilities() {
     json_value document_link = json_value::make_object();
     document_link.set("resolveProvider", json_value::make_bool(false));
 
+    json_value code_lens = json_value::make_object();
+    code_lens.set("resolveProvider", json_value::make_bool(false));
+
     json_value semantic_tokens = json_value::make_object();
     json_value legend = json_value::make_object();
     json_value token_types = json_value::make_array();
@@ -60,22 +63,31 @@ json_value server_capabilities() {
     legend.set("tokenTypes", std::move(token_types));
     legend.set("tokenModifiers", std::move(token_modifiers));
     semantic_tokens.set("legend", std::move(legend));
-    semantic_tokens.set("full", json_value::make_bool(true));
+    json_value full_tokens = json_value::make_object();
+    full_tokens.set("delta", json_value::make_bool(true));
+    semantic_tokens.set("full", std::move(full_tokens));
     semantic_tokens.set("range", json_value::make_bool(true));
 
     json_value capabilities = json_value::make_object();
     capabilities.set("textDocumentSync", std::move(sync));
     capabilities.set("hoverProvider", json_value::make_bool(true));
     capabilities.set("definitionProvider", json_value::make_bool(true));
+    capabilities.set("declarationProvider", json_value::make_bool(true));
     capabilities.set("referencesProvider", json_value::make_bool(true));
+    capabilities.set("implementationProvider", json_value::make_bool(true));
+    capabilities.set("typeDefinitionProvider", json_value::make_bool(true));
     capabilities.set("documentHighlightProvider", json_value::make_bool(true));
+    capabilities.set("callHierarchyProvider", json_value::make_bool(true));
     capabilities.set("documentSymbolProvider", json_value::make_bool(true));
     capabilities.set("workspaceSymbolProvider", json_value::make_bool(true));
+    capabilities.set("codeLensProvider", std::move(code_lens));
     capabilities.set("completionProvider", std::move(completion));
     capabilities.set("signatureHelpProvider", std::move(signature));
     capabilities.set("renameProvider", std::move(rename));
     capabilities.set("semanticTokensProvider", std::move(semantic_tokens));
     capabilities.set("documentFormattingProvider", json_value::make_bool(true));
+    capabilities.set("documentRangeFormattingProvider",
+                     json_value::make_bool(true));
     capabilities.set("foldingRangeProvider", json_value::make_bool(true));
     capabilities.set("selectionRangeProvider", json_value::make_bool(true));
     capabilities.set("inlayHintProvider", json_value::make_bool(true));

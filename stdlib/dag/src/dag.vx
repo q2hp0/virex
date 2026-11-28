@@ -1,0 +1,117 @@
+// pure-virex directed acyclic graphs. vertices and edges are ordinary records,
+// and a topological walk uses kahn's algorithm with a small front queue.
+type Edge {
+    from,
+    to,
+}
+
+type Dag {
+    vertices,
+    edges,
+}
+
+fn dag_new() {
+    return Dag([], []);
+}
+
+fn dag_vertex(dag, name) {
+    if (index_of(dag.vertices, name) < 0) {
+        push(dag.vertices, name);
+    }
+    return dag;
+}
+
+fn dag_edge(dag, from, to) {
+    dag_vertex(dag, from);
+    dag_vertex(dag, to);
+    push(dag.edges, Edge(from, to));
+    return dag;
+}
+
+fn dag_indegree(dag) {
+    var indegree = map();
+    for (name in dag.vertices) {
+        set(indegree, name, 0);
+    }
+    for (edge in dag.edges) {
+        let count = get(indegree, edge.to);
+        set(indegree, edge.to, count + 1);
+    }
+    return indegree;
+}
+
+fn dag_next(dag) {
+    var next = map();
+    for (name in dag.vertices) {
+        set(next, name, []);
+    }
+    for (edge in dag.edges) {
+        let targets = get(next, edge.from);
+        push(targets, edge.to);
+        set(next, edge.from, targets);
+    }
+    return next;
+}
+
+fn dag_topo(dag) {
+    let indegree = dag_indegree(dag);
+    let next = dag_next(dag);
+    var queue = [];
+    for (name in dag.vertices) {
+        if (get(indegree, name) == 0) {
+            push(queue, name);
+        }
+    }
+    var out = [];
+    var head = 0;
+    while (head < len(queue)) {
+        let name = queue[head];
+        head++;
+        push(out, name);
+        for (target in get(next, name)) {
+            let remaining = get(indegree, target) - 1;
+            set(indegree, target, remaining);
+            if (remaining == 0) {
+                push(queue, target);
+            }
+        }
+    }
+    if (len(out) != len(dag.vertices)) {
+        return null;
+    }
+    return out;
+}
+
+fn dag_has_cycle(dag) {
+    if (dag_topo(dag) == null) {
+        return 1;
+    }
+    return 0;
+}
+
+fn dag_roots(dag) {
+    var out = [];
+    let indegree = dag_indegree(dag);
+    for (name in dag.vertices) {
+        if (get(indegree, name) == 0) {
+            push(out, name);
+        }
+    }
+    return out;
+}
+
+fn dag_leaves(dag) {
+    var out = [];
+    for (name in dag.vertices) {
+        var outgoing = 0;
+        for (edge in dag.edges) {
+            if (edge.from == name) {
+                outgoing++;
+            }
+        }
+        if (outgoing == 0) {
+            push(out, name);
+        }
+    }
+    return out;
+}

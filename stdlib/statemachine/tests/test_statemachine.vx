@@ -1,0 +1,16 @@
+import "statemachine.vx";
+
+fn main() {
+    let m = sm_new("idle");
+    sm_add(m, "idle", "start", "running");
+    sm_add(m, "running", "stop", "idle");
+    println(sm_state(m));
+    println(sm_can(m, "start"));
+    println(sm_send(m, "start"));
+    println(sm_state(m));
+    println(sm_send(m, "start"));
+    println(sm_send(m, "stop"));
+    println(sm_history(m));
+    sm_reset(m);
+    println(sm_state(m));
+}

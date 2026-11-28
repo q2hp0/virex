@@ -1,0 +1,6 @@
+note
+7
+ada
+2
+<note id="7"><to>ada</to><body>hi</body></note>
+<empty/>

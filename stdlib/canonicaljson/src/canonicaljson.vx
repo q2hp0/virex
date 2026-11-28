@@ -1,0 +1,51 @@
+// pure-virex canonical json encoding. map keys are sorted recursively while
+// list order is preserved, which makes equal values produce equal text.
+fn cjson_kind(value) {
+    let encoded = json_encode(value);
+    if (len(encoded) == 0) {
+        return "empty";
+    }
+    let first = slice(encoded, 0, 1);
+    if (first == "{") {
+        return "map";
+    }
+    if (first == "[") {
+        return "list";
+    }
+    if (first == "\"") {
+        return "string";
+    }
+    return "scalar";
+}
+
+fn cjson_encode(value) {
+    let kind = cjson_kind(value);
+    if (kind == "map") {
+        let names = keys(value);
+        sort(names);
+        var parts = [];
+        for (name in names) {
+            push(parts,
+                 json_encode(name) + ":" + cjson_encode(get(value, name)));
+        }
+        return "{" + join(parts, ",") + "}";
+    }
+    if (kind == "list") {
+        var parts = [];
+        var at = 0;
+        while (at < len(value)) {
+            push(parts, cjson_encode(value[at]));
+            at++;
+        }
+        return "[" + join(parts, ",") + "]";
+    }
+    return json_encode(value);
+}
+
+fn cjson_equal(left, right) {
+    return cjson_encode(left) == cjson_encode(right) ? 1 : 0;
+}
+
+fn cjson_wrap(value) {
+    return json_decode(cjson_encode(value));
+}

@@ -54,6 +54,7 @@ private:
     void handle_did_close(const json_value* params);
     void handle_hover(const json_value* id, const json_value* params);
     void handle_definition(const json_value* id, const json_value* params);
+    void handle_declaration(const json_value* id, const json_value* params);
     void handle_completion(const json_value* id, const json_value* params);
     void handle_document_symbol(const json_value* id,
                                 const json_value* params);
@@ -61,19 +62,35 @@ private:
     void handle_selection_range(const json_value* id, const json_value* params);
     void handle_inlay_hint(const json_value* id, const json_value* params);
     void handle_code_action(const json_value* id, const json_value* params);
+    void handle_code_lens(const json_value* id, const json_value* params);
     void handle_references(const json_value* id, const json_value* params);
+    void handle_implementation(const json_value* id, const json_value* params);
+    void handle_type_definition(const json_value* id, const json_value* params);
     void handle_highlights(const json_value* id, const json_value* params);
+    void handle_prepare_call_hierarchy(const json_value* id,
+                                       const json_value* params);
+    void handle_incoming_calls(const json_value* id, const json_value* params);
+    void handle_outgoing_calls(const json_value* id, const json_value* params);
     void handle_workspace_symbol(const json_value* id,
                                  const json_value* params);
     void handle_prepare_rename(const json_value* id, const json_value* params);
     void handle_rename(const json_value* id, const json_value* params);
     void handle_signature_help(const json_value* id, const json_value* params);
     void handle_formatting(const json_value* id, const json_value* params);
+    void handle_range_formatting(const json_value* id, const json_value* params);
     void handle_folding_range(const json_value* id, const json_value* params);
     void handle_semantic_tokens_full(const json_value* id, const json_value* params);
     void handle_semantic_tokens_range(const json_value* id, const json_value* params);
+    void handle_semantic_tokens_delta(const json_value* id,
+                                      const json_value* params);
+    std::string next_token_id();
 
     std::map<std::string, open_document> documents_;
+    // the last full token result per buffer, kept so delta requests can answer
+    // from a real previous result instead of inventing an edit
+    std::map<std::string, std::string> token_ids_;
+    std::map<std::string, std::vector<double>> token_data_;
+    std::size_t token_counter_ = 0;
     std::vector<std::string> outbox_;
     std::ostream* log_ = nullptr;
     bool shutdown_ = false;

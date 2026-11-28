@@ -1010,6 +1010,30 @@ static int run_pkg_command(int argc, char** argv) {
                                    e.what());
             }
         }
+
+        // tests and examples are the public surface of a module, so a broken
+        // import there should fail the same check that guards the source.
+        virex::module_options options;
+        options.include_dirs.push_back(
+            fs::absolute(module_path / "src").generic_string());
+        const std::vector<std::pair<std::string, std::string>> programs = {
+            {"tests/test_" + name + ".vx", "test"},
+            {"examples/basic.vx", "example"},
+        };
+        for (const auto& program : programs) {
+            const fs::path program_path = module_path / program.first;
+            if (!fs::is_regular_file(program_path)) {
+                continue;
+            }
+            try {
+                virex::compile_module_file(program_path.generic_string(), options);
+            } catch (const std::exception& e) {
+                problems.push_back(std::string(program.second +
+                                               " does not compile: ") +
+                                   e.what());
+            }
+        }
+
         if (problems.empty()) {
             std::cout << "ok " << name << "\n";
         } else {

@@ -1,0 +1,13 @@
+["main", "server", "ui"]
+localhost
+8080
+1
+0
+["host", "port"]
+[main]
+[server]
+host=localhost
+port=8080
+debug=1
+[ui]
+theme=dark

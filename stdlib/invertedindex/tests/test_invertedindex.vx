@@ -1,0 +1,11 @@
+import "invertedindex.vx";
+
+fn main() {
+    let docs = ["Ada loves cats", "Bob loves dogs", "cats and dogs"];
+    let index = ii_build(docs);
+    println(ii_tokens(index));
+    println(ii_postings(index, "loves"));
+    println(ii_search(index, ["loves", "cats"]));
+    println(ii_search(index, ["loves", "missing"]));
+    println(ii_search_any(index, ["cats", "dogs"]));
+}

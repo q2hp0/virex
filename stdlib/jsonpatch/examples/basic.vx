@@ -1,0 +1,7 @@
+import "jsonpatch.vx";
+
+fn main() {
+    let root = jp_parse("{\"a\":1}");
+    let operations = [jp_op("replace", "/a", 2)];
+    println(jp_string(jp_apply(root, operations)));
+}

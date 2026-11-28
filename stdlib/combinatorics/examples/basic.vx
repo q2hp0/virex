@@ -1,0 +1,6 @@
+import "combinatorics.vx";
+
+fn main() {
+    println(comb_choose(5, 2));
+    println(comb_subsets([1, 2]));
+}

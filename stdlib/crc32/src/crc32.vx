@@ -1,0 +1,43 @@
+// pure-virex crc32 over string bytes. the polynomial is the reflected
+// 0xedb88320 form, so the result matches the usual zip and png checksum.
+fn crc_update(crc, byte) {
+    let mixed = crc ^ byte;
+    var value = mixed;
+    var bit = 0;
+    while (bit < 8) {
+        let low = (value & 1) != 0 ? 0xedb88320 : 0;
+        value = (value >> 1) ^ low;
+        bit++;
+    }
+    return value & 0xffffffff;
+}
+
+fn crc_value(text) {
+    var crc = 0xffffffff;
+    var at = 0;
+    while (at < len(text)) {
+        crc = crc_update(crc, ord(slice(text, at, at + 1)));
+        at++;
+    }
+    return (crc ^ 0xffffffff) & 0xffffffff;
+}
+
+fn crc_hex(value) {
+    let digits = "0123456789abcdef";
+    var out = "";
+    var shift = 28;
+    while (shift >= 0) {
+        let nibble = (value >> shift) & 15;
+        out = out + slice(digits, nibble, nibble + 1);
+        shift -= 4;
+    }
+    return out;
+}
+
+fn crc32_of(text) {
+    return crc_hex(crc_value(text));
+}
+
+fn crc32_matches(text, expected) {
+    return crc32_of(text) == lower(expected) ? 1 : 0;
+}

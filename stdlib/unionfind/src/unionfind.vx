@@ -1,0 +1,76 @@
+// pure-virex disjoint set with path compression and rank. components are
+// identified by their root index. helpers mutate the record through its
+// reference, so callers do not reassign the result of a union.
+type UnionFind {
+    parent,
+    rank,
+}
+
+fn uf_new(count) {
+    var parent = [];
+    var rank = [];
+    for (i in range(count)) {
+        push(parent, i);
+        push(rank, 0);
+    }
+    return UnionFind(parent, rank);
+}
+
+fn uf_find(set, item) {
+    if (set.parent[item] != item) {
+        set.parent[item] = uf_find(set, set.parent[item]);
+    }
+    return set.parent[item];
+}
+
+fn uf_union(set, left, right) {
+    var a = uf_find(set, left);
+    var b = uf_find(set, right);
+    if (a == b) {
+        return 0;
+    }
+    if (set.rank[a] < set.rank[b]) {
+        set.parent[a] = b;
+        return 1;
+    }
+    if (set.rank[a] > set.rank[b]) {
+        set.parent[b] = a;
+        return 1;
+    }
+    set.parent[b] = a;
+    set.rank[a]++;
+    return 1;
+}
+
+fn uf_connected(set, left, right) {
+    if (uf_find(set, left) == uf_find(set, right)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn uf_size(set) {
+    return len(set.parent);
+}
+
+fn uf_roots(set) {
+    var roots = [];
+    for (item in range(uf_size(set))) {
+        push(roots, uf_find(set, item));
+    }
+    return roots;
+}
+
+fn uf_groups(sets) {
+    var groups = map();
+    for (item in range(uf_size(sets))) {
+        let root = uf_find(sets, item);
+        if (!has(groups, str(root))) {
+            set(groups, str(root), []);
+        }
+        let group = get(groups, str(root));
+        push(group, item);
+        set(groups, str(root), group);
+    }
+    return groups;
+}

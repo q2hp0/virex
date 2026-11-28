@@ -1,0 +1,57 @@
+// pure-virex html text helpers. they escape and assemble markup only; no host
+// html parser or renderer is involved.
+fn html_escape(text) {
+    let out = replace(str(text), "&", "&amp;");
+    let a = replace(out, "<", "&lt;");
+    let b = replace(a, ">", "&gt;");
+    let c = replace(b, "\"", "&quot;");
+    return replace(c, "'", "&#39;");
+}
+
+fn html_unescape(text) {
+    let out = replace(str(text), "&#39;", "'");
+    let a = replace(out, "&quot;", "\"");
+    let b = replace(a, "&gt;", ">");
+    let c = replace(b, "&lt;", "<");
+    return replace(c, "&amp;", "&");
+}
+
+fn html_attrs(attrs) {
+    let names = keys(attrs);
+    sort(names);
+    var out = "";
+    for (name in names) {
+        if (out != "") {
+            out = out + " ";
+        }
+        out = out + name + "=\"" + html_escape(get(attrs, name)) + "\"";
+    }
+    return out;
+}
+
+fn html_attr(name, value) {
+    return name + "=\"" + html_escape(value) + "\"";
+}
+
+fn html_tag(name, attrs, body) {
+    let attributes = html_attrs(attrs);
+    let opening = "<" + name + (attributes == "" ? "" : " " + attributes) + ">";
+    let content = body == null ? "" : html_escape(body);
+    return opening + content + "</" + name + ">";
+}
+
+fn html_self(name, attrs) {
+    let attributes = html_attrs(attrs);
+    return "<" + name + (attributes == "" ? "" : " " + attributes) + "/>";
+}
+
+fn html_comment(text) {
+    let clean = replace(str(text), "--", "- -");
+    return "<!-- " + clean + " -->";
+}
+
+fn html_link(url, label) {
+    let attrs = map();
+    set(attrs, "href", url);
+    return html_tag("a", attrs, label);
+}

@@ -55,6 +55,23 @@ int leading_closers(const std::string& line) {
     return closers;
 }
 
+std::vector<std::string> split_lines(const std::string& src) {
+    std::vector<std::string> lines;
+    std::string cur;
+    for (char c : src) {
+        if (c == '\n') {
+            lines.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty() || lines.empty()) {
+        lines.push_back(cur);
+    }
+    return lines;
+}
+
 } // namespace
 
 std::string format_source(const std::string& src) {
@@ -115,6 +132,47 @@ json_value format_document(const document& doc) {
     json_value arr = json_value::make_array();
     arr.push(std::move(edit));
     return arr;
+}
+
+json_value format_document_range(const document& doc,
+                                 const text_range& requested) {
+    json_value out = json_value::make_array();
+    const std::vector<std::string> before = split_lines(doc.text());
+    const std::vector<std::string> after = split_lines(format_source(doc.text()));
+    if (before.size() != after.size() || before.empty()) {
+        return out;
+    }
+
+    std::size_t first = requested.start.line;
+    if (requested.end.line < first || first >= before.size()) {
+        return out;
+    }
+    // lsp ranges end exclusively. a range ending at column zero of the next
+    // line therefore stops at the previous line.
+    std::size_t last = requested.end.line;
+    if (requested.end.character == 0) {
+        if (last == first) {
+            return out;
+        }
+        --last;
+    }
+    if (last >= before.size()) {
+        last = before.size() - 1;
+    }
+
+    for (std::size_t line = first; line <= last; ++line) {
+        if (before[line] == after[line]) {
+            continue;
+        }
+        text_range range;
+        range.start = {line, 0};
+        range.end = {line, before[line].size()};
+        json_value edit = json_value::make_object();
+        edit.set("range", range_to_json(range));
+        edit.set("newText", json_value::make_string(after[line]));
+        out.push(std::move(edit));
+    }
+    return out;
 }
 
 } // namespace lsp

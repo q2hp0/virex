@@ -1,0 +1,17 @@
+import "bigint.vx";
+
+fn main() {
+    println(bi_norm("000123"));
+    println(bi_norm("-000"));
+    println(bi_add("99999999999999999999", "1"));
+    println(bi_sub("100000000000000000000", "1"));
+    println(bi_mul("123456789", "987654321"));
+    println(bi_mul("-12", "13"));
+    println(bi_cmp("10", "9"));
+    println(bi_divmod("100", "7"));
+    println(bi_div("12345678901234567890", "12345"));
+    println(bi_mod("12345678901234567890", "12345"));
+    println(bi_div("-100", "7"));
+    println(bi_divmod("5", "0"));
+    println(bi_pow("2", 10));
+}

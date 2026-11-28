@@ -1,0 +1,8 @@
+import "morse.vx";
+
+fn main() {
+    println(morse_encode("SOS"));
+    println(morse_decode("... --- ..."));
+    println(morse_encode("go 2"));
+    println(morse_is_code(".-"));
+}

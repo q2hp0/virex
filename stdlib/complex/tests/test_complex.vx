@@ -1,0 +1,12 @@
+import "complex.vx";
+
+fn main() {
+    println(cx_to_string(cx_add(cx_make(1, 2), cx_make(3, -4))));
+    println(cx_to_string(cx_sub(cx_make(1, 2), cx_make(3, -4))));
+    println(cx_to_string(cx_mul(cx_make(1, 2), cx_make(3, 4))));
+    println(cx_to_string(cx_conjugate(cx_make(1, 2))));
+    println(cx_abs2(cx_make(3, 4)));
+    println(cx_equal(cx_make(1, 2), cx_make(1, 2)));
+    println(cx_to_string(cx_scale(cx_make(1, 2), 3)));
+    println(cx_to_string(cx_from_real(5)));
+}

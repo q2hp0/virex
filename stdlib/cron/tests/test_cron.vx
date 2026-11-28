@@ -1,0 +1,11 @@
+import "cron.vx";
+
+fn main() {
+    println(cron_fields("*/15 * * * 1-5"));
+    println(cron_matches("*/15 * * * 1-5", 15, 9, 3, 11, 1));
+    println(cron_matches("*/15 * * * 1-5", 16, 9, 3, 11, 1));
+    println(cron_matches("0 9 * * 1-5", 0, 9, 3, 11, 5));
+    println(cron_matches("0 9 * * 1-5", 0, 9, 3, 11, 0));
+    println(cron_matches("bad", 0, 9, 3, 11, 1));
+    println(cron_describe("0 9 * * 1-5"));
+}

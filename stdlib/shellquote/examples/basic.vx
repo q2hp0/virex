@@ -1,0 +1,5 @@
+import "shellquote.vx";
+
+fn main() {
+    println(shq_join(["run", "a b", "x"]));
+}

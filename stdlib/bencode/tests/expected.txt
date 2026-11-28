@@ -1,0 +1,10 @@
+i42e
+4:spam
+li1e1:ae
+d1:ai1e1:ci3ee
+-12
+spam
+[1, "abc"]
+{"a": 1, "b": ["c"]}
+null
+1

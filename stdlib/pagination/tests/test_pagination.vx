@@ -1,0 +1,14 @@
+import "pagination.vx";
+
+fn main() {
+    let page = page_new([1, 2, 3, 4, 5], 2);
+    println(page_count(page));
+    println(page_get(page, 2));
+    println(page_get(page, 9));
+    let info = page_info(page, 2);
+    println(get(info, "number"));
+    println(get(info, "total"));
+    println(get(info, "has_next"));
+    println(get(info, "has_prev"));
+    println(page_numbers(page));
+}

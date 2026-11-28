@@ -1,0 +1,5 @@
+import "suffixarray.vx";
+
+fn main() {
+    println(suf_search("banana", "ana"));
+}

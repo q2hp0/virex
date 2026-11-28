@@ -1,0 +1,16 @@
+import "bitstream.vx";
+
+fn main() {
+    let writer = bw_new();
+    bw_write(writer, 5, 3);
+    bw_write(writer, 10, 4);
+    bw_write(writer, 1, 1);
+    let bytes = bw_finish(writer);
+    println(bytes);
+    let reader = br_new(bytes);
+    println(br_read(reader, 3));
+    println(br_read(reader, 4));
+    println(br_read(reader, 1));
+    println(br_pos(reader));
+    println(br_remaining(reader));
+}

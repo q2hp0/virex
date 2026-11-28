@@ -1,0 +1,57 @@
+// pure-virex string builder. chunks are kept in a list and joined only when
+// the caller asks for the final string, which avoids repeated concatenation
+// in loops. helpers mutate the record through its reference.
+
+type StringBuilder {
+    chunks,
+}
+
+fn sb_new() {
+    return StringBuilder([]);
+}
+
+fn sb_from(text) {
+    let b = sb_new();
+    if (text != "") {
+        push(b.chunks, text);
+    }
+    return b;
+}
+
+fn sb_add(b, text) {
+    if (text != "") {
+        push(b.chunks, text);
+    }
+    return b;
+}
+
+fn sb_add_line(b, text) {
+    sb_add(b, text);
+    push(b.chunks, "\n");
+    return b;
+}
+
+fn sb_size(b) {
+    return len(b.chunks);
+}
+
+fn sb_length(b) {
+    var total = 0;
+    for (chunk in b.chunks) {
+        total = total + len(chunk);
+    }
+    return total;
+}
+
+fn sb_to_string(b) {
+    var out = "";
+    for (chunk in b.chunks) {
+        out = out + chunk;
+    }
+    return out;
+}
+
+fn sb_clear(b) {
+    b.chunks = [];
+    return b;
+}

@@ -1,0 +1,13 @@
+import "diff.vx";
+
+fn main() {
+    let before = ["a", "b", "c", "d"];
+    let after = ["a", "x", "c", "d", "e"];
+    let changes = diff_lines(before, after);
+    println(diff_count(changes, "equal"));
+    println(diff_count(changes, "add"));
+    println(diff_count(changes, "remove"));
+    println(diff_text(changes));
+    println(diff_result(changes));
+    println(diff_lines([], ["one"]));
+}

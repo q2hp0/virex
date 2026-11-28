@@ -1,0 +1,152 @@
+// pure-virex reader for a small yaml subset. it understands nested maps,
+// scalar values and lists of scalars, which is enough for simple config files.
+fn yml_indent(line) {
+    var out = 0;
+    var at = 0;
+    while (at < len(line) && slice(line, at, at + 1) == " ") {
+        out++;
+        at++;
+    }
+    return out;
+}
+
+fn yml_is_list_item(content) {
+    return slice(content, 0, 1) == "-" &&
+           (len(content) == 1 || slice(content, 1, 2) == " ");
+}
+
+fn yml_digits(text) {
+    if (text == "") {
+        return 0;
+    }
+    var at = 0;
+    while (at < len(text)) {
+        let ch = slice(text, at, at + 1);
+        if (ch < "0" || ch > "9") {
+            return 0;
+        }
+        at++;
+    }
+    return 1;
+}
+
+fn yml_strip_quotes(text) {
+    let body = trim(text);
+    if (len(body) < 2) {
+        return body;
+    }
+    let first = slice(body, 0, 1);
+    let last = slice(body, len(body) - 1, len(body));
+    if (first == last && (first == "\"" || first == "'")) {
+        return slice(body, 1, len(body) - 1);
+    }
+    return body;
+}
+
+fn yml_scalar(text) {
+    let body = yml_strip_quotes(text);
+    if (body == "true") {
+        return 1;
+    }
+    if (body == "false") {
+        return 0;
+    }
+    if (body == "null" || body == "~") {
+        return null;
+    }
+    if (yml_digits(body)) {
+        return int(body);
+    }
+    return body;
+}
+
+fn yml_lines(text) {
+    var out = [];
+    for (line in split(str(text), "\n")) {
+        let content = trim(line);
+        if (content == "" || slice(content, 0, 1) == "#") {
+            continue;
+        }
+        push(out, [yml_indent(line), content]);
+    }
+    return out;
+}
+
+fn yaml_parse(text) {
+    let root = map();
+    var inds = [0];
+    var kinds = ["map"];
+    var tables = [root];
+    var lists = [[]];
+    let rows = yml_lines(text);
+    var i = 0;
+    while (i < len(rows)) {
+        let indent = rows[i][0];
+        let content = rows[i][1];
+        while (len(inds) > 1 && indent <= inds[len(inds) - 1]) {
+            inds = slice(inds, 0, len(inds) - 1);
+            kinds = slice(kinds, 0, len(kinds) - 1);
+            tables = slice(tables, 0, len(tables) - 1);
+            lists = slice(lists, 0, len(lists) - 1);
+        }
+        let top = len(inds) - 1;
+        if (yml_is_list_item(content)) {
+            if (kinds[top] == "list") {
+                let value = yml_scalar(trim(slice(content, 1, len(content))));
+                push(lists[top], value);
+            }
+            i++;
+            continue;
+        }
+        let colon = find(content, ":");
+        if (colon < 0) {
+            i++;
+            continue;
+        }
+        let key = yml_strip_quotes(slice(content, 0, colon));
+        let value_text = trim(slice(content, colon + 1, len(content)));
+        if (value_text != "") {
+            set(tables[top], key, yml_scalar(value_text));
+            i++;
+            continue;
+        }
+        var next_is_list = 0;
+        if (i + 1 < len(rows) && rows[i + 1][0] > indent &&
+            yml_is_list_item(rows[i + 1][1])) {
+            next_is_list = 1;
+        }
+        if (next_is_list) {
+            let list = [];
+            set(tables[top], key, list);
+            push(inds, indent);
+            push(kinds, "list");
+            push(tables, tables[top]);
+            push(lists, list);
+        } else {
+            let child = map();
+            set(tables[top], key, child);
+            push(inds, indent);
+            push(kinds, "map");
+            push(tables, child);
+            push(lists, []);
+        }
+        i++;
+    }
+    return root;
+}
+
+fn yaml_get(root, path) {
+    let cur = root;
+    for (key in path) {
+        if (!has(cur, key)) {
+            return null;
+        }
+        let next = get(cur, key);
+        cur = next;
+    }
+    return cur;
+}
+
+fn yaml_to_string(value) {
+    return json_encode(value);
+}

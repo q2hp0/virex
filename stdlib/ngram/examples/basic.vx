@@ -1,0 +1,5 @@
+import "ngram.vx";
+
+fn main() {
+    println(ng_top(ng_build("one two one", 2), 2));
+}

@@ -1,0 +1,6 @@
+import "ini.vx";
+
+fn main() {
+    let config = cfg_read("[server]\nhost=localhost\n");
+    println(cfg_get(config, "server", "host"));
+}

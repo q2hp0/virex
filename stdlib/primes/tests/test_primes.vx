@@ -1,0 +1,10 @@
+import "primes.vx";
+
+fn main() {
+    println(pr_is_prime(17));
+    println(pr_is_prime(18));
+    println(pr_first(6));
+    println(pr_up_to(20));
+    println(pr_factor(360));
+    println(pr_next(17));
+}

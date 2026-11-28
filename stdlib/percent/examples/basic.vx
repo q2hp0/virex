@@ -1,0 +1,5 @@
+import "percent.vx";
+
+fn main() {
+    println(pct_format(1250, 2));
+}

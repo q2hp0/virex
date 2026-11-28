@@ -1,0 +1,96 @@
+// pure-virex line diff built on a longest common subsequence table. changes
+// are records with a kind of "equal", "add" or "remove" and the original line.
+type Change {
+    kind,
+    value,
+}
+
+fn diff_zeros(count) {
+    var out = [];
+    for (i in range(count)) {
+        push(out, 0);
+    }
+    return out;
+}
+
+fn diff_lines(before, after) {
+    let n = len(before);
+    let m = len(after);
+    var table = [];
+    for (i in range(n + 1)) {
+        push(table, diff_zeros(m + 1));
+    }
+    var i = n - 1;
+    while (i >= 0) {
+        var j = m - 1;
+        while (j >= 0) {
+            if (before[i] == after[j]) {
+                table[i][j] = table[i + 1][j + 1] + 1;
+            } else {
+                table[i][j] = max(table[i + 1][j], table[i][j + 1]);
+            }
+            j--;
+        }
+        i--;
+    }
+
+    var out = [];
+    i = 0;
+    var j = 0;
+    while (i < n && j < m) {
+        if (before[i] == after[j]) {
+            push(out, Change("equal", before[i]));
+            i++;
+            j++;
+        } else if (table[i + 1][j] >= table[i][j + 1]) {
+            push(out, Change("remove", before[i]));
+            i++;
+        } else {
+            push(out, Change("add", after[j]));
+            j++;
+        }
+    }
+    while (i < n) {
+        push(out, Change("remove", before[i]));
+        i++;
+    }
+    while (j < m) {
+        push(out, Change("add", after[j]));
+        j++;
+    }
+    return out;
+}
+
+fn diff_count(changes, kind) {
+    var total = 0;
+    for (change in changes) {
+        if (change.kind == kind) {
+            total++;
+        }
+    }
+    return total;
+}
+
+fn diff_text(changes) {
+    var out = [];
+    for (change in changes) {
+        if (change.kind == "equal") {
+            push(out, "  " + change.value);
+        } else if (change.kind == "add") {
+            push(out, "+ " + change.value);
+        } else {
+            push(out, "- " + change.value);
+        }
+    }
+    return out;
+}
+
+fn diff_result(changes) {
+    var out = [];
+    for (change in changes) {
+        if (change.kind != "remove") {
+            push(out, change.value);
+        }
+    }
+    return out;
+}

@@ -1,0 +1,97 @@
+// pure-virex query string helpers. the host codec handles percent escapes,
+// this module splits fields, maps repeated keys and builds sorted query text.
+fn qs_decode(text) {
+    return url_decode(replace(str(text), "+", " "));
+}
+
+fn qs_encode(text) {
+    return replace(url_encode(str(text)), "%20", "+");
+}
+
+fn qs_parse(text) {
+    let out = map();
+    let body = trim(str(text));
+    if (body == "" || body == "?") {
+        return out;
+    }
+    if (slice(body, 0, 1) == "?") {
+        body = slice(body, 1, len(body));
+    }
+    for (pair in split(body, "&")) {
+        if (pair == "") {
+            continue;
+        }
+        let equals = find(pair, "=");
+        var key = pair;
+        var value = "";
+        if (equals >= 0) {
+            key = slice(pair, 0, equals);
+            value = slice(pair, equals + 1, len(pair));
+        }
+        set(out, qs_decode(key), qs_decode(value));
+    }
+    return out;
+}
+
+fn qs_parse_all(text) {
+    let out = map();
+    let body = trim(str(text));
+    if (body == "" || body == "?") {
+        return out;
+    }
+    if (slice(body, 0, 1) == "?") {
+        body = slice(body, 1, len(body));
+    }
+    for (pair in split(body, "&")) {
+        if (pair == "") {
+            continue;
+        }
+        let equals = find(pair, "=");
+        var key = pair;
+        var value = "";
+        if (equals >= 0) {
+            key = slice(pair, 0, equals);
+            value = slice(pair, equals + 1, len(pair));
+        }
+        let name = qs_decode(key);
+        if (!has(out, name)) {
+            set(out, name, []);
+        }
+        push(get(out, name), qs_decode(value));
+    }
+    return out;
+}
+
+fn qs_get(params, key, fallback) {
+    if (!has(params, key)) {
+        return fallback;
+    }
+    return get(params, key);
+}
+
+fn qs_has(params, key) {
+    return has(params, key) ? 1 : 0;
+}
+
+fn qs_keys(params) {
+    let out = keys(params);
+    sort(out);
+    return out;
+}
+
+fn qs_build(params) {
+    let names = qs_keys(params);
+    var parts = [];
+    for (name in names) {
+        push(parts, qs_encode(name) + "=" + qs_encode(get(params, name)));
+    }
+    return join(parts, "&");
+}
+
+fn qs_build_pairs(pairs) {
+    var parts = [];
+    for (pair in pairs) {
+        push(parts, qs_encode(pair[0]) + "=" + qs_encode(pair[1]));
+    }
+    return join(parts, "&");
+}

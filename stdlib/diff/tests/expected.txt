@@ -1,0 +1,6 @@
+3
+2
+1
+["  a", "- b", "+ x", "  c", "  d", "+ e"]
+["a", "x", "c", "d", "e"]
+[Change{kind: "add", value: "one"}]

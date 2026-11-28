@@ -1,0 +1,14 @@
+import "properties.vx";
+
+fn main() {
+    let config = prop_parse("# comment\nname = ada\nport: 80\nflag\n! other\n");
+    println(prop_keys(config));
+    println(prop_get(config, "name", "none"));
+    println(prop_get(config, "port", "0"));
+    println(prop_get(config, "flag", "none"));
+    println(prop_has(config, "missing"));
+    println(prop_to_string(config));
+    let extra = map();
+    set(extra, "port", "443");
+    println(prop_to_string(prop_merge(config, extra)));
+}

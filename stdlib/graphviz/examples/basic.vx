@@ -1,0 +1,5 @@
+import "graphviz.vx";
+
+fn main() {
+    println(dot_digraph("g", [["a", "b"], ["b", "c"]]));
+}

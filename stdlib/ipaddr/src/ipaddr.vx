@@ -1,0 +1,113 @@
+// pure-virex ipv4 addresses and prefixes. an address is four octets stored as
+// numbers, and cidr helpers work on the packed 32 bit value.
+type Ip {
+    a,
+    b,
+    c,
+    d,
+}
+
+fn ip_octet(text) {
+    if (text == "") {
+        return -1;
+    }
+    var value = 0;
+    var at = 0;
+    while (at < len(text)) {
+        let digit = slice(text, at, at + 1);
+        if (digit < "0" || digit > "9") {
+            return -1;
+        }
+        value = value * 10 + int(digit);
+        if (value > 255) {
+            return -1;
+        }
+        at++;
+    }
+    return value;
+}
+
+fn ip_parse(text) {
+    let parts = split(text, ".");
+    if (len(parts) != 4) {
+        return null;
+    }
+    var octets = [];
+    for (part in parts) {
+        let value = ip_octet(part);
+        if (value < 0) {
+            return null;
+        }
+        push(octets, value);
+    }
+    return Ip(octets[0], octets[1], octets[2], octets[3]);
+}
+
+fn ip_to_string(ip) {
+    return str(ip.a) + "." + str(ip.b) + "." + str(ip.c) + "." + str(ip.d);
+}
+
+fn ip_value(ip) {
+    return ip.a * 16777216 + ip.b * 65536 + ip.c * 256 + ip.d;
+}
+
+fn ip_from_value(value) {
+    if (value < 0 || value > 4294967295) {
+        return null;
+    }
+    let a = value / 16777216;
+    let b = (value / 65536) % 256;
+    let c = (value / 256) % 256;
+    let d = value % 256;
+    return Ip(a, b, c, d);
+}
+
+fn ip_mask(prefix) {
+    if (prefix < 0 || prefix > 32) {
+        return -1;
+    }
+    if (prefix == 0) {
+        return 0;
+    }
+    return 4294967295 - (1 << (32 - prefix)) + 1;
+}
+
+fn ip_network(ip, prefix) {
+    let mask = ip_mask(prefix);
+    if (mask < 0) {
+        return null;
+    }
+    return ip_from_value(ip_value(ip) & mask);
+}
+
+fn ip_broadcast(ip, prefix) {
+    let mask = ip_mask(prefix);
+    if (mask < 0) {
+        return null;
+    }
+    return ip_from_value((ip_value(ip) & mask) | (4294967295 - mask));
+}
+
+fn ip_contains(network, prefix, address) {
+    let mask = ip_mask(prefix);
+    if (mask < 0) {
+        return 0;
+    }
+    if ((ip_value(network) & mask) == (ip_value(address) & mask)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn ip_is_private(ip) {
+    if (ip.a == 10 || ip.a == 127) {
+        return 1;
+    }
+    if (ip.a == 172 && ip.b >= 16 && ip.b <= 31) {
+        return 1;
+    }
+    if (ip.a == 192 && ip.b == 168) {
+        return 1;
+    }
+    return 0;
+}

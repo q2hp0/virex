@@ -1,0 +1,6 @@
+import "jsonpointer.vx";
+
+fn main() {
+    let root = json_decode("{\"a\":{\"b\":1}}");
+    println(ptr_get(root, ptr_parse("/a/b")));
+}

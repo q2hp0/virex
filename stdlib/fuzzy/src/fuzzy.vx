@@ -1,0 +1,80 @@
+// pure-virex fuzzy subsequence matching. a pattern scores only when every
+// character appears in order, with small bonuses for adjacent matches and for
+// matches at word starts.
+fn fz_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn fz_is_separator(ch) {
+    return ch == " " || ch == "_" || ch == "-" || ch == "." || ch == "/";
+}
+
+fn fz_score(text, pattern) {
+    let source = fz_chars(text);
+    let needle = fz_chars(pattern);
+    if (len(needle) == 0) {
+        return 0;
+    }
+    var score = 0;
+    var at = 0;
+    var previous = -2;
+    var i = 0;
+    while (i < len(needle)) {
+        let wanted = needle[i];
+        var found = -1;
+        var j = at;
+        while (j < len(source)) {
+            if (source[j] == wanted) {
+                found = j;
+                break;
+            }
+            j++;
+        }
+        if (found < 0) {
+            return -1;
+        }
+        score += 10;
+        if (found == previous + 1) {
+            score += 5;
+        }
+        if (found == 0 || fz_is_separator(source[found - 1])) {
+            score += 8;
+        }
+        previous = found;
+        at = found + 1;
+        i++;
+    }
+    return score;
+}
+
+fn fz_match(text, pattern) {
+    return fz_score(text, pattern) >= 0 ? 1 : 0;
+}
+
+fn fz_rank(candidates, pattern) {
+    var scored = [];
+    for (candidate in candidates) {
+        let score = fz_score(str(candidate), pattern);
+        if (score >= 0) {
+            push(scored, [score, candidate]);
+        }
+    }
+    var i = 1;
+    while (i < len(scored)) {
+        let item = scored[i];
+        var j = i - 1;
+        while (j >= 0 && scored[j][0] < item[0]) {
+            scored[j + 1] = scored[j];
+            j--;
+        }
+        scored[j + 1] = item;
+        i++;
+    }
+    return scored;
+}

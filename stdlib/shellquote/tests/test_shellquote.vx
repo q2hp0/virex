@@ -1,0 +1,10 @@
+import "shellquote.vx";
+
+fn main() {
+    println(shq_quote("plain"));
+    println(shq_quote("hello world"));
+    println(shq_quote("a$b"));
+    println(shq_is_safe("a_b-1"));
+    println(shq_is_safe("a b"));
+    println(shq_join(["run", "a b", "x"]));
+}

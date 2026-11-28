@@ -1,0 +1,82 @@
+// pure-virex human readable formatting. these helpers only shape strings and
+// numbers, so they can be imported without any host bindings.
+var humanize_units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+
+fn hum_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn hum_number(value) {
+    let scaled = int(value * 10 + 0.5);
+    if (scaled % 10 == 0) {
+        return str(scaled / 10);
+    }
+    return str(scaled / 10) + "." + str(scaled % 10);
+}
+
+fn hum_bytes(count) {
+    let size = float(count);
+    var at = 0;
+    while (size >= 1024 && at + 1 < len(humanize_units)) {
+        size = size / 1024;
+        at++;
+    }
+    return hum_number(size) + " " + humanize_units[at];
+}
+
+fn hum_count(value) {
+    let body = str(value);
+    var sign = "";
+    if (starts(body, "-")) {
+        sign = "-";
+        body = slice(body, 1, len(body));
+    }
+    var out = "";
+    var at = 0;
+    for (ch in hum_chars(body)) {
+        if (at > 0 && (len(body) - at) % 3 == 0) {
+            out = out + ",";
+        }
+        out = out + ch;
+        at++;
+    }
+    return sign + out;
+}
+
+fn hum_percent(part, total) {
+    if (total == 0) {
+        return "0%";
+    }
+    return hum_number(float(part) * 100 / float(total)) + "%";
+}
+
+fn hum_plural(count, singular, plural) {
+    if (count == 1) {
+        return str(count) + " " + singular;
+    }
+    return str(count) + " " + plural;
+}
+
+fn hum_pad2(value) {
+    if (value < 10) {
+        return "0" + str(value);
+    }
+    return str(value);
+}
+
+fn hum_clock(seconds) {
+    let total = seconds;
+    if (total < 0) {
+        total = 0;
+    }
+    let hours = total / 3600;
+    let minutes = (total / 60) % 60;
+    let rest = total % 60;
+    return hum_pad2(hours) + ":" + hum_pad2(minutes) + ":" + hum_pad2(rest);
+}

@@ -1,0 +1,7 @@
+import "pagerank.vx";
+
+fn main() {
+    let graph = map();
+    set(graph, "a", ["b"]);
+    println(pr_rank(graph, 2));
+}

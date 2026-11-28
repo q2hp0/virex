@@ -1,0 +1,7 @@
+import "html.vx";
+
+fn main() {
+    let attrs = map();
+    set(attrs, "class", "note");
+    println(html_tag("div", attrs, "hello"));
+}

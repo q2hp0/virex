@@ -1,0 +1,8 @@
+import "bitstream.vx";
+
+fn main() {
+    let writer = bw_new();
+    bw_write(writer, 5, 3);
+    bw_write(writer, 10, 4);
+    println(bw_finish(writer));
+}

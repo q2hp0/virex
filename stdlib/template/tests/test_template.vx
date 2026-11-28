@@ -1,0 +1,12 @@
+import "template.vx";
+
+fn main() {
+    var values = map();
+    set(values, "name", "virex");
+    set(values, "count", 3);
+    println(template_render("hi \${name}, \${count} ticks", values));
+    println(template_render("\${missing} and \${name}", values));
+    println(template_render("open \${name", values));
+    println(template_names("\${a}/\${b}/\${a}"));
+    println(template_escape("<a & b>"));
+}

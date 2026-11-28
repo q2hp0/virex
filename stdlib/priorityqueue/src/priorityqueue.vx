@@ -1,0 +1,85 @@
+// pure-virex binary min heap. each entry is a two item list holding a numeric
+// priority and its value, and the smallest priority is always at the front.
+type PriorityQueue {
+    items,
+}
+
+fn pq_new() {
+    return PriorityQueue([]);
+}
+
+fn pq_swap(items, left, right) {
+    let temporary = items[left];
+    items[left] = items[right];
+    items[right] = temporary;
+}
+
+fn pq_sift_up(items, at) {
+    let index = at;
+    while (index > 0) {
+        let parent = (index - 1) / 2;
+        if (items[index][0] >= items[parent][0]) {
+            return;
+        }
+        pq_swap(items, index, parent);
+        index = parent;
+    }
+}
+
+fn pq_sift_down(items, at) {
+    let index = at;
+    while (true) {
+        let left = index * 2 + 1;
+        let right = left + 1;
+        let best = index;
+        if (left < len(items) && items[left][0] < items[best][0]) {
+            best = left;
+        }
+        if (right < len(items) && items[right][0] < items[best][0]) {
+            best = right;
+        }
+        if (best == index) {
+            return;
+        }
+        pq_swap(items, index, best);
+        index = best;
+    }
+}
+
+fn pq_push(queue, priority, value) {
+    push(queue.items, [priority, value]);
+    pq_sift_up(queue.items, len(queue.items) - 1);
+    return queue;
+}
+
+fn pq_peek(queue) {
+    if (len(queue.items) == 0) {
+        return null;
+    }
+    return queue.items[0];
+}
+
+fn pq_pop(queue) {
+    if (len(queue.items) == 0) {
+        return null;
+    }
+    let front = queue.items[0];
+    let last = len(queue.items) - 1;
+    queue.items[0] = queue.items[last];
+    queue.items = slice(queue.items, 0, last);
+    if (len(queue.items) > 1) {
+        pq_sift_down(queue.items, 0);
+    }
+    return front;
+}
+
+fn pq_size(queue) {
+    return len(queue.items);
+}
+
+fn pq_empty(queue) {
+    if (len(queue.items) == 0) {
+        return 1;
+    }
+    return 0;
+}

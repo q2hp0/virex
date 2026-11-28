@@ -1,0 +1,5 @@
+import "diff.vx";
+
+fn main() {
+    println(diff_text(diff_lines(["a", "b"], ["a", "c"])));
+}

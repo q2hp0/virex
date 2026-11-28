@@ -1,0 +1,8 @@
+import "dag.vx";
+
+fn main() {
+    let dag = dag_new();
+    dag_edge(dag, "build", "test");
+    dag_edge(dag, "test", "deploy");
+    println(dag_topo(dag));
+}

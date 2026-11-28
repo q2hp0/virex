@@ -1,0 +1,77 @@
+// pure-virex leveled logging. messages are stored as formatted lines so a
+// program can print them, write them to a file or inspect them in a test.
+type Logger {
+    level,
+    lines,
+}
+
+fn log_new(level) {
+    return Logger(level, []);
+}
+
+fn log_level_number(name) {
+    if (name == "debug") {
+        return 0;
+    }
+    if (name == "warn") {
+        return 2;
+    }
+    if (name == "error") {
+        return 3;
+    }
+    return 1;
+}
+
+fn log_set_level(logger, level) {
+    logger.level = level;
+    return logger;
+}
+
+fn log_write(logger, name, message) {
+    let level = log_level_number(name);
+    if (level < logger.level) {
+        return 0;
+    }
+    push(logger.lines, "[" + upper(name) + "] " + message);
+    return 1;
+}
+
+fn log_debug(logger, message) {
+    return log_write(logger, "debug", message);
+}
+
+fn log_info(logger, message) {
+    return log_write(logger, "info", message);
+}
+
+fn log_warn(logger, message) {
+    return log_write(logger, "warn", message);
+}
+
+fn log_error(logger, message) {
+    return log_write(logger, "error", message);
+}
+
+fn log_count(logger) {
+    return len(logger.lines);
+}
+
+fn log_lines(logger) {
+    var out = [];
+    for (line in logger.lines) {
+        push(out, line);
+    }
+    return out;
+}
+
+fn log_last(logger) {
+    if (len(logger.lines) == 0) {
+        return null;
+    }
+    return logger.lines[len(logger.lines) - 1];
+}
+
+fn log_clear(logger) {
+    logger.lines = [];
+    return logger;
+}

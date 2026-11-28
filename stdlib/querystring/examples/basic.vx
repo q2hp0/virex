@@ -1,0 +1,5 @@
+import "querystring.vx";
+
+fn main() {
+    println(qs_build(qs_parse("a=1&b=two+words")));
+}

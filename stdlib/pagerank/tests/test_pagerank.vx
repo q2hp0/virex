@@ -1,0 +1,11 @@
+import "pagerank.vx";
+
+fn main() {
+    let graph = map();
+    set(graph, "a", ["b", "c"]);
+    set(graph, "b", ["c"]);
+    set(graph, "c", ["a"]);
+    println(pr_nodes(graph));
+    println(pr_rank(graph, 0));
+    println(pr_top(pr_rank(graph, 6), 3));
+}

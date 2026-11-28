@@ -1,0 +1,67 @@
+// pure-virex bit helpers on a single integer. indexes start at zero on the
+// least significant bit, which matches the shift operators in the language.
+fn bf_get(value, index) {
+    if (index < 0) {
+        return 0;
+    }
+    return (value >> index) & 1;
+}
+
+fn bf_set(value, index, on) {
+    if (index < 0) {
+        return value;
+    }
+    if (on) {
+        return value | (1 << index);
+    }
+    return value & ~(1 << index);
+}
+
+fn bf_toggle(value, index) {
+    if (index < 0) {
+        return value;
+    }
+    return value ^ (1 << index);
+}
+
+fn bf_count(value) {
+    var total = 0;
+    var at = 0;
+    while (at < 32) {
+        total = total + bf_get(value, at);
+        at++;
+    }
+    return total;
+}
+
+fn bf_mask(width) {
+    if (width <= 0) {
+        return 0;
+    }
+    if (width >= 32) {
+        return -1;
+    }
+    return (1 << width) - 1;
+}
+
+fn bf_to_list(value, width) {
+    var out = [];
+    var at = 0;
+    while (at < width) {
+        push(out, bf_get(value, at));
+        at++;
+    }
+    return out;
+}
+
+fn bf_from_list(bits) {
+    var value = 0;
+    var at = 0;
+    for (bit in bits) {
+        if (bit != 0) {
+            value = value | (1 << at);
+        }
+        at++;
+    }
+    return value;
+}

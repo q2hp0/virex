@@ -1,0 +1,8 @@
+import "decimal.vx";
+
+fn main() {
+    let a = dec_from("1.50");
+    let b = dec_from("2.75");
+    println(dec_to_string(dec_add(a, b)));
+    println(dec_cmp(a, b));
+}

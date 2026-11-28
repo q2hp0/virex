@@ -1,0 +1,6 @@
+import "pagination.vx";
+
+fn main() {
+    let page = page_new([1, 2, 3, 4, 5], 2);
+    println(page_get(page, 2));
+}

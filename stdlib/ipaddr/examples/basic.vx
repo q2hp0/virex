@@ -1,0 +1,7 @@
+import "ipaddr.vx";
+
+fn main() {
+    let ip = ip_parse("192.168.1.10");
+    println(ip_to_string(ip_network(ip, 24)));
+    println(ip_contains(ip_parse("192.168.1.0"), 24, ip));
+}

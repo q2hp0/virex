@@ -1,0 +1,7 @@
+import "adler32.vx";
+
+fn main() {
+    println(adler32_value("Wikipedia"));
+    println(adler32_of("Wikipedia"));
+    println(adler32_matches("Wikipedia", "11E60398"));
+}

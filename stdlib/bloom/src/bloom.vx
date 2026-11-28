@@ -1,0 +1,70 @@
+// pure-virex bloom filter over strings. three small hashes set bits in one
+// list, so membership checks can say "no" for sure and "maybe" otherwise.
+type Bloom {
+    bits,
+    size,
+}
+
+fn bloom_new(size) {
+    if (size < 8) {
+        size = 8;
+    }
+    var bits = [];
+    var at = 0;
+    while (at < size) {
+        push(bits, 0);
+        at++;
+    }
+    return Bloom(bits, size);
+}
+
+fn bloom_hash(text, seed) {
+    let value = 5381 + seed * 97;
+    var at = 0;
+    while (at < len(text)) {
+        let ch = slice(text, at, at + 1);
+        value = (value * 33 + ord(ch)) % 2147483647;
+        at++;
+    }
+    return value;
+}
+
+fn bloom_positions(bloom, text) {
+    let first = bloom_hash(text, 0) % bloom.size;
+    let second = bloom_hash(text, 1) % bloom.size;
+    let third = bloom_hash(text, 2) % bloom.size;
+    return [first, second, third];
+}
+
+fn bloom_add(bloom, text) {
+    for (position in bloom_positions(bloom, text)) {
+        bloom.bits[position] = 1;
+    }
+    return bloom;
+}
+
+fn bloom_has(bloom, text) {
+    for (position in bloom_positions(bloom, text)) {
+        if (bloom.bits[position] == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+fn bloom_count(bloom) {
+    var total = 0;
+    for (bit in bloom.bits) {
+        total = total + bit;
+    }
+    return total;
+}
+
+fn bloom_clear(bloom) {
+    var at = 0;
+    while (at < len(bloom.bits)) {
+        bloom.bits[at] = 0;
+        at++;
+    }
+    return bloom;
+}

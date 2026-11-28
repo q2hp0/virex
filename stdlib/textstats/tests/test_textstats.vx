@@ -1,0 +1,11 @@
+import "textstats.vx";
+
+fn main() {
+    let text = "One one two, three!\nTwo.\n";
+    println(ts_line_count(text));
+    println(ts_word_count(text));
+    println(ts_char_count(text));
+    println(ts_frequencies(text));
+    println(ts_top(ts_frequencies(text), 2));
+    println(ts_average_word_length(text));
+}

@@ -1,0 +1,7 @@
+import "fuzzy.vx";
+
+fn main() {
+    println(fz_score("App/models/user.rb", "ur"));
+    println(fz_match("App/models/user.rb", "zz"));
+    println(fz_rank(["user.rb", "notes.txt", "usage.md"], "us"));
+}

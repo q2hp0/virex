@@ -1,0 +1,9 @@
+import "string_builder.vx";
+
+fn main() {
+    let b = sb_new();
+    for (var i = 0; i < 3; i++) {
+        sb_add_line(b, str(i));
+    }
+    println(sb_to_string(b));
+}

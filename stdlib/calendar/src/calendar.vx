@@ -1,0 +1,91 @@
+// pure-virex gregorian calendar arithmetic. dates are plain integer triples,
+// and ordinals count days from 0001-01-01 so callers do not need a host clock.
+fn cal_leap(year) {
+    if (year % 400 == 0) {
+        return 1;
+    }
+    if (year % 100 == 0) {
+        return 0;
+    }
+    return year % 4 == 0 ? 1 : 0;
+}
+
+fn cal_days_in_month(year, month) {
+    if (month < 1 || month > 12) {
+        return 0;
+    }
+    if (month == 2) {
+        return cal_leap(year) ? 29 : 28;
+    }
+    if (month == 4 || month == 6 || month == 9 || month == 11) {
+        return 30;
+    }
+    return 31;
+}
+
+fn cal_valid(year, month, day) {
+    if (year < 1 || day < 1) {
+        return 0;
+    }
+    return day <= cal_days_in_month(year, month) ? 1 : 0;
+}
+
+fn cal_day_of_year(year, month, day) {
+    if (!cal_valid(year, month, day)) {
+        return -1;
+    }
+    let total = day;
+    var at = 1;
+    while (at < month) {
+        total += cal_days_in_month(year, at);
+        at++;
+    }
+    return total;
+}
+
+fn cal_days_before_year(year) {
+    let past = year - 1;
+    return past * 365 + past / 4 - past / 100 + past / 400;
+}
+
+fn cal_to_ordinal(year, month, day) {
+    if (!cal_valid(year, month, day)) {
+        return -1;
+    }
+    return cal_days_before_year(year) + cal_day_of_year(year, month, day);
+}
+
+fn cal_from_ordinal(ordinal) {
+    if (ordinal < 1) {
+        return [0, 0, 0];
+    }
+    var year = 1;
+    while (cal_days_before_year(year + 1) < ordinal) {
+        year++;
+    }
+    var rest = ordinal - cal_days_before_year(year);
+    var month = 1;
+    while (month < 12 && rest > cal_days_in_month(year, month)) {
+        rest -= cal_days_in_month(year, month);
+        month++;
+    }
+    return [year, month, rest];
+}
+
+fn cal_add_days(year, month, day, count) {
+    let ordinal = cal_to_ordinal(year, month, day);
+    if (ordinal < 0) {
+        return [0, 0, 0];
+    }
+    return cal_from_ordinal(ordinal + count);
+}
+
+fn cal_diff_days(left_year, left_month, left_day, right_year, right_month,
+                 right_day) {
+    let left = cal_to_ordinal(left_year, left_month, left_day);
+    let right = cal_to_ordinal(right_year, right_month, right_day);
+    if (left < 0 || right < 0) {
+        return -1;
+    }
+    return abs(left - right);
+}

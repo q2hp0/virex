@@ -1,0 +1,5 @@
+import "bigint.vx";
+
+fn main() {
+    println(bi_mul("123456789", "987654321"));
+}

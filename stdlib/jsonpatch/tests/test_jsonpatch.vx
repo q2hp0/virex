@@ -1,0 +1,13 @@
+import "jsonpatch.vx";
+
+fn main() {
+    let root = jp_parse("{\"a\":{\"b\":1},\"list\":[1,2]}");
+    let operations = [];
+    push(operations, jp_op("add", "/a/c", 3));
+    push(operations, jp_op("replace", "/list/0", 9));
+    push(operations, jp_op("remove", "/a/b", null));
+    println(jp_string(jp_apply(root, operations)));
+    println(jp_get(root, ["list", 1]));
+    println(jp_path("/a/0/b"));
+    println(jp_path("/"));
+}

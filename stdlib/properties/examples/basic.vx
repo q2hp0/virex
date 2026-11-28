@@ -1,0 +1,6 @@
+import "properties.vx";
+
+fn main() {
+    let config = prop_parse("name = ada\nport: 80\n");
+    println(prop_to_string(config));
+}

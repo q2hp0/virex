@@ -1,0 +1,9 @@
+import "lcs.vx";
+
+fn main() {
+    println(lcs_length("abcde", "ace"));
+    println(lcs_string("abcde", "ace"));
+    println(lcs_ratio("abcde", "ace"));
+    println(lcs_string("xmjay", "xmyz"));
+    println(lcs_length("", ""));
+}

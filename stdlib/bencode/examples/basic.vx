@@ -1,0 +1,5 @@
+import "bencode.vx";
+
+fn main() {
+    println(bc_decode("4:spam"));
+}

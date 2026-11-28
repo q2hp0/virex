@@ -1,0 +1,5 @@
+import "textstats.vx";
+
+fn main() {
+    println(ts_top(ts_frequencies("one one two"), 2));
+}

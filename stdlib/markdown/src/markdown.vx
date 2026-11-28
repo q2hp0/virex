@@ -1,0 +1,132 @@
+// pure-virex markdown helpers. these are line based readers, not a full
+// commonmark parser, and they skip fenced code blocks so examples do not leak
+// into headings or link lists.
+fn md_line_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn md_headings(text) {
+    let out = [];
+    var fenced = false;
+    for (line in split(text, "\n")) {
+        let body = trim(line);
+        if (starts(body, "```")) {
+            fenced = !fenced;
+            continue;
+        }
+        if (fenced || !starts(body, "#")) {
+            continue;
+        }
+        let level = 0;
+        while (level < len(body) && slice(body, level, level + 1) == "#") {
+            level++;
+        }
+        let title = trim(slice(body, level, len(body)));
+        if (title != "") {
+            push(out, [level, title]);
+        }
+    }
+    return out;
+}
+
+fn md_links(text) {
+    let out = [];
+    var fenced = false;
+    for (line in split(text, "\n")) {
+        if (starts(trim(line), "```")) {
+            fenced = !fenced;
+            continue;
+        }
+        if (fenced) {
+            continue;
+        }
+        let open = find(line, "[");
+        while (open >= 0) {
+            let close = find(slice(line, open + 1, len(line)), "]");
+            if (close < 0) {
+                break;
+            }
+            close = open + 1 + close;
+            let paren = find(slice(line, close + 1, len(line)), "(");
+            if (paren < 0) {
+                break;
+            }
+            paren = close + 1 + paren;
+            let end = find(slice(line, paren + 1, len(line)), ")");
+            if (end < 0) {
+                break;
+            }
+            end = paren + 1 + end;
+            let label = slice(line, open + 1, close);
+            let url = slice(line, paren + 1, end);
+            push(out, [label, url]);
+            open = find(slice(line, end + 1, len(line)), "[");
+            if (open >= 0) {
+                open = end + 1 + open;
+            }
+        }
+    }
+    return out;
+}
+
+fn md_inline_code(text) {
+    let out = [];
+    var fenced = false;
+    for (line in split(text, "\n")) {
+        if (starts(trim(line), "```")) {
+            fenced = !fenced;
+            continue;
+        }
+        if (fenced) {
+            continue;
+        }
+        var inside = false;
+        var start = 0;
+        var at = 0;
+        for (ch in md_line_chars(line)) {
+            if (ch == "`") {
+                if (inside) {
+                    let span = slice(line, start, at);
+                    if (span != "") {
+                        push(out, span);
+                    }
+                } else {
+                    start = at + 1;
+                }
+                inside = !inside;
+            }
+            at++;
+        }
+    }
+    return out;
+}
+
+fn md_plain(text) {
+    var out = "";
+    var fenced = false;
+    for (line in split(text, "\n")) {
+        let body = trim(line);
+        if (starts(body, "```")) {
+            fenced = !fenced;
+            continue;
+        }
+        if (fenced) {
+            continue;
+        }
+        let clean = replace(replace(replace(body, "`", ""), "*", ""), "_", "");
+        if (clean == "") {
+            continue;
+        }
+        if (out != "") {
+            out = out + " ";
+        }
+        out = out + clean;
+    }
+    return out;
+}

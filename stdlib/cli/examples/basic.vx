@@ -1,0 +1,7 @@
+import "cli.vx";
+
+fn main() {
+    let parsed = cli_parse(["tool", "--name=vx", "-v", "file.vx"], []);
+    println(cli_option(parsed, "name"));
+    println(cli_flag(parsed, "v"));
+}

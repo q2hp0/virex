@@ -1,0 +1,5 @@
+import "fuzzy.vx";
+
+fn main() {
+    println(fz_rank(["user.rb", "notes.txt"], "us"));
+}

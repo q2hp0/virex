@@ -1,0 +1,13 @@
+import "cli.vx";
+
+fn main() {
+    let parsed = cli_parse(["virex", "--host", "localhost", "--port=8080", "-v", "file.vx", "--", "--raw"], ["port", "host"]);
+    println(cli_option(parsed, "host"));
+    println(cli_option(parsed, "port"));
+    println(cli_flag(parsed, "v"));
+    println(cli_has_flag(parsed, "port"));
+    println(cli_count(parsed));
+    println(cli_positional(parsed, 0));
+    println(cli_positional(parsed, 1));
+    println(cli_order(parsed));
+}

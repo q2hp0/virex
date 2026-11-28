@@ -1,0 +1,152 @@
+// pure-virex arithmetic expression evaluator. it parses integers, variables,
+// parentheses and the usual operators with a small recursive descent parser.
+type ExprParser {
+    chars,
+    at,
+    vars,
+}
+
+fn expr_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn expr_skip(parser) {
+    while (parser.at < len(parser.chars)) {
+        let ch = parser.chars[parser.at];
+        if (ch != " " && ch != "\t" && ch != "\n") {
+            return;
+        }
+        parser.at++;
+    }
+}
+
+fn expr_peek(parser) {
+    expr_skip(parser);
+    if (parser.at >= len(parser.chars)) {
+        return "";
+    }
+    return parser.chars[parser.at];
+}
+
+fn expr_take(parser) {
+    let ch = expr_peek(parser);
+    if (ch != "") {
+        parser.at++;
+    }
+    return ch;
+}
+
+fn expr_digit(ch) {
+    return ch >= "0" && ch <= "9";
+}
+
+fn expr_letter(ch) {
+    return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+           ch == "_";
+}
+
+fn expr_parse_expression(parser) {
+    let value = expr_parse_term(parser);
+    while (true) {
+        let op = expr_peek(parser);
+        if (op != "+" && op != "-") {
+            return value;
+        }
+        expr_take(parser);
+        let right = expr_parse_term(parser);
+        if (op == "+") {
+            value = value + right;
+        } else {
+            value = value - right;
+        }
+    }
+}
+
+fn expr_parse_term(parser) {
+    let value = expr_parse_factor(parser);
+    while (true) {
+        let op = expr_peek(parser);
+        if (op != "*" && op != "/" && op != "%") {
+            return value;
+        }
+        expr_take(parser);
+        let right = expr_parse_factor(parser);
+        if (op == "*") {
+            value = value * right;
+        } else if (op == "/" && right != 0) {
+            value = value / right;
+        } else if (op == "%" && right != 0) {
+            value = value % right;
+        }
+    }
+}
+
+fn expr_parse_factor(parser) {
+    let ch = expr_peek(parser);
+    if (ch == "-") {
+        expr_take(parser);
+        return -expr_parse_factor(parser);
+    }
+    if (ch == "+") {
+        expr_take(parser);
+        return expr_parse_factor(parser);
+    }
+    if (ch == "(") {
+        expr_take(parser);
+        let value = expr_parse_expression(parser);
+        if (expr_peek(parser) != ")") {
+            parser.at = len(parser.chars) + 1;
+            return 0;
+        }
+        expr_take(parser);
+        return value;
+    }
+    if (expr_digit(ch)) {
+        var value = 0;
+        while (expr_digit(expr_peek(parser))) {
+            value = value * 10 + int(expr_take(parser));
+        }
+        return value;
+    }
+    if (expr_letter(ch)) {
+        var name = "";
+        while (expr_letter(expr_peek(parser)) ||
+               expr_digit(expr_peek(parser))) {
+            name = name + expr_take(parser);
+        }
+        if (has(parser.vars, name)) {
+            return get(parser.vars, name);
+        }
+        return 0;
+    }
+    if (ch == "") {
+        parser.at = len(parser.chars) + 1;
+        return 0;
+    }
+    expr_take(parser);
+    parser.at = len(parser.chars) + 1;
+    return 0;
+}
+
+fn expr_eval(text, vars) {
+    let parser = ExprParser(expr_chars(text), 0, vars);
+    let value = expr_parse_expression(parser);
+    expr_skip(parser);
+    if (parser.at > len(parser.chars)) {
+        return 0;
+    }
+    if (parser.at != len(parser.chars)) {
+        return 0;
+    }
+    return value;
+}
+
+fn expr_eval_simple(text) {
+    return expr_eval(text, map());
+}

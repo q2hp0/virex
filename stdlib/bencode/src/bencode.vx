@@ -1,0 +1,143 @@
+// pure-virex bencode encoding for integers, byte strings, lists and maps.
+// map keys are strings, and decoded maps keep their original key text.
+fn bc_is_digit(ch) {
+    return ch >= "0" && ch <= "9" ? 1 : 0;
+}
+
+fn bc_encode(value) {
+    let text = json_encode(value);
+    if (len(text) == 0) {
+        return "0:";
+    }
+    let first = slice(text, 0, 1);
+    if (first == "{") {
+        let names = keys(value);
+        sort(names);
+        var parts = [];
+        for (name in names) {
+            push(parts, bc_encode(name));
+            push(parts, bc_encode(get(value, name)));
+        }
+        return "d" + join(parts, "") + "e";
+    }
+    if (first == "[") {
+        var parts = [];
+        var at = 0;
+        while (at < len(value)) {
+            push(parts, bc_encode(value[at]));
+            at++;
+        }
+        return "l" + join(parts, "") + "e";
+    }
+    if (first == "\"") {
+        return str(len(str(value))) + ":" + str(value);
+    }
+    if (text == "null") {
+        return "i0e";
+    }
+    return "i" + str(value) + "e";
+}
+
+fn bc_parse_number(text, start) {
+    var at = start;
+    var negative = 0;
+    if (at < len(text) && slice(text, at, at + 1) == "-") {
+        negative = 1;
+        at++;
+    }
+    var digits = "";
+    while (at < len(text) && bc_is_digit(slice(text, at, at + 1))) {
+        digits += slice(text, at, at + 1);
+        at++;
+    }
+    if (digits == "" || at >= len(text) || slice(text, at, at + 1) != "e") {
+        return [null, start, 0];
+    }
+    let number = int(digits);
+    return [negative ? -number : number, at + 1, 1];
+}
+
+fn bc_parse_string(text, start) {
+    var at = start;
+    var digits = "";
+    while (at < len(text) && bc_is_digit(slice(text, at, at + 1))) {
+        digits += slice(text, at, at + 1);
+        at++;
+    }
+    if (digits == "" || at >= len(text) || slice(text, at, at + 1) != ":") {
+        return [null, start, 0];
+    }
+    let size = int(digits);
+    let begin = at + 1;
+    if (begin + size > len(text)) {
+        return [null, start, 0];
+    }
+    return [slice(text, begin, begin + size), begin + size, 1];
+}
+
+fn bc_parse_value(text, start) {
+    if (start >= len(text)) {
+        return [null, start, 0];
+    }
+    let first = slice(text, start, start + 1);
+    if (first == "i") {
+        return bc_parse_number(text, start + 1);
+    }
+    if (bc_is_digit(first)) {
+        return bc_parse_string(text, start);
+    }
+    if (first == "l") {
+        var items = [];
+        var at = start + 1;
+        while (true) {
+            if (at >= len(text)) {
+                return [null, start, 0];
+            }
+            if (slice(text, at, at + 1) == "e") {
+                return [items, at + 1, 1];
+            }
+            let part = bc_parse_value(text, at);
+            if (!part[2]) {
+                return [null, start, 0];
+            }
+            push(items, part[0]);
+            at = part[1];
+        }
+    }
+    if (first == "d") {
+        let table = map();
+        var at = start + 1;
+        while (true) {
+            if (at >= len(text)) {
+                return [null, start, 0];
+            }
+            if (slice(text, at, at + 1) == "e") {
+                return [table, at + 1, 1];
+            }
+            let key = bc_parse_string(text, at);
+            if (!key[2]) {
+                return [null, start, 0];
+            }
+            let value = bc_parse_value(text, key[1]);
+            if (!value[2]) {
+                return [null, start, 0];
+            }
+            set(table, key[0], value[0]);
+            at = value[1];
+        }
+    }
+    return [null, start, 0];
+}
+
+fn bc_decode(text) {
+    let body = str(text);
+    let parsed = bc_parse_value(body, 0);
+    if (!parsed[2] || parsed[1] != len(body)) {
+        return null;
+    }
+    return parsed[0];
+}
+
+fn bc_equal(left, right) {
+    return bc_encode(left) == bc_encode(right) ? 1 : 0;
+}

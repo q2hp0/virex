@@ -1,0 +1,9 @@
+import "yaml.vx";
+
+fn main() {
+    let config = yaml_parse("# sample\nname: demo\nserver:\n  host: local\n  port: 80\nitems:\n  - one\n  - two\nflags:\n  debug: true\n");
+    println(yaml_to_string(config));
+    println(yaml_get(config, ["server", "port"]));
+    println(yaml_get(config, ["items"]));
+    println(yaml_get(config, ["flags", "debug"]));
+}

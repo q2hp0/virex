@@ -1,0 +1,6 @@
+import "complex.vx";
+
+fn main() {
+    let value = cx_mul(cx_make(1, 2), cx_make(3, 4));
+    println(cx_to_string(value));
+}

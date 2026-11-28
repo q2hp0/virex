@@ -1,0 +1,10 @@
+digraph g {
+  a -> b;
+  a -> c;
+}
+graph g {
+  a -- b;
+}
+  "my node" [label="my node"];
+  a -> b [label="my node"];
+"a\"b"

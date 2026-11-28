@@ -1,0 +1,13 @@
+import "html.vx";
+
+fn main() {
+    println(html_escape("<a href=\"x\">"));
+    println(html_unescape("&lt;a&gt;&amp;"));
+    let attrs = map();
+    set(attrs, "id", "7");
+    set(attrs, "class", "box");
+    println(html_tag("div", attrs, "hello"));
+    println(html_self("br", map()));
+    println(html_comment("a--b"));
+    println(html_link("/x", "go"));
+}

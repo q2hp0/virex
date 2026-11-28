@@ -1,0 +1,8 @@
+import "logging.vx";
+
+fn main() {
+    let logger = log_new(1);
+    log_info(logger, "started");
+    log_debug(logger, "hidden");
+    println(log_lines(logger));
+}

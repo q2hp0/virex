@@ -1,0 +1,9 @@
+import "markdown.vx";
+
+fn main() {
+    let doc = "# Title\n\nsome *text* with `code` and [link](https://example.com).\n\n```\n# not a heading\n```\n";
+    println(md_headings(doc));
+    println(md_links(doc));
+    println(md_inline_code(doc));
+    println(md_plain(doc));
+}

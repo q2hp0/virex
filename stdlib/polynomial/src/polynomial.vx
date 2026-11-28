@@ -1,0 +1,128 @@
+// pure-virex polynomials with coefficients stored from degree zero upward.
+// trailing zeroes are removed after each operation, so degree stays honest.
+type Poly {
+    coeff,
+}
+
+fn poly_trim(coeff) {
+    let items = [];
+    for (value in coeff) {
+        push(items, value);
+    }
+    while (len(items) > 1 && items[len(items) - 1] == 0) {
+        items = slice(items, 0, len(items) - 1);
+    }
+    return items;
+}
+
+fn poly_new(coeff) {
+    if (len(coeff) == 0) {
+        return Poly([0]);
+    }
+    return Poly(poly_trim(coeff));
+}
+
+fn poly_degree(poly) {
+    if (len(poly.coeff) == 1 && poly.coeff[0] == 0) {
+        return -1;
+    }
+    return len(poly.coeff) - 1;
+}
+
+fn poly_eval(poly, x) {
+    var result = 0;
+    var at = len(poly.coeff) - 1;
+    while (at >= 0) {
+        result = result * x + poly.coeff[at];
+        at--;
+    }
+    return result;
+}
+
+fn poly_add(left, right) {
+    let size = len(left.coeff);
+    if (len(right.coeff) > size) {
+        size = len(right.coeff);
+    }
+    var out = [];
+    var at = 0;
+    while (at < size) {
+        let a = 0;
+        let b = 0;
+        if (at < len(left.coeff)) {
+            a = left.coeff[at];
+        }
+        if (at < len(right.coeff)) {
+            b = right.coeff[at];
+        }
+        push(out, a + b);
+        at++;
+    }
+    return Poly(poly_trim(out));
+}
+
+fn poly_neg(poly) {
+    var out = [];
+    for (value in poly.coeff) {
+        push(out, -value);
+    }
+    return Poly(out);
+}
+
+fn poly_sub(left, right) {
+    return poly_add(left, poly_neg(right));
+}
+
+fn poly_mul(left, right) {
+    var out = [];
+    var at = 0;
+    while (at < len(left.coeff) + len(right.coeff) - 1) {
+        push(out, 0);
+        at++;
+    }
+    var i = 0;
+    while (i < len(left.coeff)) {
+        var j = 0;
+        while (j < len(right.coeff)) {
+            out[i + j] = out[i + j] + left.coeff[i] * right.coeff[j];
+            j++;
+        }
+        i++;
+    }
+    return Poly(poly_trim(out));
+}
+
+fn poly_term(value, degree) {
+    if (degree == 0) {
+        return str(value);
+    }
+    let variable = degree == 1 ? "x" : "x^" + str(degree);
+    if (value == 1 || value == -1) {
+        return (value < 0 ? "-" : "") + variable;
+    }
+    return str(value) + variable;
+}
+
+fn poly_to_string(poly) {
+    var out = "";
+    var at = len(poly.coeff) - 1;
+    while (at >= 0) {
+        let value = poly.coeff[at];
+        if (value != 0) {
+            let term = poly_term(value, at);
+            if (out == "") {
+                out = term;
+            } else if (value > 0) {
+                out = out + " + " + term;
+            } else {
+                let magnitude = poly_term(-value, at);
+                out = out + " - " + magnitude;
+            }
+        }
+        at--;
+    }
+    if (out == "") {
+        return "0";
+    }
+    return out;
+}

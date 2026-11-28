@@ -1,0 +1,81 @@
+// pure-virex longest common subsequence helpers. the dynamic programming table
+// is a list of rows, and reconstruction walks it backwards from the end.
+fn lcs_chars(text) {
+    var out = [];
+    var at = 0;
+    while (at < len(text)) {
+        push(out, slice(text, at, at + 1));
+        at++;
+    }
+    return out;
+}
+
+fn lcs_matrix(left, right) {
+    let a = lcs_chars(left);
+    let b = lcs_chars(right);
+    var rows = [];
+    var i = 0;
+    while (i <= len(a)) {
+        let row = [];
+        var j = 0;
+        while (j <= len(b)) {
+            push(row, 0);
+            j++;
+        }
+        push(rows, row);
+        i++;
+    }
+    i = 1;
+    while (i <= len(a)) {
+        var j = 1;
+        while (j <= len(b)) {
+            if (a[i - 1] == b[j - 1]) {
+                rows[i][j] = rows[i - 1][j - 1] + 1;
+            } else if (rows[i - 1][j] >= rows[i][j - 1]) {
+                rows[i][j] = rows[i - 1][j];
+            } else {
+                rows[i][j] = rows[i][j - 1];
+            }
+            j++;
+        }
+        i++;
+    }
+    return rows;
+}
+
+fn lcs_length(left, right) {
+    let rows = lcs_matrix(left, right);
+    return rows[len(rows) - 1][len(rows[0]) - 1];
+}
+
+fn lcs_string(left, right) {
+    let a = lcs_chars(left);
+    let b = lcs_chars(right);
+    let rows = lcs_matrix(left, right);
+    var out = "";
+    var i = len(a);
+    var j = len(b);
+    while (i > 0 && j > 0) {
+        if (a[i - 1] == b[j - 1]) {
+            out = a[i - 1] + out;
+            i--;
+            j--;
+        } else if (rows[i - 1][j] >= rows[i][j - 1]) {
+            i--;
+        } else {
+            j--;
+        }
+    }
+    return out;
+}
+
+fn lcs_ratio(left, right) {
+    let longest = len(left);
+    if (len(right) > longest) {
+        longest = len(right);
+    }
+    if (longest == 0) {
+        return 1;
+    }
+    return lcs_length(left, right) * 100 / longest;
+}

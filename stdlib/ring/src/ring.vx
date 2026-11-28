@@ -1,0 +1,82 @@
+// pure-virex fixed capacity ring buffer. the backing list stops growing once
+// the ring is full, and the head marks the oldest item. helpers mutate the
+// record through its reference.
+type Ring {
+    items,
+    head,
+    count,
+    limit,
+}
+
+fn ring_new(limit) {
+    var capacity = limit;
+    if (capacity < 1) {
+        capacity = 1;
+    }
+    return Ring([], 0, 0, capacity);
+}
+
+fn ring_size(r) {
+    return r.count;
+}
+
+fn ring_capacity(r) {
+    return r.limit;
+}
+
+fn ring_empty(r) {
+    if (r.count == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+fn ring_full(r) {
+    if (r.count == r.limit) {
+        return 1;
+    }
+    return 0;
+}
+
+fn ring_push(r, value) {
+    if (r.count < r.limit) {
+        push(r.items, value);
+        r.count++;
+        return 1;
+    }
+    r.items[r.head] = value;
+    r.head = (r.head + 1) % r.limit;
+    return 1;
+}
+
+fn ring_pop(r) {
+    if (r.count == 0) {
+        return null;
+    }
+    let value = r.items[r.head];
+    r.head = (r.head + 1) % r.limit;
+    r.count--;
+    return value;
+}
+
+fn ring_peek(r) {
+    if (r.count == 0) {
+        return null;
+    }
+    return r.items[r.head];
+}
+
+fn ring_values(r) {
+    var out = [];
+    for (offset in range(r.count)) {
+        push(out, r.items[(r.head + offset) % r.limit]);
+    }
+    return out;
+}
+
+fn ring_clear(r) {
+    r.items = [];
+    r.head = 0;
+    r.count = 0;
+    return r;
+}

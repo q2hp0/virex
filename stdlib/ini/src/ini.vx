@@ -1,0 +1,97 @@
+// pure-virex ini documents. sections are maps of key to value, and section
+// order is kept in a list so writing a document round trips its structure.
+type Ini {
+    sections,
+    order,
+}
+
+fn cfg_new() {
+    var sections = map();
+    set(sections, "main", map());
+    return Ini(sections, ["main"]);
+}
+
+fn cfg_set(config, section, key, value) {
+    if (!has(config.sections, section)) {
+        set(config.sections, section, map());
+        push(config.order, section);
+    }
+    let table = get(config.sections, section);
+    set(table, key, value);
+    set(config.sections, section, table);
+    return config;
+}
+
+fn cfg_read(text) {
+    let config = cfg_new();
+    var section = "main";
+    for (line in split(text, "\n")) {
+        let trimmed = trim(line);
+        if (trimmed == "" || starts(trimmed, "#") || starts(trimmed, ";")) {
+            continue;
+        }
+        if (starts(trimmed, "[") && ends(trimmed, "]")) {
+            section = slice(trimmed, 1, len(trimmed) - 1);
+            if (!has(config.sections, section)) {
+                set(config.sections, section, map());
+                push(config.order, section);
+            }
+            continue;
+        }
+        let at = find(trimmed, "=");
+        if (at < 1) {
+            continue;
+        }
+        let key = trim(slice(trimmed, 0, at));
+        let value = trim(slice(trimmed, at + 1, len(trimmed)));
+        cfg_set(config, section, key, value);
+    }
+    return config;
+}
+
+fn cfg_has(config, section, key) {
+    if (!has(config.sections, section)) {
+        return 0;
+    }
+    if (has(get(config.sections, section), key)) {
+        return 1;
+    }
+    return 0;
+}
+
+fn cfg_get(config, section, key) {
+    if (!cfg_has(config, section, key)) {
+        return null;
+    }
+    return get(get(config.sections, section), key);
+}
+
+fn cfg_sections(config) {
+    var out = [];
+    for (section in config.order) {
+        push(out, section);
+    }
+    return out;
+}
+
+fn cfg_keys(config, section) {
+    if (!has(config.sections, section)) {
+        return [];
+    }
+    return keys(get(config.sections, section));
+}
+
+fn cfg_to_string(config) {
+    var out = "";
+    for (section in config.order) {
+        if (out != "") {
+            out = out + "\n";
+        }
+        out = out + "[" + section + "]";
+        let table = get(config.sections, section);
+        for (key in keys(table)) {
+            out = out + "\n" + key + "=" + str(get(table, key));
+        }
+    }
+    return out;
+}

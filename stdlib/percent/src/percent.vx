@@ -1,0 +1,55 @@
+// pure-virex percentage helpers using integer arithmetic. callers choose the
+// number of decimal places they want when formatting a value.
+fn pct_of(part, total) {
+    if (total == 0) {
+        return 0;
+    }
+    return part * 100 / total;
+}
+
+fn pct_part(percent, total) {
+    return percent * total / 100;
+}
+
+fn pct_change(old, value) {
+    if (old == 0) {
+        return 0;
+    }
+    return (value - old) * 100 / old;
+}
+
+fn pct_clamp(value) {
+    if (value < 0) {
+        return 0;
+    }
+    if (value > 100) {
+        return 100;
+    }
+    return value;
+}
+
+fn pct_scale(value, places) {
+    var divisor = 100;
+    var at = 0;
+    while (at < places && at < 2) {
+        divisor = divisor / 10;
+        at++;
+    }
+    return value / divisor;
+}
+
+fn pct_format(value, places) {
+    let shown = places < 0 ? 0 : places;
+    let divisor = shown >= 2 ? 1 : (shown == 1 ? 10 : 100);
+    let sign = value < 0 ? "-" : "";
+    let whole = abs(value) / 100;
+    let fraction = (abs(value) % 100) / divisor;
+    if (shown == 0) {
+        return sign + str(whole) + "%";
+    }
+    var digits = str(fraction);
+    while (len(digits) < shown) {
+        digits = "0" + digits;
+    }
+    return sign + str(whole) + "." + digits + "%";
+}

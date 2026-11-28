@@ -1,0 +1,16 @@
+import "logging.vx";
+
+fn main() {
+    let logger = log_new(1);
+    println(log_debug(logger, "hidden"));
+    println(log_info(logger, "started"));
+    println(log_warn(logger, "slow"));
+    println(log_error(logger, "failed"));
+    println(log_count(logger));
+    println(log_lines(logger));
+    println(log_last(logger));
+    log_clear(logger);
+    println(log_count(logger));
+    log_set_level(logger, 0);
+    println(log_debug(logger, "visible"));
+}

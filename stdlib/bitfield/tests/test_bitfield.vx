@@ -1,0 +1,14 @@
+import "bitfield.vx";
+
+fn main() {
+    let bits = 0;
+    println(bf_set(bits, 3, 1));
+    println(bf_toggle(bf_set(bits, 3, 1), 0));
+    println(bf_get(8, 3));
+    println(bf_get(8, 2));
+    println(bf_count(13));
+    println(bf_mask(4));
+    println(bf_mask(0));
+    println(bf_to_list(5, 4));
+    println(bf_from_list([1, 0, 1]));
+}

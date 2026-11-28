@@ -1,0 +1,14 @@
+import "trie.vx";
+
+fn main() {
+    let trie = trie_new();
+    trie_insert(trie, "car");
+    trie_insert(trie, "cat");
+    trie_insert(trie, "dog");
+    println(trie_has(trie, "car"));
+    println(trie_has(trie, "ca"));
+    println(trie_has_prefix(trie, "ca"));
+    println(trie_has_prefix(trie, "do"));
+    println(trie_words(trie));
+    println(trie_count(trie));
+}

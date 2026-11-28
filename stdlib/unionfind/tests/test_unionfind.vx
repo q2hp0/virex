@@ -1,0 +1,13 @@
+import "unionfind.vx";
+
+fn main() {
+    let uf = uf_new(6);
+    println(uf_size(uf));
+    println(uf_union(uf, 0, 1));
+    println(uf_union(uf, 1, 2));
+    println(uf_union(uf, 2, 0));
+    println(uf_connected(uf, 0, 2));
+    println(uf_connected(uf, 0, 4));
+    println(uf_roots(uf));
+    println(uf_groups(uf));
+}

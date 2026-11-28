@@ -1,0 +1,58 @@
+// pure-virex token bucket limiter. callers pass the current time, so the
+// module has no clock binding and stays deterministic in tests.
+type Rate {
+    capacity,
+    tokens,
+    interval,
+    last,
+}
+
+fn rate_new(capacity, interval) {
+    if (capacity < 1) {
+        capacity = 1;
+    }
+    if (interval < 1) {
+        interval = 1;
+    }
+    return Rate(capacity, capacity, interval, 0);
+}
+
+fn rate_refill(bucket, now) {
+    if (now > bucket.last) {
+        let steps = (now - bucket.last) / bucket.interval;
+        if (steps > 0) {
+            bucket.tokens = bucket.tokens + steps;
+            if (bucket.tokens > bucket.capacity) {
+                bucket.tokens = bucket.capacity;
+            }
+            bucket.last = bucket.last + steps * bucket.interval;
+        }
+    }
+    if (now < bucket.last) {
+        bucket.last = now;
+    }
+    return bucket;
+}
+
+fn rate_allow(bucket, now) {
+    rate_refill(bucket, now);
+    if (bucket.tokens < 1) {
+        return 0;
+    }
+    bucket.tokens = bucket.tokens - 1;
+    return 1;
+}
+
+fn rate_take(bucket, now, cost) {
+    rate_refill(bucket, now);
+    if (cost < 1 || bucket.tokens < cost) {
+        return 0;
+    }
+    bucket.tokens = bucket.tokens - cost;
+    return 1;
+}
+
+fn rate_tokens(bucket, now) {
+    rate_refill(bucket, now);
+    return bucket.tokens;
+}

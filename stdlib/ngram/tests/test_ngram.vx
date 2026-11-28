@@ -1,0 +1,10 @@
+import "ngram.vx";
+
+fn main() {
+    let phrase = "one two one two three";
+    println(ng_words(phrase));
+    println(ng_build(phrase, 2));
+    println(ng_count(ng_build(phrase, 2), "two three"));
+    println(ng_top(ng_build(phrase, 2), 2));
+    println(ng_overlap("one two three", "two three four", 2));
+}
