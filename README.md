@@ -1,6 +1,6 @@
 # virex
 
-## a language built from zero, then used to build a compiler from golang to c++
+## a new language made from scratch, then used to build a compiler that turns go code into c++
 
 virex is a programming language made from scratch: lexer, parser, bytecode vm, jit, and tools. then the language itself is used to write the compiler under `compiler/`, which turns golang source into c++17.
 
